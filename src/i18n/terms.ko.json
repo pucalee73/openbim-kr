@@ -1,0 +1,12 @@
+{
+  "app.title": { "label": "OpenBIM-KR" },
+  "app.tagline": { "label": "한국형 오픈소스 BIM" },
+  "app.stage": { "label": "STEP 02 개발 중" },
+  "status.ready": { "label": "준비됨 · 휠 줌 · 휠 드래그 팬 · Shift+휠 드래그 회전" },
+  "status.units": { "label": "mm · 0.01" },
+  "spatial.project": { "label": "프로젝트", "ifc": "IfcProject" },
+  "spatial.site": { "label": "대지", "ifc": "IfcSite" },
+  "spatial.building": { "label": "건물", "ifc": "IfcBuilding" },
+  "spatial.level": { "label": "레벨", "ifc": "IfcBuildingStorey" },
+  "element.genericExtrusion": { "label": "익스트루전", "ifc": "IfcBuildingElementProxy" }
+}
