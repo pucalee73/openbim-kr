@@ -1,0 +1,1297 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenBIM · STEP 01 — 익스트루전 에디터</title>
+<meta name="claude:search" content="밀리미터 단위 3D 공간에서 2D 스케치를 그리고 높이를 입력해 익스트루전 솔리드를 만드는 레빗 스타일 BIM 에디터. 선·직사각형 스케치, 숫자 입력, Ortho 켜기/끄기, 뷰큐브, 휠 내비게이션을 지원하고 결과를 IFC4 파일로 내보낸다. 오픈소스 BIM 모델러 프로토타입.">
+
+<style>
+:root{--bg:#e9ecef;--panel:#f7f8f9;--panel2:#fff;--line:#cdd3d9;--text:#1f262d;--muted:#6b7580;--accent:#1f6fd1;--accentBg:#e4eefc;--ctx:#2e8b57;--ctxBg:#e6f4ec}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--text);font:13px/1.4 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Noto Sans KR","Malgun Gothic",sans-serif}
+#app{display:grid;grid-template-columns:260px 1fr;grid-template-rows:auto 1fr 28px;height:100vh}
+#ribbon{grid-column:1/3;background:var(--panel);border-bottom:1px solid var(--line)}
+#tabs{display:flex;gap:2px;padding:4px 8px 0;font-size:12px}
+.tab{padding:4px 12px;border:1px solid transparent;border-bottom:none;border-radius:4px 4px 0 0;color:var(--muted)}
+.tab.on{background:var(--panel2);border-color:var(--line);color:var(--text);font-weight:600}
+.tab.ctx{background:var(--ctxBg);border-color:#9fcfb3;color:var(--ctx);font-weight:600}
+#bar{display:flex;background:var(--panel2);border-top:1px solid var(--line);padding:6px 8px 4px;min-height:76px}
+.grp{display:flex;flex-direction:column;align-items:center;padding:0 10px;border-right:1px solid var(--line)}
+.grp .btns{display:flex;gap:4px;flex:1;align-items:center}
+.grp .cap{font-size:11px;color:var(--muted);margin-top:2px}
+.btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:58px;height:52px;padding:4px 6px;border:1px solid transparent;border-radius:5px;background:none;color:var(--text);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--accentBg);border-color:#b9d1f3}
+.btn.on{background:var(--accentBg);border-color:var(--accent)}
+.btn:disabled{opacity:.35;cursor:default;background:none;border-color:transparent}
+.btn svg{width:24px;height:24px}
+.btn.ok svg{color:var(--ctx)} .btn.cancel svg{color:#c0392b}
+#props{background:var(--panel);border-right:1px solid var(--line);overflow:auto}
+#props h3{margin:0;padding:8px 10px;font-size:12px;background:#e3e7eb;border-bottom:1px solid var(--line)}
+.prow{display:grid;grid-template-columns:104px 1fr;align-items:center;border-bottom:1px solid #e4e7ea;min-height:28px}
+.prow label{padding:4px 10px;color:var(--muted);font-size:12px}
+.prow .v{padding:3px 8px 3px 0}
+.prow input{width:100%;font:inherit;padding:3px 6px;border:1px solid var(--line);border-radius:3px;background:#fff;text-align:right;font-variant-numeric:tabular-nums}
+.prow input.l{text-align:left}
+.prow .ro{text-align:right;padding-right:6px;font-variant-numeric:tabular-nums}
+.sec{padding:5px 10px;font-size:11px;color:var(--muted);background:#eef1f3;border-bottom:1px solid #e4e7ea;font-weight:600}
+.help{padding:10px;font-size:12px;color:var(--muted);line-height:1.75}
+.help b{color:var(--text);font-weight:600}
+kbd{display:inline-block;padding:0 5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:3px;background:#fff;font:11px/16px ui-monospace,Menlo,monospace;color:var(--text)}
+#vp{position:relative;overflow:hidden;background:#fff}
+#vp>canvas{display:block}
+#vp.sketch>canvas{cursor:crosshair}
+#overlay{position:absolute;inset:0;pointer-events:none}
+.lbl{position:absolute;transform:translate(-50%,-50%);background:#fff;border:1px solid #8aa9d6;color:#1b4d99;padding:0 6px;border-radius:3px;font-size:11px;line-height:17px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.lbl.ang{border-color:#cfcfcf;color:#777}
+#grips{position:absolute;inset:0;pointer-events:none}
+.grip{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;pointer-events:auto;cursor:grab;touch-action:none}
+.grip svg{width:22px;height:22px;display:block;filter:drop-shadow(0 1px 1px rgba(0,0,0,.3))}
+.grip:hover path{fill:#0b4fa8}
+.grip.back{opacity:.4}
+body.dragging,body.dragging *{cursor:grabbing!important}
+.lbl.grip-lbl{border-color:#1f6fd1;color:#fff;background:#1f6fd1}
+#snapMk{position:absolute;width:12px;height:12px;margin:-6px 0 0 -6px;border:2px solid #f08c00;display:none}
+#vc{position:absolute;top:8px;right:8px;width:124px;height:124px}
+#vc canvas{display:block}
+#vcHome{position:absolute;left:0;top:0;width:22px;height:22px;border:none;background:none;cursor:pointer;color:#5b6570;padding:0;z-index:2}
+#vcHome:hover{color:var(--accent)}
+#numIn{position:absolute;display:none;width:160px;padding:3px 6px;border:1px solid var(--accent);border-radius:3px;font:12px ui-monospace,Menlo,monospace;box-shadow:0 2px 6px rgba(0,0,0,.15);z-index:5}
+#modeTag{position:absolute;left:10px;top:10px;padding:3px 8px;background:var(--ctxBg);color:var(--ctx);border:1px solid #9fcfb3;border-radius:3px;font-size:12px;display:none}
+#vp.sketch #modeTag{display:block}
+#status{grid-column:1/3;display:flex;align-items:center;gap:14px;padding:0 10px;background:var(--panel);border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+#status .hint{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--text)}
+#status .xy{font-variant-numeric:tabular-nums;min-width:230px}
+.sbtn{font:inherit;font-size:12px;padding:1px 8px;border:1px solid var(--line);border-radius:3px;background:#fff;cursor:pointer;color:var(--text)}
+.sbtn.on{border-color:var(--accent);background:var(--accentBg)}
+#status select{font:inherit;font-size:12px}
+#toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:#2b3137;color:#fff;padding:7px 14px;border-radius:4px;font-size:12px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+#toast.show{opacity:.95}
+#dlg{position:fixed;inset:0;background:rgba(20,25,30,.35);display:none;align-items:center;justify-content:center;z-index:20}
+#dlg.show{display:flex}
+#dlg .box{width:min(780px,92vw);max-height:86vh;display:flex;flex-direction:column;background:#fff;border-radius:6px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+#dlg header{padding:12px 16px;font-weight:600;border-bottom:1px solid var(--line)}
+#dlg .row{display:flex;gap:8px;align-items:center;padding:10px 16px 0}
+#dlg .row input{flex:1;font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:3px}
+#dlg textarea{flex:1;min-height:300px;margin:10px 16px;font:11px/1.45 ui-monospace,Menlo,monospace;border:1px solid var(--line);border-radius:4px;padding:8px;resize:none;white-space:pre}
+#dlg footer{display:flex;gap:8px;justify-content:flex-end;padding:0 16px 14px}
+#dlg .info{flex:1;color:var(--muted);font-size:12px;align-self:center}
+.pbtn{font:inherit;padding:6px 14px;border-radius:4px;border:1px solid var(--line);background:#fff;cursor:pointer;text-decoration:none;color:var(--text)}
+.pbtn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="ribbon">
+    <div id="tabs">
+      <div class="tab on">건축</div>
+      <div class="tab ctx" id="tabCtx" style="display:none">수정 | 익스트루전 작성</div>
+    </div>
+    <div id="bar">
+      <div class="grp" data-g="main"><div class="btns">
+        <button class="btn" id="bExtrude" title="익스트루전 (EX)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#cfe0f7"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3"/></svg>익스트루전</button>
+      </div><div class="cap">형태</div></div>
+      <div class="grp" data-g="main"><div class="btns">
+        <button class="btn" id="bUndo" title="실행 취소 (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12" transform="translate(0,-6)"/></svg>실행 취소</button>
+        <button class="btn" id="bRedo" title="다시 실행 (Ctrl+Y / ⌘+Shift+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 000 12" transform="translate(0,-6)"/></svg>다시 실행</button>
+        <button class="btn" id="bEditSk" title="스케치 편집 (요소 더블클릭)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="9" width="12" height="11" stroke="#c800c8" stroke-dasharray="2.5 1.8"/><path d="M12 14l8-8 2 2-8 8h-2z" fill="#cfe0f7"/></svg>스케치 편집</button>
+        <button class="btn" id="bDelete" title="삭제 (Delete)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>삭제</button>
+      </div><div class="cap">편집</div></div>
+      <div class="grp" data-g="main"><div class="btns">
+        <button class="btn" id="bFit" title="전체 보기 (ZF · 휠 더블클릭)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8" y="8" width="8" height="8"/></svg>전체 보기</button>
+      </div><div class="cap">뷰</div></div>
+      <div class="grp" data-g="main"><div class="btns">
+        <button class="btn" id="bIfc" title="IFC로 저장"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M12.5 11v6M9.5 14.5l3 3 3-3"/></svg>IFC 저장</button>
+      </div><div class="cap">내보내기</div></div>
+
+      <div class="grp" data-g="sk" style="display:none"><div class="btns">
+        <button class="btn" id="bModify" title="수정 (MD) — 꼭짓점 이동, 루프 선택·삭제"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3l12 9-5.5 1 3 6.5-2.5 1-3-6.5L6 18z" fill="#fff" stroke-linejoin="round"/></svg>수정</button>
+        <button class="btn" id="bLine" title="선 (LI)"><svg viewBox="0 0 24 24" fill="none" stroke="#c800c8" stroke-width="1.8"><path d="M4 19L20 5"/><circle cx="4" cy="19" r="1.6" fill="#c800c8"/><circle cx="20" cy="5" r="1.6" fill="#c800c8"/></svg>선</button>
+        <button class="btn" id="bRect" title="직사각형 (RC)"><svg viewBox="0 0 24 24" fill="none" stroke="#c800c8" stroke-width="1.8"><rect x="4" y="6" width="16" height="12"/></svg>직사각형</button>
+      </div><div class="cap">그리기</div></div>
+      <div class="grp" data-g="sk" style="display:none"><div class="btns">
+        <button class="btn" id="bSkUndo" title="마지막 점/루프 취소 (Ctrl/⌘+Z)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12" transform="translate(0,-6)"/></svg>되돌리기</button>
+        <button class="btn" id="bSkClear" title="스케치 모두 지우기"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z"/></svg>모두 지우기</button>
+      </div><div class="cap">스케치</div></div>
+      <div class="grp" data-g="sk" style="display:none"><div class="btns">
+        <button class="btn ok" id="bFinish" title="편집 모드 완료"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 13l5 5L20 6"/></svg>완료</button>
+        <button class="btn cancel" id="bCancel" title="편집 모드 취소"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>취소</button>
+      </div><div class="cap">모드</div></div>
+    </div>
+  </div>
+
+  <div id="props"></div>
+
+  <div id="vp">
+    <div id="overlay"><div id="grips"></div><div id="labels"></div><div id="snapMk"></div></div>
+    <div id="modeTag">스케치 모드 · 작업 기준면 Level 1 (Z = 0)</div>
+    <div id="vc"><button id="vcHome" title="홈 뷰"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 11l9-7 9 7"/><path d="M6 10v10h12V10"/></svg></button></div>
+    <input id="numIn" autocomplete="off" spellcheck="false">
+    <div id="toast"></div>
+  </div>
+
+  <div id="status">
+    <span class="hint" id="hint"></span>
+    <span class="xy" id="xy">X —   Y —</span>
+    <span>Ortho <button class="sbtn on" id="sOrtho" title="F8: 켜기/끄기 · Shift: 누르는 동안 반전">켜짐</button></span>
+    <span>스냅 <select id="sSnap" title="마우스 입력 시 길이 증분">
+      <option value="0">끔 (0.01)</option><option value="1">1 mm</option><option value="5">5 mm</option>
+      <option value="10" selected>10 mm</option><option value="50">50 mm</option><option value="100">100 mm</option></select></span>
+    <span>mm · 0.01</span>
+  </div>
+</div>
+
+<div id="dlg"><div class="box">
+  <header>IFC 내보내기 (IFC4 · ReferenceView)</header>
+  <div class="row"><span>파일 이름</span><input id="dlgName"></div>
+  <textarea id="dlgText" readonly></textarea>
+  <footer><span class="info" id="dlgInfo"></span>
+    <button class="pbtn" id="dlgCopy">텍스트 복사</button>
+    <a class="pbtn primary" id="dlgDown" href="#">다운로드</a>
+    <button class="pbtn" id="dlgClose">닫기</button></footer>
+</div></div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+// ===== IFC-BEGIN =====
+const IFC_B64 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$';
+function ifcGuid(){
+  const b = new Uint8Array(16); crypto.getRandomValues(b);
+  b[6] = (b[6] & 0x0f) | 0x40; b[8] = (b[8] & 0x3f) | 0x80;
+  let n = 0n; for (const x of b) n = (n << 8n) | BigInt(x);
+  let s = ''; for (let i = 0; i < 22; i++){ s = IFC_B64[Number(n & 63n)] + s; n >>= 6n; }
+  return s;
+}
+function ifcStr(t){
+  t = String(t ?? ''); let out = '', buf = '';
+  const flush = () => { if (buf){ out += '\\X2\\' + buf + '\\X0\\'; buf = ''; } };
+  for (let i = 0; i < t.length; i++){
+    const c = t.charCodeAt(i);
+    if (c >= 0x20 && c <= 0x7e){ flush(); const ch = t[i]; out += ch === "'" ? "''" : ch === '\\' ? '\\\\' : ch; }
+    else buf += c.toString(16).toUpperCase().padStart(4, '0');
+  }
+  flush(); return "'" + out + "'";
+}
+function ifcReal(v){ // 0.01 단위 반올림
+  let n = Math.round(v * 100) / 100; if (Object.is(n, -0)) n = 0;
+  let s = String(n); if (/e/i.test(s)) s = n.toFixed(2);
+  if (!s.includes('.')) s += '.'; return s;
+}
+function ifcNum(v){ // 면적·체적용
+  let s = String(+(+v).toPrecision(12));
+  if (/e/i.test(s)){ let [m, e] = s.split(/e/i); if (!m.includes('.')) m += '.'; return m + 'E' + e; }
+  if (!s.includes('.')) s += '.'; return s;
+}
+function polyArea(pts){ let a = 0; for (let i = 0; i < pts.length; i++){ const p = pts[i], q = pts[(i + 1) % pts.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; }
+function exportIFC(model){
+  const L = []; let n = 0;
+  const E = s => { n++; L.push('#' + n + '=' + s + ';'); return '#' + n; };
+  const G = () => "'" + ifcGuid() + "'";
+  const P3 = (x, y, z) => E(`IFCCARTESIANPOINT((${ifcReal(x)},${ifcReal(y)},${ifcReal(z)}))`);
+  const origin = P3(0, 0, 0);
+  const dZ = E('IFCDIRECTION((0.,0.,1.))'), dX = E('IFCDIRECTION((1.,0.,0.))');
+  const wcs = E(`IFCAXIS2PLACEMENT3D(${origin},${dZ},${dX})`);
+  const ctx = E(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${wcs},$)`);
+  const body = E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`);
+  const uL = E('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)');
+  const uA = E('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)');
+  const uV = E('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)');
+  const uR = E('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)');
+  const units = E(`IFCUNITASSIGNMENT((${uL},${uA},${uV},${uR}))`);
+  const project = E(`IFCPROJECT(${G()},$,${ifcStr(model.projectName || 'OpenBIM Project')},$,$,$,$,(${ctx}),${units})`);
+  const lp = (rel, z = 0) => {
+    const pt = z ? P3(0, 0, z) : origin;
+    const ax = E(`IFCAXIS2PLACEMENT3D(${pt},$,$)`);
+    return E(`IFCLOCALPLACEMENT(${rel || '$'},${ax})`);
+  };
+  const sitePl = lp(null);
+  const site = E(`IFCSITE(${G()},$,'Site',$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
+  const bldPl = lp(sitePl);
+  const bld = E(`IFCBUILDING(${G()},$,'Building',$,$,${bldPl},$,$,.ELEMENT.,$,$,$)`);
+  const stPl = lp(bldPl);
+  const st = E(`IFCBUILDINGSTOREY(${G()},$,'Level 1',$,$,${stPl},$,$,.ELEMENT.,0.)`);
+  E(`IFCRELAGGREGATES(${G()},$,$,$,${project},(${site}))`);
+  E(`IFCRELAGGREGATES(${G()},$,$,$,${site},(${bld}))`);
+  E(`IFCRELAGGREGATES(${G()},$,$,$,${bld},(${st}))`);
+  const col = E('IFCCOLOURRGB($,0.82,0.82,0.82)');
+  const shd = E(`IFCSURFACESTYLESHADING(${col},0.)`);
+  const sty = E(`IFCSURFACESTYLE('Default',.BOTH.,(${shd}))`);
+  const items = [];
+  for (const el of model.elements){
+    const ptIds = el.pts.map(([x, y]) => E(`IFCCARTESIANPOINT((${ifcReal(x)},${ifcReal(y)}))`));
+    const poly = E(`IFCPOLYLINE((${[...ptIds, ptIds[0]].join(',')}))`);
+    const prof = E(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${poly})`);
+    const pos = E(`IFCAXIS2PLACEMENT3D(${origin},$,$)`);
+    const solid = E(`IFCEXTRUDEDAREASOLID(${prof},${pos},${dZ},${ifcReal(el.height)})`);
+    E(`IFCSTYLEDITEM(${solid},(${sty}),$)`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`);
+    const pds = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
+    const pl = lp(stPl, el.base);
+    const px = E(`IFCBUILDINGELEMENTPROXY(${G()},$,${ifcStr(el.name)},$,$,${pl},${pds},${ifcStr(String(el.id))},.ELEMENT.)`);
+    const area = Math.abs(polyArea(el.pts)) / 1e6, vol = area * el.height / 1000;
+    const q1 = E(`IFCQUANTITYLENGTH('Height',$,$,${ifcReal(el.height)},$)`);
+    const q2 = E(`IFCQUANTITYAREA('FootprintArea',$,$,${ifcNum(area)},$)`);
+    const q3 = E(`IFCQUANTITYVOLUME('Volume',$,$,${ifcNum(vol)},$)`);
+    const qs = E(`IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${q1},${q2},${q3}))`);
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${px}),${qs})`);
+    items.push(px);
+  }
+  if (items.length) E(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${items.join(',')}),${st})`);
+  const ts = new Date().toISOString().slice(0, 19);
+  return [
+    'ISO-10303-21;', 'HEADER;',
+    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
+    `FILE_NAME(${ifcStr(model.fileName || 'model.ifc')},'${ts}',(${ifcStr(model.author || '')}),(''),'OpenBIM STEP01','OpenBIM STEP01','');`,
+    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', ''
+  ].join('\n');
+}
+// ===== IFC-END =====
+
+// ---------- 유틸
+const $ = id => document.getElementById(id);
+const r2 = v => { const r = Math.round(v * 100) / 100; return Object.is(r, -0) ? 0 : r; };
+const fmt = v => r2(v).toFixed(2);
+const fmtS = v => r2(v).toFixed(2).replace(/\.?0+$/, '');
+const roundTo = (v, inc) => r2(inc > 0 ? Math.round(v / inc) * inc : v);
+const same = (p, q) => Math.abs(p[0] - q[0]) < 0.005 && Math.abs(p[1] - q[1]) < 0.005;
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const TAU = Math.PI * 2;
+
+function segCross(a, b, c, d){
+  const o = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  if (((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9))) return true;
+  const on = (p, q, r) => Math.abs(o(p, q, r)) < 1e-9 && Math.min(p[0], q[0]) - 1e-9 <= r[0] && r[0] <= Math.max(p[0], q[0]) + 1e-9 && Math.min(p[1], q[1]) - 1e-9 <= r[1] && r[1] <= Math.max(p[1], q[1]) + 1e-9;
+  return on(c, d, a) || on(c, d, b) || on(a, b, c) || on(a, b, d);
+}
+function selfIntersects(pts){
+  const n = pts.length;
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++){
+    if (j === i + 1 || (i === 0 && j === n - 1)) continue;
+    if (segCross(pts[i], pts[(i + 1) % n], pts[j], pts[(j + 1) % n])) return true;
+  }
+  return false;
+}
+function isRect(pts){
+  if (pts.length !== 4) return false;
+  for (let i = 0; i < 4; i++){
+    const a = pts[i], b = pts[(i + 1) % 4], c = pts[(i + 2) % 4];
+    const u = [b[0] - a[0], b[1] - a[1]], v = [c[0] - b[0], c[1] - b[1]];
+    if (Math.abs(u[0] * v[0] + u[1] * v[1]) > 1e-6 * Math.hypot(...u) * Math.hypot(...v) + 1e-9) return false;
+  }
+  return true;
+}
+
+// ---------- 상태
+const state = {
+  project: { name: 'OpenBIM 프로젝트', author: '' },
+  elements: [], nextId: 1, rectCount: 0,
+  mode: 'idle', tool: 'rect',
+  sketch: { loops: [], chain: [], rectStart: null },
+  skParams: { height: 3000, base: 0 },
+  preview: null,
+  ortho: true, snapInc: 10,
+  selected: null, undo: [], redo: [],
+  editingId: null, skParamsSaved: null, skHist: [], skSel: null, vdrag: null, hoverV: null,
+};
+
+// ---------- 렌더러 / 씬
+const vp = $('vp');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+vp.prepend(renderer.domElement);
+const canvas = renderer.domElement;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xffffff);
+const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2e6);
+scene.add(new THREE.AmbientLight(0xffffff, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.7); sun.position.set(0.45, -0.7, 1); scene.add(sun);
+const fill = new THREE.DirectionalLight(0xffffff, 0.55); fill.position.set(-0.6, 0.5, 0.3); scene.add(fill);
+
+const grid = new THREE.GridHelper(100000, 100, 0xd3d8dd, 0xebeef0);
+grid.rotation.x = Math.PI / 2; scene.add(grid);
+{
+  const ax = (to, c) => { const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), to]); scene.add(new THREE.Line(g, new THREE.LineBasicMaterial({ color: c }))); };
+  ax(new THREE.Vector3(3000, 0, 0), 0xe03131); ax(new THREE.Vector3(0, 3000, 0), 0x2f9e44); ax(new THREE.Vector3(0, 0, 3000), 0x1c7ed6);
+}
+const modelGroup = new THREE.Group(); scene.add(modelGroup);
+const sketchGroup = new THREE.Group(); sketchGroup.renderOrder = 10; scene.add(sketchGroup);
+const meshes = new Map();
+
+// ---------- 카메라 (Z-up, 직교 투영)
+const DEF = { theta: -Math.PI / 4, phi: Math.atan(1 / Math.SQRT2) };
+const view = { target: new THREE.Vector3(0, 0, 0), theta: DEF.theta, phi: DEF.phi, halfH: 6000 };
+const dirFrom = (t, p) => new THREE.Vector3(Math.cos(p) * Math.cos(t), Math.cos(p) * Math.sin(t), Math.sin(p));
+const upFrom = (t, p) => new THREE.Vector3(-Math.sin(p) * Math.cos(t), -Math.sin(p) * Math.sin(t), Math.cos(p));
+let dirty = true; const requestRender = () => { dirty = true; };
+function updateCamera(){
+  const w = vp.clientWidth, h = vp.clientHeight, a = w / Math.max(1, h);
+  camera.left = -view.halfH * a; camera.right = view.halfH * a; camera.top = view.halfH; camera.bottom = -view.halfH;
+  camera.position.copy(view.target).addScaledVector(dirFrom(view.theta, view.phi), 500000);
+  camera.up.copy(upFrom(view.theta, view.phi));
+  camera.lookAt(view.target);
+  camera.near = 1; camera.far = 1e6;
+  camera.updateProjectionMatrix(); camera.updateMatrixWorld();
+  vcCam.position.copy(dirFrom(view.theta, view.phi)).multiplyScalar(4);
+  vcCam.up.copy(camera.up); vcCam.lookAt(0, 0, 0); vcCam.updateMatrixWorld();
+  requestRender();
+}
+const camRight = () => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
+const camUp = () => new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
+const wpp = () => 2 * view.halfH / Math.max(1, vp.clientHeight);
+
+function resize(){
+  renderer.setSize(vp.clientWidth, vp.clientHeight);
+  updateCamera(); redrawSketch();
+}
+new ResizeObserver(resize).observe(vp);
+
+// ---------- 뷰큐브
+const vcWrap = $('vc');
+const vcRenderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+vcRenderer.setPixelRatio(devicePixelRatio); vcRenderer.setSize(124, 124);
+vcWrap.appendChild(vcRenderer.domElement);
+const vcScene = new THREE.Scene();
+const vcCam = new THREE.OrthographicCamera(-0.98, 0.98, 0.98, -0.98, 0.1, 10);
+function faceTex(label){
+  const c = document.createElement('canvas'); c.width = c.height = 256;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f3f5f7'; g.fillRect(0, 0, 256, 256);
+  g.fillStyle = '#3a434c'; g.font = '600 66px "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(label, 128, 134);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+}
+const V = a => new THREE.Vector3(...a);
+const vcFaces = [];
+for (const [label, n, u] of [['위', [0, 0, 1], [0, 1, 0]], ['아래', [0, 0, -1], [0, -1, 0]], ['앞', [0, -1, 0], [0, 0, 1]], ['뒤', [0, 1, 0], [0, 0, 1]], ['우측', [1, 0, 0], [0, 0, 1]], ['좌측', [-1, 0, 0], [0, 0, 1]]]){
+  const nn = V(n), uu = V(u), rr = new THREE.Vector3().crossVectors(uu, nn);
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: faceTex(label) }));
+  m.matrixAutoUpdate = false; m.matrix.makeBasis(rr, uu, nn).setPosition(nn.clone().multiplyScalar(0.5));
+  vcScene.add(m); vcFaces.push(m);
+}
+vcScene.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x8b949d })));
+const vcHi = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial({ color: 0x1f6fd1, transparent: true, opacity: 0.38, depthWrite: false }));
+vcHi.visible = false; vcScene.add(vcHi);
+// 컴퍼스 링
+{
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.78, 0.84, 64), new THREE.MeshBasicMaterial({ color: 0xc5ccd3, side: THREE.DoubleSide }));
+  ring.position.z = -0.5; vcScene.add(ring);
+}
+const vcRay = new THREE.Raycaster();
+function vcRegion(ev){
+  const r = vcRenderer.domElement.getBoundingClientRect();
+  const nd = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+  vcRay.setFromCamera(nd, vcCam);
+  const hit = vcRay.intersectObjects(vcFaces)[0]; if (!hit) return null;
+  const p = hit.point, T = 0.31;
+  return [p.x, p.y, p.z].map(c => Math.abs(c) > T ? Math.sign(c) : 0);
+}
+function showVcHi(reg){
+  if (!reg){ if (vcHi.visible){ vcHi.visible = false; requestRender(); } return; }
+  vcHi.visible = true;
+  vcHi.scale.set(...reg.map(c => c ? 0.2 : 0.62));
+  vcHi.position.set(...reg.map(c => c * 0.41));
+  requestRender();
+}
+let anim = null;
+function animateTo(theta, phi, dur = 380){
+  let dt = theta - view.theta; dt = ((dt % TAU) + TAU + Math.PI) % TAU - Math.PI;
+  anim = { t0: performance.now(), dur, th0: view.theta, ph0: view.phi, dth: dt, dph: phi - view.phi };
+}
+function goRegion(reg){
+  const v = V(reg).normalize();
+  const phi = Math.asin(clamp(v.z, -1, 1));
+  const theta = (Math.abs(v.x) < 1e-9 && Math.abs(v.y) < 1e-9) ? -Math.PI / 2 : Math.atan2(v.y, v.x);
+  animateTo(theta, phi);
+}
+let vcDrag = null;
+vcRenderer.domElement.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  vcDrag = { x: e.clientX, y: e.clientY, moved: false, th: view.theta, ph: view.phi };
+  vcRenderer.domElement.setPointerCapture(e.pointerId);
+});
+vcRenderer.domElement.addEventListener('pointermove', e => {
+  if (vcDrag){
+    const dx = e.clientX - vcDrag.x, dy = e.clientY - vcDrag.y;
+    if (!vcDrag.moved && Math.hypot(dx, dy) > 3) vcDrag.moved = true;
+    if (vcDrag.moved){ anim = null; view.theta = vcDrag.th - dx * 0.012; view.phi = clamp(vcDrag.ph + dy * 0.012, -Math.PI / 2, Math.PI / 2); showVcHi(null); updateCamera(); }
+    return;
+  }
+  showVcHi(vcRegion(e));
+});
+vcRenderer.domElement.addEventListener('pointerup', e => {
+  if (vcDrag && !vcDrag.moved){ const reg = vcRegion(e); if (reg) goRegion(reg); }
+  vcDrag = null;
+});
+vcRenderer.domElement.addEventListener('pointerleave', () => { if (!vcDrag) showVcHi(null); });
+$('vcHome').onclick = () => { animateTo(DEF.theta, DEF.phi); setTimeout(() => fitView(), 400); };
+
+// ---------- 오버레이 라벨
+const labelsEl = $('labels'), snapMk = $('snapMk');
+let labelSpecs = [], snapSpec = null;
+function toScreen(x, y, z = 0){
+  const v = new THREE.Vector3(x, y, z).project(camera);
+  return { x: (v.x + 1) / 2 * vp.clientWidth, y: (1 - v.y) / 2 * vp.clientHeight };
+}
+function placeOverlays(){
+  labelsEl.innerHTML = '';
+  for (const L of labelSpecs){
+    const s = toScreen(L.x, L.y, L.z || 0);
+    const d = document.createElement('div'); d.className = 'lbl' + (L.cls ? ' ' + L.cls : '');
+    d.textContent = L.text; d.style.left = s.x + 'px'; d.style.top = s.y + 'px'; labelsEl.appendChild(d);
+  }
+  if (snapSpec){ const s = toScreen(snapSpec[0], snapSpec[1], 0); snapMk.style.display = 'block'; snapMk.style.left = s.x + 'px'; snapMk.style.top = s.y + 'px'; }
+  else snapMk.style.display = 'none';
+  positionGrips();
+}
+
+// ---------- 요소 (모델)
+const matEdge = new THREE.LineBasicMaterial({ color: 0x1e2328 });
+const matEdgeSel = new THREE.LineBasicMaterial({ color: 0x1f6fd1 });
+function buildMesh(el){
+  const shape = new THREE.Shape(el.pts.map(([x, y]) => new THREE.Vector2(x, y)));
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: el.height, bevelEnabled: false, steps: 1 });
+  const mat = new THREE.MeshLambertMaterial({ color: 0xd6d6d6, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const mesh = new THREE.Mesh(geo, mat); mesh.position.z = el.base; mesh.userData.id = el.id;
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), matEdge));
+  return mesh;
+}
+function disposeObj(o){ o.traverse(c => { c.geometry?.dispose(); if (c.material && c.material !== matEdge && c.material !== matEdgeSel) c.material.dispose(); }); }
+function syncMeshes(){
+  for (const [id, m] of meshes){ modelGroup.remove(m); disposeObj(m); }
+  meshes.clear();
+  for (const el of state.elements){ const m = buildMesh(el); meshes.set(el.id, m); modelGroup.add(m); }
+  applySelectionLook(); requestRender();
+}
+function applySelectionLook(){
+  for (const [id, m] of meshes){
+    const sel = id === state.selected;
+    m.material.color.set(sel ? 0xa9c8f5 : 0xd6d6d6);
+    m.children[0].material = sel ? matEdgeSel : matEdge;
+  }
+  requestRender();
+}
+const getEl = id => state.elements.find(e => e.id === id);
+
+// ---------- 면 그립 (밀고 당기기)
+const gripsEl = $('grips'); let grips = [], drag = null;
+function insidePoly(pt, pts){
+  let c = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++){
+    const a = pts[i], b = pts[j];
+    if (((a[1] > pt[1]) !== (b[1] > pt[1])) && pt[0] < (b[0] - a[0]) * (pt[1] - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+function interiorPoint(pts){ // 면 중심 (오목 다각형이면 내부의 가장 큰 삼각형 중심)
+  let A = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++){ const p = pts[i], q = pts[(i + 1) % pts.length], cr = p[0] * q[1] - q[0] * p[1]; A += cr; cx += (p[0] + q[0]) * cr; cy += (p[1] + q[1]) * cr; }
+  cx /= 3 * A; cy /= 3 * A;
+  if (insidePoly([cx, cy], pts)) return [cx, cy];
+  let best = [cx, cy], ba = -1;
+  for (const [i, j, k] of THREE.ShapeUtils.triangulateShape(pts.map(p => new THREE.Vector2(p[0], p[1])), [])){
+    const a = pts[i], b = pts[j], c = pts[k], ar = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]));
+    if (ar > ba){ ba = ar; best = [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3]; }
+  }
+  return best;
+}
+function faceList(el){
+  const c = interiorPoint(el.pts), m = el.pts.length, zm = el.base + el.height / 2;
+  const f = [
+    { key: 'top', p: new THREE.Vector3(c[0], c[1], el.base + el.height), n: new THREE.Vector3(0, 0, 1) },
+    { key: 'bottom', p: new THREE.Vector3(c[0], c[1], el.base), n: new THREE.Vector3(0, 0, -1) },
+  ];
+  for (let i = 0; i < m; i++){
+    const a = el.pts[i], b = el.pts[(i + 1) % m], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+    f.push({ key: i, p: new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, zm), n: new THREE.Vector3(dy / L, -dx / L, 0) });
+  }
+  return f;
+}
+const GRIP_SVG = '<svg viewBox="-11 -11 22 22"><path d="M10 0L-7-7L-3 0L-7 7Z" fill="#1f6fd1" stroke="#fff" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+function buildGrips(){
+  gripsEl.innerHTML = ''; grips = [];
+  const el = state.mode === 'idle' ? getEl(state.selected) : null;
+  if (!el) return;
+  for (const f of faceList(el)){
+    const d = document.createElement('div'); d.className = 'grip'; d.innerHTML = GRIP_SVG;
+    d.title = (f.key === 'top' ? '윗면 — 드래그로 높이 조정' : f.key === 'bottom' ? '아랫면 — 드래그로 기준 Z 조정' : '옆면 — 드래그로 밀기/당기기') + ' · 클릭하면 거리 입력';
+    d.addEventListener('pointerdown', e => startGrip(e, f.key));
+    d.addEventListener('wheel', e => { e.preventDefault(); canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, cancelable: true })); }, { passive: false });
+    gripsEl.appendChild(d); grips.push({ el: d, key: f.key });
+  }
+  positionGrips();
+}
+function positionGrips(){
+  if (!grips.length) return;
+  const el = getEl(state.selected); if (!el) return;
+  const vd = dirFrom(view.theta, view.phi), k = 20 * wpp();
+  faceList(el).forEach((f, i) => {
+    const g = grips[i]; if (!g) return;
+    const dot = f.n.dot(vd);
+    const s0 = toScreen(f.p.x, f.p.y, f.p.z), s1 = toScreen(f.p.x + f.n.x * k, f.p.y + f.n.y * k, f.p.z + f.n.z * k);
+    const plen = Math.hypot(s1.x - s0.x, s1.y - s0.y);
+    // 면 법선이 시선과 거의 평행하면 끌 방향이 없으므로 숨김
+    const hide = Math.abs(dot) > 0.985 || plen < 4;
+    g.el.style.display = hide ? 'none' : 'block';
+    g.el.style.left = s0.x + 'px'; g.el.style.top = s0.y + 'px';
+    g.el.style.transform = `rotate(${Math.atan2(s1.y - s0.y, s1.x - s0.x)}rad)`;
+    g.el.classList.toggle('back', dot < -0.02);
+    g.el.style.zIndex = dot < -0.02 ? 1 : 2;
+  });
+}
+function rayParam(e, P0, n){ // 그립 축(P0 + s·n)과 마우스 광선의 최근접점 매개변수
+  ray.setFromCamera(ndc(e), camera);
+  const o = ray.ray.origin, r = ray.ray.direction, w = P0.clone().sub(o);
+  const b = n.dot(r), d = n.dot(w), ee = r.dot(w), den = 1 - b * b;
+  if (Math.abs(den) < 1e-6) return null;
+  return (b * ee - d) / den;
+}
+function lineInter(p, d, q, e){
+  const den = d[0] * e[1] - d[1] * e[0]; if (Math.abs(den) < 1e-9) return null;
+  const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / den;
+  return [p[0] + d[0] * t, p[1] + d[1] * t];
+}
+function offsetEdge(pts, i, s){ // i번 변을 바깥 법선 방향으로 s만큼 평행 이동, 이웃 변은 방향 유지
+  const m = pts.length, a = pts[i], b = pts[(i + 1) % m], dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), n = [dy / L, -dx / L];
+  const a2 = [a[0] + n[0] * s, a[1] + n[1] * s], b2 = [b[0] + n[0] * s, b[1] + n[1] * s];
+  const prev = pts[(i - 1 + m) % m], next = pts[(i + 2) % m];
+  const pa = lineInter(a2, [dx, dy], prev, [a[0] - prev[0], a[1] - prev[1]]) || a2;
+  const pb = lineInter(a2, [dx, dy], next, [next[0] - b[0], next[1] - b[1]]) || b2;
+  const out = pts.map(p => [p[0], p[1]]);
+  out[i] = [r2(pa[0]), r2(pa[1])]; out[(i + 1) % m] = [r2(pb[0]), r2(pb[1])];
+  for (let k = 0; k < m; k++) if (same(out[k], out[(k + 1) % m])) return null;
+  // 이웃 변이 뒤집히면 무효
+  for (const k of [(i - 1 + m) % m, (i + 1) % m]){
+    const o0 = pts[k], o1 = pts[(k + 1) % m], n0 = out[k], n1 = out[(k + 1) % m];
+    if ((o1[0] - o0[0]) * (n1[0] - n0[0]) + (o1[1] - o0[1]) * (n1[1] - n0[1]) <= 0) return null;
+  }
+  if (polyArea(out) < 1 || selfIntersects(out)) return null;
+  return out;
+}
+function applyGrip(ctx, s){ // 성공하면 true
+  const o = ctx.orig, el = getEl(ctx.id);
+  if (ctx.key === 'top'){ const h = r2(o.height + s); if (h < 0.01) return false; el.height = h; }
+  else if (ctx.key === 'bottom'){ const h = r2(o.height + s); if (h < 0.01) return false; el.base = r2(o.base - s); el.height = h; }
+  else { const pts = offsetEdge(o.pts, ctx.key, s); if (!pts) return false; el.pts = pts; }
+  ctx.s = s; rebuildOne(el); return true;
+}
+function rebuildOne(el){
+  const old = meshes.get(el.id); if (old){ modelGroup.remove(old); disposeObj(old); }
+  const m = buildMesh(el); meshes.set(el.id, m); modelGroup.add(m); applySelectionLook();
+}
+function gripSnap(raw){ // 다른 요소의 꼭짓점·원점에 면을 정렬
+  const P0 = drag.P0, n = drag.n;
+  const s0 = toScreen(P0.x, P0.y, P0.z), s1 = toScreen(P0.x + n.x * 1000, P0.y + n.y * 1000, P0.z + n.z * 1000);
+  const pxPerMm = Math.hypot(s1.x - s0.x, s1.y - s0.y) / 1000; if (pxPerMm <= 0) return null;
+  const cands = [new THREE.Vector3(0, 0, 0)];
+  for (const e of state.elements){ if (e.id === drag.id) continue; for (const [x, y] of e.pts){ cands.push(new THREE.Vector3(x, y, e.base), new THREE.Vector3(x, y, e.base + e.height)); } }
+  let best = null, bd = 8;
+  for (const C of cands){ const sc = n.dot(C.clone().sub(P0)), d = Math.abs(raw - sc) * pxPerMm; if (d < bd){ bd = d; best = r2(sc); } }
+  return best;
+}
+function gripLabel(ctx, snapped){
+  const el = getEl(ctx.id), f = faceList(el).find(x => x.key === ctx.key), k = 34 * wpp();
+  const sg = ctx.s > 0 ? '+' : ctx.s < 0 ? '−' : '±';
+  let t = `${sg}${fmtS(Math.abs(ctx.s))}`;
+  if (ctx.key === 'top') t = `높이 ${fmtS(el.height)}  (${t})`;
+  else if (ctx.key === 'bottom') t = `기준 Z ${fmtS(el.base)} · 높이 ${fmtS(el.height)}  (${t})`;
+  else {
+    const i = ctx.key, m = el.pts.length, a = el.pts[i];
+    for (let j = 0; j < m; j++){ // 마주 보는 평행 변까지의 폭
+      if (j === i) continue;
+      const fj = faceList(el)[j + 2];
+      if (f.n.dot(fj.n) < -0.9999){ t += `  · 폭 ${fmtS(Math.abs(f.n.x * (el.pts[j][0] - a[0]) + f.n.y * (el.pts[j][1] - a[1])))}`; break; }
+    }
+  }
+  if (snapped) t += ' · 정렬';
+  labelSpecs = [{ text: t, x: f.p.x + f.n.x * k, y: f.p.y + f.n.y * k, z: f.p.z + f.n.z * k, cls: 'grip-lbl' }];
+  requestRender();
+}
+function startGrip(e, key){
+  if (e.button !== 0) return;
+  e.preventDefault(); e.stopPropagation(); hideNumIn();
+  // 첫 클릭으로 선택되며 생긴 그립 위에서 두 번째 클릭 = 더블클릭 → 스케치 편집
+  const now = performance.now();
+  if (now - lastClick.t < 400 && Math.hypot(e.clientX - lastClick.x, e.clientY - lastClick.y) < 6){ lastClick.t = 0; enterSketch(state.selected); return; }
+  lastClick = { t: now, x: e.clientX, y: e.clientY };
+  const r = canvas.getBoundingClientRect(); lastMouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  const el = getEl(state.selected), f = faceList(el).find(x => x.key === key);
+  const t0 = rayParam(e, f.p, f.n); if (t0 == null) return;
+  drag = { id: el.id, key, orig: JSON.parse(JSON.stringify(el)), P0: f.p.clone(), n: f.n.clone(), t0, s: 0, moved: false, x: e.clientX, y: e.clientY };
+  window.addEventListener('pointermove', onGripMove); window.addEventListener('pointerup', onGripUp);
+}
+function onGripMove(e){
+  if (!drag) return;
+  if (!drag.moved){ if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 3) return; drag.moved = true; pushUndo(); document.body.classList.add('dragging'); }
+  const t = rayParam(e, drag.P0, drag.n); if (t == null) return;
+  const raw = t - drag.t0, sn = gripSnap(raw);
+  const s = sn != null ? sn : roundTo(raw, state.snapInc);
+  if (applyGrip(drag, s) || drag.s === s) gripLabel(drag, sn != null);
+}
+function endGripListeners(){ window.removeEventListener('pointermove', onGripMove); window.removeEventListener('pointerup', onGripUp); document.body.classList.remove('dragging'); }
+function onGripUp(){
+  endGripListeners();
+  const d = drag; drag = null; labelSpecs = []; requestRender();
+  if (!d) return;
+  if (!d.moved){ openGripInput(d.key); return; }
+  if (d.s === 0) state.undo.pop();
+  refreshUI();
+}
+function cancelGrip(){
+  if (!drag) return;
+  const d = drag; drag = null; endGripListeners();
+  if (d.moved){ Object.assign(getEl(d.id), d.orig); rebuildOne(getEl(d.id)); state.undo.pop(); }
+  labelSpecs = []; refreshUI(); toast('그립 편집 취소');
+}
+let gripInKey = null;
+function openGripInput(key){
+  gripInKey = key;
+  numIn.dataset.mode = 'grip'; numIn.value = ''; numIn.style.display = 'block';
+  numIn.style.left = Math.min(lastMouse.x + 18, vp.clientWidth - 170) + 'px';
+  numIn.style.top = Math.min(lastMouse.y + 18, vp.clientHeight - 30) + 'px';
+  numIn.placeholder = '이동 거리 (밖 +, 안 −)'; numIn.focus();
+}
+function applyGripNumeric(str){
+  const v = parseFloat(str.trim()); if (!str.trim()) return;
+  if (!isFinite(v)){ toast('숫자를 넣어줘'); return; }
+  const el = getEl(state.selected); if (!el || gripInKey == null) return;
+  const ctx = { id: el.id, key: gripInKey, orig: JSON.parse(JSON.stringify(el)), s: 0 };
+  pushUndo();
+  if (!applyGrip(ctx, r2(v))){ state.undo.pop(); toast('그 거리로는 형상이 깨져 — 다른 값을 넣어줘'); return; }
+  refreshUI(); toast(`${v > 0 ? '+' : ''}${fmtS(v)} mm 이동`);
+}
+
+// ---------- 실행 취소
+const snapshot = () => JSON.stringify({ elements: state.elements, nextId: state.nextId, rectCount: state.rectCount });
+function pushUndo(){ state.undo.push(snapshot()); if (state.undo.length > 200) state.undo.shift(); state.redo = []; }
+function restore(s){ const o = JSON.parse(s); state.elements = o.elements; state.nextId = o.nextId; state.rectCount = o.rectCount; if (!getEl(state.selected)) state.selected = null; syncMeshes(); refreshUI(); }
+function undo(){ if (!state.undo.length) return; state.redo.push(snapshot()); restore(state.undo.pop()); toast('실행 취소'); }
+function redo(){ if (!state.redo.length) return; state.undo.push(snapshot()); restore(state.redo.pop()); toast('다시 실행'); }
+
+// ---------- 레이캐스트
+const ray = new THREE.Raycaster();
+const zPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+function ndc(ev){ const r = canvas.getBoundingClientRect(); return new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1); }
+function planePoint(ev){
+  ray.setFromCamera(ndc(ev), camera);
+  if (Math.abs(ray.ray.direction.z) < 0.02) return null; // 작업면이 화면과 거의 평행
+  const p = new THREE.Vector3(); return ray.ray.intersectPlane(zPlane, p) ? p : null;
+}
+
+// ---------- 스케치
+const anchor = () => { const s = state.sketch; return state.tool === 'line' ? (s.chain.length ? s.chain[s.chain.length - 1] : null) : s.rectStart; };
+function snapCandidates(){
+  const s = state.sketch, arr = [];
+  s.loops.forEach(l => arr.push(...l)); arr.push(...s.chain); if (s.rectStart) arr.push(s.rectStart);
+  state.elements.forEach(el => arr.push(...el.pts));
+  return arr;
+}
+function computeSketchPoint(ev){
+  const hit = planePoint(ev); if (!hit) return null;
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  let p = [hit.x, hit.y], snap = null, guide = null, align = null, best = 11;
+  const cands = snapCandidates();
+  for (const c of cands){ const s = toScreen(c[0], c[1]); const d = Math.hypot(s.x - sx, s.y - sy); if (d < best){ best = d; p = [c[0], c[1]]; snap = 'end'; } }
+  const a = anchor(), inc = state.snapInc;
+  if (!snap){
+    if (!a) p = [roundTo(p[0], inc), roundTo(p[1], inc)];
+    else if (state.tool === 'line'){
+      const dx = p[0] - a[0], dy = p[1] - a[1], L = Math.hypot(dx, dy), raw = Math.atan2(dy, dx);
+      let ang = raw, snapped = false;
+      const orthoOn = state.ortho !== ev.shiftKey; // Shift = 누르는 동안 반전
+      if (orthoOn){ const st = Math.PI / 4, nn = Math.round(raw / st) * st; if (Math.abs(raw - nn) < 3 * Math.PI / 180){ ang = nn; snapped = true; } }
+      let len = roundTo(L * Math.cos(raw - ang), inc);
+      const ux = r2(Math.cos(ang)), uy = r2(Math.sin(ang));
+      const isH = snapped && Math.abs(uy) < 1e-9, isV = snapped && Math.abs(ux) < 1e-9;
+      p = [a[0] + len * Math.cos(ang), a[1] + len * Math.sin(ang)];
+      if (isH){ p[1] = a[1]; } if (isV){ p[0] = a[0]; }
+      // 정렬 스냅: 수평/수직 진행 중 다른 점의 X 또는 Y에 맞춤
+      if (isH || isV){
+        const tol = 8 * wpp();
+        for (const c of cands){
+          if (same(c, a)) continue;
+          if (isH && Math.abs(c[0] - p[0]) < tol){ p[0] = c[0]; align = c; break; }
+          if (isV && Math.abs(c[1] - p[1]) < tol){ p[1] = c[1]; align = c; break; }
+        }
+      }
+      p = [r2(p[0]), r2(p[1])];
+      if (snapped) guide = { a, ang };
+    } else {
+      p = [r2(a[0] + roundTo(p[0] - a[0], inc)), r2(a[1] + roundTo(p[1] - a[1], inc))];
+    }
+  }
+  return { p, snap, guide, align };
+}
+const SK_COLOR = 0xc800c8;
+function lineObj(pts, { loop = false, color = SK_COLOR, dashed = false, opacity = 1 } = {}){
+  const g = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+  const m = dashed ? new THREE.LineDashedMaterial({ color, dashSize: 6 * wpp(), gapSize: 4 * wpp(), depthTest: false, transparent: true, opacity })
+                   : new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true, opacity });
+  const o = loop ? new THREE.LineLoop(g, m) : new THREE.Line(g, m);
+  if (dashed) o.computeLineDistances();
+  o.renderOrder = 10; return o;
+}
+function redrawSketch(){
+  sketchGroup.children.slice().forEach(c => { sketchGroup.remove(c); c.geometry.dispose(); c.material.dispose(); });
+  labelSpecs = []; snapSpec = null;
+  if (state.mode !== 'sketch'){ requestRender(); return; }
+  const s = state.sketch, pv = state.preview;
+  const sel = state.tool === 'modify' ? state.skSel : null;
+  s.loops.forEach((l, li) => sketchGroup.add(lineObj(l, { loop: true, color: sel && sel.li === li ? 0x1f6fd1 : SK_COLOR })));
+  if (sel && s.loops[sel.li]){
+    const l = s.loops[sel.li], n = l.length;
+    if (sel.vi != null){
+      const v = l[sel.vi];
+      for (const nb of [l[(sel.vi - 1 + n) % n], l[(sel.vi + 1) % n]]) labelSpecs.push({ text: fmtS(Math.hypot(nb[0] - v[0], nb[1] - v[1])), x: (nb[0] + v[0]) / 2, y: (nb[1] + v[1]) / 2 });
+      const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(v[0], v[1], 0)]);
+      const o = new THREE.Points(g, new THREE.PointsMaterial({ color: 0x1f6fd1, size: 10, sizeAttenuation: false, depthTest: false }));
+      o.renderOrder = 12; sketchGroup.add(o);
+    }
+  }
+  if (state.tool === 'modify' && state.hoverV && !state.vdrag?.moved){ const hv = s.loops[state.hoverV.li]?.[state.hoverV.vi]; if (hv) snapSpec = hv; }
+  const verts = [...s.loops.flat(), ...s.chain]; if (s.rectStart) verts.push(s.rectStart);
+  if (state.tool === 'line'){
+    if (s.chain.length) sketchGroup.add(lineObj(pv ? [...s.chain, pv.p] : s.chain));
+    if (s.chain.length && pv){
+      const a = s.chain[s.chain.length - 1], len = Math.hypot(pv.p[0] - a[0], pv.p[1] - a[1]);
+      if (len > 0){
+        labelSpecs.push({ text: fmtS(len), x: (a[0] + pv.p[0]) / 2, y: (a[1] + pv.p[1]) / 2 });
+        let deg = Math.atan2(pv.p[1] - a[1], pv.p[0] - a[0]) * 180 / Math.PI; if (deg < 0) deg += 360;
+        labelSpecs.push({ text: '∠ ' + fmtS(deg) + '°', x: pv.p[0], y: pv.p[1], cls: 'ang', off: true });
+      }
+    }
+  } else if (s.rectStart && pv){
+    const a = s.rectStart, b = pv.p;
+    sketchGroup.add(lineObj([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]], { loop: true, opacity: 0.85 }));
+    const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
+    if (w > 0) labelSpecs.push({ text: fmtS(w), x: (a[0] + b[0]) / 2, y: a[1] });
+    if (h > 0) labelSpecs.push({ text: fmtS(h), x: b[0], y: (a[1] + b[1]) / 2 });
+  }
+  if (pv?.guide){
+    const { a, ang } = pv.guide, F = view.halfH * 6;
+    sketchGroup.add(lineObj([[a[0] - Math.cos(ang) * F, a[1] - Math.sin(ang) * F], [a[0] + Math.cos(ang) * F, a[1] + Math.sin(ang) * F]], { color: 0x1f6fd1, dashed: true, opacity: 0.55 }));
+  }
+  if (pv?.align) sketchGroup.add(lineObj([pv.align, pv.p], { color: 0xf08c00, dashed: true, opacity: 0.8 }));
+  if (verts.length || pv){
+    const pts = [...verts]; if (pv) pts.push(pv.p);
+    const g = new THREE.BufferGeometry().setFromPoints(pts.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+    const o = new THREE.Points(g, new THREE.PointsMaterial({ color: SK_COLOR, size: 5, sizeAttenuation: false, depthTest: false }));
+    o.renderOrder = 11; sketchGroup.add(o);
+  }
+  if (pv?.snap) snapSpec = pv.p;
+  // 각도 라벨은 커서 옆으로 살짝 띄움
+  labelSpecs.forEach(L => { if (L.off){ const s2 = wpp(); L.x += 34 * s2 * camRight().x + 18 * s2 * -camUp().x; L.y += 34 * s2 * camRight().y + 18 * s2 * -camUp().y; } });
+  requestRender();
+}
+const skSave = () => { state.skHist.push(JSON.stringify(state.sketch)); if (state.skHist.length > 300) state.skHist.shift(); };
+function addSketchPoint(p){
+  const s = state.sketch;
+  if (state.tool === 'line'){
+    if (s.chain.length >= 3 && same(p, s.chain[0])){ closeChain(); return; }
+    if (s.chain.length && same(p, s.chain[s.chain.length - 1])) return;
+    skSave(); s.chain.push(p);
+  } else if (state.tool === 'rect'){
+    skSave();
+    if (!s.rectStart) s.rectStart = p;
+    else {
+      const a = s.rectStart;
+      if (Math.abs(p[0] - a[0]) < 0.01 || Math.abs(p[1] - a[1]) < 0.01){ toast('가로·세로가 모두 0보다 커야 해'); return; }
+      s.loops.push([[a[0], a[1]], [p[0], a[1]], [p[0], p[1]], [a[0], p[1]]]); s.rectStart = null;
+    }
+  }
+  redrawSketch(); refreshUI();
+}
+function closeChain(){
+  const s = state.sketch;
+  if (s.chain.length < 3){ toast('닫으려면 점이 3개 이상 필요해'); return; }
+  skSave(); s.loops.push(s.chain); s.chain = []; redrawSketch(); refreshUI();
+}
+function sketchUndo(){
+  if (!state.skHist.length){ toast('되돌릴 스케치 작업이 없어'); return; }
+  state.sketch = JSON.parse(state.skHist.pop()); state.skSel = null; state.vdrag = null;
+  redrawSketch(); refreshUI();
+}
+// ---- 수정 도구: 꼭짓점 이동, 루프/꼭짓점 선택·삭제
+function hitVertex(ev){
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  let best = 10, res = null;
+  state.sketch.loops.forEach((l, li) => l.forEach((p, vi) => { const q = toScreen(p[0], p[1]); const d = Math.hypot(q.x - sx, q.y - sy); if (d < best){ best = d; res = { li, vi }; } }));
+  return res;
+}
+function hitEdge(ev){
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  let best = 7, res = null;
+  state.sketch.loops.forEach((l, li) => l.forEach((p, i) => {
+    const a = toScreen(p[0], p[1]), b = toScreen(l[(i + 1) % l.length][0], l[(i + 1) % l.length][1]);
+    const vx = b.x - a.x, vy = b.y - a.y, L2 = vx * vx + vy * vy || 1, t = clamp(((sx - a.x) * vx + (sy - a.y) * vy) / L2, 0, 1);
+    const d = Math.hypot(a.x + vx * t - sx, a.y + vy * t - sy); if (d < best){ best = d; res = { li, ei: i }; }
+  }));
+  return res;
+}
+function vertexDragPoint(ev){
+  const hit = planePoint(ev); if (!hit) return null;
+  const { li, vi } = state.vdrag, loop = state.sketch.loops[li], n = loop.length, inc = state.snapInc;
+  const r = canvas.getBoundingClientRect(), sx = ev.clientX - r.left, sy = ev.clientY - r.top;
+  let p = [hit.x, hit.y], best = 11, snapped = false;
+  for (const c of snapCandidates()){ if (c === loop[vi]) continue; const q = toScreen(c[0], c[1]), d = Math.hypot(q.x - sx, q.y - sy); if (d < best){ best = d; p = [c[0], c[1]]; snapped = true; } }
+  if (!snapped){
+    let ax = false, ay = false;
+    if (state.ortho !== ev.shiftKey){ // 이웃 꼭짓점과 수평/수직 정렬 (±3°)
+      const t = Math.tan(3 * Math.PI / 180);
+      for (const nb of [loop[(vi - 1 + n) % n], loop[(vi + 1) % n]]){
+        const dx = p[0] - nb[0], dy = p[1] - nb[1];
+        if (!ay && Math.abs(dy) <= t * Math.abs(dx)){ p[1] = nb[1]; ay = true; }
+        else if (!ax && Math.abs(dx) <= t * Math.abs(dy)){ p[0] = nb[0]; ax = true; }
+      }
+    }
+    if (!ax) p[0] = roundTo(p[0], inc); if (!ay) p[1] = roundTo(p[1], inc);
+  }
+  return [r2(p[0]), r2(p[1])];
+}
+function modifyDown(e){
+  const hv = hitVertex(e);
+  if (hv){ state.skSel = { li: hv.li, vi: hv.vi }; state.vdrag = { ...hv, x: e.clientX, y: e.clientY, moved: false }; canvas.setPointerCapture(e.pointerId); }
+  else { const he = hitEdge(e); state.skSel = he ? { li: he.li, vi: null } : null; }
+  redrawSketch(); refreshUI();
+}
+function modifyMove(e){
+  const d = state.vdrag;
+  if (d){
+    if (!d.moved){ if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return; d.moved = true; skSave(); }
+    const p = vertexDragPoint(e); if (!p) return;
+    state.sketch.loops[d.li][d.vi] = p;
+    $('xy').textContent = `X ${fmt(p[0])}   Y ${fmt(p[1])}`;
+    redrawSketch(); return;
+  }
+  const hv = hitVertex(e);
+  if (JSON.stringify(hv) !== JSON.stringify(state.hoverV)){ state.hoverV = hv; redrawSketch(); }
+}
+function modifyUp(){ if (state.vdrag){ state.vdrag = null; redrawSketch(); refreshUI(); } }
+function deleteSkSel(){
+  const sel = state.skSel; if (!sel) return;
+  const l = state.sketch.loops[sel.li]; if (!l) return;
+  if (sel.vi != null){
+    if (l.length <= 3){ toast('꼭짓점이 3개뿐이라 더 지울 수 없어 — 루프째 지우려면 변을 클릭해서 선택해'); return; }
+    skSave(); l.splice(sel.vi, 1);
+  } else { skSave(); state.sketch.loops.splice(sel.li, 1); }
+  state.skSel = null; redrawSketch(); refreshUI();
+}
+function applyVertexNumeric(str){
+  str = str.trim().replace(/\s+/g, ''); if (!str) return;
+  const sel = state.skSel; if (!sel || sel.vi == null) return;
+  const rel = str.startsWith('@'); if (rel) str = str.slice(1);
+  const v = str.split(/[,;]/).map(Number);
+  if (v.length !== 2 || v.some(x => !isFinite(x))){ toast('꼭짓점은 x,y 또는 @dx,dy로 넣어줘'); return; }
+  const cur = state.sketch.loops[sel.li][sel.vi];
+  skSave(); state.sketch.loops[sel.li][sel.vi] = rel ? [r2(cur[0] + v[0]), r2(cur[1] + v[1])] : [r2(v[0]), r2(v[1])];
+  redrawSketch(); refreshUI();
+}
+function enterSketch(editId = null){
+  const el = editId != null ? getEl(editId) : null;
+  state.mode = 'sketch'; state.selected = null; state.editingId = el ? el.id : null;
+  state.sketch = { loops: el ? [el.pts.map(p => [p[0], p[1]])] : [], chain: [], rectStart: null };
+  state.skHist = []; state.skSel = null; state.vdrag = null; state.hoverV = null; state.preview = null;
+  if (el){
+    state.skParamsSaved = { ...state.skParams };
+    state.skParams = { height: el.height, base: el.base };
+    state.tool = 'modify';
+    const m = meshes.get(el.id); if (m) m.visible = false;
+  } else if (state.tool === 'modify') state.tool = 'rect';
+  $('modeTag').textContent = el ? `스케치 편집 · ${el.name} · 작업 기준면 Level 1 (Z = 0)` : '스케치 모드 · 작업 기준면 Level 1 (Z = 0)';
+  applySelectionLook(); vp.classList.add('sketch'); redrawSketch(); refreshUI();
+}
+function exitSketch(){
+  if (state.editingId != null){ const m = meshes.get(state.editingId); if (m) m.visible = true; }
+  if (state.skParamsSaved){ state.skParams = state.skParamsSaved; state.skParamsSaved = null; }
+  state.mode = 'idle'; state.editingId = null; state.preview = null; state.skSel = null; state.vdrag = null; state.hoverV = null; hideNumIn();
+  if (state.tool === 'modify') state.tool = 'rect';
+  vp.classList.remove('sketch'); redrawSketch(); refreshUI();
+}
+function finishSketch(){
+  const s = state.sketch;
+  if (s.chain.length >= 3) closeChain(); else s.chain = [];
+  s.rectStart = null;
+  if (!s.loops.length){ toast('닫힌 스케치 루프가 없어'); redrawSketch(); return; }
+  const H = r2(+state.skParams.height), B = r2(+state.skParams.base);
+  if (!(H > 0)){ toast('높이는 0보다 커야 해'); return; }
+  const loops = [];
+  for (const l0 of s.loops){
+    const l = l0.filter((p, i) => !same(p, l0[(i + 1) % l0.length]));
+    if (l.length < 3 || Math.abs(polyArea(l)) < 1){ toast('면적이 0인 루프가 있어'); return; }
+    if (selfIntersects(l)){ toast('자기 교차하는 루프가 있어 — 선이 서로 겹치지 않게 그려줘'); return; }
+    loops.push(polyArea(l) < 0 ? l.slice().reverse() : l);
+  }
+  if (state.editingId != null){
+    if (loops.length !== 1){ toast(`편집 중엔 닫힌 루프가 정확히 하나여야 해 (지금 ${loops.length}개)`); return; }
+    pushUndo();
+    const el = getEl(state.editingId), id = el.id;
+    el.pts = loops[0].map(([x, y]) => [r2(x), r2(y)]); el.base = B; el.height = H;
+    exitSketch(); syncMeshes();
+    state.selected = id; applySelectionLook(); refreshUI();
+    toast('스케치 편집 완료'); return;
+  }
+  pushUndo();
+  let last = null;
+  for (const pts of loops){
+    const id = state.nextId++;
+    const rect = isRect(pts);
+    if (rect) state.rectCount++;
+    const name = rect ? `직육면체 ${state.rectCount}` : `익스트루전 ${id}`;
+    const el = { id, name, pts: pts.map(([x, y]) => [r2(x), r2(y)]), base: B, height: H };
+    state.elements.push(el); last = id;
+  }
+  syncMeshes(); exitSketch();
+  state.selected = last; applySelectionLook(); refreshUI();
+  toast(`${loops.length}개 요소 생성`);
+}
+
+// ---------- 숫자 입력
+const numIn = $('numIn'); let lastMouse = { x: 200, y: 200 };
+function showNumIn(ch, mode = 'sketch'){
+  numIn.value = ch; numIn.style.display = 'block';
+  numIn.style.left = Math.min(lastMouse.x + 18, vp.clientWidth - 170) + 'px';
+  numIn.style.top = Math.min(lastMouse.y + 18, vp.clientHeight - 30) + 'px';
+  numIn.dataset.mode = mode; numIn.placeholder = mode === 'vertex' ? '꼭짓점 x,y · @dx,dy' : numPlaceholder(); numIn.focus();
+}
+function hideNumIn(){ numIn.style.display = 'none'; numIn.blur(); }
+function numPlaceholder(){
+  const a = anchor();
+  if (!a) return 'x,y';
+  return state.tool === 'line' ? '길이 · x,y · @dx,dy' : '가로,세로 · @dx,dy';
+}
+numIn.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter'){ const v = numIn.value; hideNumIn(); const md = numIn.dataset.mode; md === 'grip' ? applyGripNumeric(v) : md === 'vertex' ? applyVertexNumeric(v) : applyNumeric(v); }
+  else if (e.key === 'Escape') hideNumIn();
+});
+function applyNumeric(str){
+  str = str.trim().replace(/\s+/g, ''); if (!str) return;
+  const a = anchor(), rel = str.startsWith('@'); if (rel) str = str.slice(1);
+  const parts = str.split(/[,;]/).map(Number);
+  if (!parts.length || parts.some(v => !isFinite(v))){ toast('숫자 형식이 올바르지 않아'); return; }
+  const pv = state.preview?.p;
+  const sgn = (k) => (pv && a && pv[k] < a[k]) ? -1 : 1;
+  let p;
+  if (parts.length === 2){
+    if (rel){ if (!a){ toast('기준점이 아직 없어'); return; } p = [a[0] + parts[0], a[1] + parts[1]]; }
+    else if (state.tool === 'rect' && a){ p = [a[0] + (parts[0] < 0 ? parts[0] : parts[0] * sgn(0)), a[1] + (parts[1] < 0 ? parts[1] : parts[1] * sgn(1))]; }
+    else p = parts;
+  } else if (parts.length === 1){
+    if (!a){ toast('첫 점은 x,y 형식으로 입력해'); return; }
+    const L = parts[0];
+    if (state.tool === 'rect') p = [a[0] + L * sgn(0), a[1] + L * sgn(1)];
+    else {
+      let d = [1, 0];
+      if (pv){ const dx = pv[0] - a[0], dy = pv[1] - a[1], l = Math.hypot(dx, dy); if (l > 1e-9) d = [dx / l, dy / l]; }
+      p = [a[0] + L * d[0], a[1] + L * d[1]];
+    }
+  } else { toast('값은 1개 또는 2개까지만 넣어줘'); return; }
+  addSketchPoint([r2(p[0]), r2(p[1])]);
+  state.preview = null; redrawSketch();
+}
+
+// ---------- 뷰 맞춤
+function fitView(){
+  const box = new THREE.Box3();
+  modelGroup.children.forEach(m => box.expandByObject(m));
+  if (state.mode === 'sketch'){ snapCandidates().forEach(([x, y]) => box.expandByPoint(new THREE.Vector3(x, y, 0))); }
+  if (box.isEmpty()) box.set(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000));
+  const c = box.getCenter(new THREE.Vector3());
+  view.target.copy(c); updateCamera();
+  const R = camRight(), U = camUp(); let mr = 0, mu = 0;
+  for (let i = 0; i < 8; i++){
+    const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(c);
+    mr = Math.max(mr, Math.abs(p.dot(R))); mu = Math.max(mu, Math.abs(p.dot(U)));
+  }
+  const a = vp.clientWidth / Math.max(1, vp.clientHeight);
+  view.halfH = Math.max(mu, mr / a, 50) * 1.2; updateCamera(); redrawSketch();
+}
+
+// ---------- 마우스 내비게이션
+let nav = null, lastMid = 0, lastClick = { t: 0, x: 0, y: 0 };
+canvas.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+canvas.addEventListener('auxclick', e => e.preventDefault());
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  if (e.button === 1){
+    e.preventDefault();
+    const now = performance.now();
+    if (now - lastMid < 320){ lastMid = 0; fitView(); return; }
+    lastMid = now;
+    nav = { mode: e.shiftKey ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId); anim = null; return;
+  }
+  if (e.button === 0){
+    hideNumIn();
+    if (state.mode === 'sketch' && state.tool === 'modify') modifyDown(e);
+    else if (state.mode === 'sketch'){ const res = computeSketchPoint(e); if (res) addSketchPoint(res.p); else toast('작업면(Z=0)이 화면과 평행해서 점을 찍을 수 없어 — 뷰를 돌려줘'); }
+    else { lastClick = { t: performance.now(), x: e.clientX, y: e.clientY }; pick(e); }
+  }
+});
+canvas.addEventListener('pointermove', e => {
+  const r = canvas.getBoundingClientRect(); lastMouse = { x: e.clientX - r.left, y: e.clientY - r.top };
+  if (nav){
+    const dx = e.clientX - nav.x, dy = e.clientY - nav.y; nav.x = e.clientX; nav.y = e.clientY;
+    if (nav.mode === 'pan'){ const s = wpp(); view.target.addScaledVector(camRight(), -dx * s).addScaledVector(camUp(), dy * s); }
+    else { view.theta -= dx * 0.008; view.phi = clamp(view.phi + dy * 0.008, -Math.PI / 2, Math.PI / 2); }
+    updateCamera(); redrawSketch(); return;
+  }
+  const hp = planePoint(e);
+  $('xy').textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
+  if (state.mode === 'sketch' && state.tool === 'modify'){ modifyMove(e); return; }
+  if (state.mode === 'sketch'){
+    state.preview = computeSketchPoint(e);
+    if (state.preview) $('xy').textContent = `X ${fmt(state.preview.p[0])}   Y ${fmt(state.preview.p[1])}`;
+    redrawSketch();
+  }
+});
+canvas.addEventListener('pointerup', e => { if (e.button === 1) nav = null; if (e.button === 0) modifyUp(); });
+canvas.addEventListener('dblclick', e => {
+  if (state.mode !== 'idle' || e.button !== 0) return;
+  ray.setFromCamera(ndc(e), camera);
+  const hit = ray.intersectObjects([...meshes.values()], false)[0];
+  if (hit) enterSketch(hit.object.userData.id);
+});
+canvas.addEventListener('pointerleave', () => { if (state.mode === 'sketch' && !nav){ state.preview = null; redrawSketch(); } });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault(); anim = null;
+  const n = ndc(e), a = vp.clientWidth / Math.max(1, vp.clientHeight), R = camRight(), U = camUp();
+  const bx = n.x * view.halfH * a, by = n.y * view.halfH;
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  view.halfH = clamp(view.halfH * Math.exp(clamp(dy, -200, 200) * 0.0015), 0.5, 2e6);
+  const ax = n.x * view.halfH * a, ay = n.y * view.halfH;
+  view.target.addScaledVector(R, bx - ax).addScaledVector(U, by - ay);
+  updateCamera(); redrawSketch();
+}, { passive: false });
+
+function pick(e){
+  ray.setFromCamera(ndc(e), camera);
+  const hit = ray.intersectObjects([...meshes.values()], false)[0];
+  state.selected = hit ? hit.object.userData.id : null;
+  applySelectionLook(); refreshUI();
+}
+function deleteSelected(){
+  if (state.selected == null) return;
+  pushUndo(); state.elements = state.elements.filter(e => e.id !== state.selected); state.selected = null;
+  syncMeshes(); refreshUI(); toast('삭제됨');
+}
+
+// ---------- 키보드
+let keyBuf = '', keyT = 0;
+window.addEventListener('keydown', e => {
+  if (drag && e.key === 'Escape'){ cancelGrip(); return; }
+  const tag = document.activeElement?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || $('dlg').classList.contains('show')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey){ e.preventDefault(); state.mode === 'sketch' ? sketchUndo() : undo(); return; }
+  if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))){ e.preventDefault(); if (state.mode !== 'sketch') redo(); return; }
+  if (e.key === 'F8'){ e.preventDefault(); toggleOrtho(); return; }
+  if (state.mode === 'sketch'){
+    if (!mod && /^[0-9.\-@]$/.test(e.key)){
+      e.preventDefault();
+      if (state.tool !== 'modify') showNumIn(e.key);
+      else if (state.skSel?.vi != null) showNumIn(e.key, 'vertex');
+      else toast('꼭짓점을 먼저 클릭해서 선택해');
+      return;
+    }
+    if (e.key === 'Escape'){
+      const s = state.sketch;
+      if (s.chain.length || s.rectStart){ s.chain = []; s.rectStart = null; redrawSketch(); refreshUI(); }
+      else if (state.tool !== 'modify') setTool('modify');
+      else if (state.skSel){ state.skSel = null; redrawSketch(); refreshUI(); }
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && state.tool === 'modify'){ e.preventDefault(); deleteSkSel(); return; }
+    if (e.key === 'Enter'){ if (state.tool === 'line' && state.sketch.chain.length) closeChain(); return; }
+    if (e.key === 'Shift' && state.preview){ return; }
+  } else {
+    if (e.key === 'Delete' || e.key === 'Backspace'){ deleteSelected(); return; }
+    if (e.key === 'Escape'){ state.selected = null; applySelectionLook(); refreshUI(); return; }
+  }
+  if (!mod && /^[a-zA-Z]$/.test(e.key)){
+    const now = performance.now(); if (now - keyT > 900) keyBuf = ''; keyT = now;
+    keyBuf = (keyBuf + e.key.toUpperCase()).slice(-2);
+    const cmd = keyBuf;
+    if (cmd === 'ZF' || cmd === 'ZE'){ fitView(); keyBuf = ''; }
+    else if (cmd === 'EX' && state.mode !== 'sketch'){ enterSketch(); keyBuf = ''; }
+    else if (cmd === 'LI' && state.mode === 'sketch'){ setTool('line'); keyBuf = ''; }
+    else if (cmd === 'RC' && state.mode === 'sketch'){ setTool('rect'); keyBuf = ''; }
+    else if (cmd === 'MD' && state.mode === 'sketch'){ setTool('modify'); keyBuf = ''; }
+  }
+});
+
+// ---------- UI
+function setTool(t){ state.tool = t; state.skSel = null; state.hoverV = null; const s = state.sketch; s.chain = []; s.rectStart = null; state.preview = null; redrawSketch(); refreshUI(); }
+function toggleOrtho(){ state.ortho = !state.ortho; refreshUI(); toast(state.ortho ? 'Ortho 켜짐 — 0°/45°/90° ±3° 안에서 스냅' : 'Ortho 꺼짐 — 각도 스냅 없음'); }
+let toastT;
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 1800); }
+
+function hintText(){
+  if (state.mode !== 'sketch') return state.selected != null ? '선택됨 — 그립으로 면 밀기/당기기 · 스케치 편집(더블클릭)으로 프로파일 수정 · Delete 삭제 · Esc 선택 해제' : '익스트루전(EX)으로 시작 · 휠 줌 · 휠 드래그 팬 · Shift+휠 드래그 회전 · 휠 더블클릭/ZF 전체 보기';
+  if (state.tool === 'modify'){
+    if (state.skSel?.vi != null) return '꼭짓점 선택됨 — 드래그로 이동 · 숫자 키로 x,y / @dx,dy 입력 · Delete 꼭짓점 삭제 · Esc 선택 해제';
+    if (state.skSel) return '루프 선택됨 — Delete로 루프 삭제 · Esc 선택 해제';
+    return '수정 도구 — 꼭짓점 드래그로 이동 · 꼭짓점 클릭 후 숫자 입력 · 변 클릭으로 루프 선택 · 선/직사각형으로 루프 추가';
+  }
+  const a = anchor();
+  if (state.tool === 'rect') return a ? '반대쪽 모서리 클릭 · 또는 숫자 입력 "가로,세로" 후 Enter (예: 3000,2000 · 하나만 넣으면 정사각형)' : '첫 모서리 클릭 · 또는 숫자 입력 "x,y" 후 Enter';
+  return a ? '다음 점 클릭 · 숫자 = 커서 방향 길이 · x,y 절대 · @dx,dy 상대 · 시작점 클릭/Enter로 닫기 · Esc 체인 취소 · Shift Ortho 반전' : '시작점 클릭 · 또는 숫자 입력 "x,y" 후 Enter';
+}
+function row(label, inner){ return `<div class="prow"><label>${label}</label><div class="v">${inner}</div></div>`; }
+const ro = v => `<div class="ro">${v}</div>`;
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function renderProps(){
+  const P = $('props'); let h = '';
+  if (state.mode === 'sketch'){
+    const s = state.sketch;
+    h += `<h3>속성 — 익스트루전${state.editingId != null ? ' 편집' : ''}</h3>`;
+    if (state.editingId != null) h += row('편집 대상', ro(esc(getEl(state.editingId)?.name ?? '')));
+    h += '<div class="sec">구속</div>';
+    h += row('높이 (mm)', `<input id="pH" type="number" step="0.01" value="${fmt(state.skParams.height)}">`);
+    h += row('기준 Z (mm)', `<input id="pB" type="number" step="0.01" value="${fmt(state.skParams.base)}">`);
+    h += row('작업 기준면', ro('Level 1 · Z = 0'));
+    h += '<div class="sec">스케치</div>';
+    h += row('도구', ro({ rect: '직사각형', line: '선', modify: '수정' }[state.tool]));
+    h += row('닫힌 루프', ro(s.loops.length + '개'));
+    h += row('진행 중인 점', ro(s.chain.length + (s.rectStart ? 1 : 0) + '개'));
+    h += `<div class="help"><b>숫자 입력</b> — 그냥 숫자 키를 누르면 입력창이 떠.<br>
+      · <kbd>3000</kbd> 커서 방향으로 3000 mm<br>· <kbd>1200,800</kbd> 절대 좌표 / 직사각형은 가로,세로<br>· <kbd>@500,0</kbd> 직전 점 기준 상대 좌표<br>
+      <b>Ortho</b> — 켜면 0°/45°/90° ±3° 안에서 스냅, 끄면 자유 각도. <kbd>F8</kbd> 켜기/끄기, <kbd>Shift</kbd> 누르는 동안 반전<br>
+      <b>닫기</b> — 시작점 클릭 또는 <kbd>Enter</kbd><br>
+      <b>수정 도구</b> (<kbd>M</kbd><kbd>D</kbd>, 그리기 중 <kbd>Esc</kbd>) — 꼭짓점 드래그 이동 · 꼭짓점 클릭 후 숫자 입력 · 변 클릭으로 루프 선택 · <kbd>Delete</kbd> 삭제<br>
+      ${state.editingId != null ? '편집 중엔 닫힌 루프가 하나여야 해. 기존 루프를 지우고 새로 그려도 돼.' : '여러 루프를 그리면 루프마다 요소가 하나씩 생겨. (구멍 있는 프로파일은 STEP 02에서)'}</div>`;
+  } else if (state.selected != null){
+    const el = getEl(state.selected), A = Math.abs(polyArea(el.pts));
+    h += '<h3>속성 — IfcBuildingElementProxy</h3>';
+    h += row('이름', `<input id="eName" class="l" value="${esc(el.name)}">`);
+    h += row('ID', ro(el.id));
+    h += '<div class="sec">구속 · 치수</div>';
+    h += row('기준 Z (mm)', `<input id="eB" type="number" step="0.01" value="${fmt(el.base)}">`);
+    h += row('높이 (mm)', `<input id="eH" type="number" step="0.01" value="${fmt(el.height)}">`);
+    h += row('바닥 면적', ro((A / 1e6).toFixed(4) + ' m²'));
+    h += row('체적', ro((A * el.height / 1e9).toFixed(4) + ' m³'));
+    h += `<div class="sec">프로파일 정점 (mm) · ${el.pts.length}개</div>`;
+    el.pts.forEach((p, i) => { h += row('P' + (i + 1), ro(`${fmt(p[0])}, ${fmt(p[1])}`)); });
+  } else {
+    h += '<h3>속성 — 프로젝트</h3>';
+    h += row('프로젝트명', `<input id="prN" class="l" value="${esc(state.project.name)}">`);
+    h += row('작성자', `<input id="prA" class="l" value="${esc(state.project.author)}">`);
+    h += '<div class="sec">모델</div>';
+    h += row('요소 수', ro(state.elements.length + '개'));
+    h += row('단위 / 정밀도', ro('mm / 0.01'));
+    h += row('좌표계', ro('Z-up · Level 1 = 0'));
+    h += `<div class="help"><b>시작</b> — 리본의 <b>익스트루전</b>(또는 <kbd>E</kbd><kbd>X</kbd>) → 스케치 → 높이 입력 → <b>완료</b><br>
+      <b>뷰</b> — 휠 줌 · 휠 드래그 팬 · <kbd>Shift</kbd>+휠 드래그 회전 · 휠 더블클릭/<kbd>Z</kbd><kbd>F</kbd> 전체 보기 · 우상단 뷰큐브 면·모서리·꼭짓점 클릭 또는 드래그<br>
+      <b>선택</b> — 요소를 클릭하면 각 면에 파란 그립이 생겨. 드래그로 밀고 당기거나, 그립을 클릭해서 거리를 입력해. 드래그 중 <kbd>Esc</kbd>는 취소야.</div>`;
+  }
+  P.innerHTML = h;
+  const num = (id, fn) => { const i = $(id); if (i) i.addEventListener('change', () => { const v = r2(parseFloat(i.value)); if (!isFinite(v)){ toast('숫자를 넣어줘'); renderProps(); return; } fn(v); }); };
+  num('pH', v => { if (v <= 0){ toast('높이는 0보다 커야 해'); renderProps(); return; } state.skParams.height = v; renderProps(); });
+  num('pB', v => { state.skParams.base = v; renderProps(); });
+  num('eH', v => { if (v <= 0){ toast('높이는 0보다 커야 해'); renderProps(); return; } pushUndo(); getEl(state.selected).height = v; syncMeshes(); refreshUI(); });
+  num('eB', v => { pushUndo(); getEl(state.selected).base = v; syncMeshes(); refreshUI(); });
+  $('eName')?.addEventListener('change', ev => { pushUndo(); getEl(state.selected).name = ev.target.value.trim() || getEl(state.selected).name; refreshUI(); });
+  $('prN')?.addEventListener('change', ev => { state.project.name = ev.target.value.trim() || 'OpenBIM 프로젝트'; });
+  $('prA')?.addEventListener('change', ev => { state.project.author = ev.target.value.trim(); });
+}
+function refreshUI(){
+  const sk = state.mode === 'sketch';
+  document.querySelectorAll('[data-g=main]').forEach(g => g.style.display = sk ? 'none' : '');
+  document.querySelectorAll('[data-g=sk]').forEach(g => g.style.display = sk ? '' : 'none');
+  $('tabCtx').style.display = sk ? '' : 'none';
+  $('tabCtx').textContent = state.editingId != null ? '수정 | 익스트루전 편집' : '수정 | 익스트루전 작성';
+  $('bModify').classList.toggle('on', state.tool === 'modify');
+  $('bEditSk').disabled = state.selected == null;
+  $('bLine').classList.toggle('on', state.tool === 'line');
+  $('bRect').classList.toggle('on', state.tool === 'rect');
+  $('bUndo').disabled = !state.undo.length; $('bRedo').disabled = !state.redo.length;
+  $('bDelete').disabled = state.selected == null;
+  $('sOrtho').textContent = state.ortho ? '켜짐' : '꺼짐';
+  $('sOrtho').classList.toggle('on', state.ortho);
+  $('hint').textContent = hintText();
+  buildGrips();
+  if (document.activeElement?.closest?.('#props') == null) renderProps();
+}
+
+$('bExtrude').onclick = () => enterSketch();
+$('bEditSk').onclick = () => { if (state.selected != null) enterSketch(state.selected); };
+$('bModify').onclick = () => setTool('modify');
+$('bUndo').onclick = undo; $('bRedo').onclick = redo; $('bDelete').onclick = deleteSelected;
+$('bFit').onclick = fitView;
+$('bLine').onclick = () => setTool('line'); $('bRect').onclick = () => setTool('rect');
+$('bSkUndo').onclick = sketchUndo;
+$('bSkClear').onclick = () => { skSave(); state.sketch = { loops: [], chain: [], rectStart: null }; state.skSel = null; redrawSketch(); refreshUI(); };
+$('bFinish').onclick = finishSketch;
+$('bCancel').onclick = exitSketch;
+$('sOrtho').onclick = toggleOrtho;
+$('sSnap').onchange = e => { state.snapInc = +e.target.value; e.target.blur(); };
+
+// ---------- IFC 저장 대화상자
+let dlUrl = null;
+function safeName(s){ return (s || 'model').replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'model'; }
+function buildIfc(){
+  const fileName = safeName($('dlgName').value.replace(/\.ifc$/i, '')) + '.ifc';
+  const txt = exportIFC({ projectName: state.project.name, author: state.project.author, fileName, elements: state.elements });
+  $('dlgText').value = txt;
+  if (dlUrl) URL.revokeObjectURL(dlUrl);
+  dlUrl = URL.createObjectURL(new Blob([txt], { type: 'application/x-step' }));
+  const a = $('dlgDown'); a.href = dlUrl; a.download = fileName;
+  $('dlgInfo').textContent = `${state.elements.length}개 요소 · ${txt.split('\n').filter(l => l.startsWith('#')).length}개 엔티티 · ${(txt.length / 1024).toFixed(1)} KB`;
+}
+$('bIfc').onclick = () => {
+  if (!state.elements.length){ toast('저장할 요소가 없어 — 먼저 익스트루전을 만들어줘'); return; }
+  $('dlgName').value = safeName(state.project.name);
+  buildIfc(); $('dlg').classList.add('show');
+};
+$('dlgName').addEventListener('input', buildIfc);
+// 무압축 ZIP (UTF-8 파일명) — 호스트가 .ifc 저장을 막을 때 대체
+function crc32(u8){ let c, crc = 0xFFFFFFFF; for (let i = 0; i < u8.length; i++){ c = (crc ^ u8[i]) & 0xFF; for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xEDB88320 : c >>> 1; crc = (crc >>> 8) ^ c; } return (crc ^ 0xFFFFFFFF) >>> 0; }
+function zipOne(name, text){
+  const enc = new TextEncoder(), nm = enc.encode(name), data = enc.encode(text), crc = crc32(data);
+  const d = new Date(), dt = ((d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1)), dd = (((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate());
+  const lh = new DataView(new ArrayBuffer(30)), ch = new DataView(new ArrayBuffer(46)), eo = new DataView(new ArrayBuffer(22));
+  [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, dt, 2], [12, dd, 2], [14, crc, 4], [18, data.length, 4], [22, data.length, 4], [26, nm.length, 2], [28, 0, 2]].forEach(([o, v, s]) => s === 4 ? lh.setUint32(o, v, true) : lh.setUint16(o, v, true));
+  [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, dt, 2], [14, dd, 2], [16, crc, 4], [20, data.length, 4], [24, data.length, 4], [28, nm.length, 2], [30, 0, 2], [32, 0, 2], [34, 0, 2], [36, 0, 2], [38, 0, 4], [42, 0, 4]].forEach(([o, v, s]) => s === 4 ? ch.setUint32(o, v, true) : ch.setUint16(o, v, true));
+  const cdOff = 30 + nm.length + data.length, cdLen = 46 + nm.length;
+  [[0, 0x06054b50, 4], [4, 0, 2], [6, 0, 2], [8, 1, 2], [10, 1, 2], [12, cdLen, 4], [16, cdOff, 4], [20, 0, 2]].forEach(([o, v, s]) => s === 4 ? eo.setUint32(o, v, true) : eo.setUint16(o, v, true));
+  return new Blob([lh, nm, data, ch, nm, eo], { type: 'application/zip' });
+}
+let dlCap; try { window.claude?.use?.('downloads').then(d => { dlCap = d; }).catch(() => {}); } catch {}
+$('dlgDown').addEventListener('click', async ev => {
+  if (!dlCap) return; // 호스트 기능이 없으면 일반 <a download>로 진행
+  ev.preventDefault();
+  const name = $('dlgDown').download, txt = $('dlgText').value;
+  try { await dlCap.save({ filename: name, data: txt }); toast('저장됨: ' + name); }
+  catch (e){
+    if (e?.code === 'rejected_extension'){
+      try { const z = name.replace(/\.ifc$/i, '') + '.zip'; await dlCap.save({ filename: z, data: zipOne(name, txt) }); toast('.ifc를 zip에 담아 저장했어 — 압축을 풀면 ' + name); }
+      catch (e2){ if (e2?.code !== 'declined') toast('저장 실패 — 텍스트 복사로 받아줘'); }
+    } else if (e?.code !== 'declined') toast('저장 실패 — 텍스트 복사로 받아줘');
+  }
+});
+$('dlgClose').onclick = () => $('dlg').classList.remove('show');
+$('dlgCopy').onclick = async () => { try { await navigator.clipboard.writeText($('dlgText').value); toast('복사됨'); } catch { $('dlgText').select(); document.execCommand('copy'); toast('복사됨'); } };
+
+// ---------- 루프
+const ease = k => k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+function loop(now){
+  requestAnimationFrame(loop);
+  if (anim){
+    const k = Math.min(1, (now - anim.t0) / anim.dur), e = ease(k);
+    view.theta = anim.th0 + anim.dth * e; view.phi = anim.ph0 + anim.dph * e;
+    if (k >= 1) anim = null;
+    updateCamera(); redrawSketch();
+  }
+  if (!dirty) return; dirty = false;
+  renderer.render(scene, camera); vcRenderer.render(vcScene, vcCam); placeOverlays();
+}
+resize(); refreshUI(); requestAnimationFrame(loop);
+window.__cam = camera;
+window.__app = { meshVis: () => [...meshes.values()].map(m => m.visible), state, exportIFC, fitView, enterSketch, finishSketch, addSketchPoint, applyNumeric, setTool, view, updateCamera };
+</script>
+</body>
+</html>
