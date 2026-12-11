@@ -1,0 +1,116 @@
+// 모델 조회 색인. 관계 객체를 훑어 "누가 누구에 속하는가"를 빠르게 찾는다.
+// 모델이 바뀌면 새로 만든다 (작업 3에서 트랜잭션 변경분으로 갱신하도록 바꿀 수 있다).
+import type { GlobalId } from './globalId';
+import { signedArea } from './geometry2d';
+import type { ParameterRegistry } from './parameters';
+import type {
+  Building,
+  Element,
+  ElementType,
+  Entity,
+  EntityKind,
+  Level,
+  ModelDoc,
+  Project,
+  Relation,
+  RelationType,
+  Site,
+} from './types';
+
+type ByKind = {
+  project: Project;
+  site: Site;
+  building: Building;
+  level: Level;
+  element: Element;
+  type: ElementType;
+  relation: Relation;
+};
+
+export class ModelQuery {
+  private readonly down = new Map<string, Relation[]>(); // `${relType}:${relating}`
+  private readonly up = new Map<string, Relation[]>(); // `${relType}:${related}`
+
+  constructor(readonly doc: ModelDoc) {
+    for (const e of Object.values(doc.entities)) {
+      if (e.kind !== 'relation') continue;
+      push(this.down, `${e.relType}:${e.relating}`, e);
+      push(this.up, `${e.relType}:${e.related}`, e);
+    }
+  }
+
+  get<K extends EntityKind>(id: string, kind: K): ByKind[K] | undefined {
+    const e = this.doc.entities[id];
+    return e && e.kind === kind ? (e as ByKind[K]) : undefined;
+  }
+
+  all<K extends EntityKind>(kind: K): ByKind[K][] {
+    return Object.values(this.doc.entities).filter((e): e is ByKind[K] => e.kind === kind);
+  }
+
+  project(): Project {
+    const p = this.get(this.doc.projectId, 'project');
+    if (!p) throw new Error('프로젝트 객체가 없습니다');
+    return p;
+  }
+
+  /** relating → related 목록 */
+  relatedOf(relType: RelationType, relatingId: GlobalId): GlobalId[] {
+    return (this.down.get(`${relType}:${relatingId}`) ?? []).map((r) => r.related);
+  }
+
+  /** related → relating 목록 (정상 모델에서는 0개 또는 1개) */
+  relatingOf(relType: RelationType, relatedId: GlobalId): GlobalId[] {
+    return (this.up.get(`${relType}:${relatedId}`) ?? []).map((r) => r.relating);
+  }
+
+  /** 레벨을 높이순으로 (같으면 이름순) */
+  levels(): Level[] {
+    return this.all('level').sort((a, b) => a.elevation - b.elevation || a.name.localeCompare(b.name, 'ko'));
+  }
+
+  levelOf(elementId: GlobalId): Level | undefined {
+    const id = this.relatingOf('contains', elementId)[0];
+    return id ? this.get(id, 'level') : undefined;
+  }
+
+  elementsOn(levelId: GlobalId): Element[] {
+    return this.relatedOf('contains', levelId)
+      .map((id) => this.get(id, 'element'))
+      .filter((e): e is Element => !!e);
+  }
+
+  typeOf(elementId: GlobalId): ElementType | undefined {
+    const id = this.relatingOf('definesByType', elementId)[0];
+    return id ? this.get(id, 'type') : undefined;
+  }
+
+  instancesOf(typeId: GlobalId): Element[] {
+    return this.relatedOf('definesByType', typeId)
+      .map((id) => this.get(id, 'element'))
+      .filter((e): e is Element => !!e);
+  }
+
+  /** 요소 아래면의 절대 Z (mm) = 레벨 높이 + 기준 간격띄우기 */
+  baseZ(element: Element, registry: ParameterRegistry): number {
+    const level = this.levelOf(element.id);
+    if (!level) throw new Error(`레벨에 속하지 않은 요소: ${element.id}`);
+    return level.elevation + Number(registry.valueOf(element.params, 'baseOffset'));
+  }
+
+  /** 파생값: 면적(mm²)과 체적(mm³). 형상 커널 도입 전까지는 압출 공식으로 계산 */
+  derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } {
+    const area = Math.abs(signedArea(element.recipe.profile.outer));
+    return { footprintArea: area, volume: area * Number(registry.valueOf(element.params, 'height')) };
+  }
+}
+
+function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
+  const list = map.get(key);
+  if (list) list.push(value);
+  else map.set(key, [value]);
+}
+
+export function entityLabel(e: Entity): string {
+  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : `${e.kind} "${e.name}"`;
+}

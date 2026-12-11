@@ -1,0 +1,165 @@
+// 파라미터 정의 레지스트리
+// 파라미터마다 정의를 한 번 등록하고, 속성창·일람표·검증·IFC 내보내기가 같은 정의를 따른다.
+// 국내 표준 프로파일 매핑(작업 10)은 이 정의에 필드를 더하는 방식으로 붙인다.
+import type { TermKey } from '../i18n';
+import type { ElementClass, ParamValue, TypeClass } from './types';
+
+/** 길이 mm, 면적 mm², 체적 mm³, 각도 rad (내부값). 화면 단위 변환은 표시 단계에서 */
+export type ParamDataType =
+  | 'length'
+  | 'area'
+  | 'volume'
+  | 'angle'
+  | 'integer'
+  | 'real'
+  | 'text'
+  | 'boolean'
+  | 'elementRef';
+
+export type ParamScope = 'instance' | 'type';
+
+/** 속성창 묶음 (레빗 한국어판의 그룹에 대응) */
+export type ParamGroup = 'constraints' | 'dimensions' | 'identity';
+
+/** IFC로 내보낼 위치 */
+export type IfcTarget =
+  | { readonly kind: 'attribute'; readonly name: string }
+  | { readonly kind: 'property'; readonly pset: string; readonly name: string }
+  | { readonly kind: 'quantity'; readonly qset: string; readonly name: string };
+
+export interface ParameterDef {
+  /** 코드와 파일에서 쓰는 이름 (영문 camelCase) */
+  readonly key: string;
+  /** 화면 이름: 용어 사전 키 */
+  readonly termKey: TermKey;
+  readonly dataType: ParamDataType;
+  readonly scope: ParamScope;
+  readonly group: ParamGroup;
+  /** 이 파라미터를 갖는 IFC 클래스 (인스턴스 파라미터는 요소 클래스, 유형 파라미터는 유형 클래스) */
+  readonly appliesTo: readonly (ElementClass | TypeClass)[];
+  /** 값이 없을 때 쓰는 값 */
+  readonly defaultValue: ParamValue;
+  /** 형상에서 계산되는 읽기 전용 값. 파일에 저장하지 않는다. */
+  readonly derived?: boolean;
+  /** 숫자 하한. exclusive면 같은 값도 허용하지 않는다. */
+  readonly min?: { readonly value: number; readonly exclusive: boolean };
+  readonly ifc?: IfcTarget;
+}
+
+export class ParameterRegistry {
+  private readonly defs = new Map<string, ParameterDef>();
+
+  constructor(defs: readonly ParameterDef[] = []) {
+    for (const d of defs) this.register(d);
+  }
+
+  register(def: ParameterDef): void {
+    if (!/^[a-z][A-Za-z0-9]*$/.test(def.key)) throw new Error(`파라미터 키 형식이 잘못됨: ${def.key}`);
+    if (this.defs.has(def.key)) throw new Error(`이미 등록된 파라미터: ${def.key}`);
+    this.defs.set(def.key, def);
+  }
+
+  get(key: string): ParameterDef | undefined {
+    return this.defs.get(key);
+  }
+
+  all(): ParameterDef[] {
+    return [...this.defs.values()];
+  }
+
+  /** 해당 클래스·범위에 적용되는 정의 (등록 순서 유지) */
+  forClass(ifcClass: ElementClass | TypeClass, scope: ParamScope): ParameterDef[] {
+    return this.all().filter((d) => d.scope === scope && d.appliesTo.includes(ifcClass));
+  }
+
+  /** 저장된 값이 없으면 기본값 */
+  valueOf(params: Readonly<Record<string, ParamValue>>, key: string): ParamValue {
+    const def = this.defs.get(key);
+    if (!def) throw new Error(`등록되지 않은 파라미터: ${key}`);
+    return Object.hasOwn(params, key) ? params[key]! : def.defaultValue;
+  }
+}
+
+const PROXY: ElementClass = 'IfcBuildingElementProxy';
+const PROXY_TYPE: TypeClass = 'IfcBuildingElementProxyType';
+
+/** 기본 제공 파라미터 */
+export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
+  {
+    key: 'baseOffset',
+    termKey: 'param.baseOffset',
+    dataType: 'length',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [PROXY],
+    defaultValue: 0,
+    ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
+  },
+  {
+    key: 'height',
+    termKey: 'param.height',
+    dataType: 'length',
+    scope: 'instance',
+    group: 'dimensions',
+    appliesTo: [PROXY],
+    defaultValue: 3000,
+    min: { value: 0, exclusive: true },
+    ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Height' },
+  },
+  {
+    key: 'footprintArea',
+    termKey: 'param.footprintArea',
+    dataType: 'area',
+    scope: 'instance',
+    group: 'dimensions',
+    appliesTo: [PROXY],
+    defaultValue: null,
+    derived: true,
+    ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'FootprintArea' },
+  },
+  {
+    key: 'volume',
+    termKey: 'param.volume',
+    dataType: 'volume',
+    scope: 'instance',
+    group: 'dimensions',
+    appliesTo: [PROXY],
+    defaultValue: null,
+    derived: true,
+    ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Volume' },
+  },
+  {
+    key: 'mark',
+    termKey: 'param.mark',
+    dataType: 'text',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: '',
+    ifc: { kind: 'attribute', name: 'Tag' },
+  },
+  {
+    key: 'comments',
+    termKey: 'param.comments',
+    dataType: 'text',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: '',
+    ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Comments' },
+  },
+  {
+    key: 'typeComments',
+    termKey: 'param.typeComments',
+    dataType: 'text',
+    scope: 'type',
+    group: 'identity',
+    appliesTo: [PROXY_TYPE],
+    defaultValue: '',
+    ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'TypeComments' },
+  },
+];
+
+export function createDefaultRegistry(): ParameterRegistry {
+  return new ParameterRegistry(BUILTIN_PARAMETERS);
+}
