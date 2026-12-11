@@ -25,9 +25,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
       - name: IFC 검증 (ifcopenshell)
         run: |
-          pip install ifcopenshell
+          pip install -r scripts/requirements.txt
           python scripts/validate_ifc.py tests/ifc/out/*.ifc
       - name: 빌드
         run: npm run build

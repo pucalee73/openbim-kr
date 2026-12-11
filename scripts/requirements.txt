@@ -1,0 +1,3 @@
+# CI의 IFC 검증용 (EXPRESS 규칙 실행기에 pytest가 필요)
+ifcopenshell==0.9.0.post1
+pytest>=8
