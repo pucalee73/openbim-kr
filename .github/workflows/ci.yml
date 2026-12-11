@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 타입 검사
+        run: npm run typecheck
+      - name: 단위 테스트 + 샘플 IFC 생성
+        run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: IFC 검증 (ifcopenshell)
+        run: |
+          pip install ifcopenshell
+          python scripts/validate_ifc.py tests/ifc/out/*.ifc
+      - name: 빌드
+        run: npm run build
+      - name: Playwright 설치
+        run: npx playwright install --with-deps chromium
+      - name: 조작 테스트 (Playwright)
+        run: npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
