@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pucalee73.github.io/openbim-kr/schema/model-v1.json",
+  "title": "OpenBIM-KR 모델 (model.json) v1",
+  "description": "구조 검사용 스키마. 참조 무결성·관계 규칙·파라미터 값 검사는 src/model/validate.ts가 맡는다.",
+  "type": "object",
+  "required": ["format", "version", "projectId", "entities"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "openbim-kr/model" },
+    "version": { "const": 1 },
+    "projectId": { "$ref": "#/$defs/globalId" },
+    "entities": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/globalId" },
+      "additionalProperties": { "$ref": "#/$defs/entity" }
+    }
+  },
+  "$defs": {
+    "globalId": {
+      "type": "string",
+      "pattern": "^[0-3][0-9A-Za-z_$]{21}$",
+      "description": "IFC GlobalId (128비트를 IFC 64진수 22자로)"
+    },
+    "name": { "type": "string", "minLength": 1 },
+    "point2": {
+      "type": "array",
+      "prefixItems": [{ "type": "number" }, { "type": "number" }],
+      "items": false,
+      "minItems": 2,
+      "description": "평면 좌표 [x, y] (mm)"
+    },
+    "paramValue": { "type": ["number", "string", "boolean", "null"] },
+    "params": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[a-z][A-Za-z0-9]*$" },
+      "additionalProperties": { "$ref": "#/$defs/paramValue" }
+    },
+    "psets": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": { "$ref": "#/$defs/paramValue" }
+      }
+    },
+    "base": {
+      "type": "object",
+      "required": ["kind", "id", "ifcClass", "name"],
+      "properties": {
+        "id": { "$ref": "#/$defs/globalId" },
+        "name": { "$ref": "#/$defs/name" },
+        "description": { "type": "string" }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation"] }
+      },
+      "allOf": [
+        { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
+        { "if": { "properties": { "kind": { "const": "site" } } }, "then": { "$ref": "#/$defs/site" } },
+        { "if": { "properties": { "kind": { "const": "building" } } }, "then": { "$ref": "#/$defs/building" } },
+        { "if": { "properties": { "kind": { "const": "level" } } }, "then": { "$ref": "#/$defs/level" } },
+        { "if": { "properties": { "kind": { "const": "element" } } }, "then": { "$ref": "#/$defs/element" } },
+        { "if": { "properties": { "kind": { "const": "type" } } }, "then": { "$ref": "#/$defs/type" } },
+        { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } }
+      ]
+    },
+    "project": {
+      "$ref": "#/$defs/base",
+      "required": ["lengthUnit"],
+      "properties": {
+        "kind": true, "id": true, "name": true, "description": true,
+        "ifcClass": { "const": "IfcProject" },
+        "lengthUnit": { "const": "mm" }
+      },
+      "unevaluatedProperties": false
+    },
+    "site": {
+      "$ref": "#/$defs/base",
+      "properties": { "kind": true, "id": true, "name": true, "description": true, "ifcClass": { "const": "IfcSite" } },
+      "unevaluatedProperties": false
+    },
+    "building": {
+      "$ref": "#/$defs/base",
+      "properties": { "kind": true, "id": true, "name": true, "description": true, "ifcClass": { "const": "IfcBuilding" } },
+      "unevaluatedProperties": false
+    },
+    "level": {
+      "$ref": "#/$defs/base",
+      "required": ["elevation"],
+      "properties": {
+        "kind": true, "id": true, "name": true, "description": true,
+        "ifcClass": { "const": "IfcBuildingStorey" },
+        "elevation": { "type": "number", "description": "프로젝트 기준점에서의 높이 (mm)" }
+      },
+      "unevaluatedProperties": false
+    },
+    "element": {
+      "$ref": "#/$defs/base",
+      "required": ["recipe", "params"],
+      "properties": {
+        "kind": true, "id": true, "name": true, "description": true,
+        "ifcClass": { "enum": ["IfcBuildingElementProxy"] },
+        "recipe": { "$ref": "#/$defs/extrusionRecipe" },
+        "params": { "$ref": "#/$defs/params" },
+        "psets": { "$ref": "#/$defs/psets" }
+      },
+      "unevaluatedProperties": false
+    },
+    "extrusionRecipe": {
+      "type": "object",
+      "required": ["kind", "profile"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "extrusion" },
+        "profile": {
+          "type": "object",
+          "required": ["outer"],
+          "additionalProperties": false,
+          "properties": {
+            "outer": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/point2" } }
+          }
+        }
+      }
+    },
+    "type": {
+      "$ref": "#/$defs/base",
+      "required": ["params"],
+      "properties": {
+        "kind": true, "id": true, "name": true, "description": true,
+        "ifcClass": { "enum": ["IfcBuildingElementProxyType"] },
+        "params": { "$ref": "#/$defs/params" },
+        "psets": { "$ref": "#/$defs/psets" }
+      },
+      "unevaluatedProperties": false
+    },
+    "relation": {
+      "type": "object",
+      "required": ["kind", "id", "relType", "relating", "related"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": true,
+        "id": { "$ref": "#/$defs/globalId" },
+        "relType": { "enum": ["aggregates", "contains", "definesByType"] },
+        "relating": { "$ref": "#/$defs/globalId" },
+        "related": { "$ref": "#/$defs/globalId" }
+      }
+    }
+  }
+}

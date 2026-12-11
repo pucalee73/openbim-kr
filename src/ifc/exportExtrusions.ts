@@ -1,9 +1,11 @@
 // STEP 01 프로토타입의 IFC4 내보내기를 옮긴 것.
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { newGlobalId, type GlobalId } from '../model/globalId';
+import { signedArea } from '../model/geometry2d';
+import type { Point2 } from '../model/types';
 import { stepLength, stepReal, stepString } from './step';
 
-export type Point2 = readonly [number, number];
+export type { Point2 };
 
 export interface ExtrusionInput {
   globalId?: GlobalId;
@@ -21,16 +23,6 @@ export interface ExportOptions {
   author?: string;
   /** 테스트용: 파일 타임스탬프 고정 */
   timestamp?: string;
-}
-
-export function polygonArea(points: readonly Point2[]): number {
-  let a = 0;
-  for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
-    const q = points[(i + 1) % points.length]!;
-    a += p[0] * q[1] - q[0] * p[1];
-  }
-  return a / 2;
 }
 
 export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options: ExportOptions): string {
@@ -94,7 +86,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const proxy = E(
       `IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`,
     );
-    const area = Math.abs(polygonArea(el.profile)) / 1e6; // m²
+    const area = Math.abs(signedArea(el.profile)) / 1e6; // m²
     const volume = (area * el.height) / 1000; // m³
     const quantities = E(
       `IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${[

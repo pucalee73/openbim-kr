@@ -1,0 +1,125 @@
+// 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
+// 실제 편집 경로는 작업 3의 트랜잭션이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
+import { t } from '../i18n';
+import { signedArea } from './geometry2d';
+import { newGlobalId, type GlobalId } from './globalId';
+import {
+  MODEL_FORMAT,
+  MODEL_VERSION,
+  type Building,
+  type Element,
+  type ElementType,
+  type Entity,
+  type Level,
+  type ModelDoc,
+  type ParamValues,
+  type Point2,
+  type Project,
+  type Relation,
+  type RelationType,
+  type Site,
+} from './types';
+import { roundInput } from './units';
+
+export function relation(relType: RelationType, relating: GlobalId, related: GlobalId): Relation {
+  return { kind: 'relation', id: newGlobalId(), relType, relating, related };
+}
+
+/** 엔티티를 더한 새 모델. 같은 id가 이미 있으면 오류 */
+export function addEntities(doc: ModelDoc, entities: readonly Entity[]): ModelDoc {
+  const next: Record<string, Entity> = { ...doc.entities };
+  for (const e of entities) {
+    if (Object.hasOwn(next, e.id)) throw new Error(`이미 있는 GlobalId: ${e.id}`);
+    next[e.id] = e;
+  }
+  return { ...doc, entities: next };
+}
+
+export interface EmptyModelOptions {
+  projectName?: string;
+}
+
+/** 새 프로젝트: 프로젝트 → 대지 → 건물 → 레벨 1(0 mm), 익스트루전 기본 유형 하나 */
+export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
+  const project: Project = {
+    kind: 'project',
+    ifcClass: 'IfcProject',
+    id: newGlobalId(),
+    name: options.projectName ?? t('default.projectName'),
+    lengthUnit: 'mm',
+  };
+  const site: Site = { kind: 'site', ifcClass: 'IfcSite', id: newGlobalId(), name: t('spatial.site') };
+  const building: Building = { kind: 'building', ifcClass: 'IfcBuilding', id: newGlobalId(), name: t('spatial.building') };
+  const level: Level = {
+    kind: 'level',
+    ifcClass: 'IfcBuildingStorey',
+    id: newGlobalId(),
+    name: t('default.levelName'),
+    elevation: 0,
+  };
+  const type: ElementType = {
+    kind: 'type',
+    ifcClass: 'IfcBuildingElementProxyType',
+    id: newGlobalId(),
+    name: t('default.typeName'),
+    params: {},
+  };
+  const doc: ModelDoc = { format: MODEL_FORMAT, version: MODEL_VERSION, projectId: project.id, entities: {} };
+  return addEntities(doc, [
+    project,
+    site,
+    building,
+    level,
+    type,
+    relation('aggregates', project.id, site.id),
+    relation('aggregates', site.id, building.id),
+    relation('aggregates', building.id, level.id),
+  ]);
+}
+
+export interface NewLevelInput {
+  buildingId: GlobalId;
+  name: string;
+  elevation: number;
+}
+
+export function newLevel(input: NewLevelInput): Entity[] {
+  const level: Level = {
+    kind: 'level',
+    ifcClass: 'IfcBuildingStorey',
+    id: newGlobalId(),
+    name: input.name,
+    elevation: roundInput(input.elevation),
+  };
+  return [level, relation('aggregates', input.buildingId, level.id)];
+}
+
+export interface NewExtrusionInput {
+  levelId: GlobalId;
+  typeId?: GlobalId;
+  /** 레벨 평면 좌표 (mm). 방향은 자동으로 반시계로 맞춘다. */
+  profile: readonly Point2[];
+  height: number;
+  baseOffset?: number;
+  name?: string;
+  params?: ParamValues;
+}
+
+/** 익스트루전 요소와 그 관계(레벨 포함, 유형 지정). 입력값은 0.01 mm로 반올림한다. */
+export function newExtrusion(input: NewExtrusionInput): Entity[] {
+  let outer = input.profile.map(([x, y]) => [roundInput(x), roundInput(y)] as const);
+  if (signedArea(outer) < 0) outer = outer.reverse();
+  const params: Record<string, number | string | boolean | null> = { ...input.params, height: roundInput(input.height) };
+  if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
+  const element: Element = {
+    kind: 'element',
+    ifcClass: 'IfcBuildingElementProxy',
+    id: newGlobalId(),
+    name: input.name ?? t('element.genericExtrusion'),
+    recipe: { kind: 'extrusion', profile: { outer } },
+    params,
+  };
+  const out: Entity[] = [element, relation('contains', input.levelId, element.id)];
+  if (input.typeId) out.push(relation('definesByType', input.typeId, element.id));
+  return out;
+}

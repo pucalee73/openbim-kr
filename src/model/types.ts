@@ -1,0 +1,122 @@
+// 데이터 모델 v0 — 타입 정의
+//
+// 원칙 (docs/데이터모델.md 참조)
+// - 모든 객체는 kind(내부 구분) + ifcClass + GlobalId를 가진다.
+// - 객체는 한 개의 평면 맵(entities)에 GlobalId를 키로 담는다. 트랜잭션이 "id별 전후 값"으로 균일하게 다루기 위함.
+// - 관계는 별도 객체이며, 관계 하나가 (relating, related) 한 쌍만 잇는다. 배열을 두지 않아
+//   여러 사람이 같은 레벨에 요소를 동시에 추가해도 같은 객체를 고치지 않는다.
+// - 요소는 레시피(프로파일 + 파라미터)만 저장하고, 형상·면적·체적은 파생한다.
+import type { GlobalId } from './globalId';
+
+export const MODEL_FORMAT = 'openbim-kr/model';
+export const MODEL_VERSION = 1;
+
+/** 평면 좌표 (mm) */
+export type Point2 = readonly [number, number];
+
+/** 파라미터 값. 길이·면적·체적은 mm 계열 숫자, 요소 참조는 GlobalId 문자열, 미지정은 null */
+export type ParamValue = number | string | boolean | null;
+export type ParamValues = Readonly<Record<string, ParamValue>>;
+
+/** 사용자 속성 세트: Pset 이름 → 속성 이름 → 값 */
+export type UserPsets = Readonly<Record<string, Readonly<Record<string, ParamValue>>>>;
+
+interface EntityBase {
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly description?: string;
+}
+
+export interface Project extends EntityBase {
+  readonly kind: 'project';
+  readonly ifcClass: 'IfcProject';
+  /** 길이 단위는 mm 고정. 파일을 읽는 쪽이 확인할 수 있게 명시한다. */
+  readonly lengthUnit: 'mm';
+}
+
+export interface Site extends EntityBase {
+  readonly kind: 'site';
+  readonly ifcClass: 'IfcSite';
+}
+
+export interface Building extends EntityBase {
+  readonly kind: 'building';
+  readonly ifcClass: 'IfcBuilding';
+}
+
+export interface Level extends EntityBase {
+  readonly kind: 'level';
+  readonly ifcClass: 'IfcBuildingStorey';
+  /** 프로젝트 기준점에서의 높이 (mm) */
+  readonly elevation: number;
+}
+
+/** 닫힌 프로파일. 마지막 점은 첫 점과 같게 반복하지 않는다. 구멍은 이후 단계에서 holes로 추가 */
+export interface Profile {
+  readonly outer: readonly Point2[];
+}
+
+/** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */
+export interface ExtrusionRecipe {
+  readonly kind: 'extrusion';
+  readonly profile: Profile;
+}
+
+export type Recipe = ExtrusionRecipe;
+
+export type ElementClass = 'IfcBuildingElementProxy';
+export type TypeClass = 'IfcBuildingElementProxyType';
+
+export interface Element extends EntityBase {
+  readonly kind: 'element';
+  readonly ifcClass: ElementClass;
+  /** 형상을 다시 만드는 데 필요한 구조적 입력 */
+  readonly recipe: Recipe;
+  /** 파라미터 레지스트리에 등록된 인스턴스 파라미터 값 */
+  readonly params: ParamValues;
+  readonly psets?: UserPsets;
+}
+
+export interface ElementType extends EntityBase {
+  readonly kind: 'type';
+  readonly ifcClass: TypeClass;
+  /** 파라미터 레지스트리에 등록된 유형 파라미터 값 */
+  readonly params: ParamValues;
+  readonly psets?: UserPsets;
+}
+
+/**
+ * 관계 종류
+ * - aggregates: 공간 구조 분해 (프로젝트 → 대지 → 건물 → 레벨). IfcRelAggregates
+ * - contains: 요소가 레벨에 속함. IfcRelContainedInSpatialStructure
+ * - definesByType: 요소에 유형 지정. IfcRelDefinesByType
+ * 이후 단계: hosts(문 → 벽), connects(벽 접합), voids(자르기)
+ */
+export type RelationType = 'aggregates' | 'contains' | 'definesByType';
+
+export const RELATION_IFC_CLASS = {
+  aggregates: 'IfcRelAggregates',
+  contains: 'IfcRelContainedInSpatialStructure',
+  definesByType: 'IfcRelDefinesByType',
+} as const satisfies Record<RelationType, string>;
+
+export interface Relation {
+  readonly kind: 'relation';
+  readonly id: GlobalId;
+  readonly relType: RelationType;
+  /** 상위 쪽: 분해되는 공간, 담는 레벨, 지정하는 유형 */
+  readonly relating: GlobalId;
+  /** 하위 쪽: 하위 공간, 담기는 요소, 유형이 지정되는 요소 */
+  readonly related: GlobalId;
+}
+
+export type SpatialEntity = Project | Site | Building | Level;
+export type Entity = SpatialEntity | Element | ElementType | Relation;
+export type EntityKind = Entity['kind'];
+
+export interface ModelDoc {
+  readonly format: typeof MODEL_FORMAT;
+  readonly version: number;
+  readonly projectId: GlobalId;
+  readonly entities: Readonly<Record<string, Entity>>;
+}

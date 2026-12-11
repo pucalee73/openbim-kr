@@ -8,5 +8,19 @@
   "spatial.site": { "label": "대지", "ifc": "IfcSite" },
   "spatial.building": { "label": "건물", "ifc": "IfcBuilding" },
   "spatial.level": { "label": "레벨", "ifc": "IfcBuildingStorey" },
-  "element.genericExtrusion": { "label": "익스트루전", "ifc": "IfcBuildingElementProxy" }
+  "element.genericExtrusion": { "label": "익스트루전", "ifc": "IfcBuildingElementProxy" },
+  "type.genericExtrusion": { "label": "익스트루전 유형", "ifc": "IfcBuildingElementProxyType" },
+  "default.levelName": { "label": "레벨 1" },
+  "default.typeName": { "label": "기본" },
+  "default.projectName": { "label": "새 프로젝트" },
+  "group.constraints": { "label": "구속조건" },
+  "group.dimensions": { "label": "치수" },
+  "group.identity": { "label": "ID 데이터" },
+  "param.baseOffset": { "label": "기준 간격띄우기", "ifc": "OpenBIM_Recipe.BaseOffset" },
+  "param.height": { "label": "높이", "ifc": "OpenBIM_BaseQuantities.Height" },
+  "param.footprintArea": { "label": "면적", "ifc": "OpenBIM_BaseQuantities.FootprintArea" },
+  "param.volume": { "label": "체적", "ifc": "OpenBIM_BaseQuantities.Volume" },
+  "param.mark": { "label": "표시", "ifc": "IfcElement.Tag" },
+  "param.comments": { "label": "주석", "ifc": "OpenBIM_Identity.Comments" },
+  "param.typeComments": { "label": "유형 주석", "ifc": "OpenBIM_Identity.TypeComments" }
 }
