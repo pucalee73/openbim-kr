@@ -42,7 +42,7 @@ prototypes/step01/   참고용 원본
 | 4 | 다중 레벨 | 레벨 추가·삭제·이름·높이 편집. 레벨 높이를 바꾸면 소속 요소가 따라 이동. 스케치 작업 기준면으로 레벨 선택 |
 | 5 | STEP 01 기능 이식 + 스케치 도구 확장 | 선·직사각형·수정 스케치, 숫자 입력, Ortho, 스냅, 면 그립, 스케치 편집, 뷰큐브, 내비게이션. 요소 이름은 순번 없이(예: "익스트루전"). **추가(12-12 콜리 요청):** 호(시작-끝-반지름, 중심-끝, 접선 끝), 원, 모깎기 호(두 선 + 반지름), 선 선택(기존 요소 모서리를 스케치 평면에 투영해 복사). 프로파일에 호 변 추가(세 점 저장, IFC `IfcIndexedPolyCurve`로 출력) |
 | 6 | `.obm` 저장·열기 | zip 안에 `model.json`·`manifest.json`(형식 버전). 열 때 버전 이전 처리. 저장 시 IFC 동시 저장 옵션 |
-| 7 | IFC 내보내기 이식 | 레벨별 IfcBuildingStorey, IfcRelDefinesByType, `OpenBIM_Recipe` Pset. ifcopenshell 검증 테스트 |
+| 7 | IFC 내보내기 이식 + 우리 IFC 읽기 | 레벨별 IfcBuildingStorey, IfcRelDefinesByType, `OpenBIM_Recipe` Pset. ifcopenshell 검증 테스트. **추가(12-12):** 우리가 내보낸 IFC를 다시 읽어 레시피·GlobalId 복원(왕복 테스트). 다른 도구 IFC 가져오기는 STEP 04 이후 |
 | 8 | 용어 사전 | 모든 UI 문구가 `terms.ko.json`을 거침. 키·화면 용어·IFC 이름 3열 |
 | 9 | OCCT 시험 | 두 후보로 상자 빼기, 같은 평면이 겹치는 경우, 로딩 크기·시간, Worker 동작 비교 → 결정사항에 기록. 이번 단계에서 화면 형상은 three.js 그대로 둘 수 있음 |
 | 10 | 표준 프로파일 칸 | 파라미터 레지스트리에 프로파일 매핑 필드만 추가(값은 STEP 03에서) |
