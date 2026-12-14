@@ -1,0 +1,65 @@
+// 의존성: 변경된 객체로부터 형상을 다시 계산해야 하는 요소를 찾는다.
+//
+// 규칙 (관계가 곧 의존성 그래프의 간선)
+// - 요소 자체가 바뀜 → 그 요소
+// - 레벨이 바뀜(높이 등) → 그 레벨에 속한 요소 전부
+// - 유형이 바뀜 → 그 유형의 인스턴스 전부
+// - contains / definesByType 관계가 생기거나 없어짐 → 그 관계의 요소
+// - aggregates 관계 → 형상 영향 없음
+// 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
+import type { GlobalId } from './globalId';
+import { ModelQuery } from './query';
+import type { Entity, ModelDoc } from './types';
+
+export interface EntityPatch {
+  readonly id: string;
+  /** 변경 전 값. 없으면 새로 생긴 객체 */
+  readonly before: Entity | undefined;
+  /** 변경 후 값. 없으면 삭제된 객체 */
+  readonly after: Entity | undefined;
+}
+
+export interface AffectedSet {
+  /** 형상을 다시 계산할 요소 (현재 모델에 있는 것) */
+  readonly regenerate: Set<GlobalId>;
+  /** 삭제되어 화면에서 지울 요소 */
+  readonly removed: Set<GlobalId>;
+}
+
+export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patches: readonly EntityPatch[]): AffectedSet {
+  const qb = new ModelQuery(beforeDoc);
+  const qa = new ModelQuery(afterDoc);
+  const hit = new Set<GlobalId>();
+
+  const visit = (e: Entity | undefined, q: ModelQuery) => {
+    if (!e) return;
+    switch (e.kind) {
+      case 'element':
+        hit.add(e.id);
+        break;
+      case 'level':
+        for (const el of q.elementsOn(e.id)) hit.add(el.id);
+        break;
+      case 'type':
+        for (const el of q.instancesOf(e.id)) hit.add(el.id);
+        break;
+      case 'relation':
+        if (e.relType === 'contains' || e.relType === 'definesByType') hit.add(e.related);
+        break;
+      default:
+        break;
+    }
+  };
+  for (const p of patches) {
+    visit(p.before, qb);
+    visit(p.after, qa);
+  }
+
+  const regenerate = new Set<GlobalId>();
+  const removed = new Set<GlobalId>();
+  for (const id of hit) {
+    if (qa.get(id, 'element')) regenerate.add(id);
+    else if (qb.get(id, 'element')) removed.add(id);
+  }
+  return { regenerate, removed };
+}
