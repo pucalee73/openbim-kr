@@ -121,7 +121,21 @@
           "required": ["outer"],
           "additionalProperties": false,
           "properties": {
-            "outer": { "type": "array", "minItems": 3, "items": { "$ref": "#/$defs/point2" } }
+            "outer": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" }, "description": "꼭짓점. 호가 없으면 3개 이상" },
+            "arcs": {
+              "type": "array",
+              "minItems": 1,
+              "description": "호 변. outer[edge] → outer[edge+1] 변이 mid를 지나는 호(시작·중간·끝 세 점)",
+              "items": {
+                "type": "object",
+                "required": ["edge", "mid"],
+                "additionalProperties": false,
+                "properties": {
+                  "edge": { "type": "integer", "minimum": 0 },
+                  "mid": { "$ref": "#/$defs/point2" }
+                }
+              }
+            }
           }
         }
       }

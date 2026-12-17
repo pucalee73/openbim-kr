@@ -1,8 +1,8 @@
 // STEP 01 프로토타입의 IFC4 내보내기를 옮긴 것.
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { newGlobalId, type GlobalId } from '../model/globalId';
-import { signedArea } from '../model/geometry2d';
-import type { Point2 } from '../model/types';
+import { profileArea } from '../model/profile';
+import type { Point2, ProfileArc } from '../model/types';
 import { stepLength, stepReal, stepString } from './step';
 
 export type { Point2 };
@@ -10,8 +10,10 @@ export type { Point2 };
 export interface ExtrusionInput {
   globalId?: GlobalId;
   name: string;
-  /** 반시계 방향 닫힌 다각형 (마지막 점은 첫 점과 다르게) */
+  /** 반시계 방향 닫힌 프로파일 꼭짓점 (마지막 점은 첫 점과 다르게) */
   profile: readonly Point2[];
+  /** 호 변 (시작·중간·끝 세 점). 있으면 IfcIndexedPolyCurve로 쓴다 */
+  arcs?: readonly ProfileArc[];
   /** 레벨 기준 Z (mm) */
   baseElevation: number;
   height: number;
@@ -74,9 +76,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
 
   const products: string[] = [];
   for (const el of elements) {
-    const pointIds = el.profile.map(([x, y]) => E(`IFCCARTESIANPOINT((${stepLength(x)},${stepLength(y)}))`));
-    const polyline = E(`IFCPOLYLINE((${[...pointIds, pointIds[0]].join(',')}))`);
-    const profile = E(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${polyline})`);
+    const profile = E(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${profileCurve(E, el)})`);
     const position = E(`IFCAXIS2PLACEMENT3D(${origin},$,$)`);
     const solid = E(`IFCEXTRUDEDAREASOLID(${profile},${position},${dirZ},${stepLength(el.height)})`);
     E(`IFCSTYLEDITEM(${solid},(${style}),$)`);
@@ -86,7 +86,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const proxy = E(
       `IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`,
     );
-    const area = Math.abs(signedArea(el.profile)) / 1e6; // m²
+    const area = Math.abs(profileArea({ outer: el.profile, arcs: el.arcs })) / 1e6; // m² (호 포함 정확값)
     const volume = (area * el.height) / 1000; // m³
     const quantities = E(
       `IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${[
@@ -116,4 +116,39 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     'END-ISO-10303-21;',
     '',
   ].join('\n');
+}
+
+/**
+ * 프로파일 외곽선. 직선뿐이면 IfcPolyline, 호가 있으면 IfcIndexedPolyCurve
+ * (직선 = IfcLineIndex(시작, 끝), 호 = IfcArcIndex(시작, 중간, 끝) — 저장한 세 점을 그대로 쓴다).
+ */
+function profileCurve(E: (body: string) => string, el: ExtrusionInput): string {
+  const pts = el.profile;
+  const arcs = new Map((el.arcs ?? []).map((a) => [a.edge, a.mid] as const));
+  if (arcs.size === 0) {
+    const ids = pts.map(([x, y]) => E(`IFCCARTESIANPOINT((${stepLength(x)},${stepLength(y)}))`));
+    return E(`IFCPOLYLINE((${[...ids, ids[0]].join(',')}))`);
+  }
+  const coords: string[] = [];
+  // 꼭짓점은 입력 정밀도(0.01 mm), 호 중간점은 작도점이라 유효숫자 12자리
+  const add = (p: Point2) => coords.push(`(${stepLength(p[0])},${stepLength(p[1])})`);
+  const addMid = (p: Point2) => coords.push(`(${stepReal(p[0])},${stepReal(p[1])})`);
+  const segments: string[] = [];
+  let current = add(pts[0]!);
+  for (let i = 0; i < pts.length; i++) {
+    const last = i === pts.length - 1;
+    const mid = arcs.get(i);
+    if (mid) {
+      const m = addMid(mid);
+      const end = last ? 1 : add(pts[i + 1]!);
+      segments.push(`IFCARCINDEX((${current},${m},${end}))`);
+      current = end;
+    } else {
+      const end = last ? 1 : add(pts[i + 1]!);
+      segments.push(`IFCLINEINDEX((${current},${end}))`);
+      current = end;
+    }
+  }
+  const list = E(`IFCCARTESIANPOINTLIST2D((${coords.join(',')}))`);
+  return E(`IFCINDEXEDPOLYCURVE(${list},(${segments.join(',')}),.F.)`);
 }

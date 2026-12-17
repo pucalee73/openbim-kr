@@ -18,6 +18,11 @@ export function t(key: TermKey): string {
   return dictionary[key]?.label ?? `⟦${key}⟧`;
 }
 
+/** 자리 표시자 채우기: "높이 {h}" + { h: 3000 } → "높이 3000" */
+export function tf(key: TermKey, vars: Readonly<Record<string, string | number>>): string {
+  return t(key).replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));
+}
+
 /** 툴팁용: "레벨 (IfcBuildingStorey)" 형태 */
 export function tWithIfc(key: TermKey): string {
   const term = dictionary[key];

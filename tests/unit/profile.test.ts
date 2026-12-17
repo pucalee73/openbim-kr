@@ -1,0 +1,176 @@
+import { describe, expect, it } from 'vitest';
+import { createDefaultCommands } from '../../src/commands/builtin';
+import { CommandExecutor } from '../../src/commands/executor';
+import {
+  bulgeByRadius,
+  circleInfo,
+  circleLoop,
+  deleteVertex,
+  filletLoop,
+  offsetLoop,
+  polygonLoop,
+} from '../../src/geometry/sketch2d';
+import { createEmptyModel } from '../../src/model/factory';
+import { createDefaultRegistry } from '../../src/model/parameters';
+import {
+  arcInfo,
+  bulgeThrough,
+  checkProfile,
+  loopArea,
+  loopToProfile,
+  normalizeProfile,
+  profileArea,
+  profileToLoop,
+  reverseLoop,
+  type LoopVertex,
+} from '../../src/model/profile';
+import { ModelStore } from '../../src/model/store';
+import type { Point2 } from '../../src/model/types';
+
+const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
+const RECT: LoopVertex[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
+
+describe('호 프로파일', () => {
+  it('세 점 ↔ 벌지 변환과 정확한 면적', () => {
+    close(bulgeThrough([-1, 0], [1, 0], [0, -1]), 1); // 반시계 반원 (진행 방향 오른쪽으로 볼록)
+    close(bulgeThrough([-1, 0], [1, 0], [0, 1]), -1);
+    expect(bulgeThrough([0, 0], [2, 0], [1, 0])).toBe(0); // 한 직선
+    const circle = circleLoop([0, 0], 1000);
+    close(loopArea(circle), Math.PI * 1e6, 1e-3);
+    const p = loopToProfile(circle);
+    expect(p.arcs).toHaveLength(2);
+    close(profileArea(p), Math.PI * 1e6, 1e-3);
+    const back = profileToLoop(p);
+    close(back[0]![2]!, 1);
+  });
+
+  it('시계 방향 입력은 반시계로 뒤집고 호 변 번호도 맞춘다', () => {
+    // D자형을 시계 방향으로: (0,0) → (0,3000) → (4000,3000) → 호 → (4000,0)
+    const outer: Point2[] = [[0, 0], [0, 3000], [4000, 3000], [4000, 0]];
+    const p = normalizeProfile(outer, [{ edge: 2, mid: [5500, 1500] }]);
+    expect(profileArea(p)).toBeGreaterThan(0);
+    expect(p.arcs).toHaveLength(1);
+    const a = p.arcs![0]!;
+    const s = p.outer[a.edge]!;
+    const e = p.outer[(a.edge + 1) % p.outer.length]!;
+    expect([s, e].map(String).sort()).toEqual(['4000,0', '4000,3000']);
+    expect(checkProfile(p)).toEqual([]);
+  });
+
+  it('검사: 한 직선 위의 호, 없는 변, 같은 변 두 번, 자기 교차', () => {
+    const codes = (arcs: { edge: number; mid: Point2 }[]) => checkProfile({ outer: RECT.map(([x, y]) => [x, y] as Point2), arcs }).map((c) => c[0]);
+    expect(codes([{ edge: 0, mid: [2000, 0] }])).toEqual(['profile.arcs']);
+    expect(codes([{ edge: 7, mid: [2000, -500] }])).toEqual(['profile.arcs']);
+    expect(codes([{ edge: 0, mid: [2000, -500] }, { edge: 0, mid: [2000, -400] }])).toEqual(['profile.arcs']);
+    expect(codes([{ edge: 0, mid: [2000, 2900] }])).toContain('profile.selfIntersect'); // 호가 반대 변을 넘어감
+    expect(codes([{ edge: 1, mid: [5000, 1500] }])).toEqual([]);
+  });
+
+  it('뒤집은 루프는 면적 부호만 바뀐다', () => {
+    const d: LoopVertex[] = [[0, 0], [4000, 0, 0.5], [4000, 3000], [0, 3000]];
+    close(loopArea(reverseLoop(d)), -loopArea(d), 1e-6);
+  });
+});
+
+describe('스케치 형상', () => {
+  it('원·정다각형', () => {
+    const c = circleInfo(circleLoop([100, 200], 500, 1));
+    close(c!.radius, 500, 0.01);
+    expect(circleInfo(RECT)).toBeNull();
+    const hex = polygonLoop([0, 0], 1000, 6, Math.PI / 2);
+    expect(hex[0]).toEqual([0, 1000]);
+    close(loopArea(hex), ((3 * Math.sqrt(3)) / 2) * 1e6, 50);
+  });
+
+  it('반지름 호: 현의 절반보다 작으면 거부', () => {
+    close(bulgeByRadius([0, 0], [2000, 0], 1000, 1)!, 1);
+    expect(bulgeByRadius([0, 0], [2000, 0], 900, 1)).toBeNull();
+  });
+
+  it('모깎기: 면적이 해석값과 같고, 너무 큰 반지름은 최대값을 알려 준다', () => {
+    let loop: LoopVertex[] = RECT;
+    for (let k = 0; k < 4; k++) {
+      const vi = loop.findIndex((v, i) => !v[2] && !loop[(i - 1 + loop.length) % loop.length]![2]);
+      const r = filletLoop(loop, vi, 400);
+      expect(r.ok).toBe(true);
+      if (r.ok) loop = r.loop;
+    }
+    close(loopArea(loop), 12e6 - (4 - Math.PI) * 400 * 400, 1);
+    const big = filletLoop(RECT, 0, 5000);
+    expect(big).toMatchObject({ ok: false, reason: 'tooLarge', max: 2999.99 });
+    expect(filletLoop(loop, 1, 100)).toMatchObject({ ok: false, reason: 'notLines' });
+  });
+
+  it('간격띄우기: 직선은 연장 교차, 호는 동심원, 너무 깊으면 null', () => {
+    const r = filletLoop(RECT, 2, 500);
+    if (!r.ok) throw new Error('모깎기 실패');
+    const out = offsetLoop(r.loop, 200)!;
+    close(loopArea(out), 4400 * 3400 - (1 - Math.PI / 4) * 700 * 700, 1);
+    const inner = offsetLoop(r.loop, -200)!;
+    close(loopArea(inner), 3600 * 2600 - (1 - Math.PI / 4) * 300 * 300, 1);
+    const c = offsetLoop(circleLoop([0, 0], 1000), 250)!;
+    close(circleInfo(c)!.radius, 1250, 0.01);
+    expect(offsetLoop(circleLoop([0, 0], 1000), -1200)).toBeNull();
+    expect(offsetLoop(RECT, -1600)).toBeNull();
+  });
+
+  it('꼭짓점 삭제: 앞 변은 직선으로', () => {
+    const d: LoopVertex[] = [[0, 0], [4000, 0, 0.5], [4000, 3000], [0, 3000]];
+    const out = deleteVertex(d, 2);
+    expect(out).toEqual([[0, 0], [4000, 0], [0, 3000]]);
+  });
+});
+
+describe('호가 있는 익스트루전 명령', () => {
+  const setup = () => {
+    const registry = createDefaultRegistry();
+    const store = new ModelStore(createEmptyModel(), registry);
+    const exec = new CommandExecutor(store, createDefaultCommands());
+    const level = store.query().levels()[0]!;
+    return { store, exec, level, registry };
+  };
+
+  it('원기둥: 점 2개 + 호 2개로 만들고, 면적·체적이 정확하다', () => {
+    const { store, exec, level, registry } = setup();
+    const p = loopToProfile(circleLoop([0, 0], 1000));
+    const r = exec.execute<{ elementId: string }>({
+      command: 'extrusion.create',
+      args: { levelId: level.id, profile: p.outer, arcs: p.arcs, height: 3000 },
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const el = store.query().get(r.result.elementId, 'element')!;
+    expect(el.recipe.profile.arcs).toHaveLength(2);
+    const d = store.query().derived(el, registry);
+    close(d.footprintArea, Math.PI * 1e6, 1);
+    close(d.volume, Math.PI * 1e6 * 3000, 3000);
+  });
+
+  it('호 없이 점 2개는 인자 오류, 한 직선 위의 호는 검증에서 롤백', () => {
+    const { exec, level, store } = setup();
+    const before = store.doc;
+    const a = exec.execute({ command: 'extrusion.create', args: { levelId: level.id, profile: [[0, 0], [1000, 0]], height: 3000 } });
+    expect(a).toMatchObject({ ok: false, reason: 'invalidArgs' });
+    const b = exec.execute({
+      command: 'extrusion.create',
+      args: { levelId: level.id, profile: [[0, 0], [1000, 0], [1000, 1000]], arcs: [{ edge: 0, mid: [500, 0] }], height: 3000 },
+    });
+    expect(b).toMatchObject({ ok: false, reason: 'invalidModel' });
+    expect(store.doc).toBe(before);
+  });
+
+  it('편집: 프로파일만 바꾸면 호가 지워지고, arcs만 주면 인자 오류', () => {
+    const { exec, level, store } = setup();
+    const r = exec.execute<{ elementId: string }>({
+      command: 'extrusion.create',
+      args: { levelId: level.id, profile: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], arcs: [{ edge: 1, mid: [5500, 1500] }], height: 3000 },
+    });
+    if (!r.ok) throw new Error(r.message);
+    const id = r.result.elementId;
+    expect(exec.execute({ command: 'extrusion.edit', args: { elementId: id, arcs: [] } })).toMatchObject({ ok: false, reason: 'invalidArgs' });
+    expect(exec.execute({ command: 'extrusion.edit', args: { elementId: id, profile: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] } }).ok).toBe(true);
+    expect(store.query().get(id, 'element')!.recipe.profile.arcs).toBeUndefined();
+    const arc = arcInfo([0, 0], [1, 0], 1);
+    close(arc.radius, 0.5);
+  });
+});

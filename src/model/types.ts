@@ -51,9 +51,21 @@ export interface Level extends EntityBase {
   readonly elevation: number;
 }
 
-/** 닫힌 프로파일. 마지막 점은 첫 점과 같게 반복하지 않는다. 구멍은 이후 단계에서 holes로 추가 */
+/**
+ * 호 변: outer[edge] → outer[edge+1] 변이 mid를 지나는 호. 시작·중간·끝 세 점으로 정해진다(IfcArcIndex와 같음).
+ */
+export interface ProfileArc {
+  readonly edge: number;
+  readonly mid: Point2;
+}
+
+/**
+ * 닫힌 프로파일. 마지막 점은 첫 점과 같게 반복하지 않는다. arcs에 없는 변은 직선(호가 없으면 arcs를 두지 않음).
+ * 구멍은 이후 단계에서 holes로 추가
+ */
 export interface Profile {
   readonly outer: readonly Point2[];
+  readonly arcs?: readonly ProfileArc[];
 }
 
 /** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */

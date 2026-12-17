@@ -11,6 +11,7 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
       globalId: el.id,
       name: el.name,
       profile: el.recipe.profile.outer,
+      arcs: el.recipe.profile.arcs,
       baseElevation: q.baseZ(el, registry),
       height: Number(registry.valueOf(el.params, 'height')),
     })),

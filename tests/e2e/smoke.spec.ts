@@ -8,7 +8,7 @@ test('첫 화면: 캔버스가 뜨고 콘솔 오류가 없다', async ({ page })
   await page.goto('/');
   await expect(page.getByTestId('app-title')).toHaveText('OpenBIM-KR');
   await expect(page.getByTestId('status-units')).toHaveText('mm · 0.01');
-  const canvas = page.locator('[data-testid="viewport"] canvas');
+  const canvas = page.locator('[data-testid="viewport"] > canvas');
   await expect(canvas).toBeVisible();
   const box = (await canvas.boundingBox())!;
   expect(box.width).toBeGreaterThan(300);
@@ -17,7 +17,7 @@ test('첫 화면: 캔버스가 뜨고 콘솔 오류가 없다', async ({ page })
 
 test('휠 줌과 휠 드래그 팬', async ({ page }) => {
   await page.goto('/');
-  const canvas = page.locator('[data-testid="viewport"] canvas');
+  const canvas = page.locator('[data-testid="viewport"] > canvas');
   const box = (await canvas.boundingBox())!;
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;

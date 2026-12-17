@@ -1,7 +1,7 @@
 // 모델 검증. 트랜잭션은 확정 전에 이 검사를 통과해야 한다(작업 3).
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
 import { isGlobalId } from './globalId';
-import { isSimplePolygon, LENGTH_EPS, signedArea } from './geometry2d';
+import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
 import {
@@ -132,18 +132,12 @@ function checkRecipe(el: Element, err: (code: string, message: string, id?: stri
     return;
   }
   const pts = recipe.profile?.outer;
-  if (!Array.isArray(pts) || pts.length < 3) {
+  if (!Array.isArray(pts) || pts.length < 2) {
     err('profile.points', '프로파일 점이 3개 미만', el.id);
     return;
   }
-  if (pts.some((p) => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite))) {
-    err('profile.coords', '프로파일 좌표가 유한한 숫자 쌍이 아님', el.id);
-    return;
-  }
-  if (!isSimplePolygon(pts)) err('profile.selfIntersect', '프로파일이 자기 교차하거나 점이 겹침', el.id);
-  const area = signedArea(pts);
-  if (Math.abs(area) <= LENGTH_EPS) err('profile.area', '프로파일 면적이 0', el.id);
-  else if (area < 0) err('profile.orientation', '프로파일이 시계 방향 (반시계여야 함)', el.id);
+  // 호 변 검사 포함 (src/model/profile.ts)
+  for (const [code, message] of checkProfile(recipe.profile)) err(code, message, el.id);
 }
 
 function checkParams(

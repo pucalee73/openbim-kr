@@ -12,7 +12,7 @@
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | STEP 01 | 익스트루전 에디터 프로토타입 (스케치 → 높이 → IFC 저장, 면 그립, 스케치 편집) | 완료 — [`prototypes/step01`](prototypes/step01/index.html) |
-| STEP 02 | 기반 정비: 데이터 모델, 트랜잭션, 다중 레벨, `.obm` 저장/열기, OCCT 시험 | 진행 중 — [`docs/STEP02_계획.md`](docs/STEP02_계획.md), 웹 버전: https://pucalee73.github.io/openbim-kr/ |
+| STEP 02 | 기반 정비: 데이터 모델, 트랜잭션, 명령 계층, STEP 01 편집기 이식 + 스케치 도구(호·원·다각형·간격띄우기·모깎기), 다중 레벨, `.obm` 저장/열기, OCCT 시험 | 진행 중 — [`docs/STEP02_계획.md`](docs/STEP02_계획.md), 웹 버전: https://pucalee73.github.io/openbim-kr/ |
 | STEP 03 | 벽 + 조달청 프로파일 | 예정 |
 
 설계 결정은 [`docs/결정사항.md`](docs/결정사항.md)에 정리합니다.
@@ -30,6 +30,17 @@ python scripts/validate_ifc.py tests/ifc/out/*.ifc   # ifcopenshell 검증
 ```
 
 `main`에 병합되면 GitHub Actions가 테스트·IFC 검증을 거쳐 GitHub Pages에 자동 배포합니다.
+
+## 웹 버전 조작
+
+PC(Windows) 브라우저 + 휠 마우스 기준입니다.
+
+- 뷰: 휠 줌 · 휠 드래그 팬 · Shift+휠 드래그 회전 · 휠 더블클릭/`ZF` 전체 보기 · 우상단 뷰큐브
+- 만들기: `EX` 익스트루전 → 스케치 → 속성창에서 높이 → 완료
+- 스케치 도구: `LI` 선 · `RC` 직사각형 · `AR` 호 · `CI` 원 · `PG` 정다각형 · `OF` 간격띄우기 · `FL` 모깎기 · `MD` 수정 · `F8` Ortho
+- 숫자 입력: 숫자 키를 누르면 입력창. `3000`(커서 방향 길이·반지름) · `1200,800`(절대 좌표) · `@500,0`(상대)
+- 편집: 요소 클릭 → 면 그립 드래그(클릭하면 거리 입력) · 더블클릭 스케치 편집 · `Delete` · `Ctrl+Z`/`Ctrl+Y`
+- 내보내기: 리본 [IFC 저장] → IFC4 파일
 
 ## STEP 01 프로토타입 실행
 

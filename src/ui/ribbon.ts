@@ -1,0 +1,141 @@
+// 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치)에 따라 다른 그룹을 보인다.
+import { t, type TermKey } from '../i18n';
+import { h, icon } from './dom';
+
+export type RibbonMode = 'idle' | 'sketch';
+
+export interface RibbonButton {
+  readonly id: string;
+  readonly label: TermKey;
+  /** 툴팁 (단축키 포함) */
+  readonly title: TermKey;
+  readonly icon: string;
+  readonly cls?: 'ok' | 'cancel';
+}
+
+export interface RibbonGroup {
+  readonly mode: RibbonMode;
+  readonly caption: TermKey;
+  readonly buttons: readonly RibbonButton[];
+}
+
+const SK = '#c800c8';
+const I = {
+  extrude:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#cfe0f7"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3"/></svg>',
+  undo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 010 12" transform="translate(0,-6)"/></svg>',
+  redo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M15 7l5 5-5 5"/><path d="M20 12H10a6 6 0 000 12" transform="translate(0,-6)"/></svg>',
+  editSketch: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="9" width="12" height="11" stroke="${SK}" stroke-dasharray="2.5 1.8"/><path d="M12 14l8-8 2 2-8 8h-2z" fill="#cfe0f7"/></svg>`,
+  delete: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/></svg>',
+  fit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/><rect x="8" y="8" width="8" height="8"/></svg>',
+  ifc: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M12.5 11v6M9.5 14.5l3 3 3-3"/></svg>',
+  modify: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3l12 9-5.5 1 3 6.5-2.5 1-3-6.5L6 18z" fill="#fff" stroke-linejoin="round"/></svg>',
+  line: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M4 19L20 5"/><circle cx="4" cy="19" r="1.6" fill="${SK}"/><circle cx="20" cy="5" r="1.6" fill="${SK}"/></svg>`,
+  rect: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><rect x="4" y="6" width="16" height="12"/></svg>`,
+  arc: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M4 18A8.5 8.5 0 0 1 20 18"/><circle cx="4" cy="18" r="1.6" fill="${SK}"/><circle cx="20" cy="18" r="1.6" fill="${SK}"/><circle cx="12" cy="9.5" r="1.3" fill="${SK}"/></svg>`,
+  circle: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.3" fill="${SK}"/></svg>`,
+  polygon: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M12 3.5l7.4 4.25v8.5L12 20.5l-7.4-4.25v-8.5z"/></svg>`,
+  offset: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="2.5 1.8"/><rect x="7.5" y="7.5" width="9" height="9"/></svg>`,
+  fillet: `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 4v16h16" stroke="#9aa3ab" stroke-dasharray="2 2"/><path d="M4 20V12a8 8 0 0 1 8-8h8" stroke="${SK}"/></svg>`,
+  clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z"/></svg>',
+  finish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 13l5 5L20 6"/></svg>',
+  cancel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+};
+
+export const RIBBON: readonly RibbonGroup[] = [
+  { mode: 'idle', caption: 'ribbon.group.form', buttons: [{ id: 'extrude', label: 'ribbon.extrude', title: 'ribbon.extrude.title', icon: I.extrude }] },
+  {
+    mode: 'idle',
+    caption: 'ribbon.group.edit',
+    buttons: [
+      { id: 'undo', label: 'ribbon.undo', title: 'ribbon.undo.title', icon: I.undo },
+      { id: 'redo', label: 'ribbon.redo', title: 'ribbon.redo.title', icon: I.redo },
+      { id: 'editSketch', label: 'ribbon.editSketch', title: 'ribbon.editSketch.title', icon: I.editSketch },
+      { id: 'delete', label: 'ribbon.delete', title: 'ribbon.delete.title', icon: I.delete },
+    ],
+  },
+  { mode: 'idle', caption: 'ribbon.group.view', buttons: [{ id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit }] },
+  { mode: 'idle', caption: 'ribbon.group.export', buttons: [{ id: 'ifc', label: 'ribbon.ifc', title: 'ribbon.ifc.title', icon: I.ifc }] },
+  {
+    mode: 'sketch',
+    caption: 'ribbon.group.draw',
+    buttons: [
+      { id: 'tool-modify', label: 'tool.modify', title: 'tool.modify.title', icon: I.modify },
+      { id: 'tool-line', label: 'tool.line', title: 'tool.line.title', icon: I.line },
+      { id: 'tool-rect', label: 'tool.rect', title: 'tool.rect.title', icon: I.rect },
+      { id: 'tool-arc', label: 'tool.arc', title: 'tool.arc.title', icon: I.arc },
+      { id: 'tool-circle', label: 'tool.circle', title: 'tool.circle.title', icon: I.circle },
+      { id: 'tool-polygon', label: 'tool.polygon', title: 'tool.polygon.title', icon: I.polygon },
+    ],
+  },
+  {
+    mode: 'sketch',
+    caption: 'ribbon.group.sketchEdit',
+    buttons: [
+      { id: 'tool-offset', label: 'tool.offset', title: 'tool.offset.title', icon: I.offset },
+      { id: 'tool-fillet', label: 'tool.fillet', title: 'tool.fillet.title', icon: I.fillet },
+    ],
+  },
+  {
+    mode: 'sketch',
+    caption: 'ribbon.group.sketch',
+    buttons: [
+      { id: 'sk-undo', label: 'ribbon.skUndo', title: 'ribbon.skUndo.title', icon: I.undo },
+      { id: 'sk-redo', label: 'ribbon.redo', title: 'ribbon.skRedo.title', icon: I.redo },
+      { id: 'sk-clear', label: 'ribbon.skClear', title: 'ribbon.skClear.title', icon: I.clear },
+    ],
+  },
+  {
+    mode: 'sketch',
+    caption: 'ribbon.group.mode',
+    buttons: [
+      { id: 'finish', label: 'ribbon.finish', title: 'ribbon.finish.title', icon: I.finish, cls: 'ok' },
+      { id: 'cancel', label: 'ribbon.cancel', title: 'ribbon.cancel.title', icon: I.cancel, cls: 'cancel' },
+    ],
+  },
+];
+
+export class Ribbon {
+  readonly el: HTMLElement;
+  private readonly buttons = new Map<string, HTMLButtonElement>();
+  private readonly groups: { mode: RibbonMode; el: HTMLElement }[] = [];
+  private readonly contextTab: HTMLElement;
+
+  constructor(appTitle: string, onClick: (id: string) => void) {
+    this.contextTab = h('div', { class: 'tab ctx', 'data-testid': 'tab-context' });
+    const tabs = h(
+      'div',
+      { class: 'tabs' },
+      h('strong', { class: 'app-title', 'data-testid': 'app-title', text: appTitle }),
+      h('div', { class: 'tab on', text: t('ribbon.tab.architecture') }),
+      this.contextTab,
+      h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
+    );
+    const bar = h('div', { class: 'bar' });
+    for (const g of RIBBON) {
+      const btns = h('div', { class: 'btns' });
+      for (const b of g.buttons) {
+        const el = h('button', { class: `btn${b.cls ? ` ${b.cls}` : ''}`, title: t(b.title), 'data-testid': `rb-${b.id}` }, icon(b.icon), t(b.label));
+        el.addEventListener('click', () => onClick(b.id));
+        btns.append(el);
+        this.buttons.set(b.id, el);
+      }
+      const gel = h('div', { class: 'grp' }, btns, h('div', { class: 'cap', text: t(g.caption) }));
+      bar.append(gel);
+      this.groups.push({ mode: g.mode, el: gel });
+    }
+    this.el = h('div', { class: 'ribbon' }, tabs, bar);
+  }
+
+  update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[] }): void {
+    for (const g of this.groups) g.el.style.display = g.mode === mode ? '' : 'none';
+    this.contextTab.style.display = mode === 'sketch' ? '' : 'none';
+    this.contextTab.textContent = contextLabel;
+    const on = new Set(state.on);
+    const disabled = new Set(state.disabled);
+    for (const [id, b] of this.buttons) {
+      b.classList.toggle('on', on.has(id));
+      b.disabled = disabled.has(id);
+    }
+  }
+}
