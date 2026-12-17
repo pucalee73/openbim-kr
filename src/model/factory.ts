@@ -1,7 +1,7 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
 // 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
 import { t } from '../i18n';
-import { signedArea } from './geometry2d';
+import { normalizeProfile } from './profile';
 import { newGlobalId, type GlobalId } from './globalId';
 import {
   MODEL_FORMAT,
@@ -14,6 +14,7 @@ import {
   type ModelDoc,
   type ParamValues,
   type Point2,
+  type ProfileArc,
   type Project,
   type Relation,
   type RelationType,
@@ -102,21 +103,19 @@ export interface NewExtrusionInput {
   typeId?: GlobalId;
   /** 레벨 평면 좌표 (mm). 방향은 자동으로 반시계로 맞춘다. */
   profile: readonly Point2[];
+  /** 호 변 (선택) */
+  arcs?: readonly ProfileArc[];
   height: number;
   baseOffset?: number;
   name?: string;
   params?: ParamValues;
 }
 
-/** 프로파일 입력 정리: 0.01 mm 반올림, 반시계 방향으로 맞춤 */
-export function normalizeProfile(points: readonly Point2[]): Point2[] {
-  const outer = points.map(([x, y]) => [roundInput(x), roundInput(y)] as const);
-  return signedArea(outer) < 0 ? outer.reverse() : outer;
-}
+export { normalizeProfile };
 
 /** 익스트루전 요소와 그 관계(레벨 포함, 유형 지정). 입력값은 0.01 mm로 반올림한다. */
 export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlobalId): Entity[] {
-  const outer = normalizeProfile(input.profile);
+  const profile = normalizeProfile(input.profile, input.arcs);
   const params: Record<string, number | string | boolean | null> = { ...input.params, height: roundInput(input.height) };
   if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
   const element: Element = {
@@ -124,7 +123,7 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
     ifcClass: 'IfcBuildingElementProxy',
     id: newId(),
     name: input.name ?? t('element.genericExtrusion'),
-    recipe: { kind: 'extrusion', profile: { outer } },
+    recipe: { kind: 'extrusion', profile },
     params,
   };
   const out: Entity[] = [element, relation('contains', input.levelId, element.id, newId)];

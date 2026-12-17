@@ -1,5 +1,6 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { newExtrusion, normalizeProfile } from '../model/factory';
+import type { ProfileArc } from '../model/types';
 import type { GlobalId } from '../model/globalId';
 import type { ParamValue, Point2 } from '../model/types';
 import { roundInput } from '../model/units';
@@ -14,8 +15,23 @@ const point2: JsonSchema = {
   items: false,
   minItems: 2,
 };
-const profile: JsonSchema = { type: 'array', items: point2, minItems: 3 };
+const profile: JsonSchema = { type: 'array', items: point2, minItems: 2 };
+/** 호 변: outer[edge] → outer[edge+1] 변이 mid를 지나는 호 */
+const arcs: JsonSchema = {
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: { edge: { type: 'integer', minimum: 0 }, mid: point2 },
+    required: ['edge', 'mid'],
+    additionalProperties: false,
+  },
+};
 const positiveLength: JsonSchema = { type: 'number', exclusiveMinimum: 0 };
+/** 호가 없으면 프로파일 점은 3개 이상 (호가 있으면 2개로도 닫힘: 반원 두 개 = 원) */
+const threePointsUnlessArcs: JsonSchema = {
+  if: { properties: { arcs: false } }, // arcs가 없을 때만 참
+  then: { properties: { profile: { type: 'array', minItems: 3 } } },
+};
 const nonBlank: JsonSchema = { type: 'string', pattern: '\\S' };
 const paramValue: JsonSchema = { type: ['number', 'string', 'boolean', 'null'] };
 
@@ -24,6 +40,7 @@ export interface ExtrusionCreateArgs {
   levelId: GlobalId;
   typeId?: GlobalId;
   profile: Point2[];
+  arcs?: ProfileArc[];
   height: number;
   baseOffset?: number;
   name?: string;
@@ -32,18 +49,21 @@ export interface ExtrusionCreateArgs {
 export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: GlobalId }>({
   name: 'extrusion.create',
   termKey: 'command.extrusion.create',
-  description: '레벨 평면에 닫힌 프로파일을 그려 높이만큼 압출한 요소를 만든다. 좌표·길이 단위는 mm, 0.01 mm로 반올림, 프로파일은 반시계로 맞춘다.',
+  description:
+    '레벨 평면에 닫힌 프로파일을 그려 높이만큼 압출한 요소를 만든다. 좌표·길이 단위는 mm, 0.01 mm로 반올림, 프로파일은 반시계로 맞춘다. 호 변은 arcs에 변 번호와 호 위의 중간점으로 넣는다.',
   argsSchema: {
     type: 'object',
     properties: {
       levelId: globalId,
       typeId: globalId,
       profile,
+      arcs,
       height: positiveLength,
       baseOffset: { type: 'number' },
       name: nonBlank,
     },
     required: ['levelId', 'profile', 'height'],
+    ...threePointsUnlessArcs,
     additionalProperties: false,
   },
   run(args, { tx, newId }) {
@@ -59,6 +79,8 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
 export interface ExtrusionEditArgs {
   elementId: GlobalId;
   profile?: Point2[];
+  /** profile과 함께만. 없으면 모든 변이 직선 */
+  arcs?: ProfileArc[];
   height?: number;
   baseOffset?: number;
 }
@@ -66,11 +88,14 @@ export interface ExtrusionEditArgs {
 export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: GlobalId }>({
   name: 'extrusion.edit',
   termKey: 'command.extrusion.edit',
-  description: '기존 익스트루전의 프로파일·높이·기준 간격띄우기를 바꾼다. ID와 이름은 유지한다. 바꿀 항목만 넣는다.',
+  description:
+    '기존 익스트루전의 프로파일·높이·기준 간격띄우기를 바꾼다. ID와 이름은 유지한다. 바꿀 항목만 넣는다. 프로파일을 바꾸면 호(arcs)도 함께 새로 정한다(없으면 모두 직선).',
   argsSchema: {
     type: 'object',
-    properties: { elementId: globalId, profile, height: positiveLength, baseOffset: { type: 'number' } },
+    properties: { elementId: globalId, profile, arcs, height: positiveLength, baseOffset: { type: 'number' } },
     required: ['elementId'],
+    dependentRequired: { arcs: ['profile'] },
+    ...threePointsUnlessArcs,
     minProperties: 2, // elementId + 바꿀 항목 하나 이상
     additionalProperties: false,
   },
@@ -88,7 +113,7 @@ export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: Globa
     }
     tx.put({
       ...el,
-      recipe: args.profile ? { ...el.recipe, profile: { outer: normalizeProfile(args.profile) } } : el.recipe,
+      recipe: args.profile ? { ...el.recipe, profile: normalizeProfile(args.profile, args.arcs) } : el.recipe,
       params,
     });
     return { elementId: el.id };

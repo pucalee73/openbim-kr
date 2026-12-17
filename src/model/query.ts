@@ -1,7 +1,7 @@
 // 모델 조회 색인. 관계 객체를 훑어 "누가 누구에 속하는가"를 빠르게 찾는다.
 // 모델이 바뀌면 새로 만든다 (작업 3에서 트랜잭션 변경분으로 갱신하도록 바꿀 수 있다).
 import type { GlobalId } from './globalId';
-import { signedArea } from './geometry2d';
+import { profileArea } from './profile';
 import type { ParameterRegistry } from './parameters';
 import type {
   Building,
@@ -98,9 +98,9 @@ export class ModelQuery {
     return level.elevation + Number(registry.valueOf(element.params, 'baseOffset'));
   }
 
-  /** 파생값: 면적(mm²)과 체적(mm³). 형상 커널 도입 전까지는 압출 공식으로 계산 */
+  /** 파생값: 면적(mm², 호 포함 정확값)과 체적(mm³). 형상 커널 도입 전까지는 압출 공식으로 계산 */
   derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } {
-    const area = Math.abs(signedArea(element.recipe.profile.outer));
+    const area = Math.abs(profileArea(element.recipe.profile));
     return { footprintArea: area, volume: area * Number(registry.valueOf(element.params, 'height')) };
   }
 }
