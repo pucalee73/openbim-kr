@@ -1,6 +1,7 @@
 // 모델 저장소와 트랜잭션
 //
-// - 모든 편집은 store.transact(이름, tx => { ... }) 안에서 한다.
+// - 모든 편집은 store.transact(이름, tx => { ... }) 안에서 한다. 단, 앱 코드는 transact를 직접 부르지 않고
+//   명령 실행기(src/commands)를 거친다. transact를 부르는 곳은 명령 실행기와 테스트뿐이다.
 // - 트랜잭션은 바뀐 객체의 전후 값(EntityPatch)만 기록한다. 모델 전체를 복사해 두지 않는다.
 // - 확정 전에 검증한다. 이 트랜잭션이 새로 만든 오류가 있으면 통째로 되돌리고 모델은 그대로 둔다.
 //   (불러온 파일에 원래 있던 오류 때문에 모든 편집이 막히지 않도록 "새로 생긴 오류"만 본다)
@@ -14,10 +15,26 @@ import { ModelQuery } from './query';
 import type { Entity, EntityKind, ModelDoc } from './types';
 import { hasErrors, validateModel, type Issue } from './validate';
 
+/** 이 변경을 만든 명령. 같은 모델에 다시 실행(재생)하면 같은 결과가 나온다. */
+export interface CommandRecord {
+  readonly name: string;
+  /** 검증을 통과한 인자 (JSON 데이터) */
+  readonly args: unknown;
+  /** 명령이 새로 만든 GlobalId, 만든 순서대로. 재생 때 같은 id를 다시 쓴다. */
+  readonly ids: readonly GlobalId[];
+}
+
 export interface Change {
   /** 실행 취소 목록에 보일 이름 (호출하는 쪽이 용어 사전에서 가져온 문구) */
   readonly label: string;
   readonly patches: readonly EntityPatch[];
+  /** 명령으로 만든 변경이면 그 명령 */
+  readonly command?: CommandRecord;
+}
+
+export interface TransactOptions {
+  /** fn 실행 뒤에 불러 변경에 붙일 명령 기록을 받는다 */
+  readonly command?: () => CommandRecord;
 }
 
 export type CommitResult =
@@ -49,6 +66,11 @@ export class Transaction {
   get<K extends EntityKind>(id: string, kind: K): Extract<Entity, { kind: K }> | undefined {
     const e = this.working[id];
     return e && e.kind === kind ? (e as Extract<Entity, { kind: K }>) : undefined;
+  }
+
+  /** 종류와 관계없이 id로 찾기 */
+  entity(id: string): Entity | undefined {
+    return Object.hasOwn(this.working, id) ? this.working[id] : undefined;
   }
 
   /** 지금까지의 변경이 반영된 조회 색인 (호출할 때마다 새로 만든다) */
@@ -175,7 +197,7 @@ export class ModelStore {
    * 편집 한 번. fn 안에서 예외가 나면 되돌리고 예외를 다시 던진다.
    * 검증에서 새 오류가 나오면 되돌리고 { ok: false, issues }를 돌려준다.
    */
-  transact(label: string, fn: (tx: Transaction) => void): CommitResult {
+  transact(label: string, fn: (tx: Transaction) => void, options: TransactOptions = {}): CommitResult {
     if (this.busy) throw new Error('트랜잭션 안에서 다른 트랜잭션을 열 수 없습니다');
     this.busy = true;
     try {
@@ -190,7 +212,7 @@ export class ModelStore {
       const introduced = issues.filter((i) => i.severity === 'error' && !known.has(issueKey(i)));
       if (introduced.length > 0) return { ok: false, issues: introduced };
 
-      const change: Change = { label, patches };
+      const change: Change = options.command ? { label, patches, command: options.command() } : { label, patches };
       const before = this.current;
       this.current = next;
       this.currentIssues = issues;

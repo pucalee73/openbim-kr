@@ -1,5 +1,5 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
-// 실제 편집 경로는 작업 3의 트랜잭션이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
+// 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
 import { t } from '../i18n';
 import { signedArea } from './geometry2d';
 import { newGlobalId, type GlobalId } from './globalId';
@@ -21,8 +21,11 @@ import {
 } from './types';
 import { roundInput } from './units';
 
-export function relation(relType: RelationType, relating: GlobalId, related: GlobalId): Relation {
-  return { kind: 'relation', id: newGlobalId(), relType, relating, related };
+/** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
+export type IdSource = () => GlobalId;
+
+export function relation(relType: RelationType, relating: GlobalId, related: GlobalId, newId: IdSource = newGlobalId): Relation {
+  return { kind: 'relation', id: newId(), relType, relating, related };
 }
 
 /** 엔티티를 더한 새 모델. 같은 id가 이미 있으면 오류 */
@@ -105,21 +108,26 @@ export interface NewExtrusionInput {
   params?: ParamValues;
 }
 
+/** 프로파일 입력 정리: 0.01 mm 반올림, 반시계 방향으로 맞춤 */
+export function normalizeProfile(points: readonly Point2[]): Point2[] {
+  const outer = points.map(([x, y]) => [roundInput(x), roundInput(y)] as const);
+  return signedArea(outer) < 0 ? outer.reverse() : outer;
+}
+
 /** 익스트루전 요소와 그 관계(레벨 포함, 유형 지정). 입력값은 0.01 mm로 반올림한다. */
-export function newExtrusion(input: NewExtrusionInput): Entity[] {
-  let outer = input.profile.map(([x, y]) => [roundInput(x), roundInput(y)] as const);
-  if (signedArea(outer) < 0) outer = outer.reverse();
+export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlobalId): Entity[] {
+  const outer = normalizeProfile(input.profile);
   const params: Record<string, number | string | boolean | null> = { ...input.params, height: roundInput(input.height) };
   if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
   const element: Element = {
     kind: 'element',
     ifcClass: 'IfcBuildingElementProxy',
-    id: newGlobalId(),
+    id: newId(),
     name: input.name ?? t('element.genericExtrusion'),
     recipe: { kind: 'extrusion', profile: { outer } },
     params,
   };
-  const out: Entity[] = [element, relation('contains', input.levelId, element.id)];
-  if (input.typeId) out.push(relation('definesByType', input.typeId, element.id));
+  const out: Entity[] = [element, relation('contains', input.levelId, element.id, newId)];
+  if (input.typeId) out.push(relation('definesByType', input.typeId, element.id, newId));
   return out;
 }
