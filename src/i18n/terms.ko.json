@@ -22,5 +22,10 @@
   "param.volume": { "label": "체적", "ifc": "OpenBIM_BaseQuantities.Volume" },
   "param.mark": { "label": "표시", "ifc": "IfcElement.Tag" },
   "param.comments": { "label": "주석", "ifc": "OpenBIM_Identity.Comments" },
-  "param.typeComments": { "label": "유형 주석", "ifc": "OpenBIM_Identity.TypeComments" }
+  "param.typeComments": { "label": "유형 주석", "ifc": "OpenBIM_Identity.TypeComments" },
+  "command.extrusion.create": { "label": "익스트루전 만들기" },
+  "command.extrusion.edit": { "label": "익스트루전 편집" },
+  "command.params.set": { "label": "속성 변경" },
+  "command.entity.rename": { "label": "이름 바꾸기" },
+  "command.elements.delete": { "label": "삭제" }
 }

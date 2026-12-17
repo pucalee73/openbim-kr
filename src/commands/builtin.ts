@@ -1,0 +1,193 @@
+// 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
+import { newExtrusion, normalizeProfile } from '../model/factory';
+import type { GlobalId } from '../model/globalId';
+import type { ParamValue, Point2 } from '../model/types';
+import { roundInput } from '../model/units';
+import { CommandRegistry } from './registry';
+import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
+
+// ── 공통 스키마 조각 ──
+const globalId: JsonSchema = { type: 'string', pattern: '^[0-3][0-9A-Za-z_$]{21}$' };
+const point2: JsonSchema = {
+  type: 'array',
+  prefixItems: [{ type: 'number' }, { type: 'number' }],
+  items: false,
+  minItems: 2,
+};
+const profile: JsonSchema = { type: 'array', items: point2, minItems: 3 };
+const positiveLength: JsonSchema = { type: 'number', exclusiveMinimum: 0 };
+const nonBlank: JsonSchema = { type: 'string', pattern: '\\S' };
+const paramValue: JsonSchema = { type: ['number', 'string', 'boolean', 'null'] };
+
+// ── 익스트루전 만들기 ──
+export interface ExtrusionCreateArgs {
+  levelId: GlobalId;
+  typeId?: GlobalId;
+  profile: Point2[];
+  height: number;
+  baseOffset?: number;
+  name?: string;
+}
+
+export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: GlobalId }>({
+  name: 'extrusion.create',
+  termKey: 'command.extrusion.create',
+  description: '레벨 평면에 닫힌 프로파일을 그려 높이만큼 압출한 요소를 만든다. 좌표·길이 단위는 mm, 0.01 mm로 반올림, 프로파일은 반시계로 맞춘다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      levelId: globalId,
+      typeId: globalId,
+      profile,
+      height: positiveLength,
+      baseOffset: { type: 'number' },
+      name: nonBlank,
+    },
+    required: ['levelId', 'profile', 'height'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    if (args.typeId && !tx.get(args.typeId, 'type')) throw new CommandError('type.notFound', `없는 유형: ${args.typeId}`);
+    const entities = newExtrusion(args, newId);
+    tx.add(...entities);
+    return { elementId: entities[0]!.id };
+  },
+});
+
+// ── 익스트루전 편집 (스케치 편집 완료, 면 그립) ──
+export interface ExtrusionEditArgs {
+  elementId: GlobalId;
+  profile?: Point2[];
+  height?: number;
+  baseOffset?: number;
+}
+
+export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: GlobalId }>({
+  name: 'extrusion.edit',
+  termKey: 'command.extrusion.edit',
+  description: '기존 익스트루전의 프로파일·높이·기준 간격띄우기를 바꾼다. ID와 이름은 유지한다. 바꿀 항목만 넣는다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, profile, height: positiveLength, baseOffset: { type: 'number' } },
+    required: ['elementId'],
+    minProperties: 2, // elementId + 바꿀 항목 하나 이상
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!el || el.recipe.kind !== 'extrusion') {
+      throw new CommandError('element.notExtrusion', `익스트루전이 아님: ${args.elementId}`);
+    }
+    const params: Record<string, ParamValue> = { ...el.params };
+    if (args.height !== undefined) params.height = roundInput(args.height);
+    if (args.baseOffset !== undefined) {
+      const v = roundInput(args.baseOffset);
+      if (v === 0) delete params.baseOffset;
+      else params.baseOffset = v;
+    }
+    tx.put({
+      ...el,
+      recipe: args.profile ? { ...el.recipe, profile: { outer: normalizeProfile(args.profile) } } : el.recipe,
+      params,
+    });
+    return { elementId: el.id };
+  },
+});
+
+// ── 속성 변경 (속성창) ──
+export interface ParamsSetArgs {
+  id: GlobalId;
+  /** 파라미터 키 → 새 값. null이면 저장값을 지워 기본값으로 */
+  params: Record<string, ParamValue>;
+}
+
+export const paramsSet = defineCommand<ParamsSetArgs, null>({
+  name: 'params.set',
+  termKey: 'command.params.set',
+  description: '요소 또는 유형의 파라미터 값을 바꾼다. 길이는 mm, 0.01 mm로 반올림. null은 기본값으로 되돌림. 파생값(면적·체적)은 바꿀 수 없다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      id: globalId,
+      params: { type: 'object', additionalProperties: paramValue, minProperties: 1 },
+    },
+    required: ['id', 'params'],
+    additionalProperties: false,
+  },
+  run(args, { tx, registry }) {
+    const target = tx.get(args.id, 'element') ?? tx.get(args.id, 'type');
+    if (!target) throw new CommandError('entity.notFound', `요소나 유형이 아님: ${args.id}`);
+    const params: Record<string, ParamValue> = { ...target.params };
+    for (const [key, raw] of Object.entries(args.params)) {
+      const def = registry.get(key);
+      if (!def) throw new CommandError('param.unknown', `등록되지 않은 파라미터: ${key}`);
+      if (def.derived) throw new CommandError('param.derived', `${key}는 형상에서 계산되는 값이라 바꿀 수 없음`);
+      if (raw === null) delete params[key];
+      else params[key] = def.dataType === 'length' && typeof raw === 'number' ? roundInput(raw) : raw;
+    }
+    // 범위·클래스·자료형 검사는 트랜잭션 확정 전 validateModel이 맡는다.
+    tx.put({ ...target, params });
+    return null;
+  },
+});
+
+// ── 이름 바꾸기 ──
+export interface EntityRenameArgs {
+  id: GlobalId;
+  name: string;
+}
+
+export const entityRename = defineCommand<EntityRenameArgs, null>({
+  name: 'entity.rename',
+  termKey: 'command.entity.rename',
+  description: '프로젝트·대지·건물·레벨·요소·유형의 이름을 바꾼다. 앞뒤 공백은 지운다.',
+  argsSchema: {
+    type: 'object',
+    properties: { id: globalId, name: nonBlank },
+    required: ['id', 'name'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const target = tx.entity(args.id);
+    if (!target || target.kind === 'relation') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
+    tx.put({ ...target, name: args.name.trim() });
+    return null;
+  },
+});
+
+// ── 요소 삭제 ──
+export interface ElementsDeleteArgs {
+  ids: GlobalId[];
+}
+
+export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
+  name: 'elements.delete',
+  termKey: 'command.elements.delete',
+  description: '요소를 삭제한다. 요소에 걸린 관계(레벨 포함, 유형 지정)도 함께 지운다.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true } },
+    required: ['ids'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    for (const id of args.ids) {
+      if (!tx.get(id, 'element')) throw new CommandError('element.notFound', `없는 요소: ${id}`);
+      tx.remove(id, { withRelations: true });
+    }
+    return null;
+  },
+});
+
+export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
+  extrusionCreate,
+  extrusionEdit,
+  paramsSet,
+  entityRename,
+  elementsDelete,
+];
+
+export function createDefaultCommands(): CommandRegistry {
+  return new CommandRegistry(BUILTIN_COMMANDS);
+}
