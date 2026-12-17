@@ -1,7 +1,9 @@
 // 스케치 모드 (익스트루전 작성·편집)
 //
-// 도구: 수정, 선, 직사각형, 호(시작·끝·통과점), 원, 정다각형, 간격띄우기, 모깎기.
-// 입력: 마우스(끝점·호 중심 스냅, Ortho 각도 스냅, 정렬 스냅, 스냅 증분) + 숫자 입력(길이 · x,y · @dx,dy · 반지름).
+// 도구: 수정, 선, 직사각형, 호(시작-끝-반지름), 중심-끝 호, 접선 끝 호, 원, 정다각형, 선 선택, 간격띄우기, 모깎기 호.
+// 입력: 마우스(끝점·호 중심 스냅, Ortho 각도 스냅, 정렬 스냅, 스냅 증분) + 숫자 입력(길이 · x,y · @dx,dy · 반지름 · 각도).
+// 곡선은 닫힌 루프(loops)와 열린 선(opens) 두 가지. 우클릭·Esc로 끝낸 체인과 선 선택은 열린 선이 되고,
+// 끝점이 맞닿으면 자동으로 이어져 닫히면 루프가 된다(레빗과 같은 방식).
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
@@ -10,12 +12,17 @@ import { t, tf, type TermKey } from '../../i18n';
 import {
   arcCenters,
   bulgeByRadius,
+  bulgeTangent,
+  centerArc,
   circleLoop,
   deleteVertex,
-  filletLoop,
+  endTangent,
+  filletAt,
   moveVertex,
   offsetLoop,
   polygonLoop,
+  prepareTwoLineFillet,
+  reverseChain,
   samePoint,
 } from '../../geometry/sketch2d';
 import type { GlobalId } from '../../model/globalId';
@@ -35,13 +42,44 @@ import {
 } from '../../model/profile';
 import type { Point2 } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import { fmt, fmtS, roundTo } from '../format';
+import { fmtS, roundTo } from '../format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
 import type { Viewport } from '../viewport';
-import { clearPending, closeChain, EMPTY_SKETCH, finishCommand, hasPending, type SketchState } from './sketchState';
+import {
+  clearPending,
+  closeChain,
+  EMPTY_SKETCH,
+  endChain,
+  finishCommand,
+  hasPending,
+  replaceOpen,
+  withOpens,
+  type SketchState,
+} from './sketchState';
 
-export type SketchTool = 'modify' | 'line' | 'rect' | 'arc' | 'circle' | 'polygon' | 'offset' | 'fillet';
-export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'circle', 'polygon'];
+export type SketchTool =
+  | 'modify'
+  | 'line'
+  | 'rect'
+  | 'arc'
+  | 'arcCenter'
+  | 'arcTangent'
+  | 'circle'
+  | 'polygon'
+  | 'pick'
+  | 'offset'
+  | 'fillet';
+
+/** 새 스케치를 열 때 기억해 둘 수 있는 그리기 도구 */
+export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'arcCenter', 'arcTangent', 'circle', 'polygon', 'pick'];
+/** 그리던 체인을 이어 가는 도구 (서로 바꿔도 체인 유지) */
+const CHAIN_TOOLS: readonly SketchTool[] = ['line', 'arc', 'arcTangent'];
+
+/** 기존 요소의 모서리 (선 선택용): 평면 변 하나 + 그 변이 있는 높이들 */
+export interface PickEdge {
+  readonly seg: Loop; // [시작(벌지), 끝]
+  readonly zs: readonly number[];
+}
 
 export interface SketchHost {
   readonly vp: Viewport;
@@ -52,6 +90,8 @@ export interface SketchHost {
   snapIncrement(): number;
   /** 다른 요소의 꼭짓점·호 중심 (평면 좌표) */
   elementSnapPoints(): Point2[];
+  /** 다른 요소의 모서리 (선 선택) */
+  elementEdges(): PickEdge[];
   /** 리본·속성창·힌트 다시 그리기 */
   changed(): void;
 }
@@ -74,6 +114,18 @@ export interface SketchSetup {
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop };
 }
 
+/** 곡선 참조: 닫힌 루프 또는 열린 선 */
+interface CurveRef {
+  readonly set: 'loops' | 'opens';
+  readonly i: number;
+}
+interface VertexHit extends CurveRef {
+  readonly vi: number;
+}
+interface EdgeHit extends CurveRef {
+  readonly ei: number;
+}
+
 interface Preview {
   p: Point2;
   snap: boolean;
@@ -85,17 +137,60 @@ const SK_COLOR = 0xc800c8;
 const BLUE = 0x1f6fd1;
 const ORANGE = 0xf08c00;
 const ORTHO_TOL = (3 * Math.PI) / 180;
+const TAU = Math.PI * 2;
+const normPi = (a: number) => ((((a + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
 
 /** 스케치 안 단계 이름 (세션 실행 취소용) */
-type StepKey = 'sketch.step.point' | 'sketch.step.cancelInput' | 'sketch.step.close' | 'sketch.step.loop' | 'sketch.step.vertex' | 'sketch.step.delete' | 'sketch.step.clear' | 'sketch.step.offset' | 'sketch.step.fillet' | 'sketch.step.arc';
+type StepKey =
+  | 'sketch.step.point'
+  | 'sketch.step.cancelInput'
+  | 'sketch.step.endChain'
+  | 'sketch.step.close'
+  | 'sketch.step.loop'
+  | 'sketch.step.vertex'
+  | 'sketch.step.delete'
+  | 'sketch.step.clear'
+  | 'sketch.step.offset'
+  | 'sketch.step.fillet'
+  | 'sketch.step.arc'
+  | 'sketch.step.pick';
 
 const ERROR_TERMS: Record<string, TermKey> = {
   'sketch.noLoop': 'sketch.error.noLoop',
+  'sketch.openLines': 'sketch.error.openLines',
   'sketch.height': 'sketch.error.height',
   'sketch.editLoops': 'sketch.error.editLoops',
   'sketch.zeroArea': 'sketch.error.zeroArea',
   'sketch.selfIntersect': 'sketch.error.selfIntersect',
 };
+
+const FILLET_ERRORS: Record<string, TermKey> = {
+  tooLarge: 'sketch.msg.filletTooLarge',
+  notLines: 'sketch.msg.filletNotLines',
+  straight: 'sketch.msg.filletStraight',
+  overlap: 'sketch.msg.filletOverlap',
+  radius: 'sketch.msg.positive',
+  endpoint: 'sketch.msg.filletEndpoint',
+  parallel: 'sketch.msg.filletParallel',
+  notEnds: 'sketch.msg.filletNotEnds',
+  flipped: 'sketch.msg.filletFlipped',
+};
+
+const curvePts = (s: SketchState, r: CurveRef): Loop => (r.set === 'loops' ? s.loops[r.i]! : s.opens[r.i]!);
+const sameRef = (a: CurveRef | null | undefined, b: CurveRef | null | undefined) => !!a && !!b && a.set === b.set && a.i === b.i;
+
+/** 곡선 하나를 바꾼 상태. 열린 선은 다시 잇기까지 한다. next가 null이면 지운다 */
+function setCurve(s: SketchState, r: CurveRef, next: Loop | null): SketchState {
+  if (r.set === 'opens') return replaceOpen(s, r.i, next);
+  return { ...s, loops: next ? s.loops.map((l, i) => (i === r.i ? next : l)) : s.loops.filter((_, i) => i !== r.i) };
+}
+
+/** 열린 선의 꼭짓점 삭제: 끝점이면 그 변을 버리고, 가운데면 앞 변이 직선으로 이어짐 */
+function deleteOpenVertex(c: Loop, vi: number): LoopVertex[] {
+  if (vi === 0) return c.slice(1);
+  if (vi === c.length - 1) return [...c.slice(0, -2), xy(c[c.length - 2]!)];
+  return c.flatMap((v, i) => (i === vi ? [] : i === vi - 1 ? [xy(v)] : [v]));
+}
 
 export class SketchController {
   readonly session: SketchSession<SketchState>;
@@ -104,15 +199,21 @@ export class SketchController {
   readonly options: SketchOptions;
   height: number;
   baseOffset: number;
-  /** 수정 도구 선택: 루프 li, 꼭짓점 vi (null이면 루프 전체) */
-  selection: { li: number; vi: number | null } | null = null;
-  private hoverV: { li: number; vi: number } | null = null;
+  /** 수정 도구 선택: 곡선(+ 꼭짓점 vi, null이면 곡선 전체) */
+  selection: (CurveRef & { vi: number | null }) | null = null;
+  private hoverV: VertexHit | null = null;
+  private hoverE: EdgeHit | null = null;
+  private hoverPick: PickEdge | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
-  private toolPreview: { loop: Loop; li: number | null } | null = null;
+  private toolPreview: { pts: Loop; closed: boolean; hl: CurveRef | null } | null = null;
   private toolKey = '';
+  /** 모깎기 호: 첫 번째로 고른 선 */
+  private filletFirst: EdgeHit | null = null;
+  /** 중심-끝 호: 커서를 따라 쌓은 중심각 */
+  private sweep = { acc: 0, last: 0 };
   /** 꼭짓점 드래그 중의 임시 상태 (놓을 때 세션 1단계) */
-  private drag: { li: number; vi: number; x: number; y: number; moved: boolean; state: SketchState } | null = null;
+  private drag: (VertexHit & { x: number; y: number; moved: boolean; state: SketchState }) | null = null;
   private lastMouse = { x: 200, y: 200 };
 
   constructor(
@@ -122,7 +223,7 @@ export class SketchController {
     options: SketchOptions,
   ) {
     this.options = options;
-    this.tool = setup.editing ? 'modify' : setup.tool === 'modify' || setup.tool === 'offset' || setup.tool === 'fillet' ? 'rect' : setup.tool;
+    this.tool = setup.editing ? 'modify' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
     this.height = setup.height;
     this.baseOffset = setup.baseOffset;
     const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop] } : EMPTY_SKETCH;
@@ -167,6 +268,14 @@ export class SketchController {
     this.host.changed();
   }
 
+  private resetHover(): void {
+    this.hoverV = null;
+    this.hoverE = null;
+    this.hoverPick = null;
+    this.toolPreview = null;
+    this.toolKey = '';
+  }
+
   undo(): void {
     if (this.drag) return;
     if (!this.session.undo()) {
@@ -174,6 +283,7 @@ export class SketchController {
       return;
     }
     this.selection = null;
+    this.filletFirst = null;
     this.redraw();
     this.host.changed();
   }
@@ -181,29 +291,50 @@ export class SketchController {
   redo(): void {
     if (this.drag || !this.session.redo()) return;
     this.selection = null;
+    this.filletFirst = null;
     this.redraw();
     this.host.changed();
   }
 
   clearAll(): void {
     this.selection = null;
+    this.filletFirst = null;
     this.apply('sketch.step.clear', EMPTY_SKETCH);
   }
 
   setTool(tool: SketchTool): void {
-    const chainTool = (x: SketchTool) => x === 'line' || x === 'arc';
-    const keep = chainTool(tool) && chainTool(this.tool); // 선 ↔ 호 전환 때는 체인을 이어 그림
+    // 선·호·접선 끝 호끼리 바꾸면 체인을 이어 그리고, 다른 도구로 가면 그린 선은 열린 선으로 남긴다
+    const keep = CHAIN_TOOLS.includes(tool) && CHAIN_TOOLS.includes(this.tool);
     this.tool = tool;
     this.selection = null;
-    this.hoverV = null;
-    this.toolPreview = null;
-    this.toolKey = '';
+    this.filletFirst = null;
     this.preview = null;
+    this.resetHover();
     const s = this.session.state;
-    const drops = (!keep && s.chain.length > 0) || !!s.rectStart || !!s.arcEnd || !!s.center;
-    if (hasPending(s) && drops) this.session.apply(t('sketch.step.cancelInput'), clearPending(s, keep));
+    if (hasPending(s)) {
+      if (keep) {
+        if (s.rectStart || s.arcEnd || s.center || s.arcStart) this.session.apply(t('sketch.step.cancelInput'), clearPending(s, true));
+      } else this.session.apply(t(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput'), endChain(s));
+    }
     this.redraw();
     this.host.changed();
+  }
+
+  /** 우클릭: 그리던 선을 끝낸다 (그린 선은 열린 선으로 남음) */
+  rightClick(): void {
+    this.host.numInput.close();
+    const s = this.session.state;
+    if (s.rectStart || s.arcEnd || s.center || s.arcStart) {
+      // 진행 중인 직사각형·호·원 입력은 취소, 체인이 있으면 체인도 끝냄
+      this.apply('sketch.step.cancelInput', s.chain.length ? endChain(s) : clearPending(s, true));
+    } else if (s.chain.length) {
+      this.apply(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput', endChain(s));
+      if (s.chain.length >= 2) this.host.toast(t('sketch.msg.chainEnded'));
+    } else if (this.filletFirst) {
+      this.filletFirst = null;
+    }
+    this.preview = null;
+    this.redraw();
   }
 
   /** [완료] */
@@ -211,8 +342,9 @@ export class SketchController {
     const r = this.session.finish(this.executor);
     if (!r.ok) {
       const key = r.reason === 'rejected' ? ERROR_TERMS[r.code] : undefined;
-      if (key) this.host.toast(key === 'sketch.error.editLoops' ? tf(key, { n: this.countLoops() }) : t(key));
-      else this.host.toast(t('sketch.error.invalid'));
+      if (key === 'sketch.error.editLoops') this.host.toast(tf(key, { n: this.countLoops() }));
+      else if (key === 'sketch.error.openLines') this.host.toast(tf(key, { n: endChain(this.session.state).opens.length }));
+      else this.host.toast(key ? t(key) : t('sketch.error.invalid'));
     }
     return r;
   }
@@ -223,18 +355,24 @@ export class SketchController {
   }
 
   // ───────── 스냅 ─────────
+  private lastChainPoint(): Point2 | null {
+    const c = this.state.chain;
+    return c.length ? xy(c[c.length - 1]!) : null;
+  }
+
   private anchor(): Point2 | null {
     const s = this.state;
-    const last = s.chain.length ? xy(s.chain[s.chain.length - 1]!) : null;
     switch (this.tool) {
       case 'line':
-        return last;
+      case 'arcTangent':
+        return this.lastChainPoint();
       case 'arc':
-        return s.arcEnd ?? last;
+        return s.arcEnd ?? this.lastChainPoint();
       case 'rect':
         return s.rectStart;
       case 'circle':
       case 'polygon':
+      case 'arcCenter':
         return s.center;
       default:
         return null;
@@ -242,19 +380,24 @@ export class SketchController {
   }
 
   private lineLike(): boolean {
-    return this.tool === 'line' || this.tool === 'circle' || this.tool === 'polygon' || (this.tool === 'arc' && !this.state.arcEnd);
+    const t0 = this.tool;
+    return t0 === 'line' || t0 === 'circle' || t0 === 'polygon' || t0 === 'arcCenter' || (t0 === 'arc' && !this.state.arcEnd);
   }
 
   /** 끝점 스냅 후보. except = 끌고 있는 꼭짓점 (드래그 전 상태에서 그 점만 뺀다) */
-  private snapPoints(except?: { li: number; vi: number }): Point2[] {
+  private snapPoints(except?: VertexHit): Point2[] {
     const s = except ? this.session.state : this.state;
     const out: Point2[] = [];
-    s.loops.forEach((l, li) => {
-      out.push(...l.filter((_, vi) => !(except && li === except.li && vi === except.vi)).map(xy));
-      if (!except || li !== except.li) out.push(...arcCenters(l)); // 끄는 루프의 호 중심은 함께 움직이므로 뺀다
-    });
+    const add = (set: 'loops' | 'opens', list: readonly Loop[]) =>
+      list.forEach((l, i) => {
+        const own = !!except && except.set === set && except.i === i;
+        out.push(...l.filter((_, vi) => !(own && vi === except!.vi)).map(xy));
+        if (!own) out.push(...arcCenters(set === 'loops' ? l : [...l.slice(0, -1), xy(l[l.length - 1]!)]));
+      });
+    add('loops', s.loops);
+    add('opens', s.opens);
     out.push(...s.chain.map(xy));
-    for (const q of [s.rectStart, s.arcEnd, s.center]) if (q) out.push(q);
+    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart]) if (q) out.push(q);
     out.push(...this.host.elementSnapPoints());
     return out;
   }
@@ -289,8 +432,8 @@ export class SketchController {
         const raw = Math.atan2(dy, dx);
         let ang = raw;
         let snapped = false;
-        const orthoOn = this.host.ortho() !== ev.shiftKey; // Shift = 누르는 동안 반전
-        if (orthoOn) {
+        if (this.host.ortho() !== ev.shiftKey) {
+          // Shift = 누르는 동안 반전
           const step = Math.PI / 4;
           const nn = Math.round(raw / step) * step;
           if (Math.abs(raw - nn) < ORTHO_TOL) {
@@ -299,10 +442,8 @@ export class SketchController {
           }
         }
         const len = roundTo(L * Math.cos(raw - ang), inc);
-        const ux = roundTo(Math.cos(ang), 0);
-        const uy = roundTo(Math.sin(ang), 0);
-        const isH = snapped && Math.abs(uy) < 1e-9;
-        const isV = snapped && Math.abs(ux) < 1e-9;
+        const isH = snapped && Math.abs(Math.sin(ang)) < 1e-9;
+        const isV = snapped && Math.abs(Math.cos(ang)) < 1e-9;
         p = [a[0] + len * Math.cos(ang), a[1] + len * Math.sin(ang)];
         if (isH) p[1] = a[1];
         if (isV) p[0] = a[0];
@@ -352,6 +493,18 @@ export class SketchController {
         if (!b) return this.host.toast(t('sketch.msg.arcCollinear'));
         return this.commitArc(b);
       }
+      case 'arcTangent':
+        return this.addTangentPoint(p);
+      case 'arcCenter': {
+        if (!s.center) return this.apply('sketch.step.point', { ...s, center: p });
+        if (!s.arcStart) {
+          if (Math.hypot(p[0] - s.center[0], p[1] - s.center[1]) < 0.5) return this.host.toast(t('sketch.msg.radiusSmall'));
+          this.sweep = { acc: 0, last: Math.atan2(p[1] - s.center[1], p[0] - s.center[0]) };
+          return this.apply('sketch.step.point', { ...s, arcStart: p });
+        }
+        this.trackSweep(p);
+        return this.commitCenterArc(this.sweep.acc);
+      }
       case 'rect': {
         if (!s.rectStart) return this.apply('sketch.step.point', { ...s, rectStart: p });
         const a = s.rectStart;
@@ -387,6 +540,72 @@ export class SketchController {
     } else this.apply('sketch.step.arc', { ...s, chain: [...chain, e], arcEnd: null });
   }
 
+  // ── 중심-끝 호 ──
+  /** 커서가 중심을 돈 각도를 쌓는다 (어느 방향으로 돌렸는지로 시계·반시계가 정해짐) */
+  private trackSweep(p: Point2): void {
+    const s = this.state;
+    const c = s.center;
+    if (!c || !s.arcStart) return;
+    const ang = Math.atan2(p[1] - c[1], p[0] - c[0]);
+    const lim = TAU - 1e-3;
+    this.sweep.acc = Math.max(-lim, Math.min(lim, this.sweep.acc + normPi(ang - this.sweep.last)));
+    this.sweep.last = ang;
+  }
+
+  private commitCenterArc(sweep: number): void {
+    const s = this.session.state;
+    if (!s.center || !s.arcStart) return;
+    if (Math.abs(sweep) < 1e-3) return this.host.toast(t('sketch.msg.arcZero'));
+    const arc = centerArc(s.center, s.arcStart, sweep);
+    this.preview = null;
+    const before = s.loops.length;
+    const next = withOpens({ ...s, center: null, arcStart: null }, [arc]);
+    this.apply('sketch.step.arc', next);
+    if (next.loops.length > before) this.host.toast(t('sketch.msg.loopClosed'));
+  }
+
+  // ── 접선 끝 호 ──
+  private addTangentPoint(p: Point2): void {
+    const s = this.session.state;
+    if (s.chain.length < 2) {
+      // 이어 그릴 선이 없으면 열린 선의 끝점을 골라 그 선을 이어 그린다
+      const hit = this.openEndAt(p);
+      if (!hit) return this.host.toast(t('sketch.msg.tangentStart'));
+      const c = s.opens[hit.i]!;
+      const chain = hit.end === 'end' ? [...c] : reverseChain(c);
+      return this.apply('sketch.step.point', { ...s, opens: s.opens.filter((_, k) => k !== hit.i), chain });
+    }
+    const last = xy(s.chain[s.chain.length - 1]!);
+    if (samePoint(p, last)) return;
+    const tan = endTangent(s.chain)!;
+    const b = bulgeTangent(last, tan, p);
+    let added: LoopVertex[];
+    if (!b) added = [last, p];
+    else {
+      const ai = arcInfo(last, p, b);
+      if (Math.abs(ai.sweep) > TAU - 1e-3) return this.host.toast(t('sketch.msg.arcZero'));
+      added = centerArc(ai.center, last, ai.sweep); // 180°를 넘으면 두 호로 나눔
+      added[added.length - 1] = p;
+    }
+    const chain = [...s.chain.slice(0, -1), ...added];
+    this.preview = null;
+    if (samePoint(p, chain[0]!) && canCloseLoop(chain.slice(0, -1))) {
+      this.apply('sketch.step.close', { ...s, loops: [...s.loops, chain.slice(0, -1)], chain: [] });
+      this.host.toast(t('sketch.msg.loopClosed'));
+    } else this.apply('sketch.step.arc', { ...s, chain });
+  }
+
+  /** p에 놓인 열린 선 끝점 */
+  private openEndAt(p: Point2): { i: number; end: 'start' | 'end' } | null {
+    const opens = this.session.state.opens;
+    for (let i = 0; i < opens.length; i++) {
+      const c = opens[i]!;
+      if (samePoint(c[c.length - 1]!, p)) return { i, end: 'end' };
+      if (samePoint(c[0]!, p)) return { i, end: 'start' };
+    }
+    return null;
+  }
+
   closeChain(): void {
     const s = this.session.state;
     if (!canCloseLoop(s.chain)) return this.host.toast(t('sketch.msg.closeNeedsPoints'));
@@ -397,7 +616,7 @@ export class SketchController {
   pointerDown(ev: PointerEvent): void {
     this.host.numInput.close();
     if (this.tool === 'modify') return this.modifyDown(ev);
-    if (this.tool === 'offset' || this.tool === 'fillet') return this.toolClick(ev);
+    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'pick') return this.toolClick(ev);
     const res = this.sketchPoint(ev);
     if (!res) return this.host.toast(t('sketch.msg.planeParallel'));
     this.addPoint(res.p);
@@ -406,8 +625,9 @@ export class SketchController {
   pointerMove(ev: PointerEvent): void {
     this.lastMouse = this.host.vp.local(ev);
     if (this.tool === 'modify') return this.modifyMove(ev);
-    if (this.tool === 'offset' || this.tool === 'fillet') return this.toolHover(ev);
+    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'pick') return this.toolHover(ev);
     this.preview = this.sketchPoint(ev);
+    if (this.preview && this.tool === 'arcCenter') this.trackSweep(this.preview.p);
     this.redraw();
   }
 
@@ -417,20 +637,19 @@ export class SketchController {
     // 마지막 pointermove가 pointerup에 합쳐져 오지 않을 수 있으므로 놓은 위치로 한 번 더 계산
     if (d.moved) {
       const p = this.vertexDragPoint(ev, d);
-      if (p) {
-        const base = this.session.state;
-        d.state = { ...base, loops: base.loops.map((l, li) => (li === d.li ? moveVertex(l, d.vi, p) : l)) };
-      }
+      if (p) d.state = this.movedState(d, p);
     }
     this.drag = null;
-    if (d.moved) this.apply('sketch.step.vertex', d.state);
-    else this.redraw();
+    if (d.moved) {
+      // 열린 선의 끝점을 다른 끝점에 놓으면 이어진다
+      const s = d.state;
+      this.apply('sketch.step.vertex', d.set === 'opens' ? withOpens({ ...s, opens: [] }, s.opens) : s);
+    } else this.redraw();
   }
 
   pointerLeave(): void {
     this.preview = null;
-    this.toolPreview = null;
-    this.toolKey = '';
+    this.resetHover();
     this.redraw();
   }
 
@@ -441,61 +660,84 @@ export class SketchController {
     return hp ? [hp.x, hp.y] : null;
   }
 
-  private hitVertex(ev: PointerEvent): { li: number; vi: number } | null {
+  private forEachCurve(f: (ref: CurveRef, pts: Loop, closed: boolean) => void, sets: readonly ('loops' | 'opens')[] = ['loops', 'opens']): void {
+    const s = this.state;
+    if (sets.includes('loops')) s.loops.forEach((l, i) => f({ set: 'loops', i }, l, true));
+    if (sets.includes('opens')) s.opens.forEach((l, i) => f({ set: 'opens', i }, l, false));
+  }
+
+  private hitVertex(ev: PointerEvent, sets?: readonly ('loops' | 'opens')[]): VertexHit | null {
     const m = this.host.vp.local(ev);
     let best = 10;
-    let res: { li: number; vi: number } | null = null;
-    this.state.loops.forEach((l, li) =>
-      l.forEach((p, vi) => {
+    let res: VertexHit | null = null;
+    this.forEachCurve((ref, pts) => {
+      pts.forEach((p, vi) => {
         const q = this.host.vp.toScreen(p[0], p[1], this.z);
         const d = Math.hypot(q.x - m.x, q.y - m.y);
         if (d < best) {
           best = d;
-          res = { li, vi };
+          res = { ...ref, vi };
         }
-      }),
-    );
+      });
+    }, sets);
     return res;
   }
 
-  private hitEdge(ev: PointerEvent): { li: number; ei: number } | null {
+  /** 화면에서 마우스와 점열 사이 거리 (px) */
+  private screenDist(m: { x: number; y: number }, seg: readonly Point2[], z: number): number {
+    let best = Infinity;
+    for (let k = 0; k < seg.length - 1; k++) {
+      const a = this.host.vp.toScreen(seg[k]![0], seg[k]![1], z);
+      const b = this.host.vp.toScreen(seg[k + 1]![0], seg[k + 1]![1], z);
+      const vx = b.x - a.x;
+      const vy = b.y - a.y;
+      const L2 = vx * vx + vy * vy || 1;
+      const tt = Math.min(1, Math.max(0, ((m.x - a.x) * vx + (m.y - a.y) * vy) / L2));
+      best = Math.min(best, Math.hypot(a.x + vx * tt - m.x, a.y + vy * tt - m.y));
+    }
+    return best;
+  }
+
+  private hitEdge(ev: PointerEvent, sets?: readonly ('loops' | 'opens')[]): EdgeHit | null {
     const m = this.host.vp.local(ev);
     let best = 7;
-    let res: { li: number; ei: number } | null = null;
-    this.state.loops.forEach((l, li) =>
-      l.forEach((p, ei) => {
-        const q = l[(ei + 1) % l.length]!;
+    let res: EdgeHit | null = null;
+    this.forEachCurve((ref, pts, closed) => {
+      const ne = closed ? pts.length : pts.length - 1;
+      for (let ei = 0; ei < ne; ei++) {
+        const p = pts[ei]!;
+        const q = pts[(ei + 1) % pts.length]!;
         const seg: Point2[] = [xy(p), ...(bulgeOf(p) ? arcPoints(p, q, bulgeOf(p)) : []), xy(q)];
-        for (let k = 0; k < seg.length - 1; k++) {
-          const a = this.host.vp.toScreen(seg[k]![0], seg[k]![1], this.z);
-          const b = this.host.vp.toScreen(seg[k + 1]![0], seg[k + 1]![1], this.z);
-          const vx = b.x - a.x;
-          const vy = b.y - a.y;
-          const L2 = vx * vx + vy * vy || 1;
-          const tt = Math.min(1, Math.max(0, ((m.x - a.x) * vx + (m.y - a.y) * vy) / L2));
-          const d = Math.hypot(a.x + vx * tt - m.x, a.y + vy * tt - m.y);
-          if (d < best) {
-            best = d;
-            res = { li, ei };
-          }
+        const d = this.screenDist(m, seg, this.z);
+        if (d < best) {
+          best = d;
+          res = { ...ref, ei };
         }
-      }),
-    );
+      }
+    }, sets);
     return res;
   }
 
   private modifyDown(ev: PointerEvent): void {
     const hv = this.hitVertex(ev);
     if (hv) {
-      this.selection = { li: hv.li, vi: hv.vi };
+      this.selection = { set: hv.set, i: hv.i, vi: hv.vi };
       this.drag = { ...hv, x: ev.clientX, y: ev.clientY, moved: false, state: this.session.state };
       this.host.vp.canvas.setPointerCapture(ev.pointerId);
     } else {
       const he = this.hitEdge(ev);
-      this.selection = he ? { li: he.li, vi: null } : null;
+      this.selection = he ? { set: he.set, i: he.i, vi: null } : null;
     }
     this.redraw();
     this.host.changed();
+  }
+
+  private movedState(d: VertexHit, p: Point2): SketchState {
+    const base = this.session.state;
+    const moved = moveVertex(curvePts(base, d), d.vi, p);
+    return d.set === 'loops'
+      ? { ...base, loops: base.loops.map((l, i) => (i === d.i ? moved : l)) }
+      : { ...base, opens: base.opens.map((l, i) => (i === d.i ? moved : l)) };
   }
 
   private modifyMove(ev: PointerEvent): void {
@@ -507,8 +749,7 @@ export class SketchController {
       }
       const p = this.vertexDragPoint(ev, d);
       if (!p) return;
-      const base = this.session.state;
-      d.state = { ...base, loops: base.loops.map((l, li) => (li === d.li ? moveVertex(l, d.vi, p) : l)) };
+      d.state = this.movedState(d, p);
       this.redraw();
       return;
     }
@@ -519,11 +760,12 @@ export class SketchController {
     }
   }
 
-  private vertexDragPoint(ev: PointerEvent, d: { li: number; vi: number }): Point2 | null {
+  private vertexDragPoint(ev: PointerEvent, d: VertexHit): Point2 | null {
     const hit = this.host.vp.planePoint(ev, this.z);
     if (!hit) return null;
-    const loop = this.session.state.loops[d.li]!;
-    const n = loop.length;
+    const pts = curvePts(this.session.state, d);
+    const n = pts.length;
+    const closed = d.set === 'loops';
     const inc = this.host.snapIncrement();
     const m = this.host.vp.local(ev);
     let p: Point2 = [hit.x, hit.y];
@@ -544,7 +786,8 @@ export class SketchController {
       if (this.host.ortho() !== ev.shiftKey) {
         // 이웃 꼭짓점과 수평/수직 정렬 (±3°)
         const tn = Math.tan(ORTHO_TOL);
-        for (const nb of [loop[(d.vi - 1 + n) % n]!, loop[(d.vi + 1) % n]!]) {
+        const nbs = [d.vi - 1, d.vi + 1].filter((k) => closed || (k >= 0 && k < n)).map((k) => pts[(k + n) % n]!);
+        for (const nb of nbs) {
           const dx = p[0] - nb[0];
           const dy = p[1] - nb[1];
           if (!ay && Math.abs(dy) <= tn * Math.abs(dx)) {
@@ -561,56 +804,128 @@ export class SketchController {
     return [roundTo(p[0], 0), roundTo(p[1], 0)];
   }
 
-  /** 수정 도구: 선택한 꼭짓점 또는 루프 삭제 */
+  /** 수정 도구: 선택한 꼭짓점 또는 곡선 삭제 */
   deleteSelection(): void {
     const sel = this.selection;
     const s = this.session.state;
-    const l = sel ? s.loops[sel.li] : undefined;
-    if (!sel || !l) return;
-    if (sel.vi !== null) {
-      const nl = deleteVertex(l, sel.vi);
-      if (!canCloseLoop(nl)) return this.host.toast(t('sketch.msg.tooFewVertices'));
-      this.selection = null;
-      return this.apply('sketch.step.delete', { ...s, loops: s.loops.map((x, i) => (i === sel.li ? nl : x)) });
-    }
+    if (!sel || !(sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i])) return;
+    const pts = curvePts(s, sel);
     this.selection = null;
-    this.apply('sketch.step.delete', { ...s, loops: s.loops.filter((_, i) => i !== sel.li) });
+    if (sel.vi === null) return this.apply('sketch.step.delete', setCurve(s, sel, null));
+    if (sel.set === 'loops') {
+      const nl = deleteVertex(pts, sel.vi);
+      if (!canCloseLoop(nl)) return this.host.toast(t('sketch.msg.tooFewVertices'));
+      return this.apply('sketch.step.delete', setCurve(s, sel, nl));
+    }
+    const nl = deleteOpenVertex(pts, sel.vi);
+    this.apply('sketch.step.delete', setCurve(s, sel, nl.length >= 2 ? nl : null));
   }
 
-  // ───────── 간격띄우기 · 모깎기 ─────────
-  private offsetAt(ev: PointerEvent): { li: number; inside: boolean; loop: LoopVertex[] | null } | null {
-    const he = this.hitEdge(ev);
+  // ───────── 선 선택 · 간격띄우기 · 모깎기 호 ─────────
+  private pickAt(ev: PointerEvent): PickEdge | null {
+    const m = this.host.vp.local(ev);
+    let best = 7;
+    let res: PickEdge | null = null;
+    for (const e of this.host.elementEdges()) {
+      const [a, b] = [e.seg[0]!, e.seg[1]!];
+      const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
+      for (const z of [...e.zs, this.z]) {
+        const d = this.screenDist(m, pts, z);
+        if (d < best) {
+          best = d;
+          res = e;
+        }
+      }
+    }
+    return res;
+  }
+
+  private offsetAt(ev: PointerEvent): { i: number; inside: boolean; loop: LoopVertex[] | null } | null {
+    const he = this.hitEdge(ev, ['loops']);
     if (!he) return null;
-    const L = this.state.loops[he.li]!;
+    const L = this.state.loops[he.i]!;
     const hp = this.host.vp.planePoint(ev, this.z);
     const inside = !!hp && insidePolygon([hp.x, hp.y], tessellateLoop(L));
-    return { li: he.li, inside, loop: offsetLoop(L, inside ? -this.options.offset : this.options.offset) };
+    return { i: he.i, inside, loop: offsetLoop(L, inside ? -this.options.offset : this.options.offset) };
+  }
+
+  /** 모깎기 호 계산: 꼭짓점 하나, 또는 두 선. 결과 상태나 오류 */
+  private filletState(
+    s: SketchState,
+    v: VertexHit | null,
+    a: EdgeHit | null,
+    b: EdgeHit | null,
+  ): { state: SketchState; pts: Loop; closed: boolean } | { error: TermKey; max?: number } {
+    const R = this.options.fillet;
+    if (v) {
+      const pts = curvePts(s, v);
+      const closed = v.set === 'loops';
+      const r = filletAt(pts, v.vi, R, closed);
+      if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
+      return { state: setCurve(s, v, r.loop), pts: r.loop, closed };
+    }
+    if (!a || !b) return { error: 'sketch.msg.filletPick' };
+    if (a.set === 'loops' && b.set === 'loops' && a.i !== b.i) return { error: 'sketch.msg.filletNotEnds' };
+    const same = sameRef(a, b);
+    const prep = prepareTwoLineFillet(
+      { pts: curvePts(s, a), closed: a.set === 'loops', ei: a.ei },
+      { pts: curvePts(s, b), closed: b.set === 'loops', ei: b.ei },
+      same,
+    );
+    if (!prep.ok) return { error: FILLET_ERRORS[prep.reason]! };
+    if (prep.kind === 'adjacent') {
+      const pts = curvePts(s, a);
+      const closed = a.set === 'loops';
+      const r = filletAt(pts, prep.vi, R, closed);
+      if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
+      return { state: setCurve(s, a, r.loop), pts: r.loop, closed };
+    }
+    const r = filletAt(prep.chain, prep.vi, R, prep.closed);
+    if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
+    const base = { ...s, opens: s.opens.filter((_, k) => k !== a.i && k !== b.i) };
+    const state = prep.closed ? { ...base, loops: [...s.loops, r.loop] } : withOpens(base, [r.loop]);
+    return { state, pts: r.loop, closed: prep.closed };
   }
 
   private toolHover(ev: PointerEvent): void {
-    let next: { loop: Loop; li: number | null } | null = null;
-    let hv: { li: number; vi: number } | null = null;
+    let prev: SketchController['toolPreview'] = null;
+    let hv: VertexHit | null = null;
+    let he: EdgeHit | null = null;
+    let pick: PickEdge | null = null;
     if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
-      if (r) next = r.loop ? { loop: r.loop, li: r.li } : { loop: [], li: r.li };
+      if (r) prev = { pts: r.loop ?? [], closed: true, hl: { set: 'loops', i: r.i } };
+    } else if (this.tool === 'pick') {
+      pick = this.pickAt(ev);
     } else {
       hv = this.hitVertex(ev);
-      if (hv) {
-        const r = filletLoop(this.state.loops[hv.li]!, hv.vi, this.options.fillet);
-        if (r.ok) next = { loop: r.loop, li: null };
+      he = hv ? null : this.hitEdge(ev);
+      const first = this.filletFirst;
+      if (hv || (he && first && !(sameRef(he, first) && he.ei === first.ei))) {
+        const r = this.filletState(this.state, hv, first, he);
+        if ('state' in r) prev = { pts: r.pts, closed: r.closed, hl: null };
       }
     }
-    const key = JSON.stringify([next, hv]);
+    const key = JSON.stringify([prev, hv, he, pick?.seg]);
     if (key === this.toolKey) return;
     this.toolKey = key;
-    this.toolPreview = next;
+    this.toolPreview = prev;
     this.hoverV = hv;
+    this.hoverE = he;
+    this.hoverPick = pick;
     this.redraw();
   }
 
   private toolClick(ev: PointerEvent): void {
     const s = this.session.state;
-    if (this.tool === 'offset') {
+    if (this.tool === 'pick') {
+      const e = this.pickAt(ev);
+      if (!e) return this.host.toast(t('sketch.msg.pickNone'));
+      const before = s.loops.length;
+      const next = withOpens(s, [e.seg]);
+      this.apply('sketch.step.pick', next);
+      if (next.loops.length > before) this.host.toast(t('sketch.msg.loopClosed'));
+    } else if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
       if (!r) return this.host.toast(t('sketch.msg.offsetPick'));
       const d = fmtS(this.options.offset);
@@ -618,19 +933,35 @@ export class SketchController {
       this.apply('sketch.step.offset', { ...s, loops: [...s.loops, r.loop] });
       this.host.toast(tf(r.inside ? 'sketch.msg.offsetDoneIn' : 'sketch.msg.offsetDoneOut', { d }));
     } else {
+      // 모깎기 호: 꼭짓점 클릭 = 바로, 선 클릭 = 두 번째 선을 기다림
       const hv = this.hitVertex(ev);
-      if (!hv) return this.host.toast(t('sketch.msg.filletPick'));
-      const r = filletLoop(s.loops[hv.li]!, hv.vi, this.options.fillet);
-      if (!r.ok) {
-        const key: TermKey = r.reason === 'tooLarge' ? 'sketch.msg.filletTooLarge' : r.reason === 'notLines' ? 'sketch.msg.filletNotLines' : r.reason === 'straight' ? 'sketch.msg.filletStraight' : 'sketch.msg.filletOverlap';
-        return this.host.toast(tf(key, { max: fmtS(r.max ?? 0) }));
+      const he = hv ? null : this.hitEdge(ev);
+      if (!hv && !he) {
+        this.filletFirst = null;
+        this.redraw();
+        return this.host.toast(t('sketch.msg.filletPick'));
       }
-      this.apply('sketch.step.fillet', { ...s, loops: s.loops.map((l, i) => (i === hv.li ? r.loop : l)) });
+      if (he && !this.filletFirst) {
+        if (bulgeOf(curvePts(s, he)[he.ei]!)) return this.host.toast(t('sketch.msg.filletNotLines'));
+        this.filletFirst = he;
+        this.host.toast(t('sketch.msg.filletSecond'));
+        this.toolKey = '';
+        this.redraw();
+        this.host.changed();
+        return;
+      }
+      if (he && this.filletFirst && sameRef(he, this.filletFirst) && he.ei === this.filletFirst.ei) return;
+      const r = this.filletState(s, hv, hv ? null : this.filletFirst, he);
+      this.filletFirst = null;
+      if ('error' in r) {
+        this.redraw();
+        this.host.changed();
+        return this.host.toast(tf(r.error, { max: fmtS(r.max ?? 0) }));
+      }
+      this.apply('sketch.step.fillet', r.state);
       this.host.toast(tf('sketch.msg.filletDone', { r: fmtS(this.options.fillet) }));
     }
-    this.toolKey = '';
-    this.toolPreview = null;
-    this.hoverV = null;
+    this.resetHover();
     this.redraw();
   }
 
@@ -653,8 +984,9 @@ export class SketchController {
     }
     const s = this.session.state;
     if (e.key === 'Escape') {
-      if (s.arcEnd || s.center) this.session.apply(t('sketch.step.cancelInput'), { ...s, arcEnd: null, center: null });
-      else if (s.chain.length || s.rectStart) this.session.apply(t('sketch.step.cancelInput'), clearPending(s));
+      // 진행 중인 입력 취소·체인 끝내기(그린 선은 남음) → 모깎기 첫 선 해제 → 수정 도구 → 선택 해제
+      if (hasPending(s)) this.rightClick();
+      else if (this.filletFirst) this.filletFirst = null;
       else if (this.tool !== 'modify') return this.setTool('modify'), true;
       else this.selection = null;
       this.redraw();
@@ -666,7 +998,7 @@ export class SketchController {
       return true;
     }
     if (e.key === 'Enter') {
-      if ((this.tool === 'line' || this.tool === 'arc') && s.chain.length && !s.arcEnd) this.closeChain();
+      if (CHAIN_TOOLS.includes(this.tool) && s.chain.length && !s.arcEnd) this.closeChain();
       return true;
     }
     return false;
@@ -679,6 +1011,7 @@ export class SketchController {
       const ph = t(this.tool === 'offset' ? 'sketch.input.offset' : 'sketch.input.fillet');
       return this.host.numInput.open(at, size, first, ph, (v) => this.applyOption(v));
     }
+    if (this.tool === 'pick') return;
     if (this.tool === 'modify') {
       if (this.selection?.vi == null) return this.host.toast(t('sketch.msg.pickVertexFirst'));
       return this.host.numInput.open(at, size, first, t('sketch.input.vertex'), (v) => this.applyVertexNumeric(v));
@@ -690,6 +1023,8 @@ export class SketchController {
     const s = this.state;
     if (!this.anchor()) return t('sketch.input.xy');
     if (this.tool === 'arc' && s.arcEnd) return t('sketch.input.arcRadius');
+    if (this.tool === 'arcCenter') return t(s.arcStart ? 'sketch.input.arcAngle' : 'sketch.input.radius');
+    if (this.tool === 'arcTangent') return t('sketch.input.tangent');
     if (this.tool === 'circle' || this.tool === 'polygon') return t('sketch.input.radius');
     if (this.tool === 'rect') return t('sketch.input.rect');
     return t('sketch.input.length');
@@ -702,8 +1037,7 @@ export class SketchController {
     if (this.tool === 'offset') this.options.offset = v;
     else this.options.fillet = v;
     this.host.toast(tf(this.tool === 'offset' ? 'sketch.msg.offsetSet' : 'sketch.msg.filletSet', { v: fmtS(v) }));
-    this.toolKey = '';
-    this.toolPreview = null;
+    this.resetHover();
     this.redraw();
     this.host.changed();
   }
@@ -714,10 +1048,10 @@ export class SketchController {
     const parsed = parseNumbers(str);
     if (!parsed || parsed.values.length !== 2) return this.host.toast(t('sketch.msg.vertexFormat'));
     const s = this.session.state;
-    const cur = s.loops[sel.li]![sel.vi]!;
+    const cur = curvePts(s, sel)[sel.vi]!;
     const [a, b] = parsed.values as [number, number];
     const p: Point2 = parsed.relative ? [roundTo(cur[0] + a, 0), roundTo(cur[1] + b, 0)] : [roundTo(a, 0), roundTo(b, 0)];
-    this.apply('sketch.step.vertex', { ...s, loops: s.loops.map((l, i) => (i === sel.li ? moveVertex(l, sel.vi!, p) : l)) });
+    this.apply('sketch.step.vertex', setCurve(s, sel, moveVertex(curvePts(s, sel), sel.vi, p)));
   }
 
   applyNumeric(str: string): void {
@@ -736,6 +1070,12 @@ export class SketchController {
       const b = bulgeByRadius(start, e, values[0]!, left ? -1 : 1);
       if (b === null) return this.host.toast(tf('sketch.msg.arcRadiusSmall', { min: fmtS(Math.hypot(e[0] - start[0], e[1] - start[1]) / 2) }));
       return this.commitArc(b);
+    }
+    // 중심-끝 호 끝: 숫자 하나 = 중심각(°). 음수면 시계, 양수면 지금 커서를 돌린 방향(없으면 반시계)
+    if (this.tool === 'arcCenter' && s.arcStart && values.length === 1 && !relative) {
+      const deg = values[0]!;
+      const dir = deg < 0 || this.sweep.acc < 0 ? -1 : 1;
+      return this.commitCenterArc(Math.min(Math.abs(deg), 359.9) * (Math.PI / 180) * dir);
     }
     const sign = (k: 0 | 1) => (pv && a && pv[k] < a[k] ? -1 : 1);
     let p: Point2;
@@ -797,6 +1137,14 @@ export class SketchController {
     this.group.add(o);
   }
 
+  private edgePts(r: EdgeHit): Point2[] {
+    const pts = curvePts(this.state, r);
+    if (!pts) return [];
+    const p = pts[r.ei]!;
+    const q = pts[(r.ei + 1) % pts.length]!;
+    return [xy(p), ...(bulgeOf(p) ? arcPoints(p, q, bulgeOf(p)) : []), xy(q)];
+  }
+
   redraw(): void {
     this.clearGroup();
     const s = this.state;
@@ -806,40 +1154,89 @@ export class SketchController {
       labels.push({ text, x: p[0], y: p[1], z: this.z, kind, dx, dy });
     let snap: Point2 | null = null;
     const sel = this.tool === 'modify' ? this.selection : null;
-    const offsetLi = this.tool === 'offset' ? this.toolPreview?.li ?? null : null;
+    const hl = this.toolPreview?.hl ?? null;
 
-    s.loops.forEach((l, li) => this.line(tessellateLoop(l), { loop: true, color: (sel && sel.li === li) || offsetLi === li ? BLUE : SK_COLOR }));
-    if (this.toolPreview?.loop.length) this.line(tessellateLoop(this.toolPreview.loop), { loop: true, color: BLUE, dashed: true, opacity: 0.9 });
+    this.forEachCurve((ref, pts, closed) => {
+      const blue = sameRef(sel, ref) || sameRef(hl, ref);
+      this.line(closed ? tessellateLoop(pts) : tessellateChain(pts), { loop: closed, color: blue ? BLUE : SK_COLOR });
+    });
+    if (this.toolPreview?.pts.length) {
+      const tp = this.toolPreview;
+      this.line(tp.closed ? tessellateLoop(tp.pts) : tessellateChain(tp.pts), { loop: tp.closed, color: BLUE, dashed: true, opacity: 0.9 });
+    }
+    if (this.filletFirst) this.line(this.edgePts(this.filletFirst), { color: BLUE });
+    if (this.tool === 'fillet' && this.hoverE && !this.toolPreview) this.line(this.edgePts(this.hoverE), { color: BLUE, opacity: 0.6 });
+    if (this.hoverPick) {
+      const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
+      this.line([xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], { color: BLUE, dashed: true });
+    }
 
-    if (sel && sel.vi !== null && s.loops[sel.li]) {
-      const l = s.loops[sel.li]!;
-      const n = l.length;
-      const v = l[sel.vi]!;
-      for (const nb of [l[(sel.vi - 1 + n) % n]!, l[(sel.vi + 1) % n]!]) label(fmtS(Math.hypot(nb[0] - v[0], nb[1] - v[1])), [(nb[0] + v[0]) / 2, (nb[1] + v[1]) / 2]);
-      this.points([xy(v)], BLUE, 10);
+    if (sel && sel.vi !== null) {
+      const l = sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i];
+      if (l) {
+        const n = l.length;
+        const v = l[sel.vi]!;
+        const closed = sel.set === 'loops';
+        for (const k of [sel.vi - 1, sel.vi + 1]) {
+          if (!closed && (k < 0 || k >= n)) continue;
+          const nb = l[(k + n) % n]!;
+          label(fmtS(Math.hypot(nb[0] - v[0], nb[1] - v[1])), [(nb[0] + v[0]) / 2, (nb[1] + v[1]) / 2]);
+        }
+        this.points([xy(v)], BLUE, 10);
+      }
     }
     if ((this.tool === 'modify' || this.tool === 'fillet') && this.hoverV && !this.drag?.moved) {
-      const hv = s.loops[this.hoverV.li]?.[this.hoverV.vi];
+      const c = this.hoverV.set === 'loops' ? s.loops[this.hoverV.i] : s.opens[this.hoverV.i];
+      const hv = c?.[this.hoverV.vi];
       if (hv) snap = xy(hv);
     }
 
     const ch = tessellateChain(s.chain);
+    const lastPt = s.chain.length ? xy(s.chain[s.chain.length - 1]!) : null;
     if (this.tool === 'arc') {
       if (ch.length > 1) this.line(ch);
-      const a = s.chain.length ? xy(s.chain[s.chain.length - 1]!) : null;
-      if (a && !s.arcEnd && pv) {
-        this.line([a, pv.p], { dashed: true, opacity: 0.6 });
-        const len = Math.hypot(pv.p[0] - a[0], pv.p[1] - a[1]);
-        if (len > 0) label(tf('sketch.label.chord', { l: fmtS(len) }), [(a[0] + pv.p[0]) / 2, (a[1] + pv.p[1]) / 2]);
+      if (lastPt && !s.arcEnd && pv) {
+        this.line([lastPt, pv.p], { dashed: true, opacity: 0.6 });
+        const len = Math.hypot(pv.p[0] - lastPt[0], pv.p[1] - lastPt[1]);
+        if (len > 0) label(tf('sketch.label.chord', { l: fmtS(len) }), [(lastPt[0] + pv.p[0]) / 2, (lastPt[1] + pv.p[1]) / 2]);
       }
-      if (a && s.arcEnd) {
+      if (lastPt && s.arcEnd) {
         const e = s.arcEnd;
-        const b = pv ? bulgeThrough(a, e, pv.p) : 0;
+        const b = pv ? bulgeThrough(lastPt, e, pv.p) : 0;
         if (b) {
-          this.line([a, ...arcPoints(a, e, b), e]);
-          const ai = arcInfo(a, e, b);
-          label(tf('sketch.label.arc', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }), arcMid(a, e, b));
-        } else this.line([a, e], { dashed: true, opacity: 0.6 });
+          this.line([lastPt, ...arcPoints(lastPt, e, b), e]);
+          const ai = arcInfo(lastPt, e, b);
+          label(tf('sketch.label.arc', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }), arcMid(lastPt, e, b));
+        } else this.line([lastPt, e], { dashed: true, opacity: 0.6 });
+      }
+    } else if (this.tool === 'arcTangent') {
+      if (ch.length > 1) this.line(ch);
+      if (lastPt && s.chain.length >= 2 && pv && !samePoint(pv.p, lastPt)) {
+        const b = bulgeTangent(lastPt, endTangent(s.chain)!, pv.p);
+        if (b) {
+          this.line([lastPt, ...arcPoints(lastPt, pv.p, b), pv.p], { opacity: 0.85 });
+          const ai = arcInfo(lastPt, pv.p, b);
+          label(tf('sketch.label.arc', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }), arcMid(lastPt, pv.p, b));
+        } else this.line([lastPt, pv.p], { opacity: 0.85 });
+      }
+      if (s.chain.length < 2) for (const c of s.opens) this.points([xy(c[0]!), xy(c[c.length - 1]!)], BLUE, 9); // 이어 그릴 수 있는 끝점
+    } else if (this.tool === 'arcCenter' && s.center) {
+      const c = s.center;
+      if (!s.arcStart && pv) {
+        const r = Math.hypot(pv.p[0] - c[0], pv.p[1] - c[1]);
+        this.line([c, pv.p], { dashed: true, opacity: 0.6 });
+        if (r > 0) label(tf('sketch.label.radius', { r: fmtS(r) }), [(c[0] + pv.p[0]) / 2, (c[1] + pv.p[1]) / 2]);
+      } else if (s.arcStart) {
+        const sw = this.sweep.acc;
+        this.line([c, s.arcStart], { dashed: true, opacity: 0.5 });
+        if (Math.abs(sw) > 1e-3) {
+          const arc = centerArc(c, s.arcStart, sw);
+          this.line(tessellateChain(arc), { opacity: 0.85 });
+          const end = xy(arc[arc.length - 1]!);
+          this.line([c, end], { dashed: true, opacity: 0.5 });
+          const r = Math.hypot(s.arcStart[0] - c[0], s.arcStart[1] - c[1]);
+          label(tf('sketch.label.arc', { r: fmtS(r), deg: fmtS((sw * 180) / Math.PI) }), end, undefined, 0, -18);
+        }
       }
     } else if ((this.tool === 'circle' || this.tool === 'polygon') && s.center && pv) {
       const c = s.center;
@@ -854,12 +1251,11 @@ export class SketchController {
       }
     } else if (this.tool === 'line') {
       if (s.chain.length) this.line(pv ? [...ch, pv.p] : ch);
-      if (s.chain.length && pv) {
-        const a = xy(s.chain[s.chain.length - 1]!);
-        const len = Math.hypot(pv.p[0] - a[0], pv.p[1] - a[1]);
+      if (lastPt && pv) {
+        const len = Math.hypot(pv.p[0] - lastPt[0], pv.p[1] - lastPt[1]);
         if (len > 0) {
-          label(fmtS(len), [(a[0] + pv.p[0]) / 2, (a[1] + pv.p[1]) / 2]);
-          let deg = (Math.atan2(pv.p[1] - a[1], pv.p[0] - a[0]) * 180) / Math.PI;
+          label(fmtS(len), [(lastPt[0] + pv.p[0]) / 2, (lastPt[1] + pv.p[1]) / 2]);
+          let deg = (Math.atan2(pv.p[1] - lastPt[1], pv.p[0] - lastPt[0]) * 180) / Math.PI;
           if (deg < 0) deg += 360;
           label(`∠ ${fmtS(deg)}°`, pv.p, 'ang', 34, -18);
         }
@@ -872,7 +1268,7 @@ export class SketchController {
       const hh = Math.abs(b[1] - a[1]);
       if (w > 0) label(fmtS(w), [(a[0] + b[0]) / 2, a[1]]);
       if (hh > 0) label(fmtS(hh), [b[0], (a[1] + b[1]) / 2]);
-    }
+    } else if (ch.length > 1) this.line(ch);
     if (pv?.guide) {
       const { a, ang } = pv.guide;
       const F = this.host.vp.view.halfHeight * 6;
@@ -880,8 +1276,8 @@ export class SketchController {
     }
     if (pv?.align) this.line([pv.align, pv.p], { color: ORANGE, dashed: true, opacity: 0.8 });
 
-    const verts: Point2[] = [...s.loops.flatMap((l) => l.map(xy)), ...s.chain.map(xy)];
-    for (const q of [s.rectStart, s.arcEnd, s.center]) if (q) verts.push(q);
+    const verts: Point2[] = [...s.loops.flatMap((l) => l.map(xy)), ...s.opens.flatMap((l) => l.map(xy)), ...s.chain.map(xy)];
+    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart]) if (q) verts.push(q);
     if (pv && this.tool !== 'modify') verts.push(pv.p);
     this.points(verts, SK_COLOR, 5);
     if (pv?.snap) snap = pv.p;
@@ -893,7 +1289,7 @@ export class SketchController {
   /** 전체 보기 범위에 넣을 점 */
   boundsPoints(): THREE.Vector3[] {
     const s = this.state;
-    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.chain.map(xy)];
+    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.opens.flatMap((l) => tessellateChain(l)), ...s.chain.map(xy)];
     return pts.map((p) => new THREE.Vector3(p[0], p[1], this.z));
   }
 
@@ -913,26 +1309,28 @@ export class SketchController {
       case 'arc':
         if (!s.chain.length) return t('hint.arc.start');
         return t(s.arcEnd ? 'hint.arc.through' : 'hint.arc.end');
+      case 'arcCenter':
+        if (!s.center) return t('hint.arcCenter.center');
+        return t(s.arcStart ? 'hint.arcCenter.end' : 'hint.arcCenter.start');
+      case 'arcTangent':
+        return t(s.chain.length >= 2 ? 'hint.arcTangent.end' : 'hint.arcTangent.start');
       case 'circle':
         return t(a ? 'hint.circle.next' : 'hint.circle.start');
       case 'polygon':
         return tf(a ? 'hint.polygon.next' : 'hint.polygon.start', { n: this.options.sides });
+      case 'pick':
+        return t('hint.pick');
       case 'offset':
         return tf('hint.offset', { d: fmtS(this.options.offset) });
       case 'fillet':
-        return tf('hint.fillet', { r: fmtS(this.options.fillet) });
+        return tf(this.filletFirst ? 'hint.fillet.second' : 'hint.fillet', { r: fmtS(this.options.fillet) });
     }
   }
 
   /** 진행 중인 점 수 (속성창) */
   pendingCount(): number {
     const s = this.state;
-    return s.chain.length + [s.rectStart, s.arcEnd, s.center].filter(Boolean).length;
-  }
-
-  /** 정밀 표기 */
-  static fmtXY(p: Point2): string {
-    return `X ${fmt(p[0])}   Y ${fmt(p[1])}`;
+    return s.chain.length + [s.rectStart, s.arcEnd, s.center, s.arcStart].filter(Boolean).length;
   }
 }
 

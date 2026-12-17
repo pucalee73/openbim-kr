@@ -177,3 +177,104 @@ test('IFC 내보내기: 호는 IfcIndexedPolyCurve로', async ({ page }) => {
   await page.getByTestId('ifc-close').click();
   await expect(page.getByTestId('ifc-dialog')).toBeHidden();
 });
+
+// ── 작업 5 나머지: 우클릭 끝내기, 모깎기 호(두 선), 중심-끝 호, 접선 끝 호, 선 선택 ──
+
+const sketchCounts = (page: Page) =>
+  page.evaluate(() => {
+    const s = (window as any).__openbim.app.sketch.session.state;
+    return { loops: s.loops.length, opens: s.opens.length, chain: s.chain.length };
+  });
+
+async function clickAt(page: Page, x: number, y: number, button: 'left' | 'right' = 'left') {
+  const p = await screen(page, x, y);
+  await page.mouse.move(p.x, p.y);
+  await page.mouse.click(p.x, p.y, { button });
+}
+
+test('우클릭으로 선 끝내기 → 열린 선 둘을 모깎기 호로 이어 닫기', async ({ page }) => {
+  await rb(page, 'extrude');
+  await rb(page, 'tool-line');
+  await typeValue(page, '0,0');
+  await typeValue(page, '3000,0');
+  await clickAt(page, 3000, 800, 'right');
+  await expect(page.getByTestId('toast')).toHaveText('선 끝냄 — 열린 선으로 남음');
+  expect(await sketchCounts(page)).toEqual({ loops: 0, opens: 1, chain: 0 });
+  await typeValue(page, '4000,1000');
+  await typeValue(page, '4000,3000');
+  await typeValue(page, '0,3000');
+  await typeValue(page, '0,1000');
+  await clickAt(page, 2000, 2000, 'right');
+  await expect(page.getByTestId('prop-opens')).toContainText('2개');
+  // 닫히지 않은 채로 [완료] → 거부, 스케치는 그대로
+  await rb(page, 'finish');
+  await expect(page.getByTestId('toast')).toContainText('닫히지 않은 선이 2개');
+  expect(await count(page)).toBe(0);
+  // 모깎기 호: 아래 선 → 오른쪽 선 (교점까지 늘여 이음), 다시 아래 선 → 왼쪽 선 (닫힘)
+  await rb(page, 'tool-fillet');
+  await clickAt(page, 1500, 0);
+  await expect(page.getByTestId('toast')).toHaveText('두 번째 선을 클릭하세요');
+  await clickAt(page, 4000, 2000);
+  expect(await sketchCounts(page)).toEqual({ loops: 0, opens: 1, chain: 0 });
+  await clickAt(page, 1000, 0);
+  await clickAt(page, 0, 2000);
+  expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
+  await rb(page, 'finish');
+  expect(await count(page)).toBe(1);
+  const arcs = await page.evaluate(() => (window as any).__openbim.store.query().all('element')[0].recipe.profile.arcs.length);
+  expect(arcs).toBe(2);
+});
+
+test('중심-끝 호: 커서를 돌린 방향으로 반원, 선으로 이어 닫기', async ({ page }) => {
+  await rb(page, 'extrude');
+  await rb(page, 'tool-arcCenter');
+  await clickAt(page, 8000, 1500);
+  await clickAt(page, 9000, 1500);
+  for (let a = 15; a <= 180; a += 15) {
+    const p = await screen(page, 8000 + 1000 * Math.cos((a * Math.PI) / 180), 1500 + 1000 * Math.sin((a * Math.PI) / 180));
+    await page.mouse.move(p.x, p.y);
+  }
+  await clickAt(page, 7000, 1500);
+  expect(await sketchCounts(page)).toEqual({ loops: 0, opens: 1, chain: 0 });
+  await rb(page, 'tool-line');
+  await typeValue(page, '7000,1500');
+  await typeValue(page, '9000,1500');
+  await clickAt(page, 8000, 0, 'right');
+  expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
+  await rb(page, 'finish');
+  // 반원이 위쪽(반시계)으로 그려졌는지: 면적 = π·1000²/2, 호 중간점 y > 1500
+  const el = await page.evaluate(() => (window as any).__openbim.store.query().all('element')[0].recipe.profile);
+  expect(el.arcs).toHaveLength(1);
+  expect(el.arcs[0].mid[1]).toBeGreaterThan(2400);
+  await expect(page.getByTestId('prop-footprintArea')).toContainText('1.5708 m²');
+});
+
+test('접선 끝 호: 선에서 이어 반원, Enter로 닫기 · 선 선택으로 같은 외곽 복사', async ({ page }) => {
+  await rb(page, 'extrude');
+  await rb(page, 'tool-line');
+  await typeValue(page, '0,0');
+  await typeValue(page, '2000,0');
+  await rb(page, 'tool-arcTangent');
+  await clickAt(page, 2000, 2000);
+  await rb(page, 'tool-line');
+  await typeValue(page, '0,2000');
+  await page.keyboard.press('Enter');
+  expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
+  await rb(page, 'finish');
+  expect(await count(page)).toBe(1);
+  await expect(page.getByTestId('prop-footprintArea')).toContainText(`${((4e6 + (Math.PI * 1e6) / 2) / 1e6).toFixed(4)} m²`);
+
+  // 선 선택: 방금 만든 요소의 모서리 네 개를 골라 같은 외곽의 새 요소
+  await page.keyboard.press('Escape');
+  await rb(page, 'extrude');
+  await rb(page, 'tool-pick');
+  for (const [x, y] of [[1000, 0], [3000, 1000], [1000, 2000], [0, 1000]] as const) await clickAt(page, x, y);
+  expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
+  await rb(page, 'finish');
+  expect(await count(page)).toBe(2);
+  const areas = await page.evaluate(() => {
+    const { store } = (window as any).__openbim;
+    return store.query().all('element').map((e: any) => Math.round(store.query().derived(e, store.registry).footprintArea));
+  });
+  expect(areas[0]).toBe(areas[1]);
+});

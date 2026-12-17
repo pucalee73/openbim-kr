@@ -4,6 +4,7 @@ import { isSimplePolygon } from '../model/geometry2d';
 import {
   arcInfo,
   bulgeOf,
+  canCloseLoop,
   loopArea,
   tessellateLoop,
   withBulge,
@@ -172,10 +173,10 @@ export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
 
 export type FilletResult =
   | { ok: true; loop: LoopVertex[] }
-  | { ok: false; reason: 'notLines' | 'straight' | 'radius' | 'tooLarge' | 'overlap'; max?: number };
+  | { ok: false; reason: 'notLines' | 'straight' | 'radius' | 'tooLarge' | 'overlap' | 'endpoint'; max?: number };
 
-/** 직선 두 개가 만나는 꼭짓점 vi를 반지름 R의 접하는 호로 모깎기 */
-export function filletLoop(loop: Loop, vi: number, R: number): FilletResult {
+/** 직선 두 개가 만나는 꼭짓점 vi를 반지름 R의 접하는 호로 모깎기. closed=false면 열린 선(겹침 검사는 [완료] 때) */
+export function filletLoop(loop: Loop, vi: number, R: number, closed = true): FilletResult {
   const n = loop.length;
   const p = loop[(vi - 1 + n) % n]!;
   const v = loop[vi]!;
@@ -199,7 +200,7 @@ export function filletLoop(loop: Loop, vi: number, R: number): FilletResult {
     withBulge(rp([v[0] - d1[0] * t, v[1] - d1[1] * t]), Math.tan(phi / 4)),
     rp([v[0] + d2[0] * t, v[1] + d2[1] * t]),
   );
-  if (!isSimplePolygon(tessellateLoop(out))) return { ok: false, reason: 'overlap' };
+  if (closed && !isSimplePolygon(tessellateLoop(out))) return { ok: false, reason: 'overlap' };
   return { ok: true, loop: out };
 }
 
@@ -257,4 +258,192 @@ export function scaleCircle(loop: Loop, R: number): LoopVertex[] | null {
   if (!c || !(R >= 0.5)) return null;
   const k = R / c.radius;
   return loop.map((v) => withBulge(rp([c.center[0] + (v[0] - c.center[0]) * k, c.center[1] + (v[1] - c.center[1]) * k]), bulgeOf(v)));
+}
+
+// ───────── 열린 선 · 접선 호 · 중심-끝 호 · 두 선 모깎기 (작업 5 나머지) ─────────
+
+const sub = (a: Point2 | LoopVertex, b: Point2 | LoopVertex): Point2 => [a[0] - b[0], a[1] - b[1]];
+const cross2 = (a: Point2, b: Point2) => a[0] * b[1] - a[1] * b[0];
+const dot2 = (a: Point2, b: Point2) => a[0] * b[0] + a[1] * b[1];
+const unit = (v: Point2): Point2 => {
+  const l = Math.hypot(v[0], v[1]);
+  return [v[0] / l, v[1] / l];
+};
+
+/** 열린 선을 뒤집는다 (벌지 부호와 위치도 맞춤) */
+export function reverseChain(chain: Loop): LoopVertex[] {
+  const n = chain.length;
+  const out: LoopVertex[] = [];
+  for (let i = n - 1; i >= 0; i--) out.push(withBulge(xy(chain[i]!), i > 0 ? -bulgeOf(chain[i - 1]!) : 0));
+  return out;
+}
+
+/** a의 끝과 b의 시작이 같은 점이면 이어 붙인다 */
+function concat(a: Loop, b: Loop): LoopVertex[] {
+  return [...a.slice(0, -1), withBulge(xy(a[a.length - 1]!), bulgeOf(b[0]!)), ...b.slice(1)];
+}
+
+/**
+ * 끝점이 맞닿은 열린 선들을 잇고, 시작과 끝이 만나는 선은 닫힌 루프로 옮긴다.
+ * 레빗처럼 선을 따로 그려도(선 선택·우클릭으로 끊은 선 포함) 이어지면 하나의 루프가 된다.
+ */
+export function joinOpens(loops: readonly Loop[], opens: readonly Loop[]): { loops: Loop[]; opens: Loop[] } {
+  const outLoops = [...loops];
+  let work: LoopVertex[][] = opens.filter((c) => c.length >= 2).map((c) => [...c]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < work.length && !changed; i++) {
+      const a = work[i]!;
+      if (a.length >= 2 && samePoint(a[0]!, a[a.length - 1]!)) {
+        const loop = a.slice(0, -1);
+        if (canCloseLoop(loop)) {
+          outLoops.push(loop);
+          work.splice(i, 1);
+          changed = true;
+        }
+        continue;
+      }
+      for (let j = i + 1; j < work.length && !changed; j++) {
+        const b = work[j]!;
+        let merged: LoopVertex[] | null = null;
+        const aS = a[0]!;
+        const aE = a[a.length - 1]!;
+        if (samePoint(aE, b[0]!)) merged = concat(a, b);
+        else if (samePoint(aE, b[b.length - 1]!)) merged = concat(a, reverseChain(b));
+        else if (samePoint(aS, b[b.length - 1]!)) merged = concat(b, a);
+        else if (samePoint(aS, b[0]!)) merged = concat(reverseChain(b), a);
+        if (merged) {
+          work = work.filter((_, k) => k !== i && k !== j);
+          work.push(merged);
+          changed = true;
+        }
+      }
+    }
+  }
+  return { loops: outLoops, opens: work };
+}
+
+
+/** 열린 선 끝(마지막 점)에서의 진행 방향 (단위 벡터). 점이 하나뿐이면 null */
+export function endTangent(chain: Loop): Point2 | null {
+  const n = chain.length;
+  if (n < 2) return null;
+  const a = chain[n - 2]!;
+  const b = chain[n - 1]!;
+  const d = unit(sub(b, a));
+  const bu = bulgeOf(a);
+  if (!bu) return d;
+  // 호 끝의 접선 = 현 방향을 중심각의 절반만큼 더 돌린 방향
+  const half = (4 * Math.atan(bu)) / 2;
+  return [d[0] * Math.cos(half) - d[1] * Math.sin(half), d[0] * Math.sin(half) + d[1] * Math.cos(half)];
+}
+
+/** 시작점 s에서 방향 t로 접하며 e에서 끝나는 호의 벌지 (e가 접선 위면 0 = 직선) */
+export function bulgeTangent(s: Point2, t: Point2, e: Point2): number {
+  const d = sub(e, s);
+  if (Math.hypot(d[0], d[1]) < 1e-9) return 0;
+  const half = Math.atan2(cross2(t, d), dot2(t, d)); // 접선과 현 사이 각 = 중심각/2
+  if (Math.abs(half) < 1e-6) return 0;
+  return Math.tan(half / 2);
+}
+
+/** 중심 c, 시작점 s, 부호 있는 중심각 sweep의 호. 180°를 넘으면 두 호로 나눈다 */
+export function centerArc(c: Point2, s: Point2, sweep: number): LoopVertex[] {
+  const r = Math.hypot(s[0] - c[0], s[1] - c[1]);
+  const a0 = Math.atan2(s[1] - c[1], s[0] - c[0]);
+  const at = (a: number): Point2 => rp([c[0] + r * Math.cos(a), c[1] + r * Math.sin(a)]);
+  const start = rp(s);
+  if (Math.abs(sweep) <= Math.PI + 1e-9) return [withBulge(start, Math.tan(sweep / 4)), at(a0 + sweep)];
+  const half = sweep / 2;
+  return [withBulge(start, Math.tan(half / 4)), withBulge(at(a0 + half), Math.tan(half / 4)), at(a0 + sweep)];
+}
+
+/** 모깎기: 닫힌 루프 또는 열린 선(closed=false, 끝점은 안 됨)의 꼭짓점 vi */
+export function filletAt(points: Loop, vi: number, R: number, closed: boolean): FilletResult {
+  if (!closed && (vi <= 0 || vi >= points.length - 1)) return { ok: false, reason: 'endpoint' };
+  return filletLoop(points, vi, R, closed);
+}
+
+export type TwoLineFillet =
+  | { ok: true; kind: 'adjacent'; vi: number }
+  | { ok: true; kind: 'ends'; chain: LoopVertex[]; closed: boolean; vi: number }
+  | { ok: false; reason: 'notLines' | 'parallel' | 'notEnds' | 'flipped' };
+
+/**
+ * 두 선 모깎기 준비(레빗 "모깎기 호"): 두 직선 변을 고른다.
+ * - 같은 루프·열린 선에서 이웃한 두 변 → 공유 꼭짓점에서 모깎기 (kind 'adjacent')
+ * - 서로 다른 열린 선의 끝 변(또는 같은 열린 선의 처음·마지막 변) → 두 선을 교점까지 자르거나 늘여
+ *   하나로 이은 뒤 그 꼭짓점에서 모깎기 (kind 'ends')
+ * 실제 호는 filletAt으로 만든다.
+ */
+export function prepareTwoLineFillet(
+  A: { pts: Loop; closed: boolean; ei: number },
+  B: { pts: Loop; closed: boolean; ei: number },
+  sameCurve: boolean,
+): TwoLineFillet {
+  const edge = (c: { pts: Loop; closed: boolean; ei: number }) => {
+    const n = c.pts.length;
+    const a = c.pts[c.ei]!;
+    const b = c.pts[(c.ei + 1) % n]!;
+    return { a, b, bulge: bulgeOf(a), n };
+  };
+  const ea = edge(A);
+  const eb = edge(B);
+  if (ea.bulge || eb.bulge) return { ok: false, reason: 'notLines' };
+  if (sameCurve) {
+    const n = A.pts.length;
+    const lastEdge = A.closed ? n - 1 : n - 2;
+    const next = (e: number) => (A.closed ? (e + 1) % n : e + 1);
+    if (next(A.ei) === B.ei && (A.closed || B.ei <= lastEdge)) return { ok: true, kind: 'adjacent', vi: B.ei };
+    if (next(B.ei) === A.ei && (A.closed || A.ei <= lastEdge)) return { ok: true, kind: 'adjacent', vi: A.ei };
+    if (A.closed) return { ok: false, reason: 'notEnds' };
+  }
+  if (A.closed || B.closed) return { ok: false, reason: 'notEnds' };
+  // 끝 변인지: 처음 변(0)이면 시작점이, 마지막 변(n-2)이면 끝점이 자유단
+  const freeEnd = (c: { pts: Loop; ei: number }): 'start' | 'end' | null =>
+    c.ei === c.pts.length - 2 ? 'end' : c.ei === 0 ? 'start' : null;
+  let fa = freeEnd(A);
+  let fb = freeEnd(B);
+  if (!fa || !fb) return { ok: false, reason: 'notEnds' };
+  if (sameCurve) {
+    if (A.ei === B.ei) return { ok: false, reason: 'notEnds' };
+    fa = A.ei === 0 ? 'start' : 'end';
+    fb = B.ei === 0 ? 'start' : 'end';
+  }
+  const da = sub(ea.b, ea.a);
+  const db = sub(eb.b, eb.a);
+  if (Math.abs(cross2(unit(da), unit(db))) < 1e-9) return { ok: false, reason: 'parallel' };
+  const X = lineIntersect(xy(ea.a), da, xy(eb.a), db)!;
+  const pick = (pts: Loop, f: 'start' | 'end'): 'start' | 'end' => {
+    if (pts.length !== 2) return f;
+    // 선 하나짜리: 교점에 가까운 끝을 옮긴다
+    const d0 = Math.hypot(pts[0]![0] - X[0], pts[0]![1] - X[1]);
+    const d1 = Math.hypot(pts[1]![0] - X[0], pts[1]![1] - X[1]);
+    return d0 < d1 ? 'start' : 'end';
+  };
+  if (!sameCurve) {
+    fa = pick(A.pts, fa);
+    fb = pick(B.pts, fb);
+  }
+  // A는 X에서 끝나게, B는 X에서 시작하게 방향을 맞춘다
+  const a = fa === 'end' ? [...A.pts] : reverseChain(A.pts);
+  const b = fb === 'start' ? [...B.pts] : reverseChain(B.pts);
+  const Xr = rp(X);
+  const moveEnd = (c: LoopVertex[], at: number) => {
+    const old = c[at]!;
+    const other = at === 0 ? c[1]! : c[c.length - 2]!;
+    const before = sub(old, other);
+    c[at] = withBulge(Xr, bulgeOf(old));
+    return dot2(before, sub(Xr, other)) > 0; // 선 방향이 뒤집히지 않았나
+  };
+  if (!moveEnd(a, a.length - 1) || !moveEnd(b, 0)) return { ok: false, reason: 'flipped' };
+  if (sameCurve) {
+    // 같은 열린 선의 처음·마지막 변: 양 끝을 X로 모아 닫힌 루프
+    const loop = a.slice(0, -1);
+    loop[0] = withBulge(Xr, bulgeOf(loop[0]!));
+    return { ok: true, kind: 'ends', chain: loop, closed: true, vi: 0 };
+  }
+  const chain = concat(a, b);
+  return { ok: true, kind: 'ends', chain, closed: false, vi: a.length - 1 };
 }

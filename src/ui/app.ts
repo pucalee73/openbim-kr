@@ -20,14 +20,15 @@ import { ModelView } from './modelView';
 import { NumberInput, Overlays, Toast } from './overlays';
 import { elementProps, projectProps, sketchProps, type PropsActions } from './propsPanel';
 import { Ribbon } from './ribbon';
-import { SketchController, type SketchOptions, type SketchTool } from './sketch/sketchTool';
+import { DRAW_TOOLS, SketchController, type PickEdge, type SketchOptions, type SketchTool } from './sketch/sketchTool';
 import { ViewCube } from './viewCube';
 import { Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude',
-  MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', CI: 'tool-circle', PG: 'tool-polygon', OF: 'tool-offset', FL: 'tool-fillet',
+  MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
+  CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet',
 };
 
 export class App {
@@ -275,6 +276,7 @@ export class App {
         ortho: () => this.ortho,
         snapIncrement: () => this.snapInc,
         elementSnapPoints: () => this.elementSnapPoints(editId),
+        elementEdges: () => this.elementEdges(editId),
         changed: () => this.refresh(),
       },
       this.executor,
@@ -306,10 +308,26 @@ export class App {
     return out;
   }
 
+  /** 선 선택용: 다른 요소의 평면 변(호 포함)과 그 변이 놓인 아래·위 높이 */
+  private elementEdges(except: GlobalId | null): PickEdge[] {
+    const out: PickEdge[] = [];
+    for (const el of this.store.query().all('element')) {
+      if (el.id === except) continue;
+      const shape = this.modelView.shapeOf(el.id);
+      if (!shape) continue;
+      const loop = shape.loop;
+      loop.forEach((v, i) => {
+        const w = loop[(i + 1) % loop.length]!;
+        out.push({ seg: [v, [w[0], w[1]]], zs: [shape.baseZ, shape.baseZ + shape.height] });
+      });
+    }
+    return out;
+  }
+
   private exitSketch(): void {
     const sk = this.sketch;
     if (!sk) return;
-    if (!sk.editingId && sk.tool !== 'modify' && sk.tool !== 'offset' && sk.tool !== 'fillet') this.sketchDefaults.tool = sk.tool;
+    if (!sk.editingId && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
     if (sk.editingId) this.modelView.setVisible(sk.editingId, true);
     sk.dispose();
     this.sketch = null;
@@ -395,6 +413,11 @@ export class App {
   private bindCanvas(): void {
     const c = this.viewport.canvas;
     c.addEventListener('pointerdown', (e) => {
+      if (e.button === 2) {
+        // 우클릭: 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
+        this.sketch?.rightClick();
+        return;
+      }
       if (e.button !== 0) return;
       this.numInput.close();
       if (this.sketch) return this.sketch.pointerDown(e);
