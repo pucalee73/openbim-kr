@@ -161,13 +161,14 @@ export function loopToProfile(loop: Loop): Profile {
 export const profileArea = (profile: Profile): number => loopArea(profileToLoop(profile));
 
 /**
- * 입력 정리: 좌표 0.01 mm 반올림, 반시계 방향으로 맞춤(호 번호도 함께 바꿈), 호는 변 번호순.
- * 호 없는 프로파일은 arcs를 두지 않는다.
+ * 입력 정리: 꼭짓점 0.01 mm 반올림, 반시계 방향으로 맞춤(호 번호도 함께 바꿈), 호는 변 번호순.
+ * 호의 중간점은 반올림하지 않는다: 반지름·중심각에서 계산한 작도점이라, 반올림하면 반지름이 어긋난다
+ * (예: R 2000 → 2000.01). 호 없는 프로파일은 arcs를 두지 않는다.
  */
 export function normalizeProfile(outerIn: readonly Point2[], arcsIn: readonly ProfileArc[] = []): Profile {
   const r = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
   let outer = outerIn.map(r);
-  let arcs = arcsIn.map((a) => ({ edge: a.edge, mid: r(a.mid) }));
+  let arcs = arcsIn.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1]] as Point2 }));
   const n = outer.length;
   if (profileArea(arcs.length ? { outer, arcs } : { outer }) < 0) {
     // 뒤집으면 꼭짓점 k' = n-1-k, 변 e(k→k+1)는 변 n-2-e(꼭짓점 n-2-e → n-1-e)가 된다

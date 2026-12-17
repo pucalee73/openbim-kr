@@ -214,3 +214,47 @@ export function deleteVertex(loop: Loop, vi: number): LoopVertex[] {
 export function moveVertex(loop: Loop, vi: number, to: Point2): LoopVertex[] {
   return loop.map((v, i) => (i === vi ? withBulge(to, bulgeOf(v)) : v));
 }
+
+const sameXY = (a: Point2 | LoopVertex, b: Point2 | LoopVertex) => samePoint(a, b);
+
+/**
+ * 면 그립(옆면 밀고 당기기): i번 직선 변을 바깥 법선 방향으로 s만큼 평행 이동하고, 이웃 직선 변은 방향을 유지한 채
+ * 교점으로 다시 맞춘다(오목 다각형 포함). 이웃 변이 뒤집히거나 자기 교차하면 null.
+ * 반시계 루프 기준. 호에 닿은 변에는 쓰지 않는다.
+ */
+export function pushEdge(loop: Loop, i: number, s: number): LoopVertex[] | null {
+  const m = loop.length;
+  const a = loop[i]!;
+  const b = loop[(i + 1) % m]!;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const L = Math.hypot(dx, dy);
+  const n: Point2 = [dy / L, -dx / L];
+  const a2: Point2 = [a[0] + n[0] * s, a[1] + n[1] * s];
+  const b2: Point2 = [b[0] + n[0] * s, b[1] + n[1] * s];
+  const prev = loop[(i - 1 + m) % m]!;
+  const next = loop[(i + 2) % m]!;
+  const pa = lineIntersect(a2, [dx, dy], xy(prev), [a[0] - prev[0], a[1] - prev[1]]) ?? a2;
+  const pb = lineIntersect(a2, [dx, dy], xy(next), [next[0] - b[0], next[1] - b[1]]) ?? b2;
+  const out: LoopVertex[] = loop.map((v) => v);
+  out[i] = withBulge(rp(pa), bulgeOf(a));
+  out[(i + 1) % m] = withBulge(rp(pb), bulgeOf(b));
+  for (let k = 0; k < m; k++) if (sameXY(out[k]!, out[(k + 1) % m]!)) return null;
+  for (const k of [(i - 1 + m) % m, (i + 1) % m]) {
+    const o0 = loop[k]!;
+    const o1 = loop[(k + 1) % m]!;
+    const n0 = out[k]!;
+    const n1 = out[(k + 1) % m]!;
+    if ((o1[0] - o0[0]) * (n1[0] - n0[0]) + (o1[1] - o0[1]) * (n1[1] - n0[1]) <= 0) return null;
+  }
+  if (loopArea(out) < 1 || !isSimplePolygon(tessellateLoop(out))) return null;
+  return out;
+}
+
+/** 원을 반지름 R로 (중심 유지) */
+export function scaleCircle(loop: Loop, R: number): LoopVertex[] | null {
+  const c = circleInfo(loop);
+  if (!c || !(R >= 0.5)) return null;
+  const k = R / c.radius;
+  return loop.map((v) => withBulge(rp([c.center[0] + (v[0] - c.center[0]) * k, c.center[1] + (v[1] - c.center[1]) * k]), bulgeOf(v)));
+}

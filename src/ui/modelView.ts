@@ -1,0 +1,135 @@
+// 모델 → three.js 메시. 저장소 이벤트의 "다시 계산할 요소"만 새로 만든다.
+// 그립 드래그 같은 미리보기는 모델을 바꾸지 않고 메시만 임시로 바꾼다(놓을 때 명령 1회).
+import * as THREE from 'three';
+import type { GlobalId } from '../model/globalId';
+import { profileToLoop, tessellateLoop, type Loop } from '../model/profile';
+import type { ModelStore } from '../model/store';
+import type { Element } from '../model/types';
+import type { Viewport } from './viewport';
+
+/** 화면에 그릴 익스트루전 형상 (절대 좌표) */
+export interface ExtrusionShape {
+  readonly loop: Loop;
+  /** 아래면 절대 Z (mm) */
+  readonly baseZ: number;
+  readonly height: number;
+}
+
+const COLOR = 0xd6d6d6;
+const COLOR_SELECTED = 0xa9c8f5;
+const edgeMat = new THREE.LineBasicMaterial({ color: 0x1e2328 });
+const edgeMatSelected = new THREE.LineBasicMaterial({ color: 0x1f6fd1 });
+
+export class ModelView {
+  readonly group = new THREE.Group();
+  private readonly meshes = new Map<GlobalId, THREE.Mesh>();
+  private selected: GlobalId | null = null;
+
+  constructor(
+    private readonly vp: Viewport,
+    private readonly store: ModelStore,
+  ) {
+    vp.scene.add(this.group);
+    store.subscribe((ev) => {
+      for (const id of ev.affected.removed) this.drop(id);
+      for (const id of ev.affected.regenerate) this.rebuild(id);
+      vp.requestRender();
+    });
+    for (const el of store.query().all('element')) this.rebuild(el.id);
+  }
+
+  /** 요소의 현재 형상 (모델 기준) */
+  shapeOf(id: GlobalId): ExtrusionShape | null {
+    const q = this.store.query();
+    const el = q.get(id, 'element');
+    if (!el) return null;
+    return elementShape(el, q.baseZ(el, this.store.registry), Number(this.store.registry.valueOf(el.params, 'height')));
+  }
+
+  private drop(id: GlobalId): void {
+    const m = this.meshes.get(id);
+    if (!m) return;
+    this.group.remove(m);
+    dispose(m);
+    this.meshes.delete(id);
+  }
+
+  private rebuild(id: GlobalId): void {
+    const shape = this.shapeOf(id);
+    this.drop(id);
+    if (!shape) return;
+    this.put(id, shape);
+  }
+
+  private put(id: GlobalId, shape: ExtrusionShape): void {
+    const m = buildMesh(shape);
+    m.userData.id = id;
+    this.meshes.set(id, m);
+    this.group.add(m);
+    this.applyLook(id);
+  }
+
+  /** 미리보기: 모델은 그대로 두고 메시만 바꾼다. null이면 모델대로 되돌림 */
+  preview(id: GlobalId, shape: ExtrusionShape | null): void {
+    this.drop(id);
+    const s = shape ?? this.shapeOf(id);
+    if (s) this.put(id, s);
+    this.vp.requestRender();
+  }
+
+  setVisible(id: GlobalId, visible: boolean): void {
+    const m = this.meshes.get(id);
+    if (m) m.visible = visible;
+    this.vp.requestRender();
+  }
+
+  setSelected(id: GlobalId | null): void {
+    const prev = this.selected;
+    this.selected = id;
+    if (prev) this.applyLook(prev);
+    if (id) this.applyLook(id);
+    this.vp.requestRender();
+  }
+
+  private applyLook(id: GlobalId): void {
+    const m = this.meshes.get(id);
+    if (!m) return;
+    const sel = id === this.selected;
+    (m.material as THREE.MeshLambertMaterial).color.set(sel ? COLOR_SELECTED : COLOR);
+    (m.children[0] as THREE.LineSegments).material = sel ? edgeMatSelected : edgeMat;
+  }
+
+  pick(ev: { clientX: number; clientY: number }): GlobalId | null {
+    const hit = this.vp.intersect(ev, [...this.meshes.values()].filter((m) => m.visible));
+    return hit ? (hit.object.userData.id as GlobalId) : null;
+  }
+
+  bounds(): THREE.Box3 {
+    const box = new THREE.Box3();
+    for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);
+    return box;
+  }
+}
+
+export function elementShape(el: Element, baseZ: number, height: number): ExtrusionShape {
+  return { loop: profileToLoop(el.recipe.profile), baseZ, height };
+}
+
+function buildMesh(shape: ExtrusionShape): THREE.Mesh {
+  const outline = new THREE.Shape(tessellateLoop(shape.loop).map(([x, y]) => new THREE.Vector2(x, y)));
+  const geo = new THREE.ExtrudeGeometry(outline, { depth: shape.height, bevelEnabled: false, steps: 1 });
+  const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.z = shape.baseZ;
+  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), edgeMat));
+  return mesh;
+}
+
+function dispose(o: THREE.Object3D): void {
+  o.traverse((c) => {
+    const m = c as THREE.Mesh;
+    m.geometry?.dispose();
+    const mat = m.material as THREE.Material | undefined;
+    if (mat && mat !== edgeMat && mat !== edgeMatSelected) mat.dispose();
+  });
+}

@@ -75,6 +75,57 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
   },
 });
 
+// ── 익스트루전 여러 개 만들기 (스케치에 닫힌 루프가 여럿일 때 [완료]) ──
+export interface ExtrusionCreateManyArgs {
+  levelId: GlobalId;
+  typeId?: GlobalId;
+  profiles: { profile: Point2[]; arcs?: ProfileArc[] }[];
+  height: number;
+  baseOffset?: number;
+  name?: string;
+}
+
+export const extrusionCreateMany = defineCommand<ExtrusionCreateManyArgs, { elementIds: GlobalId[] }>({
+  name: 'extrusion.createMany',
+  termKey: 'command.extrusion.createMany',
+  description:
+    '같은 레벨·높이로 프로파일마다 익스트루전을 하나씩 만든다. 실행 취소 1단계. 스케치 하나에 닫힌 루프가 여럿일 때 쓴다. 프로파일 형식은 extrusion.create와 같다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      levelId: globalId,
+      typeId: globalId,
+      profiles: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: { profile, arcs },
+          required: ['profile'],
+          ...threePointsUnlessArcs,
+          additionalProperties: false,
+        },
+      },
+      height: positiveLength,
+      baseOffset: { type: 'number' },
+      name: nonBlank,
+    },
+    required: ['levelId', 'profiles', 'height'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    if (args.typeId && !tx.get(args.typeId, 'type')) throw new CommandError('type.notFound', `없는 유형: ${args.typeId}`);
+    const elementIds: GlobalId[] = [];
+    for (const p of args.profiles) {
+      const entities = newExtrusion({ ...args, profile: p.profile, arcs: p.arcs }, newId);
+      tx.add(...entities);
+      elementIds.push(entities[0]!.id);
+    }
+    return { elementIds };
+  },
+});
+
 // ── 익스트루전 편집 (스케치 편집 완료, 면 그립) ──
 export interface ExtrusionEditArgs {
   elementId: GlobalId;
@@ -207,6 +258,7 @@ export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
 
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
+  extrusionCreateMany,
   extrusionEdit,
   paramsSet,
   entityRename,

@@ -130,14 +130,16 @@ function profileCurve(E: (body: string) => string, el: ExtrusionInput): string {
     return E(`IFCPOLYLINE((${[...ids, ids[0]].join(',')}))`);
   }
   const coords: string[] = [];
+  // 꼭짓점은 입력 정밀도(0.01 mm), 호 중간점은 작도점이라 유효숫자 12자리
   const add = (p: Point2) => coords.push(`(${stepLength(p[0])},${stepLength(p[1])})`);
+  const addMid = (p: Point2) => coords.push(`(${stepReal(p[0])},${stepReal(p[1])})`);
   const segments: string[] = [];
   let current = add(pts[0]!);
   for (let i = 0; i < pts.length; i++) {
     const last = i === pts.length - 1;
     const mid = arcs.get(i);
     if (mid) {
-      const m = add(mid);
+      const m = addMid(mid);
       const end = last ? 1 : add(pts[i + 1]!);
       segments.push(`IFCARCINDEX((${current},${m},${end}))`);
       current = end;

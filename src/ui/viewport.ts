@@ -1,5 +1,5 @@
-// 3D 뷰포트: Z-up 직교 투영, 휠 줌(커서 중심) · 휠 드래그 팬 · Shift+휠 드래그 회전.
-// 작업 5(STEP 01 기능 이식)에서 뷰큐브·스케치·그립이 여기에 붙는다.
+// 3D 뷰포트: Z-up 직교 투영, 휠 줌(커서 중심) · 휠 드래그 팬 · Shift+휠 드래그 회전 · 휠 더블클릭 전체 보기.
+// 화면 좌표 변환, 작업면 교차, 오버레이 층, 뷰 애니메이션을 다른 UI 부품(스케치·그립·뷰큐브)에 내준다.
 import * as THREE from 'three';
 
 export interface ViewState {
@@ -12,13 +12,20 @@ export interface ViewState {
   halfHeight: number;
 }
 
-const CAMERA_DISTANCE = 500_000;
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
 
-const direction = (theta: number, phi: number) =>
+const CAMERA_DISTANCE = 500_000;
+export const HOME_VIEW = { theta: -Math.PI / 4, phi: Math.atan(1 / Math.SQRT2) };
+
+export const viewDirection = (theta: number, phi: number) =>
   new THREE.Vector3(Math.cos(phi) * Math.cos(theta), Math.cos(phi) * Math.sin(theta), Math.sin(phi));
 const upVector = (theta: number, phi: number) =>
   new THREE.Vector3(-Math.sin(phi) * Math.cos(theta), -Math.sin(phi) * Math.sin(theta), Math.cos(phi));
-const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+const TAU = Math.PI * 2;
 
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
@@ -26,33 +33,76 @@ export class Viewport {
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
   readonly view: ViewState = {
     target: new THREE.Vector3(),
-    theta: -Math.PI / 4,
-    phi: Math.atan(1 / Math.SQRT2),
+    theta: HOME_VIEW.theta,
+    phi: HOME_VIEW.phi,
     halfHeight: 6000,
   };
+  /** 라벨·그립·스냅 표시를 얹는 층 (마우스 이벤트는 자식이 직접 받음) */
+  readonly overlay: HTMLDivElement;
+  /** 화면을 그린 뒤 부르는 함수들 (오버레이 위치 갱신 등) */
+  private readonly renderHooks = new Set<() => void>();
+  /** 카메라가 바뀔 때 부르는 함수들 */
+  private readonly cameraHooks = new Set<() => void>();
+  /** 전체 보기 범위를 알려 주는 함수 (모델·스케치) */
+  boundsProvider: () => THREE.Box3 = () => new THREE.Box3();
   private dirty = true;
   private drag: { mode: 'pan' | 'orbit'; x: number; y: number } | null = null;
+  private lastMiddle = 0;
+  private anim: { t0: number; dur: number; th0: number; ph0: number; dth: number; dph: number; then?: () => void } | null = null;
+  private readonly raycaster = new THREE.Raycaster();
 
   constructor(private readonly host: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true });
     this.renderer.setPixelRatio(window.devicePixelRatio);
     host.appendChild(this.renderer.domElement);
+    this.overlay = document.createElement('div');
+    this.overlay.className = 'overlay';
+    host.appendChild(this.overlay);
     this.scene.background = new THREE.Color(0xffffff);
     this.setupScene();
     this.bindInput();
     new ResizeObserver(() => this.resize()).observe(host);
     this.resize();
-    const loop = () => {
+    const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
+    const loop = (now: number) => {
       requestAnimationFrame(loop);
+      if (this.anim) {
+        const a = this.anim;
+        const k = Math.min(1, (now - a.t0) / a.dur);
+        this.view.theta = a.th0 + a.dth * ease(k);
+        this.view.phi = a.ph0 + a.dph * ease(k);
+        if (k >= 1) this.anim = null;
+        this.updateCamera();
+        if (k >= 1) a.then?.();
+      }
       if (!this.dirty) return;
       this.dirty = false;
       this.renderer.render(this.scene, this.camera);
+      for (const f of this.renderHooks) f();
     };
     requestAnimationFrame(loop);
   }
 
+  get canvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
+  }
+  get width(): number {
+    return this.host.clientWidth;
+  }
+  get height(): number {
+    return this.host.clientHeight;
+  }
+
   requestRender(): void {
     this.dirty = true;
+  }
+  onRender(f: () => void): () => void {
+    this.renderHooks.add(f);
+    return () => this.renderHooks.delete(f);
+  }
+  onCamera(f: () => void): () => void {
+    this.cameraHooks.add(f);
+    return () => this.cameraHooks.delete(f);
   }
 
   private setupScene(): void {
@@ -60,6 +110,9 @@ export class Viewport {
     const sun = new THREE.DirectionalLight(0xffffff, 1.7);
     sun.position.set(0.45, -0.7, 1);
     this.scene.add(sun);
+    const fill = new THREE.DirectionalLight(0xffffff, 0.55);
+    fill.position.set(-0.6, 0.5, 0.3);
+    this.scene.add(fill);
     const grid = new THREE.GridHelper(100_000, 100, 0xd3d8dd, 0xebeef0);
     grid.rotation.x = Math.PI / 2;
     this.scene.add(grid);
@@ -74,42 +127,122 @@ export class Viewport {
 
   updateCamera(): void {
     const { target, theta, phi, halfHeight } = this.view;
-    const aspect = this.host.clientWidth / Math.max(1, this.host.clientHeight);
+    const aspect = this.width / Math.max(1, this.height);
     this.camera.left = -halfHeight * aspect;
     this.camera.right = halfHeight * aspect;
     this.camera.top = halfHeight;
     this.camera.bottom = -halfHeight;
-    this.camera.position.copy(target).addScaledVector(direction(theta, phi), CAMERA_DISTANCE);
+    this.camera.position.copy(target).addScaledVector(viewDirection(theta, phi), CAMERA_DISTANCE);
     this.camera.up.copy(upVector(theta, phi));
     this.camera.lookAt(target);
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     this.requestRender();
+    for (const f of this.cameraHooks) f();
   }
 
   private resize(): void {
-    this.renderer.setSize(this.host.clientWidth, this.host.clientHeight);
+    this.renderer.setSize(this.width, this.height);
     this.updateCamera();
   }
 
-  private worldPerPixel(): number {
-    return (2 * this.view.halfHeight) / Math.max(1, this.host.clientHeight);
+  /** 화면 1픽셀에 해당하는 모델 길이 (mm) */
+  worldPerPixel(): number {
+    return (2 * this.view.halfHeight) / Math.max(1, this.height);
   }
 
-  private axes() {
+  axes() {
     return {
       right: new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 0),
       up: new THREE.Vector3().setFromMatrixColumn(this.camera.matrixWorld, 1),
     };
   }
 
+  /** 모델 좌표 → 뷰포트 픽셀 */
+  toScreen(x: number, y: number, z = 0): ScreenPoint {
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height };
+  }
+
+  /** 이벤트 위치 → 뷰포트 픽셀 */
+  local(ev: { clientX: number; clientY: number }): ScreenPoint {
+    const r = this.canvas.getBoundingClientRect();
+    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+  }
+
+  ray(ev: { clientX: number; clientY: number }): THREE.Ray {
+    const r = this.canvas.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    return this.raycaster.ray.clone();
+  }
+
+  intersect(ev: { clientX: number; clientY: number }, objects: THREE.Object3D[]): THREE.Intersection | undefined {
+    this.raycaster.ray.copy(this.ray(ev));
+    return this.raycaster.intersectObjects(objects, false)[0];
+  }
+
+  /** 높이 z인 수평 작업면과 마우스 광선의 교점. 작업면이 화면과 거의 평행하면 null */
+  planePoint(ev: { clientX: number; clientY: number }, z: number): THREE.Vector3 | null {
+    const ray = this.ray(ev);
+    if (Math.abs(ray.direction.z) < 0.02) return null;
+    const p = new THREE.Vector3();
+    return ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), -z), p) ? p : null;
+  }
+
+  /** 시점 이동 (뷰큐브). 방위각은 가까운 쪽으로 돈다 */
+  animateTo(theta: number, phi: number, then?: () => void): void {
+    let dth = theta - this.view.theta;
+    dth = ((((dth % TAU) + TAU + Math.PI) % TAU) - Math.PI);
+    this.anim = { t0: performance.now(), dur: 380, th0: this.view.theta, ph0: this.view.phi, dth, dph: phi - this.view.phi, then };
+  }
+
+  stopAnimation(): void {
+    this.anim = null;
+  }
+
+  /** 전체 보기: boundsProvider의 범위가 화면에 들어오게 */
+  fit(): void {
+    const box = this.boundsProvider().clone();
+    if (box.isEmpty()) box.set(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000));
+    const c = box.getCenter(new THREE.Vector3());
+    this.view.target.copy(c);
+    this.updateCamera();
+    const { right, up } = this.axes();
+    let mr = 0;
+    let mu = 0;
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(c);
+      mr = Math.max(mr, Math.abs(p.dot(right)));
+      mu = Math.max(mu, Math.abs(p.dot(up)));
+    }
+    const aspect = this.width / Math.max(1, this.height);
+    this.view.halfHeight = Math.max(mu, mr / aspect, 50) * 1.2;
+    this.updateCamera();
+  }
+
+  /** 휠 이벤트를 캔버스로 넘긴다 (그립 위에서 휠을 굴려도 줌되게) */
+  forwardWheel(e: WheelEvent): void {
+    e.preventDefault();
+    this.canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: e.deltaY, deltaMode: e.deltaMode, clientX: e.clientX, clientY: e.clientY, cancelable: true }));
+  }
+
   private bindInput(): void {
     const el = this.renderer.domElement;
     el.addEventListener('mousedown', (e) => e.button === 1 && e.preventDefault());
+    el.addEventListener('auxclick', (e) => e.preventDefault());
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 1) return;
       e.preventDefault();
+      const now = performance.now();
+      if (now - this.lastMiddle < 320) {
+        this.lastMiddle = 0;
+        this.fit();
+        return;
+      }
+      this.lastMiddle = now;
+      this.anim = null;
       this.drag = { mode: e.shiftKey ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
       el.setPointerCapture(e.pointerId);
     });
@@ -136,6 +269,7 @@ export class Viewport {
       'wheel',
       (e) => {
         e.preventDefault();
+        this.anim = null;
         const rect = el.getBoundingClientRect();
         const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);
@@ -150,5 +284,10 @@ export class Viewport {
       },
       { passive: false },
     );
+  }
+
+  /** 지금 패닝·회전 중인가 */
+  get navigating(): boolean {
+    return this.drag !== null;
   }
 }
