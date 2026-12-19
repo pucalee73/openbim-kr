@@ -2,6 +2,7 @@
 // 레빗처럼 먼저 선택 → 도구 → 기준점 → 목표점 (또는 대칭축). 숫자 입력: 거리(커서 방향) · x,y · @dx,dy.
 // 도구는 변환만 정하고, 적용은 호스트가 한다(3D = 명령 1회, 스케치 = 세션 1단계).
 import * as THREE from 'three';
+import { addHighlight } from './highlight';
 import { t, tf, type TermKey } from '../i18n';
 import { samePoint } from '../geometry/sketch2d';
 import { arcPoints, bulgeOf, xy, type Loop, type PlaneTransform } from '../model/profile';
@@ -332,7 +333,7 @@ export class TransformTool {
       const a0 = xy(s[0]!);
       const b0 = xy(s[1]!);
       const pts: Point2[] = [a0, ...(bulgeOf(s[0]!) ? arcPoints(s[0]!, s[1]!, bulgeOf(s[0]!)) : []), b0];
-      for (const zz of this.hoverAxis.zs) this.line(pts, zz, false);
+      for (const zz of this.hoverAxis.zs) addHighlight(this.group, pts, zz, 'hover', this.host.vp); // 대칭 축으로 쓸 선 강조
       const dx = b0[0] - a0[0];
       const dy = b0[1] - a0[1];
       const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);
