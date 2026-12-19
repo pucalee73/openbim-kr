@@ -118,3 +118,40 @@ describe('모깎기 호 (두 선)', () => {
     expect(filletAt([[0, 0], [1000, 0], [1000, 1000]], 0, 100, false)).toMatchObject({ ok: false, reason: 'endpoint' });
   });
 });
+
+describe('모깎기 호 반지름 드래그 · 코너 자르기', () => {
+  it('직각 모서리: 커서가 이등분선 위 s만큼이면 R = s / (√2 − 1), 접점은 꼭짓점에서 R', async () => {
+    const { filletCorner, filletRadiusAt } = await import('../../src/geometry/sketch2d');
+    const L: LoopVertex[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
+    const c = filletCorner(L, 2, true)!; // (4000,3000), 안쪽은 (-x,-y)
+    close(c.bis[0], -Math.SQRT1_2);
+    close(c.bis[1], -Math.SQRT1_2);
+    close(c.maxR, 2999.99);
+    // 호 가운데가 커서 투영점에 오는 반지름
+    const s = 200;
+    const R = filletRadiusAt(c, [4000 - s * Math.SQRT1_2, 3000 - s * Math.SQRT1_2]);
+    close(R, s / (Math.SQRT2 - 1), 1e-6);
+    const f = filletAt(L, 2, 500, true);
+    expect(f.ok && f.loop[2]).toEqual([4000, 2500, Math.tan(Math.PI / 8)]);
+    // 바깥쪽 커서 → 음수 반지름 (UI가 거부)
+    expect(filletRadiusAt(c, [5000, 4000])).toBeLessThan(0);
+    // 끝점·직선 꼭짓점은 모서리 아님
+    expect(filletCorner([[0, 0], [1000, 0], [2000, 0]], 1, false)).toBeNull();
+    expect(filletCorner([[0, 0], [1000, 0], [1000, 1000]], 0, false)).toBeNull();
+  });
+
+  it('코너 자르기: 교점을 지나친 선은 클릭한 쪽을 남기고, 모자란 선은 늘인다', () => {
+    const A: LoopVertex[] = [[0, 0], [5000, 0]]; // 세로선 x=3000을 지나침
+    const B: LoopVertex[] = [[3000, 1000], [3000, 4000]]; // 아래로 모자람
+    // 왼쪽을 클릭 → 왼쪽 남김
+    const left = prepareTwoLineFillet({ pts: A, closed: false, ei: 0, click: [1000, 0] }, { pts: B, closed: false, ei: 0, click: [3000, 2000] }, false);
+    expect(left).toMatchObject({ ok: true, kind: 'ends', chain: [[0, 0], [3000, 0], [3000, 4000]] });
+    // 오른쪽을 클릭 → 오른쪽 남김
+    const right = prepareTwoLineFillet({ pts: A, closed: false, ei: 0, click: [4500, 0] }, { pts: B, closed: false, ei: 0, click: [3000, 2000] }, false);
+    expect(right).toMatchObject({ ok: true, kind: 'ends' });
+    if (right.ok && right.kind === 'ends') {
+      expect(right.chain[0]).toEqual([5000, 0]);
+      expect(right.chain[1]).toEqual([3000, 0]);
+    }
+  });
+});

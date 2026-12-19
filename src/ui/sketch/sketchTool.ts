@@ -18,6 +18,9 @@ import {
   deleteVertex,
   endTangent,
   filletAt,
+  filletCorner,
+  filletRadiusAt,
+  type FilletCorner,
   moveVertex,
   offsetLoop,
   polygonLoop,
@@ -71,7 +74,8 @@ export type SketchTool =
   | 'polygon'
   | 'pick'
   | 'offset'
-  | 'fillet';
+  | 'fillet'
+  | 'trim';
 
 /** 새 스케치를 열 때 기억해 둘 수 있는 그리기 도구 */
 export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'arcCenter', 'arcTangent', 'circle', 'polygon', 'pick'];
@@ -128,6 +132,18 @@ interface VertexHit extends CurveRef {
 interface EdgeHit extends CurveRef {
   readonly ei: number;
 }
+/** 모깎기 호·코너 자르기에서 고른 선 (클릭 위치는 자를 때 남길 쪽) */
+type TwoLinePick = EdgeHit & { readonly click: Point2 | null };
+/** 두 선을 한 모서리로 만든 결과 */
+interface TwoLineCorner {
+  readonly chain: Loop;
+  /** 두 선이 만나는 꼭짓점 */
+  readonly vi: number;
+  readonly closed: boolean;
+  /** 자르기·늘이기로 이었나 (false = 원래 이웃한 두 변) */
+  readonly joined: boolean;
+  replace(pts: Loop): SketchState;
+}
 
 interface Preview {
   p: Point2;
@@ -155,6 +171,7 @@ type StepKey =
   | 'sketch.step.clear'
   | 'sketch.step.offset'
   | 'sketch.step.fillet'
+  | 'sketch.step.trim'
   | 'sketch.step.arc'
   | 'sketch.step.pick'
   | 'sketch.step.move'
@@ -219,8 +236,11 @@ export class SketchController {
   /** 간격띄우기·모깎기 미리보기 */
   private toolPreview: { pts: Loop; closed: boolean; hl: CurveRef | null } | null = null;
   private toolKey = '';
-  /** 모깎기 호: 첫 번째로 고른 선 */
-  private filletFirst: EdgeHit | null = null;
+  /** 모깎기 호·코너 자르기: 첫 번째로 고른 선 */
+  private filletFirst: TwoLinePick | null = null;
+  /** 모깎기 호: 두 선을 고른 뒤 반지름 조정 단계 */
+  private filletPair: { base: TwoLineCorner; corner: FilletCorner; R: number } | null = null;
+  private filletLabel: { text: string; at: Point2 } | null = null;
   /** 중심-끝 호: 커서를 따라 쌓은 중심각 */
   private sweep = { acc: 0, last: 0 };
   /** 꼭짓점 드래그 중의 임시 상태 (놓을 때 세션 1단계) */
@@ -298,6 +318,7 @@ export class SketchController {
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
+    this.filletPair = null;
     this.redraw();
     this.host.changed();
   }
@@ -307,6 +328,7 @@ export class SketchController {
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
+    this.filletPair = null;
     this.redraw();
     this.host.changed();
   }
@@ -315,6 +337,7 @@ export class SketchController {
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
+    this.filletPair = null;
     this.apply('sketch.step.clear', EMPTY_SKETCH);
   }
 
@@ -325,6 +348,7 @@ export class SketchController {
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
+    this.filletPair = null;
     this.preview = null;
     this.resetHover();
     const s = this.session.state;
@@ -347,6 +371,10 @@ export class SketchController {
     } else if (s.chain.length) {
       this.apply(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput', endChain(s));
       if (s.chain.length >= 2) this.host.toast(t('sketch.msg.chainEnded'));
+    } else if (this.filletPair) {
+      this.filletPair = null; // 반지름 조정 취소 (두 선 다시 고르기)
+      this.filletLabel = null;
+      this.toolPreview = null;
     } else if (this.filletFirst) {
       this.filletFirst = null;
     }
@@ -633,7 +661,7 @@ export class SketchController {
   pointerDown(ev: PointerEvent): void {
     this.host.numInput.close();
     if (this.tool === 'modify') return this.modifyDown(ev);
-    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'pick') return this.toolClick(ev);
+    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'pick') return this.toolClick(ev);
     const res = this.sketchPoint(ev);
     if (!res) return this.host.toast(t('sketch.msg.planeParallel'));
     this.addPoint(res.p);
@@ -642,7 +670,7 @@ export class SketchController {
   pointerMove(ev: PointerEvent): void {
     this.lastMouse = this.host.vp.local(ev);
     if (this.tool === 'modify') return this.modifyMove(ev);
-    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'pick') return this.toolHover(ev);
+    if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'pick') return this.toolHover(ev);
     this.preview = this.sketchPoint(ev);
     if (this.preview && this.tool === 'arcCenter') this.trackSweep(this.preview.p);
     this.redraw();
@@ -902,71 +930,94 @@ export class SketchController {
     return { i: he.i, inside, loop: offsetLoop(L, inside ? -this.options.offset : this.options.offset) };
   }
 
-  /** 모깎기 호 계산: 꼭짓점 하나, 또는 두 선. 결과 상태나 오류 */
-  private filletState(
-    s: SketchState,
-    v: VertexHit | null,
-    a: EdgeHit | null,
-    b: EdgeHit | null,
-  ): { state: SketchState; pts: Loop; closed: boolean } | { error: TermKey; max?: number } {
-    const R = this.options.fillet;
-    if (v) {
-      const pts = curvePts(s, v);
-      const closed = v.set === 'loops';
-      const r = filletAt(pts, v.vi, R, closed);
-      if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
-      return { state: setCurve(s, v, r.loop), pts: r.loop, closed };
-    }
-    if (!a || !b) return { error: 'sketch.msg.filletPick' };
+  /**
+   * 두 선 → 한 모서리로: 이웃한 두 변이면 그 꼭짓점, 열린 선 끝 변끼리면 교점까지 자르거나 늘여 이은 선.
+   * replace(pts)로 결과 곡선을 스케치에 넣는다. 모깎기 호와 코너 자르기/연장이 같이 쓴다.
+   */
+  private twoLines(s: SketchState, a: TwoLinePick, b: TwoLinePick): TwoLineCorner | { error: TermKey } {
     if (a.set === 'loops' && b.set === 'loops' && a.i !== b.i) return { error: 'sketch.msg.filletNotEnds' };
-    const same = sameRef(a, b);
     const prep = prepareTwoLineFillet(
-      { pts: curvePts(s, a), closed: a.set === 'loops', ei: a.ei },
-      { pts: curvePts(s, b), closed: b.set === 'loops', ei: b.ei },
-      same,
+      { pts: curvePts(s, a), closed: a.set === 'loops', ei: a.ei, click: a.click },
+      { pts: curvePts(s, b), closed: b.set === 'loops', ei: b.ei, click: b.click },
+      sameRef(a, b),
     );
     if (!prep.ok) return { error: FILLET_ERRORS[prep.reason]! };
     if (prep.kind === 'adjacent') {
-      const pts = curvePts(s, a);
       const closed = a.set === 'loops';
-      const r = filletAt(pts, prep.vi, R, closed);
-      if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
-      return { state: setCurve(s, a, r.loop), pts: r.loop, closed };
+      return { chain: curvePts(s, a), vi: prep.vi, closed, joined: false, replace: (pts) => setCurve(s, a, pts) };
     }
-    const r = filletAt(prep.chain, prep.vi, R, prep.closed);
-    if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
     const base = { ...s, opens: s.opens.filter((_, k) => k !== a.i && k !== b.i) };
-    const state = prep.closed ? { ...base, loops: [...s.loops, r.loop] } : withOpens(base, [r.loop]);
-    return { state, pts: r.loop, closed: prep.closed };
+    return {
+      chain: prep.chain,
+      vi: prep.vi,
+      closed: prep.closed,
+      joined: true,
+      replace: (pts) => (prep.closed ? { ...base, loops: [...s.loops, pts] } : withOpens(base, [pts])),
+    };
+  }
+
+  /** 모깎기 호: 반지름 R로 계산한 결과 (R은 0.01 반올림, 범위를 넘으면 최대값으로) */
+  private filletWith(R: number): { state: SketchState; pts: Loop; closed: boolean; R: number } | { error: TermKey; max?: number } {
+    const fp = this.filletPair!;
+    const r0 = Math.min(roundTo(R, 0), Math.floor(fp.corner.maxR * 100) / 100);
+    if (!(r0 > 0)) return { error: 'sketch.msg.filletInside' };
+    const r = filletAt(fp.base.chain, fp.base.vi, r0, fp.base.closed);
+    if (!r.ok) return { error: FILLET_ERRORS[r.reason]!, max: r.max };
+    return { state: fp.base.replace(r.loop), pts: r.loop, closed: fp.base.closed, R: r0 };
+  }
+
+  /** 커서 위치 → 반지름 (스냅 증분으로 반올림) */
+  private filletRadiusFrom(ev: PointerEvent): number | null {
+    const hp = this.host.vp.planePoint(ev, this.z);
+    if (!hp || !this.filletPair) return null;
+    return roundTo(filletRadiusAt(this.filletPair.corner, [hp.x, hp.y]), this.host.snapIncrement());
   }
 
   private toolHover(ev: PointerEvent): void {
     let prev: SketchController['toolPreview'] = null;
-    let hv: VertexHit | null = null;
     let he: EdgeHit | null = null;
     let pick: PickEdge | null = null;
+    let label: { text: string; at: Point2 } | null = null;
     if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
       if (r) prev = { pts: r.loop ?? [], closed: true, hl: { set: 'loops', i: r.i } };
     } else if (this.tool === 'pick') {
       pick = this.pickAt(ev);
+    } else if (this.filletPair) {
+      // 모깎기 호 반지름 조정: 호는 늘 두 선에 접하고, 접점이 따라 움직인다
+      const R = this.filletRadiusFrom(ev);
+      if (R !== null) {
+        const r = this.filletWith(R);
+        if ('state' in r) {
+          this.filletPair.R = r.R;
+          prev = { pts: r.pts, closed: r.closed, hl: null };
+          const c = this.filletPair.corner;
+          const d = r.R * (c.k + 1);
+          label = { text: tf('sketch.label.radius', { r: fmtS(r.R) }), at: [c.X[0] + c.bis[0] * (d - r.R), c.X[1] + c.bis[1] * (d - r.R)] };
+        }
+      }
     } else {
-      hv = this.hitVertex(ev);
-      he = hv ? null : this.hitEdge(ev);
+      he = this.hitEdge(ev);
       const first = this.filletFirst;
-      if (hv || (he && first && !(sameRef(he, first) && he.ei === first.ei))) {
-        const r = this.filletState(this.state, hv, first, he);
-        if ('state' in r) prev = { pts: r.pts, closed: r.closed, hl: null };
+      if (he && first && !(sameRef(he, first) && he.ei === first.ei) && this.tool === 'trim') {
+        // 코너 자르기/연장 미리보기
+        const r = this.twoLines(this.state, first, { ...he, click: this.planeXY(ev) });
+        if (!('error' in r) && r.joined) prev = { pts: r.chain, closed: r.closed, hl: null };
       }
     }
-    const key = JSON.stringify([prev, hv, he, pick?.seg]);
+    const key = JSON.stringify([prev, he, pick?.seg, label?.text]);
     if (key === this.toolKey) return;
     this.toolKey = key;
     this.toolPreview = prev;
-    this.hoverV = hv;
     this.hoverE = he;
     this.hoverPick = pick;
+    this.filletLabel = label;
     this.redraw();
+  }
+
+  private planeXY(ev: PointerEvent): Point2 | null {
+    const hp = this.host.vp.planePoint(ev, this.z);
+    return hp ? [hp.x, hp.y] : null;
   }
 
   private toolClick(ev: PointerEvent): void {
@@ -985,35 +1036,77 @@ export class SketchController {
       if (!r.loop) return this.host.toast(tf(r.inside ? 'sketch.msg.offsetFailIn' : 'sketch.msg.offsetFailOut', { d }));
       this.apply('sketch.step.offset', { ...s, loops: [...s.loops, r.loop] });
       this.host.toast(tf(r.inside ? 'sketch.msg.offsetDoneIn' : 'sketch.msg.offsetDoneOut', { d }));
+    } else if (this.filletPair) {
+      // 반지름 조정 중 클릭 = 지금 반지름으로 확정
+      const R = this.filletRadiusFrom(ev) ?? this.filletPair.R;
+      return this.commitFillet(R);
     } else {
-      // 모깎기 호: 꼭짓점 클릭 = 바로, 선 클릭 = 두 번째 선을 기다림
-      const hv = this.hitVertex(ev);
-      const he = hv ? null : this.hitEdge(ev);
-      if (!hv && !he) {
+      // 모깎기 호 · 코너 자르기/연장: 선 두 개를 차례로
+      const he = this.hitEdge(ev);
+      if (!he) {
         this.filletFirst = null;
+        this.filletPair = null;
         this.redraw();
-        return this.host.toast(t('sketch.msg.filletPick'));
+        this.host.changed();
+        return this.host.toast(t(this.tool === 'trim' ? 'sketch.msg.trimPick' : 'sketch.msg.filletPick'));
       }
-      if (he && !this.filletFirst) {
-        if (bulgeOf(curvePts(s, he)[he.ei]!)) return this.host.toast(t('sketch.msg.filletNotLines'));
-        this.filletFirst = he;
+      if (bulgeOf(curvePts(s, he)[he.ei]!)) return this.host.toast(t('sketch.msg.filletNotLines'));
+      const pickNow: TwoLinePick = { ...he, click: this.planeXY(ev) };
+      if (!this.filletFirst) {
+        this.filletFirst = pickNow;
         this.host.toast(t('sketch.msg.filletSecond'));
         this.toolKey = '';
         this.redraw();
         this.host.changed();
         return;
       }
-      if (he && this.filletFirst && sameRef(he, this.filletFirst) && he.ei === this.filletFirst.ei) return;
-      const r = this.filletState(s, hv, hv ? null : this.filletFirst, he);
+      if (sameRef(he, this.filletFirst) && he.ei === this.filletFirst.ei) return;
+      const r = this.twoLines(s, this.filletFirst, pickNow);
       this.filletFirst = null;
+      this.filletPair = null;
       if ('error' in r) {
         this.redraw();
         this.host.changed();
-        return this.host.toast(tf(r.error, { max: fmtS(r.max ?? 0) }));
+        return this.host.toast(t(r.error));
       }
-      this.apply('sketch.step.fillet', r.state);
-      this.host.toast(tf('sketch.msg.filletDone', { r: fmtS(this.options.fillet) }));
+      if (this.tool === 'trim') {
+        if (!r.joined) {
+          this.redraw();
+          this.host.changed();
+          return this.host.toast(t('sketch.msg.trimAlready'));
+        }
+        const before = s.loops.length;
+        const next = r.replace(r.chain);
+        this.apply('sketch.step.trim', next);
+        this.host.toast(t(next.loops.length > before ? 'sketch.msg.loopClosed' : 'sketch.msg.trimDone'));
+      } else {
+        const corner = filletCorner(r.chain, r.vi, r.closed);
+        if (!corner) {
+          this.redraw();
+          return this.host.toast(t('sketch.msg.filletStraight'));
+        }
+        // 반지름 조정 단계로: 처음엔 지난번 반지름(범위 안으로), 마우스를 움직이면 따라 바뀜
+        this.filletPair = { base: r, corner, R: Math.min(this.options.fillet, corner.maxR) };
+        const first = this.filletWith(this.filletPair.R);
+        if ('state' in first) this.toolPreview = { pts: first.pts, closed: first.closed, hl: null };
+        this.redraw();
+        this.host.changed();
+        return;
+      }
     }
+    this.resetHover();
+    this.redraw();
+  }
+
+  /** 모깎기 호 확정 */
+  private commitFillet(R: number): void {
+    const r = this.filletWith(R);
+    if ('error' in r) return this.host.toast(tf(r.error, { max: fmtS(r.max ?? 0) }));
+    this.filletPair = null;
+    this.filletLabel = null;
+    this.options.fillet = r.R;
+    this.apply('sketch.step.fillet', r.state);
+    this.host.toast(tf('sketch.msg.filletDone', { r: fmtS(r.R) }));
     this.resetHover();
     this.redraw();
   }
@@ -1038,8 +1131,7 @@ export class SketchController {
     const s = this.session.state;
     if (e.key === 'Escape') {
       // 진행 중인 입력 취소·체인 끝내기(그린 선은 남음) → 모깎기 첫 선 해제 → 수정 도구 → 선택 해제
-      if (hasPending(s)) this.rightClick();
-      else if (this.filletFirst) this.filletFirst = null;
+      if (hasPending(s) || this.filletPair || this.filletFirst) this.rightClick();
       else if (this.tool !== 'modify') return this.setTool('modify'), true;
       else this.selection = null;
       this.redraw();
@@ -1060,11 +1152,19 @@ export class SketchController {
   private openNumberInput(first: string): void {
     const at = this.lastMouse;
     const size = { width: this.host.vp.width, height: this.host.vp.height };
+    if (this.tool === 'fillet' && this.filletPair) {
+      // 반지름 조정 중 숫자 = 그 반지름으로 확정
+      return this.host.numInput.open(at, size, first, t('sketch.input.fillet'), (v) => {
+        const R = parseFloat(v);
+        if (!(R > 0)) return this.host.toast(t('sketch.msg.positive'));
+        this.commitFillet(R);
+      });
+    }
     if (this.tool === 'offset' || this.tool === 'fillet') {
       const ph = t(this.tool === 'offset' ? 'sketch.input.offset' : 'sketch.input.fillet');
       return this.host.numInput.open(at, size, first, ph, (v) => this.applyOption(v));
     }
-    if (this.tool === 'pick') return;
+    if (this.tool === 'pick' || this.tool === 'trim') return;
     if (this.tool === 'modify') {
       if (this.selection?.vi == null) return this.host.toast(t('sketch.msg.pickVertexFirst'));
       return this.host.numInput.open(at, size, first, t('sketch.input.vertex'), (v) => this.applyVertexNumeric(v));
@@ -1219,7 +1319,8 @@ export class SketchController {
       this.line(tp.closed ? tessellateLoop(tp.pts) : tessellateChain(tp.pts), { loop: tp.closed, color: BLUE, dashed: true, opacity: 0.9 });
     }
     if (this.filletFirst) this.line(this.edgePts(this.filletFirst), { color: BLUE });
-    if (this.tool === 'fillet' && this.hoverE && !this.toolPreview) this.line(this.edgePts(this.hoverE), { color: BLUE, opacity: 0.6 });
+    if ((this.tool === 'fillet' || this.tool === 'trim') && this.hoverE && !this.toolPreview && !this.filletPair) this.line(this.edgePts(this.hoverE), { color: BLUE, opacity: 0.6 });
+    if (this.filletLabel && this.filletPair) label(this.filletLabel.text, this.filletLabel.at, 'grip');
     if (this.hoverPick) {
       const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
       this.line([xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], { color: BLUE, dashed: true });
@@ -1239,7 +1340,7 @@ export class SketchController {
         this.points([xy(v)], BLUE, 10);
       }
     }
-    if ((this.tool === 'modify' || this.tool === 'fillet') && this.hoverV && !this.drag?.moved) {
+    if (this.tool === 'modify' && this.hoverV && !this.drag?.moved) {
       const c = this.hoverV.set === 'loops' ? s.loops[this.hoverV.i] : s.opens[this.hoverV.i];
       const hv = c?.[this.hoverV.vi];
       if (hv) snap = xy(hv);
@@ -1377,7 +1478,10 @@ export class SketchController {
       case 'offset':
         return tf('hint.offset', { d: fmtS(this.options.offset) });
       case 'fillet':
+        if (this.filletPair) return t('hint.fillet.radius');
         return tf(this.filletFirst ? 'hint.fillet.second' : 'hint.fillet', { r: fmtS(this.options.fillet) });
+      case 'trim':
+        return t(this.filletFirst ? 'hint.trim.second' : 'hint.trim');
     }
   }
 
