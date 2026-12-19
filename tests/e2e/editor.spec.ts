@@ -69,10 +69,14 @@ test('호·원·다각형·모깎기·간격띄우기 → 루프마다 요소, �
   // 직사각형 + 한 모서리 모깎기
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
+  // 모깎기 호: 위 변 → 오른쪽 변, 반지름은 숫자로
   await rb(page, 'tool-fillet');
-  const corner = await screen(page, 4000, 3000);
-  await page.mouse.move(corner.x, corner.y);
-  await page.mouse.click(corner.x, corner.y);
+  for (const [x, y] of [[2000, 3000], [4000, 1500]] as const) {
+    const q = await screen(page, x, y);
+    await page.mouse.move(q.x, q.y);
+    await page.mouse.click(q.x, q.y);
+  }
+  await typeValue(page, '300');
   await expect(page.getByTestId('toast')).toHaveText('R 300 모깎기');
   // 바깥쪽 간격띄우기 (아래 변 바로 밖을 클릭)
   await rb(page, 'tool-offset');
@@ -215,9 +219,11 @@ test('우클릭으로 선 끝내기 → 열린 선 둘을 모깎기 호로 이�
   await clickAt(page, 1500, 0);
   await expect(page.getByTestId('toast')).toHaveText('두 번째 선을 클릭하세요');
   await clickAt(page, 4000, 2000);
+  await typeValue(page, '300'); // 반지름 조정 단계에서 숫자 = 반지름
   expect(await sketchCounts(page)).toEqual({ loops: 0, opens: 1, chain: 0 });
   await clickAt(page, 1000, 0);
   await clickAt(page, 0, 2000);
+  await typeValue(page, '300');
   expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
   await rb(page, 'finish');
   expect(await count(page)).toBe(1);
@@ -277,4 +283,61 @@ test('접선 끝 호: 선에서 이어 반원, Enter로 닫기 · 선 선택으�
     return store.query().all('element').map((e: any) => Math.round(store.query().derived(e, store.registry).footprintArea));
   });
   expect(areas[0]).toBe(areas[1]);
+});
+
+test('모깎기 호: 두 선을 고른 뒤 마우스로 반지름 조정, 접점이 따라 움직임', async ({ page }) => {
+  await rb(page, 'extrude');
+  await rb(page, 'tool-rect');
+  await typeValue(page, '0,0');
+  await typeValue(page, '4000,3000');
+  await rb(page, 'tool-fillet');
+  await clickAt(page, 2000, 3000);
+  await clickAt(page, 4000, 1500);
+  await expect(page.getByTestId('status-hint')).toContainText('마우스로 반지름 조정');
+  // 이등분선을 따라 안쪽으로: 꼭짓점에서 s만큼 → R = s / (√2 − 1), 스냅 10 mm
+  const tip = async (s: number) => {
+    const q = await screen(page, 4000 - s * Math.SQRT1_2, 3000 - s * Math.SQRT1_2);
+    await page.mouse.move(q.x, q.y, { steps: 3 });
+  };
+  await tip(200);
+  const r1 = await page.evaluate(() => (window as any).__openbim.app.sketch.filletPair.R);
+  expect(Math.abs(r1 - 200 / (Math.SQRT2 - 1))).toBeLessThan(10);
+  await tip(600);
+  const r2 = await page.evaluate(() => (window as any).__openbim.app.sketch.filletPair.R);
+  expect(r2).toBeGreaterThan(r1 * 2.5);
+  // 확정 클릭: 접점은 꼭짓점에서 R만큼 떨어진 두 변 위
+  const q = await screen(page, 4000 - 600 * Math.SQRT1_2, 3000 - 600 * Math.SQRT1_2);
+  await page.mouse.click(q.x, q.y);
+  const loop = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops[0]);
+  const R = Math.round(r2 * 100) / 100;
+  // 반시계 루프: 오른쪽 변의 접점(호 시작, 벌지) → 위 변의 접점
+  expect(loop.some((v: number[]) => v[0] === 4000 && v[1] === 3000 - R && v[2])).toBe(true);
+  expect(loop).toContainEqual([4000 - R, 3000]);
+});
+
+test('코너로 자르기/연장(TR): 지나친 선은 클릭한 쪽을 남기고, 모자란 선은 늘여 한 점에서', async ({ page }) => {
+  await rb(page, 'extrude');
+  await rb(page, 'tool-line');
+  // ㄱ자로 만날 두 선: 가로선은 교점(x=3000)을 지나치고, 세로선은 위에서 모자람
+  await typeValue(page, '0,0');
+  await typeValue(page, '5000,0');
+  await clickAt(page, 2000, -1000, 'right');
+  await typeValue(page, '3000,1000');
+  await typeValue(page, '3000,4000');
+  await clickAt(page, 2000, -1000, 'right');
+  await rb(page, 'tool-trim');
+  await clickAt(page, 1000, 0); // 왼쪽을 남김
+  await clickAt(page, 3000, 2500);
+  await expect(page.getByTestId('toast')).toHaveText('코너로 자르기/연장');
+  const opens = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.opens);
+  expect(opens).toHaveLength(1);
+  expect(opens[0].map((v: number[]) => [v[0], v[1]])).toEqual([
+    [0, 0],
+    [3000, 0],
+    [3000, 4000],
+  ]);
+  // 이미 만난 두 변은 그대로
+  await clickAt(page, 1000, 0);
+  await clickAt(page, 3000, 2500);
+  await expect(page.getByTestId('toast')).toHaveText('두 선이 이미 한 점에서 만납니다');
 });

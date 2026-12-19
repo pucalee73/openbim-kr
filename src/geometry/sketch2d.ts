@@ -378,8 +378,8 @@ export type TwoLineFillet =
  * 실제 호는 filletAt으로 만든다.
  */
 export function prepareTwoLineFillet(
-  A: { pts: Loop; closed: boolean; ei: number },
-  B: { pts: Loop; closed: boolean; ei: number },
+  A: { pts: Loop; closed: boolean; ei: number; click?: Point2 | null },
+  B: { pts: Loop; closed: boolean; ei: number; click?: Point2 | null },
   sameCurve: boolean,
 ): TwoLineFillet {
   const edge = (c: { pts: Loop; closed: boolean; ei: number }) => {
@@ -415,16 +415,22 @@ export function prepareTwoLineFillet(
   const db = sub(eb.b, eb.a);
   if (Math.abs(cross2(unit(da), unit(db))) < 1e-9) return { ok: false, reason: 'parallel' };
   const X = lineIntersect(xy(ea.a), da, xy(eb.a), db)!;
-  const pick = (pts: Loop, f: 'start' | 'end'): 'start' | 'end' => {
+  const pick = (pts: Loop, f: 'start' | 'end', click?: Point2 | null): 'start' | 'end' => {
     if (pts.length !== 2) return f;
-    // 선 하나짜리: 교점에 가까운 끝을 옮긴다
+    const a0 = pts[0]!;
+    const d = sub(pts[1]!, a0);
+    const L2 = dot2(d, d);
+    const tX = dot2(sub(X, a0), d) / L2;
+    // 선 하나짜리가 교점을 지나쳐 있으면(자르기) 레빗처럼 클릭한 쪽을 남긴다
+    if (click && tX > 1e-6 && tX < 1 - 1e-6) return dot2(sub(click, a0), d) / L2 < tX ? 'end' : 'start';
+    // 늘이기: 교점에 가까운 끝을 옮긴다
     const d0 = Math.hypot(pts[0]![0] - X[0], pts[0]![1] - X[1]);
     const d1 = Math.hypot(pts[1]![0] - X[0], pts[1]![1] - X[1]);
     return d0 < d1 ? 'start' : 'end';
   };
   if (!sameCurve) {
-    fa = pick(A.pts, fa);
-    fb = pick(B.pts, fb);
+    fa = pick(A.pts, fa, A.click);
+    fb = pick(B.pts, fb, B.click);
   }
   // A는 X에서 끝나게, B는 X에서 시작하게 방향을 맞춘다
   const a = fa === 'end' ? [...A.pts] : reverseChain(A.pts);
@@ -446,4 +452,37 @@ export function prepareTwoLineFillet(
   }
   const chain = concat(a, b);
   return { ok: true, kind: 'ends', chain, closed: false, vi: a.length - 1 };
+}
+
+/** 모깎기할 모서리: 꼭짓점 X, 안쪽 이등분 방향, 반지름 ↔ 거리 비율, 넣을 수 있는 최대 반지름 */
+export interface FilletCorner {
+  readonly X: Point2;
+  /** 두 변 사이(안쪽) 이등분선 방향 (단위 벡터) */
+  readonly bis: Point2;
+  /** 꼭짓점에서 호 가운데까지 거리 = R · k  (k = 1/sin(θ/2) − 1, θ = 두 변 사이 각) */
+  readonly k: number;
+  readonly maxR: number;
+}
+
+/** 직선 두 개가 만나는 꼭짓점 vi의 모깎기 기하 (열린 선이면 끝점은 안 됨) */
+export function filletCorner(points: Loop, vi: number, closed: boolean): FilletCorner | null {
+  const n = points.length;
+  if (!closed && (vi <= 0 || vi >= n - 1)) return null;
+  const p = points[(vi - 1 + n) % n]!;
+  const v = points[vi]!;
+  const q = points[(vi + 1) % n]!;
+  if (bulgeOf(p) || bulgeOf(v)) return null;
+  const l1 = Math.hypot(p[0] - v[0], p[1] - v[1]);
+  const l2 = Math.hypot(q[0] - v[0], q[1] - v[1]);
+  const u1: Point2 = [(p[0] - v[0]) / l1, (p[1] - v[1]) / l1];
+  const u2: Point2 = [(q[0] - v[0]) / l2, (q[1] - v[1]) / l2];
+  const theta = Math.acos(Math.max(-1, Math.min(1, dot2(u1, u2))));
+  if (theta < 1e-6 || theta > Math.PI - 1e-6) return null;
+  const half = theta / 2;
+  return { X: xy(v), bis: unit([u1[0] + u2[0], u1[1] + u2[1]]), k: 1 / Math.sin(half) - 1, maxR: (Math.min(l1, l2) - 0.01) * Math.tan(half) };
+}
+
+/** 커서 위치에서 반지름: 호 가운데가 커서의 이등분선 투영점에 오도록 (접점은 자동으로 따라 움직임) */
+export function filletRadiusAt(c: FilletCorner, cursor: Point2): number {
+  return dot2(sub(cursor, c.X), c.bis) / c.k;
 }

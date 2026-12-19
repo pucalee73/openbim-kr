@@ -51,6 +51,7 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
   polygon: 'tool.polygon',
   offset: 'tool.offset',
   fillet: 'tool.fillet',
+  trim: 'tool.trim',
 };
 
 export function sketchProps(sk: SketchController, act: PropsActions): HTMLElement[] {

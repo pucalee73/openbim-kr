@@ -38,6 +38,7 @@ const I = {
   arcTangent: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M3 18h7"/><path d="M10 18a7 7 0 0 0 7-7V5"/><circle cx="10" cy="18" r="1.5" fill="${SK}"/></svg>`,
   pick: `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.6"><rect x="3" y="7" width="13" height="10" stroke="#9aa3ab"/><path d="M3 17h13" stroke="${SK}" stroke-width="2.2"/><path d="M15 4l6 5-3 .5 1.6 3.4-1.4.7-1.6-3.4L15 12z" fill="#fff" stroke="currentColor" stroke-linejoin="round"/></svg>`,
   polygon: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M12 3.5l7.4 4.25v8.5L12 20.5l-7.4-4.25v-8.5z"/></svg>`,
+  trim: `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 18h10" stroke="${SK}"/><path d="M18 4v10" stroke="${SK}"/><path d="M14 18h4v-4" stroke="${SK}" stroke-dasharray="2 1.6"/><circle cx="18" cy="18" r="1.6" fill="${SK}" stroke="none"/></svg>`,
   offset: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="2.5 1.8"/><rect x="7.5" y="7.5" width="9" height="9"/></svg>`,
   fillet: `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 4v16h16" stroke="#9aa3ab" stroke-dasharray="2 2"/><path d="M4 20V12a8 8 0 0 1 8-8h8" stroke="${SK}"/></svg>`,
   move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
@@ -94,6 +95,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'tool-offset', label: 'tool.offset', title: 'tool.offset.title', icon: I.offset },
       { id: 'tool-fillet', label: 'tool.fillet', title: 'tool.fillet.title', icon: I.fillet },
+      { id: 'tool-trim', label: 'tool.trim', title: 'tool.trim.title', icon: I.trim },
     ],
   },
   {
