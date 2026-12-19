@@ -3,22 +3,26 @@ import { CommandError, type CommandCall } from '../../commands/types';
 import type { GlobalId } from '../../model/globalId';
 import { canCloseLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type Loop, type LoopVertex } from '../../model/profile';
 import type { Point2 } from '../../model/types';
-import { samePoint } from '../../geometry/sketch2d';
+import { joinOpens, samePoint } from '../../geometry/sketch2d';
 
 export interface SketchState {
   /** 닫힌 루프들 */
   readonly loops: readonly Loop[];
+  /** 끝낸 열린 선들 (우클릭·Esc로 끊은 체인, 선 선택). 끝점이 이어지면 자동으로 합치고, 닫히면 루프가 된다 */
+  readonly opens: readonly Loop[];
   /** 그리는 중인 선·호 체인 (열린 루프) */
   readonly chain: Loop;
   /** 직사각형 첫 모서리 */
   readonly rectStart: Point2 | null;
   /** 호: 끝점까지 찍고 통과점을 기다리는 중 */
   readonly arcEnd: Point2 | null;
-  /** 원·정다각형 중심 */
+  /** 원·정다각형·중심-끝 호의 중심 */
   readonly center: Point2 | null;
+  /** 중심-끝 호: 시작점 */
+  readonly arcStart: Point2 | null;
 }
 
-export const EMPTY_SKETCH: SketchState = { loops: [], chain: [], rectStart: null, arcEnd: null, center: null };
+export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null };
 
 /** 진행 중인 입력(체인·첫 모서리·중심 등)을 비운 상태 */
 export const clearPending = (s: SketchState, keepChain = false): SketchState => ({
@@ -27,13 +31,32 @@ export const clearPending = (s: SketchState, keepChain = false): SketchState => 
   rectStart: null,
   arcEnd: null,
   center: null,
+  arcStart: null,
 });
 
-export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center;
+export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center || !!s.arcStart;
+
+/** 열린 선을 더하고 끝점이 맞닿은 것끼리 잇는다 (닫히면 루프로) */
+export function withOpens(s: SketchState, added: readonly Loop[]): SketchState {
+  const j = joinOpens(s.loops, [...s.opens, ...added]);
+  return { ...s, loops: j.loops, opens: j.opens };
+}
+
+/** 그리던 체인을 끝낸다(우클릭·Esc): 그린 선은 열린 선으로 남기고, 이어지면 합친다 */
+export function endChain(s: SketchState): SketchState {
+  const rest = clearPending(s);
+  return s.chain.length >= 2 ? withOpens(rest, [s.chain]) : rest;
+}
 
 /** 체인을 닫아 루프로 */
 export function closeChain(s: SketchState): SketchState {
   return { ...s, loops: [...s.loops, s.chain], chain: [], arcEnd: null };
+}
+
+/** 열린 선 하나를 바꾼 뒤 다시 잇기 */
+export function replaceOpen(s: SketchState, i: number, next: Loop | null): SketchState {
+  const opens = s.opens.filter((_, k) => k !== i);
+  return withOpens({ ...s, opens }, next ? [next] : []);
 }
 
 /** 겹친 점을 빼고 반시계로 맞춘 루프. 쓸 수 없으면 CommandError */
@@ -57,7 +80,10 @@ export interface FinishContext {
 
 /** [완료] 명령: 새로 만들기(루프마다 요소 하나, 명령 1회) 또는 편집(루프 정확히 하나) */
 export function finishCommand(state: SketchState, ctx: FinishContext): CommandCall {
-  const pending = canCloseLoop(state.chain) ? closeChain(state).loops : state.loops;
+  // 그리던 체인: 닫을 수 있으면 닫고(STEP 01 동작), 아니면 열린 선으로 넘겨 이어 본다
+  const s = canCloseLoop(state.chain) && !state.opens.length ? closeChain(state) : endChain(state);
+  if (s.opens.length) throw new CommandError('sketch.openLines', `닫히지 않은 선이 ${s.opens.length}개 있음`);
+  const pending = s.loops;
   if (!pending.length) throw new CommandError('sketch.noLoop', '닫힌 스케치 루프가 없음');
   if (!(ctx.height > 0)) throw new CommandError('sketch.height', '높이는 0보다 커야 함');
   const profiles = pending.map((l) => loopToProfile(cleanLoop(l)));

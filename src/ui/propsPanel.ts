@@ -43,6 +43,9 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
   line: 'tool.line',
   rect: 'tool.rect',
   arc: 'tool.arc',
+  arcCenter: 'tool.arcCenter',
+  arcTangent: 'tool.arcTangent',
+  pick: 'tool.pick',
   circle: 'tool.circle',
   polygon: 'tool.polygon',
   offset: 'tool.offset',
@@ -63,6 +66,7 @@ export function sketchProps(sk: SketchController, act: PropsActions): HTMLElemen
   if (sk.tool === 'offset') out.push(row(`${t('props.offsetDistance')} (mm)`, numberInput(sk.options.offset, (v) => act.sketchParam('offset', v), 'prop-offset')));
   if (sk.tool === 'fillet') out.push(row(`${t('props.filletRadius')} (mm)`, numberInput(sk.options.fillet, (v) => act.sketchParam('fillet', v), 'prop-fillet')));
   out.push(row(t('props.loops'), ro(tf('props.count', { n: s.loops.length })), 'prop-loops'));
+  out.push(row(t('props.opens'), ro(tf('props.count', { n: s.opens.length })), 'prop-opens'));
   out.push(row(t('props.pending'), ro(tf('props.count', { n: sk.pendingCount() }))));
   out.push(
     help(
@@ -70,6 +74,9 @@ export function sketchProps(sk: SketchController, act: PropsActions): HTMLElemen
       t('help.sketch.ortho'),
       t('help.sketch.close'),
       t('help.sketch.arc'),
+      t('help.sketch.arcMore'),
+      t('help.sketch.endChain'),
+      t('help.sketch.pick'),
       t('help.sketch.circle'),
       t('help.sketch.offsetFillet'),
       t('help.sketch.modify'),

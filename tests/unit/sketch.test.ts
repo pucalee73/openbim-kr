@@ -53,16 +53,16 @@ describe('스케치 [완료] 명령', () => {
     expect(store.query().all('element')).toHaveLength(0);
   });
 
-  it('닫히지 않은 체인은 [완료] 때 닫고, 루프가 없으면 sketch.noLoop', () => {
+  it('닫을 수 있는 체인은 [완료] 때 닫고, 닫을 수 없으면 열린 선, 아무것도 없으면 sketch.noLoop', () => {
     const { level } = setup();
     const withChain: SketchState = { ...EMPTY_SKETCH, chain: RECT };
     expect(finishCommand(withChain, ctx(level.id)).command).toBe('extrusion.createMany');
     expect(() => finishCommand(EMPTY_SKETCH, ctx(level.id))).toThrow(CommandError);
-    try {
-      finishCommand({ ...EMPTY_SKETCH, chain: RECT.slice(0, 2) }, ctx(level.id));
-    } catch (e) {
-      expect((e as CommandError).code).toBe('sketch.noLoop');
-    }
+    // 닫을 수 없는 체인(점 2개)은 열린 선으로 남아 [완료]가 거부된다
+    expect(() => finishCommand({ ...EMPTY_SKETCH, chain: RECT.slice(0, 2) }, ctx(level.id))).toThrow(
+      expect.objectContaining({ code: 'sketch.openLines' }),
+    );
+    expect(() => finishCommand(EMPTY_SKETCH, ctx(level.id))).toThrow(expect.objectContaining({ code: 'sketch.noLoop' }));
   });
 
   it('자기 교차·면적 0은 거부, 편집은 루프 하나만', () => {
