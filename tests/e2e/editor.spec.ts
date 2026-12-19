@@ -341,3 +341,39 @@ test('코너로 자르기/연장(TR): 지나친 선은 클릭한 쪽을 남기�
   await clickAt(page, 3000, 2500);
   await expect(page.getByTestId('toast')).toHaveText('두 선이 이미 한 점에서 만납니다');
 });
+
+test('선 강조: 마우스를 올린 선은 연하게, 고른 선은 진하게 (코너로 자르기·수정)', async ({ page }) => {
+  // 강조 굵은 선(Line2)의 선 굵기 목록
+  const widths = () =>
+    page.evaluate(() =>
+      (window as any).__openbim.app.sketch.group.children.filter((c: any) => c.isLine2).map((c: any) => c.material.linewidth).sort((a: number, b: number) => a - b),
+    );
+  await rb(page, 'extrude');
+  await rb(page, 'tool-line');
+  await typeValue(page, '0,0');
+  await typeValue(page, '5000,0');
+  await clickAt(page, 2000, -1000, 'right');
+  await typeValue(page, '3000,1000');
+  await typeValue(page, '3000,4000');
+  await clickAt(page, 2000, -1000, 'right');
+  await rb(page, 'tool-trim');
+  const p = await screen(page, 1000, 0);
+  await page.mouse.move(p.x, p.y);
+  expect(await widths()).toEqual([2, 7]); // 사전 강조
+  await page.mouse.click(p.x, p.y);
+  const far = await screen(page, 8000, 6000);
+  await page.mouse.move(far.x, far.y);
+  expect(await widths()).toEqual([3, 12]); // 고른 선
+  const q = await screen(page, 3000, 2500);
+  await page.mouse.move(q.x, q.y);
+  expect(await widths()).toEqual([2, 3, 7, 12]); // 고른 선 + 두 번째 선 사전 강조
+  await page.screenshot({ path: 'test-results/line-highlight.png' });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  // 수정 도구: 곡선 위에 올리면 곡선 전체 사전 강조, 클릭하면 고른 강조
+  await rb(page, 'tool-modify');
+  await page.mouse.move(q.x, q.y);
+  expect(await widths()).toEqual([2, 7]);
+  await page.mouse.click(q.x, q.y);
+  expect(await widths()).toEqual([3, 12]);
+});

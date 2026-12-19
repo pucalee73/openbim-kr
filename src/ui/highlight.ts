@@ -1,0 +1,40 @@
+// 선 강조 (레빗의 사전 강조처럼): WebGL 기본 선은 굵기를 바꿀 수 없어 three.js의 굵은 선(Line2)을 쓴다.
+// - hover: 마우스를 올린 선 — 연한 발광 + 파란 선
+// - picked: 고른 선 — 진한 발광 + 굵은 파란 선
+import * as THREE from 'three';
+import { Line2 } from 'three/examples/jsm/lines/Line2.js';
+import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import type { Point2 } from '../model/types';
+import type { Viewport } from './viewport';
+
+export type HighlightKind = 'hover' | 'picked';
+
+const BLUE = 0x1f6fd1;
+const GLOW = 0x5aa0ff;
+
+const STYLE: Record<HighlightKind, { glow: number; glowOpacity: number; core: number }> = {
+  hover: { glow: 7, glowOpacity: 0.22, core: 2 },
+  picked: { glow: 12, glowOpacity: 0.45, core: 3 },
+};
+
+function fat(points: readonly THREE.Vector3[], color: number, widthPx: number, opacity: number, vp: Viewport, order: number): Line2 {
+  const g = new LineGeometry();
+  g.setPositions(points.flatMap((p) => [p.x, p.y, p.z]));
+  const m = new LineMaterial({ color, linewidth: widthPx, transparent: true, opacity, depthTest: false, worldUnits: false });
+  m.resolution.set(vp.width, vp.height);
+  const line = new Line2(g, m);
+  line.computeLineDistances();
+  line.renderOrder = order;
+  return line;
+}
+
+/** 점열(닫힌 루프면 closed) 강조 객체 두 개(발광 + 선)를 group에 넣는다 */
+export function addHighlight(group: THREE.Object3D, pts: readonly Point2[], z: number, kind: HighlightKind, vp: Viewport, closed = false): void {
+  if (pts.length < 2) return;
+  const v = pts.map((p) => new THREE.Vector3(p[0], p[1], z));
+  if (closed) v.push(v[0]!.clone());
+  const s = STYLE[kind];
+  group.add(fat(v, GLOW, s.glow, s.glowOpacity, vp, 9));
+  group.add(fat(v, BLUE, s.core, 1, vp, 13));
+}

@@ -51,6 +51,7 @@ import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
 import type { Viewport } from '../viewport';
+import { addHighlight } from '../highlight';
 import {
   clearPending,
   closeChain,
@@ -129,6 +130,8 @@ export interface CurveRef {
 interface VertexHit extends CurveRef {
   readonly vi: number;
 }
+const sameEdge = (a: EdgeHit, b: EdgeHit): boolean => sameRef(a, b) && a.ei === b.ei;
+
 interface EdgeHit extends CurveRef {
   readonly ei: number;
 }
@@ -231,6 +234,8 @@ export class SketchController {
   private readonly box: BoxSelect;
   private hoverV: VertexHit | null = null;
   private hoverE: EdgeHit | null = null;
+  /** 수정 도구: 마우스를 올린 곡선 (꼭짓점 위가 아닐 때) */
+  private hoverCurve: CurveRef | null = null;
   private hoverPick: PickEdge | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
@@ -304,6 +309,7 @@ export class SketchController {
   private resetHover(): void {
     this.hoverV = null;
     this.hoverE = null;
+    this.hoverCurve = null;
     this.hoverPick = null;
     this.toolPreview = null;
     this.toolKey = '';
@@ -828,8 +834,11 @@ export class SketchController {
       return;
     }
     const hv = this.hitVertex(ev);
-    if (JSON.stringify(hv) !== JSON.stringify(this.hoverV)) {
+    const he = hv ? null : this.hitEdge(ev);
+    const hc: CurveRef | null = he ? { set: he.set, i: he.i } : null;
+    if (JSON.stringify(hv) !== JSON.stringify(this.hoverV) || JSON.stringify(hc) !== JSON.stringify(this.hoverCurve)) {
       this.hoverV = hv;
+      this.hoverCurve = hc;
       this.redraw();
     }
   }
@@ -1310,20 +1319,25 @@ export class SketchController {
     const hl = this.toolPreview?.hl ?? null;
 
     this.forEachCurve((ref, pts, closed) => {
-      const blue = this.picked.some((r) => sameRef(r, ref)) || sameRef(hl, ref);
-      this.line(closed ? tessellateLoop(pts) : tessellateChain(pts), { loop: closed, color: blue ? BLUE : SK_COLOR });
+      const tess = closed ? tessellateLoop(pts) : tessellateChain(pts);
+      const chosen = this.picked.some((r) => sameRef(r, ref));
+      const hovered = !chosen && (sameRef(hl, ref) || (this.tool === 'modify' && !this.drag && sameRef(this.hoverCurve, ref)));
+      this.line(tess, { loop: closed, color: chosen || hovered ? BLUE : SK_COLOR });
+      if (chosen || hovered) addHighlight(this.group, tess, this.z, chosen ? 'picked' : 'hover', this.host.vp, closed);
     });
     for (const g of this.ghost ?? []) this.line(g.closed ? tessellateLoop(g.pts) : tessellateChain(g.pts), { loop: g.closed, color: BLUE, dashed: true, opacity: 0.9 });
     if (this.toolPreview?.pts.length) {
       const tp = this.toolPreview;
       this.line(tp.closed ? tessellateLoop(tp.pts) : tessellateChain(tp.pts), { loop: tp.closed, color: BLUE, dashed: true, opacity: 0.9 });
     }
-    if (this.filletFirst) this.line(this.edgePts(this.filletFirst), { color: BLUE });
-    if ((this.tool === 'fillet' || this.tool === 'trim') && this.hoverE && !this.toolPreview && !this.filletPair) this.line(this.edgePts(this.hoverE), { color: BLUE, opacity: 0.6 });
+    // 선 강조: 고른 선은 진하게, 마우스를 올린 선은 연하게 (레빗의 사전 강조처럼)
+    if (this.filletFirst) addHighlight(this.group, this.edgePts(this.filletFirst), this.z, 'picked', this.host.vp);
+    if ((this.tool === 'fillet' || this.tool === 'trim') && this.hoverE && !this.filletPair && !(this.filletFirst && sameEdge(this.filletFirst, this.hoverE)))
+      addHighlight(this.group, this.edgePts(this.hoverE), this.z, 'hover', this.host.vp);
     if (this.filletLabel && this.filletPair) label(this.filletLabel.text, this.filletLabel.at, 'grip');
     if (this.hoverPick) {
       const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
-      this.line([xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], { color: BLUE, dashed: true });
+      addHighlight(this.group, [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], this.z, 'hover', this.host.vp);
     }
 
     if (sel && sel.vi !== null) {
