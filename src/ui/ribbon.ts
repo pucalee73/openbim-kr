@@ -40,6 +40,10 @@ const I = {
   polygon: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.8"><path d="M12 3.5l7.4 4.25v8.5L12 20.5l-7.4-4.25v-8.5z"/></svg>`,
   offset: `<svg viewBox="0 0 24 24" fill="none" stroke="${SK}" stroke-width="1.6"><rect x="3" y="3" width="18" height="18" rx="3" stroke-dasharray="2.5 1.8"/><rect x="7.5" y="7.5" width="9" height="9"/></svg>`,
   fillet: `<svg viewBox="0 0 24 24" fill="none" stroke-width="1.8"><path d="M4 4v16h16" stroke="#9aa3ab" stroke-dasharray="2 2"/><path d="M4 20V12a8 8 0 0 1 8-8h8" stroke="${SK}"/></svg>`,
+  move: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 3v18M3 12h18"/><path d="M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="8" width="11" height="11" fill="#cfe0f7"/><rect x="10" y="3" width="11" height="11"/><path d="M16 17l3 3 2-2"/></svg>',
+  mirrorPick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2v20" stroke="#1f6fd1" stroke-width="2"/><path d="M9 6L3 18h6z" fill="#cfe0f7"/><path d="M15 6l6 12h-6z" stroke-dasharray="2 1.6"/></svg>',
+  mirrorDraw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2v13" stroke="#1f6fd1" stroke-width="2" stroke-dasharray="2.5 1.5"/><path d="M9 6L3 18h6z" fill="#cfe0f7"/><path d="M15 6l6 12h-6z" stroke-dasharray="2 1.6"/><path d="M12 22l-1.5-4 4-4 1.5 1.5-4 4z" fill="#fff"/></svg>',
   clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z"/></svg>',
   finish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 13l5 5L20 6"/></svg>',
   cancel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>',
@@ -55,6 +59,16 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'redo', label: 'ribbon.redo', title: 'ribbon.redo.title', icon: I.redo },
       { id: 'editSketch', label: 'ribbon.editSketch', title: 'ribbon.editSketch.title', icon: I.editSketch },
       { id: 'delete', label: 'ribbon.delete', title: 'ribbon.delete.title', icon: I.delete },
+    ],
+  },
+  {
+    mode: 'idle',
+    caption: 'ribbon.group.modify',
+    buttons: [
+      { id: 'op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
+      { id: 'op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+      { id: 'op-mirrorPick', label: 'op.mirrorPick', title: 'op.mirrorPick.title', icon: I.mirrorPick },
+      { id: 'op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
   },
   { mode: 'idle', caption: 'ribbon.group.view', buttons: [{ id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit }] },
@@ -80,6 +94,16 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'tool-offset', label: 'tool.offset', title: 'tool.offset.title', icon: I.offset },
       { id: 'tool-fillet', label: 'tool.fillet', title: 'tool.fillet.title', icon: I.fillet },
+    ],
+  },
+  {
+    mode: 'sketch',
+    caption: 'ribbon.group.modify',
+    buttons: [
+      { id: 'sk-op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
+      { id: 'sk-op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+      { id: 'sk-op-mirrorPick', label: 'op.mirrorPick', title: 'op.mirrorPick.title', icon: I.mirrorPick },
+      { id: 'sk-op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
   },
   {

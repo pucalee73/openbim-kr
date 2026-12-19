@@ -1,8 +1,9 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
-import { newExtrusion, normalizeProfile } from '../model/factory';
-import type { ProfileArc } from '../model/types';
+import { newExtrusion, normalizeProfile, relation } from '../model/factory';
+import { transformProfile, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
-import type { ParamValue, Point2 } from '../model/types';
+import type { Transaction } from '../model/store';
+import type { Element, Entity, ParamValue, Point2, ProfileArc } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -256,10 +257,125 @@ export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
   },
 });
 
+// ── 이동 · 복사 · 대칭 (레빗 이동 MV · 복사 CO · 대칭 MM/DM) ──
+const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueItems: true };
+
+/** 요소의 프로파일을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
+function transformed(el: Element, T: PlaneTransform): Element {
+  return { ...el, recipe: { ...el.recipe, profile: transformProfile(el.recipe.profile, T) } };
+}
+
+/** 요소를 복사한다: 새 GlobalId, 같은 레벨 포함 관계, 같은 유형 지정 관계 */
+function copyElement(tx: Transaction, el: Element, T: PlaneTransform, newId: () => GlobalId): GlobalId {
+  const q = tx.query();
+  const level = q.levelOf(el.id);
+  if (!level) throw new CommandError('element.noLevel', `레벨에 속하지 않은 요소: ${el.id}`);
+  const copy: Element = { ...transformed(el, T), id: newId() };
+  const out: Entity[] = [copy, relation('contains', level.id, copy.id, newId)];
+  const type = q.typeOf(el.id);
+  if (type) out.push(relation('definesByType', type.id, copy.id, newId));
+  tx.add(...out);
+  return copy.id;
+}
+
+function elementsOf(tx: Transaction, list: readonly GlobalId[]): Element[] {
+  return list.map((id) => {
+    const el = tx.get(id, 'element');
+    if (!el) throw new CommandError('element.notFound', `없는 요소: ${id}`);
+    return el;
+  });
+}
+
+export interface ElementsMoveArgs {
+  ids: GlobalId[];
+  delta: Point2;
+}
+
+export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.move',
+  termKey: 'command.elements.move',
+  description: '요소를 레벨 평면에서 delta(mm)만큼 옮긴다. 레벨·높이·파라미터는 그대로.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, delta: point2 },
+    required: ['ids', 'delta'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const T: PlaneTransform = { kind: 'move', d: args.delta };
+    for (const el of elementsOf(tx, args.ids)) tx.put(transformed(el, T));
+    return { elementIds: args.ids };
+  },
+});
+
+export interface ElementsCopyArgs {
+  ids: GlobalId[];
+  delta: Point2;
+  /** 같은 간격으로 몇 개 (기본 1) */
+  count?: number;
+}
+
+export const elementsCopy = defineCommand<ElementsCopyArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.copy',
+  termKey: 'command.elements.copy',
+  description:
+    '요소를 delta(mm)만큼 떨어진 곳에 복사한다. count개면 delta, 2·delta … 에 놓는다. 복사본은 새 GlobalId, 같은 레벨·유형·이름·파라미터.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, delta: point2, count: { type: 'integer', minimum: 1, maximum: 1000 } },
+    required: ['ids', 'delta'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const els = elementsOf(tx, args.ids);
+    const out: GlobalId[] = [];
+    for (let k = 1; k <= (args.count ?? 1); k++) {
+      const T: PlaneTransform = { kind: 'move', d: [args.delta[0] * k, args.delta[1] * k] };
+      for (const el of els) out.push(copyElement(tx, el, T, newId));
+    }
+    return { elementIds: out };
+  },
+});
+
+export interface ElementsMirrorArgs {
+  ids: GlobalId[];
+  /** 대칭축: 레벨 평면의 두 점 */
+  axis: [Point2, Point2];
+  /** true면 원본은 두고 대칭 복사본을 만든다 (레빗 기본값) */
+  copy?: boolean;
+}
+
+export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.mirror',
+  termKey: 'command.elements.mirror',
+  description:
+    '레벨 평면의 축(두 점)에 대해 요소를 대칭한다. copy가 true(기본)면 원본을 두고 대칭 복사본을 만들고, false면 원본을 대칭 이동한다.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, axis: { type: 'array', prefixItems: [point2, point2], items: false, minItems: 2 }, copy: { type: 'boolean' } },
+    required: ['ids', 'axis'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const [a, b] = args.axis;
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) throw new CommandError('mirror.axis', '대칭축의 두 점이 같음');
+    const T: PlaneTransform = { kind: 'mirror', a, b };
+    const els = elementsOf(tx, args.ids);
+    if (args.copy === false) {
+      for (const el of els) tx.put(transformed(el, T));
+      return { elementIds: args.ids };
+    }
+    return { elementIds: els.map((el) => copyElement(tx, el, T, newId)) };
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
   extrusionEdit,
+  elementsMove,
+  elementsCopy,
+  elementsMirror,
   paramsSet,
   entityRename,
   elementsDelete,

@@ -1,0 +1,345 @@
+// 이동(MV) · 복사(CO) · 대칭-축 선택(MM) · 대칭-축 그리기(DM) — 3D 요소와 스케치 곡선에 같이 쓰는 도구.
+// 레빗처럼 먼저 선택 → 도구 → 기준점 → 목표점 (또는 대칭축). 숫자 입력: 거리(커서 방향) · x,y · @dx,dy.
+// 도구는 변환만 정하고, 적용은 호스트가 한다(3D = 명령 1회, 스케치 = 세션 1단계).
+import * as THREE from 'three';
+import { t, tf, type TermKey } from '../i18n';
+import { samePoint } from '../geometry/sketch2d';
+import { arcPoints, bulgeOf, xy, type Loop, type PlaneTransform } from '../model/profile';
+import type { Point2 } from '../model/types';
+import { fmtS, roundTo } from './format';
+import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
+import type { Viewport } from './viewport';
+
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw';
+
+/** 도구 옵션 (레빗: 대칭의 "복사" 기본 켬, 복사의 "다중") */
+export interface TransformOptions {
+  mirrorCopy: boolean;
+  multiple: boolean;
+}
+
+export interface AxisEdge {
+  readonly seg: Loop;
+  readonly zs: readonly number[];
+}
+
+export interface TransformHost {
+  readonly vp: Viewport;
+  readonly overlays: Overlays;
+  readonly numInput: NumberInput;
+  toast(msg: string): void;
+  ortho(): boolean;
+  snapIncrement(): number;
+  /** 작업면 높이 */
+  planeZ(): number;
+  /** 끝점 스냅 후보 (x, y, 화면에 보일 z) */
+  snapPoints(): readonly (readonly [number, number, number])[];
+  /** 대칭축으로 고를 수 있는 직선 변 */
+  axisEdges(): readonly AxisEdge[];
+  /** 미리보기 (null이면 지움) */
+  preview(T: PlaneTransform | null, copies: number): void;
+  /** 적용. copies = 0이면 제자리, n이면 복사 n개. 성공하면 true */
+  commit(T: PlaneTransform, copies: number, op: TransformOp): boolean;
+  /** 도구가 스스로 끝날 때 */
+  done(): void;
+  changed(): void;
+}
+
+const BLUE = 0x1f6fd1;
+const ORTHO_TOL = (3 * Math.PI) / 180;
+
+const OP_TERM: Record<TransformOp, TermKey> = {
+  move: 'op.move',
+  copy: 'op.copy',
+  mirrorPick: 'op.mirrorPick',
+  mirrorDraw: 'op.mirrorDraw',
+};
+
+export class TransformTool {
+  /** 이동·복사: 기준점, 대칭-축 그리기: 첫 점 */
+  private anchor: Point2 | null = null;
+  private cursor: { p: Point2; snap: boolean } | null = null;
+  private hoverAxis: AxisEdge | null = null;
+  private readonly group = new THREE.Group();
+  private lastMouse = { x: 200, y: 200 };
+
+  constructor(
+    private readonly host: TransformHost,
+    readonly op: TransformOp,
+    readonly options: TransformOptions,
+  ) {
+    host.vp.scene.add(this.group);
+    this.redraw();
+  }
+
+  get label(): string {
+    return t(OP_TERM[this.op]);
+  }
+
+  dispose(): void {
+    this.host.numInput.close();
+    this.host.preview(null, 0);
+    this.clearGroup();
+    this.host.vp.scene.remove(this.group);
+    this.host.overlays.clear();
+    this.host.vp.requestRender();
+  }
+
+  hint(): string {
+    switch (this.op) {
+      case 'move':
+      case 'copy':
+        return t(this.anchor ? (this.op === 'move' ? 'hint.op.moveTarget' : 'hint.op.copyTarget') : 'hint.op.base');
+      case 'mirrorPick':
+        return t('hint.op.mirrorPick');
+      case 'mirrorDraw':
+        return t(this.anchor ? 'hint.op.mirrorDraw2' : 'hint.op.mirrorDraw1');
+    }
+  }
+
+  private copies(): number {
+    if (this.op === 'copy') return 1;
+    if (this.op === 'move') return 0;
+    return this.options.mirrorCopy ? 1 : 0;
+  }
+
+  /** 지금 커서 위치로 정해질 변환 */
+  private currentTransform(): PlaneTransform | null {
+    if (this.op === 'mirrorPick') {
+      const s = this.hoverAxis?.seg;
+      return s ? { kind: 'mirror', a: xy(s[0]!), b: xy(s[1]!) } : null;
+    }
+    if (!this.anchor || !this.cursor || samePoint(this.anchor, this.cursor.p)) return null;
+    if (this.op === 'mirrorDraw') return { kind: 'mirror', a: this.anchor, b: this.cursor.p };
+    return { kind: 'move', d: [this.cursor.p[0] - this.anchor[0], this.cursor.p[1] - this.anchor[1]] };
+  }
+
+  // ───────── 점 찍기 (끝점 스냅 · Ortho · 스냅 증분) ─────────
+  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean } | null {
+    const z = this.host.planeZ();
+    const hit = this.host.vp.planePoint(ev, z);
+    if (!hit) return null;
+    const m = this.host.vp.local(ev);
+    let best = 11;
+    let p: [number, number] = [hit.x, hit.y];
+    let snap = false;
+    for (const c of this.host.snapPoints()) {
+      const s = this.host.vp.toScreen(c[0], c[1], c[2]);
+      const d = Math.hypot(s.x - m.x, s.y - m.y);
+      if (d < best) {
+        best = d;
+        p = [c[0], c[1]];
+        snap = true;
+      }
+    }
+    const inc = this.host.snapIncrement();
+    const a = this.anchor;
+    if (!snap) {
+      if (!a) p = [roundTo(p[0], inc), roundTo(p[1], inc)];
+      else {
+        const dx = p[0] - a[0];
+        const dy = p[1] - a[1];
+        const raw = Math.atan2(dy, dx);
+        let ang = raw;
+        if (this.host.ortho() !== ev.shiftKey) {
+          const nn = Math.round(raw / (Math.PI / 4)) * (Math.PI / 4);
+          if (Math.abs(raw - nn) < ORTHO_TOL) ang = nn;
+        }
+        const len = roundTo(Math.hypot(dx, dy) * Math.cos(raw - ang), inc);
+        p = [roundTo(a[0] + len * Math.cos(ang), 0), roundTo(a[1] + len * Math.sin(ang), 0)];
+        if (Math.abs(Math.sin(ang)) < 1e-9) p[1] = a[1];
+        if (Math.abs(Math.cos(ang)) < 1e-9) p[0] = a[0];
+      }
+    }
+    return { p, snap };
+  }
+
+  private axisAt(ev: PointerEvent): AxisEdge | null {
+    const m = this.host.vp.local(ev);
+    let best = 8;
+    let res: AxisEdge | null = null;
+    for (const e of this.host.axisEdges()) {
+      const a = e.seg[0]!;
+      const b = e.seg[1]!;
+      for (const z of [...e.zs, this.host.planeZ()]) {
+        const s0 = this.host.vp.toScreen(a[0], a[1], z);
+        const s1 = this.host.vp.toScreen(b[0], b[1], z);
+        const vx = s1.x - s0.x;
+        const vy = s1.y - s0.y;
+        const L2 = vx * vx + vy * vy || 1;
+        const tt = Math.min(1, Math.max(0, ((m.x - s0.x) * vx + (m.y - s0.y) * vy) / L2));
+        const d = Math.hypot(s0.x + vx * tt - m.x, s0.y + vy * tt - m.y);
+        if (d < best) {
+          best = d;
+          res = e;
+        }
+      }
+    }
+    return res;
+  }
+
+  // ───────── 입력 ─────────
+  pointerMove(ev: PointerEvent): void {
+    this.lastMouse = this.host.vp.local(ev);
+    if (this.op === 'mirrorPick') this.hoverAxis = this.axisAt(ev);
+    else this.cursor = this.pointAt(ev);
+    this.host.preview(this.currentTransform(), this.copies());
+    this.redraw();
+  }
+
+  pointerDown(ev: PointerEvent): void {
+    this.host.numInput.close();
+    if (this.op === 'mirrorPick') {
+      this.hoverAxis = this.axisAt(ev);
+      if (!this.hoverAxis) return this.host.toast(t('op.msg.pickAxis'));
+      return this.finish();
+    }
+    const pt = this.pointAt(ev);
+    if (!pt) return this.host.toast(t('sketch.msg.planeParallel'));
+    this.place(pt.p);
+  }
+
+  /** 점 하나 확정 (마우스·숫자 입력 공통) */
+  private place(p: Point2): void {
+    if (!this.anchor) {
+      this.anchor = p;
+      this.cursor = { p, snap: false };
+      this.redraw();
+      this.host.changed();
+      return;
+    }
+    if (samePoint(this.anchor, p)) return this.host.toast(t('op.msg.samePoint'));
+    this.cursor = { p, snap: false };
+    this.finish();
+  }
+
+  private finish(): void {
+    const T = this.currentTransform();
+    if (!T) return;
+    const ok = this.host.commit(T, this.copies(), this.op);
+    if (!ok) return;
+    if (this.op === 'copy' && this.options.multiple) {
+      // 다중 복사: 기준점은 그대로, 클릭할 때마다 원본을 그 위치로 하나씩 복사
+      this.host.preview(null, 0);
+      this.redraw();
+      this.host.changed();
+      return;
+    }
+    this.host.done();
+  }
+
+  /** 우클릭·Esc: 찍은 점 취소, 없으면 도구 끝 */
+  cancelStep(): void {
+    if (this.anchor) {
+      this.anchor = null;
+      this.host.preview(null, 0);
+      this.redraw();
+      this.host.changed();
+    } else this.host.done();
+  }
+
+  keyDown(e: KeyboardEvent): boolean {
+    if (e.ctrlKey || e.metaKey) return false;
+    if (e.key === 'Escape') {
+      this.cancelStep();
+      return true;
+    }
+    if (/^[0-9.\-@]$/.test(e.key) && this.op !== 'mirrorPick') {
+      const ph = t(this.anchor ? (this.op === 'mirrorDraw' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
+      this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, ph, (v) => this.applyNumeric(v));
+      return true;
+    }
+    return false;
+  }
+
+  applyNumeric(str: string): void {
+    if (!str.trim()) return;
+    const parsed = parseNumbers(str);
+    if (!parsed) return this.host.toast(t('sketch.msg.badNumber'));
+    const { values, relative } = parsed;
+    const a = this.anchor;
+    if (values.length === 2) {
+      const [x, y] = values as [number, number];
+      if (relative) {
+        if (!a) return this.host.toast(t('sketch.msg.noAnchor'));
+        return this.place([roundTo(a[0] + x, 0), roundTo(a[1] + y, 0)]);
+      }
+      return this.place([roundTo(x, 0), roundTo(y, 0)]);
+    }
+    if (values.length === 1) {
+      if (!a) return this.host.toast(t('sketch.msg.firstPointXY'));
+      // 거리: 커서 방향(없으면 +X)
+      let d: Point2 = [1, 0];
+      const c = this.cursor?.p;
+      if (c && !samePoint(c, a)) {
+        const l = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        d = [(c[0] - a[0]) / l, (c[1] - a[1]) / l];
+      }
+      return this.place([roundTo(a[0] + d[0] * values[0]!, 0), roundTo(a[1] + d[1] * values[0]!, 0)]);
+    }
+    this.host.toast(t('sketch.msg.tooManyValues'));
+  }
+
+  // ───────── 그리기 ─────────
+  private clearGroup(): void {
+    for (const c of this.group.children.slice()) {
+      this.group.remove(c);
+      const o = c as THREE.Line;
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
+  }
+
+  private line(pts: readonly Point2[], z: number, dashed = false, opacity = 1): void {
+    const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p[0], p[1], z)));
+    const wpp = this.host.vp.worldPerPixel();
+    const common = { color: BLUE, depthTest: false, transparent: true, opacity };
+    const m = dashed ? new THREE.LineDashedMaterial({ ...common, dashSize: 6 * wpp, gapSize: 4 * wpp }) : new THREE.LineBasicMaterial(common);
+    const o = new THREE.Line(g, m);
+    if (dashed) o.computeLineDistances();
+    o.renderOrder = 12;
+    this.group.add(o);
+  }
+
+  redraw(): void {
+    this.clearGroup();
+    const z = this.host.planeZ();
+    const labels: LabelSpec[] = [];
+    const a = this.anchor;
+    const c = this.cursor?.p;
+    if (a) {
+      const g = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(a[0], a[1], z)]);
+      const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: BLUE, size: 9, sizeAttenuation: false, depthTest: false }));
+      pts.renderOrder = 13;
+      this.group.add(pts);
+    }
+    if (a && c && !samePoint(a, c)) {
+      if (this.op === 'mirrorDraw') {
+        const dx = c[0] - a[0];
+        const dy = c[1] - a[1];
+        const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);
+        this.line([[a[0] - dx * F, a[1] - dy * F], [a[0] + dx * F, a[1] + dy * F]], z, true, 0.7);
+      } else {
+        this.line([a, c], z, true);
+        const len = Math.hypot(c[0] - a[0], c[1] - a[1]);
+        let deg = (Math.atan2(c[1] - a[1], c[0] - a[0]) * 180) / Math.PI;
+        if (deg < 0) deg += 360;
+        labels.push({ text: tf('op.label.distance', { d: fmtS(len), a: fmtS(deg) }), x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z });
+      }
+    }
+    if (this.op === 'mirrorPick' && this.hoverAxis) {
+      const s = this.hoverAxis.seg;
+      const a0 = xy(s[0]!);
+      const b0 = xy(s[1]!);
+      const pts: Point2[] = [a0, ...(bulgeOf(s[0]!) ? arcPoints(s[0]!, s[1]!, bulgeOf(s[0]!)) : []), b0];
+      for (const zz of this.hoverAxis.zs) this.line(pts, zz, false);
+      const dx = b0[0] - a0[0];
+      const dy = b0[1] - a0[1];
+      const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);
+      this.line([[a0[0] - dx * F, a0[1] - dy * F], [a0[0] + dx * F, a0[1] + dy * F]], z, true, 0.6);
+    }
+    const snap = this.cursor?.snap ? this.cursor.p : null;
+    this.host.overlays.set(labels, snap ? [snap[0], snap[1], z] : null);
+    this.host.vp.requestRender();
+  }
+}
