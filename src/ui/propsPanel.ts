@@ -10,6 +10,7 @@ import type { Element, ParamValue } from '../model/types';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type { SketchController, SketchTool } from './sketch/sketchTool';
+import type { TransformOptions, TransformTool } from './transformTool';
 
 export interface PropsActions {
   setParam(id: GlobalId, key: string, value: ParamValue): void;
@@ -135,5 +136,34 @@ export function projectProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   out.push(row(t('props.elementCount'), ro(tf('props.count', { n: q.all('element').length })), 'prop-element-count'));
   out.push(row(t('props.units'), ro(t('status.units'))));
   out.push(help(t('help.start'), t('help.view'), t('help.select')));
+  return out;
+}
+
+/** 여러 요소를 골랐을 때 */
+export function multiProps(els: readonly Element[]): HTMLElement[] {
+  const out: HTMLElement[] = [h('h3', { text: tf('props.multi', { n: els.length }) })];
+  out.push(row(t('props.elementCount'), ro(tf('props.count', { n: els.length })), 'prop-selection-count'));
+  els.slice(0, 12).forEach((e, i) => out.push(row(String(i + 1), ro(e.name))));
+  if (els.length > 12) out.push(row('…', ro(tf('props.count', { n: els.length - 12 }))));
+  out.push(help(t('help.multi')));
+  return out;
+}
+
+function checkbox(label: string, value: boolean, onChange: (v: boolean) => void, testid: string): HTMLElement {
+  const box = h('input', { type: 'checkbox', 'data-testid': testid, class: 'chk' });
+  box.checked = value;
+  box.addEventListener('change', () => {
+    onChange(box.checked);
+    box.blur();
+  });
+  return row(label, box);
+}
+
+/** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
+export function opProps(op: TransformTool, opt: TransformOptions, changed: () => void): HTMLElement[] {
+  const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
+  if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
+  if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
+  out.push(help(t('help.op')));
   return out;
 }

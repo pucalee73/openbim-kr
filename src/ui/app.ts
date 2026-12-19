@@ -9,18 +9,20 @@ import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
-import { loopToProfile, profileToLoop } from '../model/profile';
+import { loopToProfile, profileToLoop, tessellateLoop, transformLoop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
 import type { ParamValue, Point2 } from '../model/types';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
+import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog } from './ifcDialog';
 import { ModelView } from './modelView';
 import { NumberInput, Overlays, Toast } from './overlays';
-import { elementProps, projectProps, sketchProps, type PropsActions } from './propsPanel';
+import { elementProps, multiProps, opProps, projectProps, sketchProps, type PropsActions } from './propsPanel';
 import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type PickEdge, type SketchOptions, type SketchTool } from './sketch/sketchTool';
+import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { ViewCube } from './viewCube';
 import { Viewport } from './viewport';
 
@@ -29,6 +31,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude',
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet',
+  MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 export class App {
@@ -48,8 +51,13 @@ export class App {
   private readonly toaster: Toast;
   private readonly ifcDialog: IfcDialog;
 
-  selected: GlobalId | null = null;
+  /** 선택한 요소들 (클릭, Ctrl+클릭, 박스) */
+  selection: GlobalId[] = [];
   sketch: SketchController | null = null;
+  /** 진행 중인 이동·복사·대칭 */
+  op: TransformTool | null = null;
+  readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false };
+  private box!: BoxSelect;
   ortho = true;
   snapInc = 10;
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
@@ -57,6 +65,11 @@ export class App {
   private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300 };
   private keyBuf = '';
   private keyTime = 0;
+
+  /** 하나만 선택했을 때 그 요소 (속성창·그립·스케치 편집) */
+  get selected(): GlobalId | null {
+    return this.selection.length === 1 ? this.selection[0]! : null;
+  }
 
   constructor(root: HTMLElement) {
     this.store = new ModelStore(createEmptyModel(), this.registry);
@@ -110,8 +123,11 @@ export class App {
       alignCandidates: (except) => this.alignCandidates(except),
       snapIncrement: () => this.snapInc,
     });
+    this.box = new BoxSelect(this.viewport);
     this.store.subscribe(() => {
-      if (this.selected && !this.store.query().get(this.selected, 'element')) this.selected = null;
+      const q = this.store.query();
+      const alive = this.selection.filter((id) => q.get(id, 'element'));
+      if (alive.length !== this.selection.length) this.setSelection(alive);
       this.refresh();
     });
     this.bindCanvas();
@@ -136,10 +152,14 @@ export class App {
     const sk = this.sketch;
     const mode = sk ? 'sketch' : 'idle';
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
+    if (this.op) on.push(`${sk ? 'sk-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
+    const noTargets = sk ? !sk.picked.length : !this.selection.length;
+    if (noTargets && !this.op) for (const o of ['move', 'copy', 'mirrorPick', 'mirrorDraw']) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
-    if (!this.selected) disabled.push('editSketch', 'delete');
+    if (!this.selected) disabled.push('editSketch');
+    if (!this.selection.length) disabled.push('delete');
     if (sk && !sk.session.canUndo) disabled.push('sk-undo');
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
     this.ribbon.update(mode, sk?.editingId ? t('ribbon.tab.editExtrusion') : t('ribbon.tab.createExtrusion'), { on, disabled });
@@ -147,7 +167,15 @@ export class App {
     if (undoBtn) undoBtn.title = this.store.undoLabel ? tf('ribbon.undo.titleWith', { name: this.store.undoLabel }) : t('ribbon.undo.title');
     this.orthoBtn.textContent = t(this.ortho ? 'status.on' : 'status.off');
     this.orthoBtn.classList.toggle('on', this.ortho);
-    this.hintEl.textContent = sk ? sk.hint() : this.selected ? t('hint.selected') : t('hint.idle');
+    this.hintEl.textContent = this.op
+      ? this.op.hint()
+      : sk
+        ? sk.hint()
+        : this.selection.length > 1
+          ? tf('hint.selectedMany', { n: this.selection.length })
+          : this.selected
+            ? t('hint.selected')
+            : t('hint.idle');
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
     this.renderProps();
     this.updateGrips();
@@ -166,7 +194,14 @@ export class App {
       toast: (m) => this.toast(m),
     };
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
-    const nodes = this.sketch ? sketchProps(this.sketch, act) : el ? elementProps(el, q, this.registry, act) : projectProps(q, act);
+    const nodes = this.sketch
+      ? sketchProps(this.sketch, act)
+      : el
+        ? elementProps(el, q, this.registry, act)
+        : this.selection.length > 1
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean))
+          : projectProps(q, act);
+    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh()));
     this.props.replaceChildren(...nodes);
   }
 
@@ -206,13 +241,33 @@ export class App {
 
   // ───────── 선택 · 그립 ─────────
   select(id: GlobalId | null): void {
-    this.selected = id;
-    this.modelView.setSelected(id);
+    this.setSelection(id ? [id] : []);
+  }
+
+  setSelection(ids: readonly GlobalId[]): void {
+    this.selection = [...new Set(ids)];
+    this.modelView.setSelected(this.selection);
     this.refresh();
   }
 
+  /** 박스 선택: 요소의 위·아래 외곽을 화면에 투영해 윈도우/크로싱 판정 */
+  private boxSelectElements(ev: PointerEvent): void {
+    const b = this.box.end(ev);
+    if (!b) return;
+    const found: GlobalId[] = [];
+    for (const id of this.modelView.ids()) {
+      const s = this.modelView.shapeOf(id);
+      if (!s) continue;
+      const ring = [...tessellateLoop(s.loop), s.loop[0]!];
+      const pl = [s.baseZ, s.baseZ + s.height].map((z) => ring.map((p) => this.viewport.toScreen(p[0], p[1], z)));
+      if (boxMatches(b, pl)) found.push(id);
+    }
+    this.setSelection(b.additive ? [...this.selection.filter((id) => !found.includes(id)), ...found] : found);
+  }
+
   private updateGrips(): void {
-    const shape = !this.sketch && this.selected ? this.modelView.shapeOf(this.selected) : null;
+    // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
+    const shape = !this.sketch && !this.op && this.selected ? this.modelView.shapeOf(this.selected) : null;
     this.grips.show(shape && this.selected ? { id: this.selected, shape } : null);
   }
 
@@ -261,6 +316,7 @@ export class App {
   // ───────── 스케치 ─────────
   enterSketch(editId: GlobalId | null = null): void {
     if (this.sketch) return;
+    this.endOp();
     const q = this.store.query();
     const el = editId ? q.get(editId, 'element') : undefined;
     const level = el ? q.levelOf(el.id) : q.levels()[0];
@@ -293,8 +349,8 @@ export class App {
       this.sketchOptions,
     );
     if (el) this.modelView.setVisible(el.id, false);
-    this.selected = null;
-    this.modelView.setSelected(null);
+    this.selection = [];
+    this.modelView.setSelected([]);
     this.refresh();
   }
 
@@ -327,6 +383,7 @@ export class App {
   private exitSketch(): void {
     const sk = this.sketch;
     if (!sk) return;
+    this.endOp();
     if (!sk.editingId && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
     if (sk.editingId) this.modelView.setVisible(sk.editingId, true);
     sk.dispose();
@@ -353,13 +410,122 @@ export class App {
     this.refresh();
   }
 
+  // ───────── 이동 · 복사 · 대칭 ─────────
+  private opPlaneZ(): number {
+    if (this.sketch) return this.sketch.z;
+    const first = this.selection[0];
+    const shape = first ? this.modelView.shapeOf(first) : null;
+    if (!shape || !first) return 0;
+    return this.store.query().levelOf(first)?.elevation ?? shape.baseZ;
+  }
+
+  startOp(op: TransformOp): void {
+    const sk = this.sketch;
+    if (sk ? !sk.picked.length : !this.selection.length) {
+      this.toast(t(sk ? 'op.msg.selectCurves' : 'op.msg.selectElements'));
+      return;
+    }
+    this.endOp();
+    if (sk && sk.tool !== 'modify') {
+      // 스케치에서는 수정 도구로 고른 곡선이 대상
+      const picked = sk.picked;
+      sk.setTool('modify');
+      sk.picked = picked;
+    }
+    this.grips.show(null);
+    const host: TransformHost = sk ? this.sketchOpHost(sk) : this.elementOpHost();
+    this.op = new TransformTool(host, op, this.opOptions);
+    this.refresh();
+  }
+
+  endOp(): void {
+    if (!this.op) return;
+    const op = this.op;
+    this.op = null;
+    op.dispose();
+    this.sketch?.redraw();
+    this.refresh();
+  }
+
+  private commonOpHost(): Omit<TransformHost, 'snapPoints' | 'axisEdges' | 'preview' | 'commit'> {
+    return {
+      vp: this.viewport,
+      overlays: this.overlays,
+      numInput: this.numInput,
+      toast: (m) => this.toast(m),
+      ortho: () => this.ortho,
+      snapIncrement: () => this.snapInc,
+      planeZ: () => this.opPlaneZ(),
+      done: () => this.endOp(),
+      changed: () => this.refresh(),
+    };
+  }
+
+  /** 3D 요소: 미리보기는 모서리, 적용은 명령 1회 */
+  private elementOpHost(): TransformHost {
+    const ids = [...this.selection];
+    const shapes = ids.map((id) => this.modelView.shapeOf(id)!).filter(Boolean);
+    return {
+      ...this.commonOpHost(),
+      snapPoints: () => {
+        const out: [number, number, number][] = [[0, 0, 0]];
+        for (const el of this.store.query().all('element')) {
+          const s = this.modelView.shapeOf(el.id);
+          if (!s) continue;
+          for (const v of s.loop) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
+        }
+        return out;
+      },
+      axisEdges: () => this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0)),
+      preview: (T, copies) => {
+        this.modelView.ghost(T ? shapes.map((s) => ({ ...s, loop: transformLoop(s.loop, T) })) : null);
+        for (const id of ids) this.modelView.setVisible(id, !T || copies > 0);
+      },
+      commit: (T, copies, op) => {
+        this.modelView.ghost(null);
+        for (const id of ids) this.modelView.setVisible(id, true);
+        const r = this.run<{ elementIds: GlobalId[] }>(elementCommand(ids, T, copies, op));
+        if (!r.ok) return false;
+        this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: r.result.elementIds.length }));
+        // 복사본을 선택 (다중 복사 중에는 원본 선택 유지)
+        if (op !== 'move' && copies > 0 && !(op === 'copy' && this.opOptions.multiple)) this.setSelection(r.result.elementIds);
+        return true;
+      },
+    };
+  }
+
+  /** 스케치 곡선: 미리보기는 점선, 적용은 스케치 세션 1단계 */
+  private sketchOpHost(sk: SketchController): TransformHost {
+    const targets = sk.transformTargets();
+    return {
+      ...this.commonOpHost(),
+      snapPoints: () => {
+        const z = sk.z;
+        const out: [number, number, number][] = [];
+        const s = sk.session.state;
+        for (const l of [...s.loops, ...s.opens]) for (const v of l) out.push([v[0], v[1], z]);
+        for (const p of this.elementSnapPoints(sk.editingId)) out.push([p[0], p[1], z]);
+        return out;
+      },
+      axisEdges: () => sk.axisCandidates(),
+      preview: (T) => sk.setGhost(T ? targets.map((tg) => ({ pts: transformLoop(tg.pts, T), closed: tg.closed })) : null),
+      commit: (T, copies, op) => {
+        sk.applyTransform(T, copies, op === 'move' ? 'sketch.step.move' : op === 'copy' ? 'sketch.step.copy' : 'sketch.step.mirror');
+        this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: targets.length * Math.max(1, copies) }));
+        return true;
+      },
+    };
+  }
+
   // ───────── 입력 ─────────
   private onRibbon(id: string): void {
     const sk = this.sketch;
     if (id.startsWith('tool-')) {
+      this.endOp();
       sk?.setTool(id.slice(5) as SketchTool);
       return;
     }
+    if (id.startsWith('op-') || id.startsWith('sk-op-')) return this.startOp(id.replace(/^(sk-)?op-/, '') as TransformOp);
     switch (id) {
       case 'extrude':
         return this.enterSketch();
@@ -396,8 +562,8 @@ export class App {
   }
 
   deleteSelected(): void {
-    if (!this.selected) return;
-    const r = this.run({ command: 'elements.delete', args: { ids: [this.selected] } });
+    if (!this.selection.length) return;
+    const r = this.run({ command: 'elements.delete', args: { ids: this.selection } });
     if (r.ok) {
       this.select(null);
       this.toast(t('msg.deleted'));
@@ -414,21 +580,40 @@ export class App {
     const c = this.viewport.canvas;
     c.addEventListener('pointerdown', (e) => {
       if (e.button === 2) {
-        // 우클릭: 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
+        // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
+        if (this.op) return this.op.cancelStep();
         this.sketch?.rightClick();
         return;
       }
       if (e.button !== 0) return;
       this.numInput.close();
+      if (this.op) return this.op.pointerDown(e);
       if (this.sketch) return this.sketch.pointerDown(e);
       this.grips.noteCanvasDown(e);
-      this.select(this.modelView.pick(e));
+      const hit = this.modelView.pick(e);
+      const additive = e.ctrlKey || e.metaKey;
+      if (hit) {
+        // Ctrl+클릭 = 더하기/빼기
+        if (additive) this.setSelection(this.selection.includes(hit) ? this.selection.filter((id) => id !== hit) : [...this.selection, hit]);
+        else this.select(hit);
+        return;
+      }
+      if (!additive) this.select(null);
+      this.box.begin(e); // 빈 곳에서 끌면 박스 선택
+      c.setPointerCapture(e.pointerId);
     });
     c.addEventListener('pointermove', (e) => {
       if (this.viewport.navigating) {
         this.sketch?.redraw();
         return;
       }
+      if (this.op) {
+        this.op.pointerMove(e);
+        const hp = this.viewport.planePoint(e, this.opPlaneZ());
+        this.xyEl.textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
+        return;
+      }
+      if (this.box.active) return this.box.move(e);
       if (this.sketch) {
         this.sketch.pointerMove(e);
         const p = this.sketch.cursorXY(e);
@@ -439,16 +624,21 @@ export class App {
       this.xyEl.textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
     });
     c.addEventListener('pointerup', (e) => {
-      if (e.button === 0) this.sketch?.pointerUp(e);
+      if (e.button !== 0) return;
+      if (this.box.active) return this.boxSelectElements(e);
+      if (!this.op) this.sketch?.pointerUp(e);
     });
     c.addEventListener('pointerleave', () => this.sketch?.pointerLeave());
     c.addEventListener('dblclick', (e) => {
-      if (this.sketch || e.button !== 0) return;
+      if (this.sketch || this.op || e.button !== 0) return;
       const id = this.modelView.pick(e);
       if (id) this.enterSketch(id);
     });
-    c.addEventListener('wheel', () => this.sketch?.redraw(), { passive: true });
-    this.viewport.onCamera(() => this.sketch?.redraw());
+    c.addEventListener('wheel', () => (this.sketch?.redraw(), this.op?.redraw()), { passive: true });
+    this.viewport.onCamera(() => {
+      this.sketch?.redraw();
+      this.op?.redraw();
+    });
   }
 
   private onKey(e: KeyboardEvent): void {
@@ -463,6 +653,10 @@ export class App {
     if (e.key === 'F8') {
       e.preventDefault();
       return this.toggleOrtho();
+    }
+    if (this.op && this.op.keyDown(e)) {
+      e.preventDefault();
+      return;
     }
     if (this.sketch) {
       if (this.sketch.keyDown(e)) {
@@ -490,9 +684,20 @@ export class App {
       if (!cmd) return;
       if (cmd === 'fit') this.viewport.fit();
       else if (cmd === 'extrude' && !this.sketch) this.enterSketch();
-      else if (cmd.startsWith('tool-') && this.sketch) this.sketch.setTool(cmd.slice(5) as SketchTool);
+      else if (cmd.startsWith('tool-') && this.sketch) {
+        this.endOp();
+        this.sketch.setTool(cmd.slice(5) as SketchTool);
+      } else if (cmd.startsWith('op-')) this.startOp(cmd.slice(3) as TransformOp);
       else return;
       this.keyBuf = '';
     }
   }
+}
+
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror'> = { move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+
+/** 3D 요소 변환 명령 */
+function elementCommand(ids: GlobalId[], T: PlaneTransform, copies: number, op: TransformOp): CommandCall {
+  if (T.kind === 'mirror') return { command: 'elements.mirror', args: { ids, axis: [T.a, T.b], copy: copies > 0 } };
+  return op === 'copy' ? { command: 'elements.copy', args: { ids, delta: T.d } } : { command: 'elements.move', args: { ids, delta: T.d } };
 }

@@ -35,14 +35,17 @@ import {
   canCloseLoop,
   tessellateChain,
   tessellateLoop,
+  transformLoop,
   withBulge,
   xy,
   type Loop,
   type LoopVertex,
+  type PlaneTransform,
 } from '../../model/profile';
 import type { Point2 } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
+import { boxMatches, BoxSelect } from '../boxSelect';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
 import type { Viewport } from '../viewport';
 import {
@@ -115,7 +118,7 @@ export interface SketchSetup {
 }
 
 /** 곡선 참조: 닫힌 루프 또는 열린 선 */
-interface CurveRef {
+export interface CurveRef {
   readonly set: 'loops' | 'opens';
   readonly i: number;
 }
@@ -153,7 +156,10 @@ type StepKey =
   | 'sketch.step.offset'
   | 'sketch.step.fillet'
   | 'sketch.step.arc'
-  | 'sketch.step.pick';
+  | 'sketch.step.pick'
+  | 'sketch.step.move'
+  | 'sketch.step.copy'
+  | 'sketch.step.mirror';
 
 const ERROR_TERMS: Record<string, TermKey> = {
   'sketch.noLoop': 'sketch.error.noLoop',
@@ -199,8 +205,13 @@ export class SketchController {
   readonly options: SketchOptions;
   height: number;
   baseOffset: number;
-  /** 수정 도구 선택: 곡선(+ 꼭짓점 vi, null이면 곡선 전체) */
+  /** 수정 도구: 선택한 꼭짓점 (vi가 null이면 쓰지 않음 — 곡선 선택은 picked) */
   selection: (CurveRef & { vi: number | null }) | null = null;
+  /** 수정 도구: 선택한 곡선들 (클릭, Ctrl+클릭 더하기/빼기, 박스 선택). 이동·복사·대칭·삭제 대상 */
+  picked: CurveRef[] = [];
+  /** 이동·복사·대칭 미리보기 */
+  private ghost: { pts: Loop; closed: boolean }[] | null = null;
+  private readonly box: BoxSelect;
   private hoverV: VertexHit | null = null;
   private hoverE: EdgeHit | null = null;
   private hoverPick: PickEdge | null = null;
@@ -239,6 +250,7 @@ export class SketchController {
     });
     this.group.renderOrder = 10;
     host.vp.scene.add(this.group);
+    this.box = new BoxSelect(host.vp);
     this.redraw();
   }
 
@@ -264,6 +276,7 @@ export class SketchController {
   // ───────── 상태 바꾸기 ─────────
   private apply(label: StepKey, next: SketchState): void {
     this.session.apply(t(label), next);
+    this.picked = []; // 곡선 번호가 바뀔 수 있으므로 (열린 선 잇기 등)
     this.redraw();
     this.host.changed();
   }
@@ -283,6 +296,7 @@ export class SketchController {
       return;
     }
     this.selection = null;
+    this.picked = [];
     this.filletFirst = null;
     this.redraw();
     this.host.changed();
@@ -291,6 +305,7 @@ export class SketchController {
   redo(): void {
     if (this.drag || !this.session.redo()) return;
     this.selection = null;
+    this.picked = [];
     this.filletFirst = null;
     this.redraw();
     this.host.changed();
@@ -298,6 +313,7 @@ export class SketchController {
 
   clearAll(): void {
     this.selection = null;
+    this.picked = [];
     this.filletFirst = null;
     this.apply('sketch.step.clear', EMPTY_SKETCH);
   }
@@ -307,6 +323,7 @@ export class SketchController {
     const keep = CHAIN_TOOLS.includes(tool) && CHAIN_TOOLS.includes(this.tool);
     this.tool = tool;
     this.selection = null;
+    this.picked = [];
     this.filletFirst = null;
     this.preview = null;
     this.resetHover();
@@ -632,6 +649,7 @@ export class SketchController {
   }
 
   pointerUp(ev: PointerEvent): void {
+    if (this.box.active) return this.boxPick(ev);
     const d = this.drag;
     if (!d) return;
     // 마지막 pointermove가 pointerup에 합쳐져 오지 않을 수 있으므로 놓은 위치로 한 번 더 계산
@@ -719,15 +737,42 @@ export class SketchController {
   }
 
   private modifyDown(ev: PointerEvent): void {
-    const hv = this.hitVertex(ev);
+    const additive = ev.ctrlKey || ev.metaKey;
+    const hv = additive ? null : this.hitVertex(ev);
     if (hv) {
       this.selection = { set: hv.set, i: hv.i, vi: hv.vi };
+      this.picked = [];
       this.drag = { ...hv, x: ev.clientX, y: ev.clientY, moved: false, state: this.session.state };
       this.host.vp.canvas.setPointerCapture(ev.pointerId);
     } else {
       const he = this.hitEdge(ev);
-      this.selection = he ? { set: he.set, i: he.i, vi: null } : null;
+      this.selection = null;
+      if (he) {
+        const ref: CurveRef = { set: he.set, i: he.i };
+        // Ctrl+클릭 = 더하기/빼기, 그냥 클릭 = 그 곡선만
+        if (additive) this.picked = this.picked.some((r) => sameRef(r, ref)) ? this.picked.filter((r) => !sameRef(r, ref)) : [...this.picked, ref];
+        else this.picked = [ref];
+      } else {
+        if (!additive) this.picked = [];
+        this.box.begin(ev); // 빈 곳에서 끌면 박스 선택
+        this.host.vp.canvas.setPointerCapture(ev.pointerId);
+      }
     }
+    this.redraw();
+    this.host.changed();
+  }
+
+  /** 박스 선택 결과로 곡선 고르기 */
+  private boxPick(ev: PointerEvent): void {
+    const b = this.box.end(ev);
+    if (!b) return;
+    const found: CurveRef[] = [];
+    this.forEachCurve((ref, pts, closed) => {
+      const pl = (closed ? [...tessellateLoop(pts), xy(pts[0]!)] : tessellateChain(pts)).map((p) => this.host.vp.toScreen(p[0], p[1], this.z));
+      if (boxMatches(b, [pl])) found.push(ref);
+    });
+    const base = b.additive ? this.picked.filter((r) => !found.some((f) => sameRef(f, r))) : [];
+    this.picked = [...base, ...found];
     this.redraw();
     this.host.changed();
   }
@@ -741,6 +786,7 @@ export class SketchController {
   }
 
   private modifyMove(ev: PointerEvent): void {
+    if (this.box.active) return this.box.move(ev);
     const d = this.drag;
     if (d) {
       if (!d.moved) {
@@ -808,6 +854,13 @@ export class SketchController {
   deleteSelection(): void {
     const sel = this.selection;
     const s = this.session.state;
+    if (!sel && this.picked.length) {
+      const drop = (set: 'loops' | 'opens') => new Set(this.picked.filter((r) => r.set === set).map((r) => r.i));
+      const dl = drop('loops');
+      const dop = drop('opens');
+      this.picked = [];
+      return this.apply('sketch.step.delete', { ...s, loops: s.loops.filter((_, i) => !dl.has(i)), opens: s.opens.filter((_, i) => !dop.has(i)) });
+    }
     if (!sel || !(sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i])) return;
     const pts = curvePts(s, sel);
     this.selection = null;
@@ -1157,9 +1210,10 @@ export class SketchController {
     const hl = this.toolPreview?.hl ?? null;
 
     this.forEachCurve((ref, pts, closed) => {
-      const blue = sameRef(sel, ref) || sameRef(hl, ref);
+      const blue = this.picked.some((r) => sameRef(r, ref)) || sameRef(hl, ref);
       this.line(closed ? tessellateLoop(pts) : tessellateChain(pts), { loop: closed, color: blue ? BLUE : SK_COLOR });
     });
+    for (const g of this.ghost ?? []) this.line(g.closed ? tessellateLoop(g.pts) : tessellateChain(g.pts), { loop: g.closed, color: BLUE, dashed: true, opacity: 0.9 });
     if (this.toolPreview?.pts.length) {
       const tp = this.toolPreview;
       this.line(tp.closed ? tessellateLoop(tp.pts) : tessellateChain(tp.pts), { loop: tp.closed, color: BLUE, dashed: true, opacity: 0.9 });
@@ -1300,7 +1354,7 @@ export class SketchController {
     switch (this.tool) {
       case 'modify':
         if (this.selection?.vi != null) return t('hint.modify.vertex');
-        if (this.selection) return t('hint.modify.loop');
+        if (this.picked.length) return tf('hint.modify.loop', { n: this.picked.length });
         return t('hint.modify');
       case 'line':
         return t(a ? 'hint.line.next' : 'hint.line.start');
@@ -1325,6 +1379,55 @@ export class SketchController {
       case 'fillet':
         return tf(this.filletFirst ? 'hint.fillet.second' : 'hint.fillet', { r: fmtS(this.options.fillet) });
     }
+  }
+
+  // ───────── 이동 · 복사 · 대칭 (src/ui/transformTool.ts가 부름) ─────────
+  /** 변환 대상 곡선 */
+  transformTargets(): { ref: CurveRef; pts: Loop; closed: boolean }[] {
+    const s = this.session.state;
+    return this.picked.filter((r) => (r.set === 'loops' ? s.loops[r.i] : s.opens[r.i])).map((r) => ({ ref: r, pts: curvePts(s, r), closed: r.set === 'loops' }));
+  }
+
+  setGhost(ghost: { pts: Loop; closed: boolean }[] | null): void {
+    this.ghost = ghost;
+    this.redraw();
+  }
+
+  /** 고른 곡선에 변환 적용. copies = 0이면 제자리 변환, n이면 원본을 두고 n개 복사(이동은 1·d, 2·d …) */
+  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror'): void {
+    const s = this.session.state;
+    const targets = this.transformTargets();
+    if (!targets.length) return;
+    const step = (k: number): PlaneTransform => (T.kind === 'move' ? { kind: 'move', d: [T.d[0] * k, T.d[1] * k] } : T);
+    let loops = [...s.loops];
+    let opens = [...s.opens];
+    if (copies === 0) {
+      for (const tg of targets) {
+        const moved = transformLoop(tg.pts, T);
+        if (tg.ref.set === 'loops') loops[tg.ref.i] = moved;
+        else opens[tg.ref.i] = moved;
+      }
+    } else {
+      for (let k = 1; k <= copies; k++) {
+        for (const tg of targets) {
+          const c = transformLoop(tg.pts, step(k));
+          if (tg.closed) loops = [...loops, c];
+          else opens = [...opens, c];
+        }
+      }
+    }
+    this.ghost = null;
+    this.apply(label, withOpens({ ...s, loops, opens: [] }, opens));
+  }
+
+  /** 대칭축 후보: 스케치 곡선과 다른 요소의 직선 변 */
+  axisCandidates(): PickEdge[] {
+    const out: PickEdge[] = [];
+    this.forEachCurve((_ref, pts, closed) => {
+      const ne = closed ? pts.length : pts.length - 1;
+      for (let i = 0; i < ne; i++) if (!bulgeOf(pts[i]!)) out.push({ seg: [xy(pts[i]!), xy(pts[(i + 1) % pts.length]!)], zs: [this.z] });
+    });
+    return [...out, ...this.host.elementEdges().filter((e) => !bulgeOf(e.seg[0]!))];
   }
 
   /** 진행 중인 점 수 (속성창) */

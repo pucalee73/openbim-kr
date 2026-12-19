@@ -118,3 +118,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .dlg .info { flex: 1; color: var(--muted); font-size: 12px; align-self: center; }
 .pbtn { font: inherit; padding: 6px 14px; border-radius: 4px; border: 1px solid var(--line); background: #fff; cursor: pointer; text-decoration: none; color: var(--text); }
 .pbtn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+/* 박스 선택 */
+.select-box { position: absolute; display: none; border: 1px solid #1f6fd1; background: rgba(31, 111, 209, .08); pointer-events: none; }
+.select-box.crossing { border-style: dashed; background: rgba(46, 139, 87, .08); border-color: #2e8b57; }
+.prow input.chk { width: auto; margin-left: auto; display: block; }

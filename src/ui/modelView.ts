@@ -23,13 +23,16 @@ const edgeMatSelected = new THREE.LineBasicMaterial({ color: 0x1f6fd1 });
 export class ModelView {
   readonly group = new THREE.Group();
   private readonly meshes = new Map<GlobalId, THREE.Mesh>();
-  private selected: GlobalId | null = null;
+  private selected = new Set<GlobalId>();
+  /** 이동·복사·대칭 미리보기 (모서리만) */
+  private readonly ghostGroup = new THREE.Group();
 
   constructor(
     private readonly vp: Viewport,
     private readonly store: ModelStore,
   ) {
     vp.scene.add(this.group);
+    vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
       for (const id of ev.affected.removed) this.drop(id);
       for (const id of ev.affected.regenerate) this.rebuild(id);
@@ -83,18 +86,42 @@ export class ModelView {
     this.vp.requestRender();
   }
 
-  setSelected(id: GlobalId | null): void {
+  setSelected(ids: readonly GlobalId[]): void {
     const prev = this.selected;
-    this.selected = id;
-    if (prev) this.applyLook(prev);
-    if (id) this.applyLook(id);
+    this.selected = new Set(ids);
+    for (const id of new Set([...prev, ...ids])) this.applyLook(id);
     this.vp.requestRender();
+  }
+
+  /** 미리보기 형상들 (모서리를 파란 선으로). null이면 지움 */
+  ghost(shapes: readonly ExtrusionShape[] | null): void {
+    for (const c of this.ghostGroup.children.slice()) {
+      this.ghostGroup.remove(c);
+      dispose(c);
+    }
+    for (const s of shapes ?? []) {
+      const m = buildMesh(s);
+      const edges = new THREE.LineSegments(
+        (m.children[0] as THREE.LineSegments).geometry.clone(),
+        new THREE.LineBasicMaterial({ color: 0x1f6fd1, transparent: true, opacity: 0.85, depthTest: false }),
+      );
+      edges.position.z = s.baseZ;
+      edges.renderOrder = 12;
+      this.ghostGroup.add(edges);
+      dispose(m);
+    }
+    this.vp.requestRender();
+  }
+
+  /** 화면에 보이는 요소들 */
+  ids(): GlobalId[] {
+    return [...this.meshes.keys()].filter((id) => this.meshes.get(id)!.visible);
   }
 
   private applyLook(id: GlobalId): void {
     const m = this.meshes.get(id);
     if (!m) return;
-    const sel = id === this.selected;
+    const sel = this.selected.has(id);
     (m.material as THREE.MeshLambertMaterial).color.set(sel ? COLOR_SELECTED : COLOR);
     (m.children[0] as THREE.LineSegments).material = sel ? edgeMatSelected : edgeMat;
   }

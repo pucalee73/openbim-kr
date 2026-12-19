@@ -215,3 +215,34 @@ function checkStructure(profile: Profile): ProfileProblem | null {
   if (pts.length < minPts) return ['profile.points', `프로파일 점이 ${minPts}개 미만`];
   return null;
 }
+
+// ───────── 이동 · 대칭 (작업: 기본 편집 명령) ─────────
+
+/** 평면 변환: 이동(d) 또는 대칭(축 a→b) */
+export type PlaneTransform = { readonly kind: 'move'; readonly d: Point2 } | { readonly kind: 'mirror'; readonly a: Point2; readonly b: Point2 };
+
+/** 점 하나에 변환 적용 (반올림 없음) */
+export function transformPoint(p: Point2 | LoopVertex, T: PlaneTransform): Point2 {
+  if (T.kind === 'move') return [p[0] + T.d[0], p[1] + T.d[1]];
+  const ux = T.b[0] - T.a[0];
+  const uy = T.b[1] - T.a[1];
+  const L2 = ux * ux + uy * uy;
+  const k = ((p[0] - T.a[0]) * ux + (p[1] - T.a[1]) * uy) / L2;
+  const fx = T.a[0] + ux * k;
+  const fy = T.a[1] + uy * k;
+  return [2 * fx - p[0], 2 * fy - p[1]];
+}
+
+/** 루프·열린 선에 변환 적용. 대칭은 도는 방향이 뒤집히므로 벌지 부호도 뒤집는다 */
+export function transformLoop(loop: Loop, T: PlaneTransform): LoopVertex[] {
+  const flip = T.kind === 'mirror' ? -1 : 1;
+  return loop.map((v) => withBulge(transformPoint(v, T), flip * bulgeOf(v)));
+}
+
+/** 저장 형식 프로파일에 변환 적용 → 입력 정리(반올림·반시계 맞춤·호 번호)까지. 호 중간점은 그대로 변환하면 호 위에 남는다 */
+export function transformProfile(profile: Profile, T: PlaneTransform): Profile {
+  return normalizeProfile(
+    profile.outer.map((p) => transformPoint(p, T)),
+    (profile.arcs ?? []).map((a) => ({ edge: a.edge, mid: transformPoint(a.mid, T) })),
+  );
+}
