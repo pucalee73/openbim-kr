@@ -15,7 +15,7 @@ import { hasErrors, validateModel } from '../../src/model/validate';
 const outDir = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
 
 describe('샘플 IFC', () => {
-  it('두 레벨에 익스트루전 다섯 개(호 포함)를 만들어 IFC4로 쓴다', () => {
+  it('두 레벨에 익스트루전 일곱 개(호·구멍 포함)를 만들어 IFC4로 쓴다', () => {
     const registry = createDefaultRegistry();
     let doc = createEmptyModel({ projectName: '샘플 프로젝트' });
     const q0 = new ModelQuery(doc);
@@ -44,17 +44,29 @@ describe('샘플 IFC', () => {
         height: 2000,
         name: 'D자 매스',
       }),
+      // 구멍 둘(사각 + 원) 뚫린 판: 순면적 = 4000×3000 − 1000×1000 − π·500²
+      ...newExtrusion({
+        levelId: level1.id,
+        profile: [[14000, 0], [18000, 0], [18000, 3000], [14000, 3000]],
+        holes: [{ profile: [[14500, 500], [15500, 500], [15500, 1500], [14500, 1500]] }, circleHole([17000, 1500], 500)],
+        height: 200,
+        name: '구멍 뚫린 판',
+      }),
+      // 고리: 원 안의 원
+      ...newExtrusion({ levelId: level2Id, ...circleProfile([-4000, 2000], 1500), holes: [circleHole([-4000, 2000], 1000)], height: 1000, name: '고리' }),
     ]);
     expect(hasErrors(validateModel(doc, registry))).toBe(false);
 
     const inputs = extrusionInputsFromModel(doc, registry);
-    expect(inputs.map((i) => i.baseElevation).sort((a, b) => a - b)).toEqual([0, 0, 0, 3600, 3750]);
+    expect(inputs.map((i) => i.baseElevation).sort((a, b) => a - b)).toEqual([0, 0, 0, 0, 3600, 3600, 3750]);
     const ifc = exportExtrusionsIfc(inputs, { projectName: '샘플 프로젝트', fileName: 'sample.ifc', timestamp: '2026-01-01T00:00:00' });
     expect(ifc.startsWith('ISO-10303-21;')).toBe(true);
     expect(ifc).toContain("FILE_SCHEMA(('IFC4'))");
-    expect(ifc.match(/IFCBUILDINGELEMENTPROXY\(/g)).toHaveLength(5);
-    expect(ifc.match(/IFCARCINDEX\(/g)).toHaveLength(3);
-    expect(ifc.match(/IFCINDEXEDPOLYCURVE\(/g)).toHaveLength(2);
+    expect(ifc.match(/IFCBUILDINGELEMENTPROXY\(/g)).toHaveLength(7);
+    expect(ifc.match(/IFCARCINDEX\(/g)).toHaveLength(9);
+    expect(ifc.match(/IFCINDEXEDPOLYCURVE\(/g)).toHaveLength(5);
+    expect(ifc.match(/IFCARBITRARYPROFILEDEFWITHVOIDS\(/g)).toHaveLength(2);
+    expect(ifc).toContain(`IFCQUANTITYAREA('FootprintArea',$,$,${(12 - 1 - Math.PI * 0.25).toPrecision(12).replace(/0+$/, '')}`);
     for (const input of inputs) expect(ifc).toContain(`'${input.globalId}'`); // GlobalId가 IFC까지 유지
     expect(ifc).not.toMatch(/[^\x00-\x7f]/); // 한글은 모두 인코딩되어야 한다
     mkdirSync(outDir, { recursive: true });
@@ -62,7 +74,9 @@ describe('샘플 IFC', () => {
   });
 });
 
-function circleProfile() {
-  const p = loopToProfile(circleLoop([-4000, 2000], 1000));
+function circleProfile(c: [number, number] = [-4000, 2000], r = 1000) {
+  const p = loopToProfile(circleLoop(c, r));
   return { profile: p.outer, arcs: p.arcs };
 }
+
+const circleHole = (c: [number, number], r: number) => circleProfile(c, r);

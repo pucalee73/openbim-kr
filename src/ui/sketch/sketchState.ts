@@ -1,7 +1,8 @@
 // 스케치 세션 상태 (모델 밖, 변경 불가 값) 와 [완료] 때 실행할 명령 만들기
 import { CommandError, type CommandCall } from '../../commands/types';
 import type { GlobalId } from '../../model/globalId';
-import { canCloseLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type Loop, type LoopVertex } from '../../model/profile';
+import { polygonInside, polygonsTouch } from '../../model/geometry2d';
+import { canCloseLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, tessellateLoop, type Loop, type LoopVertex } from '../../model/profile';
 import type { Point2 } from '../../model/types';
 import { joinOpens, samePoint } from '../../geometry/sketch2d';
 
@@ -70,6 +71,42 @@ export function cleanLoop(l0: Loop): LoopVertex[] {
   return loopArea(l) < 0 ? reverseLoop(l) : l.slice();
 }
 
+/** 바깥 경계 하나와 그 안의 구멍들 */
+export interface NestedLoops {
+  readonly outer: LoopVertex[];
+  readonly holes: LoopVertex[][];
+}
+
+/**
+ * 닫힌 루프들을 바깥 경계와 구멍으로 묶는다. 다른 루프 몇 개 안에 들어 있는지(깊이)로 정한다:
+ * 깊이 짝수(0, 2, …) = 바깥 경계, 홀수 = 바로 바깥 루프의 구멍. 그래서 구멍 안의 루프(섬)는 따로 요소가 된다.
+ * 루프끼리 닿거나 겹치면 sketch.loopsTouch. 입력 루프는 cleanLoop을 거친 것(반시계).
+ */
+export function nestLoops(loops: readonly LoopVertex[][]): NestedLoops[] {
+  const polys = loops.map((l) => tessellateLoop(l));
+  const n = loops.length;
+  const inside: boolean[][] = polys.map(() => Array<boolean>(n).fill(false)); // inside[j][i]: j가 i 안
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (polygonsTouch(polys[i]!, polys[j]!)) throw new CommandError('sketch.loopsTouch', '닫힌 루프끼리 닿거나 겹침');
+      inside[j]![i] = polygonInside(polys[j]!, polys[i]!);
+      inside[i]![j] = polygonInside(polys[i]!, polys[j]!);
+    }
+  }
+  const depth = inside.map((row) => row.filter(Boolean).length);
+  const out = new Map<number, NestedLoops>();
+  loops.forEach((l, i) => {
+    if (depth[i]! % 2 === 0) out.set(i, { outer: l, holes: [] });
+  });
+  loops.forEach((l, j) => {
+    if (depth[j]! % 2 === 0) return;
+    // 바로 바깥 루프 = 자기를 품은 루프 중 깊이가 하나 작은 것
+    const parent = inside[j]!.findIndex((isIn, i) => isIn && depth[i] === depth[j]! - 1);
+    out.get(parent)!.holes.push(l);
+  });
+  return [...out.values()];
+}
+
 export interface FinishContext {
   readonly levelId: GlobalId;
   readonly typeId?: GlobalId;
@@ -86,13 +123,22 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
   const pending = s.loops;
   if (!pending.length) throw new CommandError('sketch.noLoop', '닫힌 스케치 루프가 없음');
   if (!(ctx.height > 0)) throw new CommandError('sketch.height', '높이는 0보다 커야 함');
-  const profiles = pending.map((l) => loopToProfile(cleanLoop(l)));
+  // 루프 안의 루프는 구멍: 바깥 경계마다 요소 하나
+  const profiles = nestLoops(pending.map(cleanLoop)).map((g) => {
+    const p = loopToProfile(g.outer);
+    const holes = g.holes.map((h) => {
+      const r = loopToProfile(h);
+      return { profile: r.outer, ...(r.arcs ? { arcs: r.arcs } : {}) };
+    });
+    return { profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}), ...(holes.length ? { holes } : {}) };
+  });
   if (ctx.editingId) {
-    if (profiles.length !== 1) throw new CommandError('sketch.editLoops', `편집 중엔 닫힌 루프가 하나여야 함 (${profiles.length}개)`);
+    if (profiles.length !== 1) throw new CommandError('sketch.editLoops', `편집 중엔 바깥 경계가 하나여야 함 (${profiles.length}개)`);
     const p = profiles[0]!;
     return {
       command: 'extrusion.edit',
-      args: { elementId: ctx.editingId, profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}), height: ctx.height, baseOffset: ctx.baseOffset },
+      // 편집은 구멍을 늘 함께 넘긴다(없으면 [] = 구멍 모두 없앰)
+      args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], height: ctx.height, baseOffset: ctx.baseOffset },
     };
   }
   return {
@@ -100,7 +146,7 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
     args: {
       levelId: ctx.levelId,
       ...(ctx.typeId ? { typeId: ctx.typeId } : {}),
-      profiles: profiles.map((p) => ({ profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}) })),
+      profiles,
       height: ctx.height,
       ...(ctx.baseOffset ? { baseOffset: ctx.baseOffset } : {}),
     },

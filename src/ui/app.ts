@@ -9,7 +9,7 @@ import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
-import { loopToProfile, profileToLoop, tessellateLoop, transformLoop, type PlaneTransform } from '../model/profile';
+import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
 import type { ParamValue, Point2 } from '../model/types';
 import { h } from './dom';
@@ -344,7 +344,7 @@ export class App {
         tool: this.sketchDefaults.tool,
         height: el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
         baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : this.sketchDefaults.baseOffset,
-        editing: el ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile) } : undefined,
+        editing: el ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile) } : undefined,
       },
       this.sketchOptions,
     );
@@ -358,8 +358,9 @@ export class App {
     const out: Point2[] = [];
     for (const el of this.store.query().all('element')) {
       if (el.id === except) continue;
-      const loop = profileToLoop(el.recipe.profile);
-      out.push(...loop.map((v): Point2 => [v[0], v[1]]), ...arcCenters(loop));
+      for (const loop of [profileToLoop(el.recipe.profile), ...profileHoleLoops(el.recipe.profile)]) {
+        out.push(...loop.map((v): Point2 => [v[0], v[1]]), ...arcCenters(loop));
+      }
     }
     return out;
   }
@@ -371,11 +372,12 @@ export class App {
       if (el.id === except) continue;
       const shape = this.modelView.shapeOf(el.id);
       if (!shape) continue;
-      const loop = shape.loop;
-      loop.forEach((v, i) => {
-        const w = loop[(i + 1) % loop.length]!;
-        out.push({ seg: [v, [w[0], w[1]]], zs: [shape.baseZ, shape.baseZ + shape.height] });
-      });
+      for (const loop of [shape.loop, ...shape.holes]) {
+        loop.forEach((v, i) => {
+          const w = loop[(i + 1) % loop.length]!;
+          out.push({ seg: [v, [w[0], w[1]]], zs: [shape.baseZ, shape.baseZ + shape.height] });
+        });
+      }
     }
     return out;
   }
@@ -472,13 +474,13 @@ export class App {
         for (const el of this.store.query().all('element')) {
           const s = this.modelView.shapeOf(el.id);
           if (!s) continue;
-          for (const v of s.loop) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
+          for (const v of [s.loop, ...s.holes].flat()) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
         }
         return out;
       },
       axisEdges: () => this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0)),
       preview: (T, copies) => {
-        this.modelView.ghost(T ? shapes.map((s) => ({ ...s, loop: transformLoop(s.loop, T) })) : null);
+        this.modelView.ghost(T ? shapes.map((s) => ({ ...s, loop: transformLoop(s.loop, T), holes: s.holes.map((h) => transformLoop(h, T)) })) : null);
         for (const id of ids) this.modelView.setVisible(id, !T || copies > 0);
       },
       commit: (T, copies, op) => {

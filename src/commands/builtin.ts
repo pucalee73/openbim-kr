@@ -1,9 +1,9 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { newExtrusion, normalizeProfile, relation } from '../model/factory';
-import { transformProfile, type PlaneTransform } from '../model/profile';
+import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import type { Element, Entity, ParamValue, Point2, ProfileArc } from '../model/types';
+import type { Element, Entity, ParamValue, Point2, Profile, ProfileArc } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -27,6 +27,19 @@ const arcs: JsonSchema = {
     additionalProperties: false,
   },
 };
+/** 구멍: 바깥 프로파일 안의 닫힌 선들. 각 구멍은 profile·arcs (형식은 바깥과 같음) */
+const holes: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  items: {
+    type: 'object',
+    properties: { profile: { type: 'array', items: point2, minItems: 2 }, arcs: { type: 'array', items: { type: 'object', properties: { edge: { type: 'integer', minimum: 0 }, mid: point2 }, required: ['edge', 'mid'], additionalProperties: false } } },
+    required: ['profile'],
+    if: { properties: { arcs: false } },
+    then: { properties: { profile: { type: 'array', minItems: 3 } } },
+    additionalProperties: false,
+  },
+};
 const positiveLength: JsonSchema = { type: 'number', exclusiveMinimum: 0 };
 /** 호가 없으면 프로파일 점은 3개 이상 (호가 있으면 2개로도 닫힘: 반원 두 개 = 원) */
 const threePointsUnlessArcs: JsonSchema = {
@@ -42,6 +55,8 @@ export interface ExtrusionCreateArgs {
   typeId?: GlobalId;
   profile: Point2[];
   arcs?: ProfileArc[];
+  /** 구멍 (선택) */
+  holes?: HoleInput[];
   height: number;
   baseOffset?: number;
   name?: string;
@@ -51,7 +66,7 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
   name: 'extrusion.create',
   termKey: 'command.extrusion.create',
   description:
-    '레벨 평면에 닫힌 프로파일을 그려 높이만큼 압출한 요소를 만든다. 좌표·길이 단위는 mm, 0.01 mm로 반올림, 프로파일은 반시계로 맞춘다. 호 변은 arcs에 변 번호와 호 위의 중간점으로 넣는다.',
+    '레벨 평면에 닫힌 프로파일을 그려 높이만큼 압출한 요소를 만든다. 좌표·길이 단위는 mm, 0.01 mm로 반올림, 프로파일은 반시계로 맞춘다. 호 변은 arcs에 변 번호와 호 위의 중간점으로 넣는다. 구멍은 holes에 같은 형식(profile·arcs)으로 넣는다(바깥 경계 안, 서로 닿지 않게).',
   argsSchema: {
     type: 'object',
     properties: {
@@ -59,6 +74,7 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
       typeId: globalId,
       profile,
       arcs,
+      holes,
       height: positiveLength,
       baseOffset: { type: 'number' },
       name: nonBlank,
@@ -80,7 +96,7 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
 export interface ExtrusionCreateManyArgs {
   levelId: GlobalId;
   typeId?: GlobalId;
-  profiles: { profile: Point2[]; arcs?: ProfileArc[] }[];
+  profiles: { profile: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[] }[];
   height: number;
   baseOffset?: number;
   name?: string;
@@ -101,7 +117,7 @@ export const extrusionCreateMany = defineCommand<ExtrusionCreateManyArgs, { elem
         minItems: 1,
         items: {
           type: 'object',
-          properties: { profile, arcs },
+          properties: { profile, arcs, holes },
           required: ['profile'],
           ...threePointsUnlessArcs,
           additionalProperties: false,
@@ -119,7 +135,7 @@ export const extrusionCreateMany = defineCommand<ExtrusionCreateManyArgs, { elem
     if (args.typeId && !tx.get(args.typeId, 'type')) throw new CommandError('type.notFound', `없는 유형: ${args.typeId}`);
     const elementIds: GlobalId[] = [];
     for (const p of args.profiles) {
-      const entities = newExtrusion({ ...args, profile: p.profile, arcs: p.arcs }, newId);
+      const entities = newExtrusion({ ...args, profile: p.profile, arcs: p.arcs, holes: p.holes }, newId);
       tx.add(...entities);
       elementIds.push(entities[0]!.id);
     }
@@ -133,6 +149,8 @@ export interface ExtrusionEditArgs {
   profile?: Point2[];
   /** profile과 함께만. 없으면 모든 변이 직선 */
   arcs?: ProfileArc[];
+  /** profile과 함께만. 넣으면 구멍을 이것으로 바꾸고, 빼면 지금 구멍을 그대로 둔다(면 그립). 구멍을 모두 없애려면 [] */
+  holes?: HoleInput[];
   height?: number;
   baseOffset?: number;
 }
@@ -141,12 +159,12 @@ export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: Globa
   name: 'extrusion.edit',
   termKey: 'command.extrusion.edit',
   description:
-    '기존 익스트루전의 프로파일·높이·기준 간격띄우기를 바꾼다. ID와 이름은 유지한다. 바꿀 항목만 넣는다. 프로파일을 바꾸면 호(arcs)도 함께 새로 정한다(없으면 모두 직선).',
+    '기존 익스트루전의 프로파일·높이·기준 간격띄우기를 바꾼다. ID와 이름은 유지한다. 바꿀 항목만 넣는다. 프로파일을 바꾸면 호(arcs)도 함께 새로 정한다(없으면 모두 직선). 구멍(holes)은 넣으면 바꾸고([]는 모두 없앰), 빼면 그대로 둔다.',
   argsSchema: {
     type: 'object',
-    properties: { elementId: globalId, profile, arcs, height: positiveLength, baseOffset: { type: 'number' } },
+    properties: { elementId: globalId, profile, arcs, holes: { ...holes, minItems: 0 }, height: positiveLength, baseOffset: { type: 'number' } },
     required: ['elementId'],
-    dependentRequired: { arcs: ['profile'] },
+    dependentRequired: { arcs: ['profile'], holes: ['profile'] },
     ...threePointsUnlessArcs,
     minProperties: 2, // elementId + 바꿀 항목 하나 이상
     additionalProperties: false,
@@ -165,12 +183,18 @@ export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: Globa
     }
     tx.put({
       ...el,
-      recipe: args.profile ? { ...el.recipe, profile: normalizeProfile(args.profile, args.arcs) } : el.recipe,
+      recipe: args.profile ? { ...el.recipe, profile: editedProfile(el.recipe.profile, args) } : el.recipe,
       params,
     });
     return { elementId: el.id };
   },
 });
+
+/** 편집 후 프로파일: holes를 빼면 지금 구멍을 그대로 */
+function editedProfile(cur: Profile, args: ExtrusionEditArgs): Profile {
+  const keep = (cur.holes ?? []).map((h) => ({ profile: [...h.outer], arcs: h.arcs ? [...h.arcs] : undefined }));
+  return normalizeProfile(args.profile!, args.arcs, args.holes ?? keep);
+}
 
 // ── 속성 변경 (속성창) ──
 export interface ParamsSetArgs {

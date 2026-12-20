@@ -125,6 +125,8 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
       out.push(row(`　↳ ${t('props.arc')}`, ro(tf('props.arc.value', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }))));
     }
   });
+  const holes = el.recipe.profile.holes ?? [];
+  if (holes.length) out.push(row(t('props.holes'), ro(tf('props.count', { n: holes.length })), 'prop-holes'));
   return out;
 }
 

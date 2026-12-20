@@ -60,12 +60,20 @@ export interface ProfileArc {
 }
 
 /**
- * 닫힌 프로파일. 마지막 점은 첫 점과 같게 반복하지 않는다. arcs에 없는 변은 직선(호가 없으면 arcs를 두지 않음).
- * 구멍은 이후 단계에서 holes로 추가
+ * 닫힌 선 하나(바깥 경계 또는 구멍). 마지막 점은 첫 점과 같게 반복하지 않는다.
+ * arcs에 없는 변은 직선(호가 없으면 arcs를 두지 않음). 저장할 때는 늘 반시계.
  */
-export interface Profile {
+export interface ProfileRing {
   readonly outer: readonly Point2[];
   readonly arcs?: readonly ProfileArc[];
+}
+
+/**
+ * 닫힌 프로파일: 바깥 경계(outer·arcs) + 구멍(holes, 없으면 두지 않음).
+ * 구멍은 바깥 경계 안에 있고, 서로·바깥 경계와 닿지 않는다. 구멍도 반시계로 저장하고, 쓰는 쪽(형상·IFC)에서 뒤집는다.
+ */
+export interface Profile extends ProfileRing {
+  readonly holes?: readonly ProfileRing[];
 }
 
 /** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */
