@@ -253,14 +253,16 @@ export class SketchController {
   private sweep = { acc: 0, last: 0 };
   /** 꼭짓점 드래그 중의 임시 상태 (놓을 때 세션 1단계) */
   private drag: (VertexHit & { x: number; y: number; moved: boolean; state: SketchState }) | null = null;
+  private _setup: SketchSetup;
   private lastMouse = { x: 200, y: 200 };
 
   constructor(
     private readonly host: SketchHost,
     private readonly executor: CommandExecutor,
-    readonly setup: SketchSetup,
+    setup: SketchSetup,
     options: SketchOptions,
   ) {
+    this._setup = setup;
     this.options = options;
     this.tool = setup.editing ? 'modify' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
     this.height = setup.height;
@@ -269,7 +271,7 @@ export class SketchController {
     this.session = new SketchSession(initial, {
       toCommand: (s) =>
         finishCommand(s, {
-          levelId: setup.levelId,
+          levelId: this._setup.levelId,
           typeId: setup.typeId,
           editingId: setup.editing?.id ?? null,
           height: this.height,
@@ -286,7 +288,19 @@ export class SketchController {
     return this.setup.editing?.id ?? null;
   }
   get z(): number {
-    return this.setup.elevation;
+    return this._setup.elevation;
+  }
+
+  get setup(): SketchSetup {
+    return this._setup;
+  }
+
+  /** 작업 기준면(레벨) 바꾸기. 새 스케치에서만 — 편집 중엔 요소의 레벨을 따른다. 그린 선은 평면 좌표 그대로 옮겨 간다 */
+  setWorkLevel(level: { readonly id: GlobalId; readonly name: string; readonly elevation: number }): boolean {
+    if (this._setup.editing) return false;
+    this._setup = { ...this._setup, levelId: level.id, levelName: level.name, elevation: level.elevation };
+    this.redraw();
+    return true;
   }
   /** 화면에 보이는 상태 (드래그 중이면 임시 상태) */
   get state(): SketchState {

@@ -16,8 +16,10 @@ export interface ExtrusionInput {
   arcs?: readonly ProfileArc[];
   /** 구멍 (반시계로 저장한 닫힌 선들). 있으면 IfcArbitraryProfileDefWithVoids로 쓴다 */
   holes?: readonly ProfileRing[];
-  /** 레벨 기준 Z (mm) */
+  /** 요소 바닥 절대 Z (mm) = 레벨 높이 + 기준 간격띄우기 */
   baseElevation: number;
+  /** 소속 레벨 (ExportOptions.levels의 id). 없으면 첫 레벨 */
+  levelId?: GlobalId;
   height: number;
 }
 
@@ -27,6 +29,14 @@ export interface ExportOptions {
   author?: string;
   /** 테스트용: 파일 타임스탬프 고정 */
   timestamp?: string;
+  /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
+  levels?: readonly ExportLevel[];
+}
+
+export interface ExportLevel {
+  id: GlobalId;
+  name: string;
+  elevation: number;
 }
 
 export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options: ExportOptions): string {
@@ -66,18 +76,26 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const site = E(`IFCSITE(${G()},$,'Site',$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
   const buildingPl = placement(sitePl);
   const building = E(`IFCBUILDING(${G()},$,'Building',$,$,${buildingPl},$,$,.ELEMENT.,$,$,$)`);
-  const storeyPl = placement(buildingPl);
-  const storey = E(`IFCBUILDINGSTOREY(${G()},$,'Level 1',$,$,${storeyPl},$,$,.ELEMENT.,0.)`);
+  // 레벨마다 IfcBuildingStorey: 배치는 건물 기준 Z = 레벨 높이, Elevation도 같은 값
+  const levels: readonly (ExportLevel | { id?: undefined; name: string; elevation: number })[] = options.levels?.length
+    ? [...options.levels].sort((a, b) => a.elevation - b.elevation)
+    : [{ name: 'Level 1', elevation: 0 }];
+  const storeys = levels.map((l) => {
+    const pl = placement(buildingPl, l.elevation);
+    const ref = E(`IFCBUILDINGSTOREY(${G(l.id)},$,${stepString(l.name)},$,$,${pl},$,$,.ELEMENT.,${stepLength(l.elevation)})`);
+    return { id: l.id, elevation: l.elevation, pl, ref, products: [] as string[] };
+  });
+  const storeyOf = (id?: GlobalId) => storeys.find((s) => s.id && s.id === id) ?? storeys[0]!;
   E(`IFCRELAGGREGATES(${G()},$,$,$,${project},(${site}))`);
   E(`IFCRELAGGREGATES(${G()},$,$,$,${site},(${building}))`);
-  E(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storey}))`);
+  E(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storeys.map((s) => s.ref).join(',')}))`);
 
   const colour = E('IFCCOLOURRGB($,0.82,0.82,0.82)');
   const shading = E(`IFCSURFACESTYLESHADING(${colour},0.)`);
   const style = E(`IFCSURFACESTYLE('Default',.BOTH.,(${shading}))`);
 
-  const products: string[] = [];
   for (const el of elements) {
+    const st = storeyOf(el.levelId);
     const outerCurve = profileCurve(E, { outer: el.profile, arcs: el.arcs });
     // 구멍은 관례대로 시계 방향(바깥과 반대)으로 쓴다
     const profile = el.holes?.length
@@ -88,7 +106,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     E(`IFCSTYLEDITEM(${solid},(${style}),$)`);
     const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`);
     const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
-    const elPl = placement(storeyPl, el.baseElevation);
+    const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
     const proxy = E(
       `IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`,
     );
@@ -102,10 +120,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       ].join(',')}))`,
     );
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${proxy}),${quantities})`);
-    products.push(proxy);
+    st.products.push(proxy);
   }
-  if (products.length) {
-    E(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${products.join(',')}),${storey})`);
+  for (const s of storeys) {
+    if (s.products.length) E(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${s.products.join(',')}),${s.ref})`);
   }
 
   const timestamp = options.timestamp ?? new Date().toISOString().slice(0, 19);

@@ -11,7 +11,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { ParamValue, Point2 } from '../model/types';
+import type { Level, ParamValue, Point2 } from '../model/types';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
@@ -60,6 +60,9 @@ export class App {
   private box!: BoxSelect;
   ortho = true;
   snapInc = 10;
+  /** 현재 작업 레벨 (레빗의 현재 평면도 레벨). 없거나 지워졌으면 가장 낮은 레벨 */
+  private activeLevelId: GlobalId | null = null;
+  private levelSel!: HTMLSelectElement;
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
   private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300 };
@@ -89,11 +92,17 @@ export class App {
       this.snapInc = Number(snapSel.value);
       snapSel.blur();
     });
+    this.levelSel = h('select', { title: t('status.level.title'), 'data-testid': 'status-level' });
+    this.levelSel.addEventListener('change', () => {
+      this.setActiveLevel(this.levelSel.value as GlobalId);
+      this.levelSel.blur();
+    });
     const status = h(
       'footer',
       { class: 'status' },
       this.hintEl,
       this.xyEl,
+      h('span', {}, `${t('status.level')} `, this.levelSel),
       h('span', {}, `${t('status.ortho')} `, this.orthoBtn),
       h('span', {}, `${t('status.snap')} `, snapSel),
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
@@ -177,12 +186,66 @@ export class App {
             ? t('hint.selected')
             : t('hint.idle');
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
+    this.refreshLevels();
     this.renderProps();
     this.updateGrips();
   }
 
+  // ───────── 레벨 ─────────
+  activeLevel(): Level | undefined {
+    const q = this.store.query();
+    return (this.activeLevelId ? q.get(this.activeLevelId, 'level') : undefined) ?? q.levels()[0];
+  }
+
+  /** 상태 표시줄 레벨 목록과 그리드 높이를 모델에 맞춘다 */
+  private refreshLevels(): void {
+    const q = this.store.query();
+    const active = this.activeLevel();
+    const sel = this.levelSel;
+    const opts = q.levels().map((l) => [l.id, tf('props.levelOption', { name: l.name, z: fmtS(l.elevation) })] as const);
+    const same = sel.options.length === opts.length && opts.every(([id, text], i) => sel.options[i]!.value === id && sel.options[i]!.text === text);
+    if (!same) sel.replaceChildren(...opts.map(([id, text]) => h('option', { value: id, text })));
+    sel.value = active?.id ?? '';
+    // 스케치 중엔 스케치 작업면, 아니면 현재 레벨에 그리드
+    const sk = this.sketch;
+    // 새 스케치의 작업면은 현재 레벨을 따른다(레벨 높이·이름이 바뀐 경우 포함)
+    if (sk && !sk.editingId && active && (sk.setup.levelId !== active.id || sk.setup.elevation !== active.elevation || sk.setup.levelName !== active.name)) sk.setWorkLevel(active);
+    sel.disabled = !!sk?.editingId;
+    this.viewport.setGridZ(sk ? sk.z : (active?.elevation ?? 0));
+  }
+
+  setActiveLevel(id: GlobalId): void {
+    const level = this.store.query().get(id, 'level');
+    if (!level) return;
+    if (this.sketch?.editingId) return this.toast(t('msg.editKeepsLevel'));
+    this.activeLevelId = id;
+    this.sketch?.setWorkLevel(level);
+    this.toast(tf('msg.levelActive', { name: level.name }));
+    this.refresh();
+  }
+
+  /** 레벨 추가: 맨 위 레벨 + 위 두 레벨의 층고(하나뿐이면 3000) */
+  private addLevel(): void {
+    const ls = this.store.query().levels();
+    const top = ls.at(-1);
+    const below = ls.at(-2);
+    const step = top && below && top.elevation - below.elevation > 0 ? top.elevation - below.elevation : 3000;
+    const r = this.run<{ levelId: GlobalId }>({ command: 'level.create', args: { elevation: (top?.elevation ?? 0) + step } });
+    if (!r.ok) return;
+    this.activeLevelId = r.result.levelId;
+    this.toast(tf('msg.levelAdded', { name: this.store.query().get(r.result.levelId, 'level')!.name }));
+    this.refresh();
+  }
+
+  private setElementLevel(ids: GlobalId[], levelId: GlobalId): void {
+    const r = this.run({ command: 'elements.setLevel', args: { ids, levelId } });
+    if (r.ok) this.toast(tf('msg.levelChanged', { n: ids.length, name: this.store.query().get(levelId, 'level')!.name }));
+  }
+
   private renderProps(): void {
-    if (this.props.contains(document.activeElement) && document.activeElement !== this.props) return; // 입력 중엔 다시 그리지 않음
+    const focused = document.activeElement;
+    // 입력 중엔 다시 그리지 않음 (버튼은 입력이 아님)
+    if (focused && focused !== this.props && this.props.contains(focused) && focused.matches('input, select, textarea')) return;
     const q = this.store.query();
     const act: PropsActions = {
       setParam: (id, key, value) => this.setParam(id, key, value),
@@ -192,10 +255,16 @@ export class App {
       },
       sketchParam: (key, v) => this.setSketchParam(key, v),
       toast: (m) => this.toast(m),
+      activeLevelId: this.activeLevel()?.id ?? null,
+      setActiveLevel: (id) => this.setActiveLevel(id),
+      addLevel: () => this.addLevel(),
+      editLevel: (id, change) => this.run({ command: 'level.edit', args: { levelId: id, ...change } }),
+      deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
+      setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
     };
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const nodes = this.sketch
-      ? sketchProps(this.sketch, act)
+      ? sketchProps(this.sketch, q, act)
       : el
         ? elementProps(el, q, this.registry, act)
         : this.selection.length > 1
@@ -319,7 +388,7 @@ export class App {
     this.endOp();
     const q = this.store.query();
     const el = editId ? q.get(editId, 'element') : undefined;
-    const level = el ? q.levelOf(el.id) : q.levels()[0];
+    const level = el ? q.levelOf(el.id) : this.activeLevel();
     if (!level) return;
     const type = q.all('type').find((ty) => ty.ifcClass === 'IfcBuildingElementProxyType');
     this.grips.show(null);

@@ -4,7 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { exportExtrusionsIfc } from '../../src/ifc/exportExtrusions';
-import { extrusionInputsFromModel } from '../../src/ifc/fromModel';
+import { extrusionInputsFromModel, levelsFromModel } from '../../src/ifc/fromModel';
 import { circleLoop } from '../../src/geometry/sketch2d';
 import { addEntities, createEmptyModel, newExtrusion, newLevel } from '../../src/model/factory';
 import { loopToProfile } from '../../src/model/profile';
@@ -59,7 +59,11 @@ describe('샘플 IFC', () => {
 
     const inputs = extrusionInputsFromModel(doc, registry);
     expect(inputs.map((i) => i.baseElevation).sort((a, b) => a - b)).toEqual([0, 0, 0, 0, 3600, 3600, 3750]);
-    const ifc = exportExtrusionsIfc(inputs, { projectName: '샘플 프로젝트', fileName: 'sample.ifc', timestamp: '2026-01-01T00:00:00' });
+    const ifc = exportExtrusionsIfc(inputs, { projectName: '샘플 프로젝트', fileName: 'sample.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc) });
+    // 레벨마다 IfcBuildingStorey (모델 GlobalId 그대로), 요소는 소속 레벨에
+    expect(ifc.match(/IFCBUILDINGSTOREY\(/g)).toHaveLength(2);
+    expect(ifc).toContain(`IFCBUILDINGSTOREY('${level2Id}',$,'\\X2\\B808BCA8\\X0\\ 2',$,$,`);
+    expect(ifc.match(/IFCRELCONTAINEDINSPATIALSTRUCTURE\(/g)).toHaveLength(2);
     expect(ifc.startsWith('ISO-10303-21;')).toBe(true);
     expect(ifc).toContain("FILE_SCHEMA(('IFC4'))");
     expect(ifc.match(/IFCBUILDINGELEMENTPROXY\(/g)).toHaveLength(7);
