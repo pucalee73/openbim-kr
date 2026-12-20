@@ -79,3 +79,27 @@ export function isSimplePolygon(points: readonly Point2[]): boolean {
   }
   return true;
 }
+
+/** 점이 다각형 안에 있는가 (경계 위는 정하지 않음 — 닿음 검사와 같이 쓴다) */
+export function pointInPolygon(p: Point2, poly: readonly Point2[]): boolean {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const a = poly[i]!;
+    const b = poly[j]!;
+    if (a[1] > p[1] !== b[1] > p[1] && p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+/** 두 다각형의 변이 어디서든 닿거나 교차하는가 */
+export function polygonsTouch(P: readonly Point2[], Q: readonly Point2[]): boolean {
+  for (let i = 0; i < P.length; i++) {
+    const a = P[i]!;
+    const b = P[(i + 1) % P.length]!;
+    for (let j = 0; j < Q.length; j++) if (segmentsTouch(a, b, Q[j]!, Q[(j + 1) % Q.length]!)) return true;
+  }
+  return false;
+}
+
+/** 다각형 Q가 P 안에 완전히 들어가는가 (닿지 않고) */
+export const polygonInside = (Q: readonly Point2[], P: readonly Point2[]): boolean => !polygonsTouch(P, Q) && pointInPolygon(Q[0]!, P);

@@ -59,6 +59,8 @@ import {
   endChain,
   finishCommand,
   hasPending,
+  cleanLoop,
+  nestLoops,
   replaceOpen,
   withOpens,
   type SketchState,
@@ -119,7 +121,7 @@ export interface SketchSetup {
   readonly height: number;
   readonly baseOffset: number;
   /** 스케치 편집이면 대상 요소와 그 프로파일 */
-  readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop };
+  readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop; readonly holes?: readonly Loop[] };
 }
 
 /** 곡선 참조: 닫힌 루프 또는 열린 선 */
@@ -188,6 +190,7 @@ const ERROR_TERMS: Record<string, TermKey> = {
   'sketch.editLoops': 'sketch.error.editLoops',
   'sketch.zeroArea': 'sketch.error.zeroArea',
   'sketch.selfIntersect': 'sketch.error.selfIntersect',
+  'sketch.loopsTouch': 'sketch.error.loopsTouch',
 };
 
 const FILLET_ERRORS: Record<string, TermKey> = {
@@ -262,7 +265,7 @@ export class SketchController {
     this.tool = setup.editing ? 'modify' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
     this.height = setup.height;
     this.baseOffset = setup.baseOffset;
-    const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop] } : EMPTY_SKETCH;
+    const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop, ...(setup.editing.holes ?? [])] } : EMPTY_SKETCH;
     this.session = new SketchSession(initial, {
       toCommand: (s) =>
         finishCommand(s, {
@@ -400,9 +403,15 @@ export class SketchController {
     return r;
   }
 
+  /** 바깥 경계 개수 (안쪽 루프는 구멍이라 세지 않음) */
   private countLoops(): number {
     const s = this.session.state;
-    return s.loops.length + (canCloseLoop(s.chain) ? 1 : 0);
+    const loops = canCloseLoop(s.chain) ? [...s.loops, s.chain] : s.loops;
+    try {
+      return nestLoops(loops.map(cleanLoop)).length;
+    } catch {
+      return loops.length;
+    }
   }
 
   // ───────── 스냅 ─────────

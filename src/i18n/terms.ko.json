@@ -122,7 +122,7 @@
   "help.sketch.circle": { "label": "원([C][I]) · 정다각형([P][G]) — 중심 → 둘레 점 또는 반지름 숫자" },
   "help.sketch.offsetFillet": { "label": "간격띄우기([O][F]) — 루프 변 클릭, 커서 위치로 안/밖 결정" },
   "help.sketch.modify": { "label": "수정([M][D], 그리기 중 [Esc]) — 꼭짓점 드래그 이동 · 꼭짓점 클릭 후 숫자 입력 · 선 클릭·[Ctrl]+클릭·박스로 선택 → 이동([M][V])·복사([C][O])·대칭([M][M]/[D][M])·[Delete]" },
-  "help.sketch.manyLoops": { "label": "루프를 여러 개 그리면 루프마다 요소가 하나씩 생김 (구멍 있는 프로파일은 이후 단계)" },
+  "help.sketch.manyLoops": { "label": "닫힌 루프 안에 닫힌 루프를 그리면 구멍이 됨 (구멍 안의 루프는 다시 따로 요소). 떨어진 루프는 루프마다 요소가 하나씩" },
   "help.sketch.editOneLoop": { "label": "편집 중엔 닫힌 루프가 하나여야 함. 기존 루프를 지우고 새로 그려도 됨" },
   "props.title": { "label": "속성" },
   "props.sketch": { "label": "속성 — 익스트루전" },
@@ -174,7 +174,7 @@
   "sketch.label.polygon": { "label": "R {r} · {n}각형" },
   "sketch.error.noLoop": { "label": "닫힌 스케치 루프가 없습니다" },
   "sketch.error.height": { "label": "높이는 0보다 커야 합니다" },
-  "sketch.error.editLoops": { "label": "편집 중엔 닫힌 루프가 정확히 하나여야 합니다 (지금 {n}개)" },
+  "sketch.error.editLoops": { "label": "편집 중엔 바깥 경계가 정확히 하나여야 합니다 (지금 {n}개) — 안쪽 루프는 구멍이 됩니다" },
   "sketch.error.zeroArea": { "label": "면적이 0인 루프가 있습니다" },
   "sketch.error.selfIntersect": { "label": "자기 교차하는 루프가 있습니다 — 선이 서로 겹치지 않게 그리세요" },
   "sketch.error.invalid": { "label": "이 스케치로는 요소를 만들 수 없습니다" },
@@ -318,5 +318,7 @@
   "sketch.msg.trimDone": { "label": "코너로 자르기/연장" },
   "sketch.msg.trimAlready": { "label": "두 선이 이미 한 점에서 만납니다" },
   "sketch.msg.filletInside": { "label": "두 선 사이(안쪽)로 마우스를 옮겨 반지름을 정하세요" },
-  "sketch.step.trim": { "label": "코너 자르기" }
+  "sketch.step.trim": { "label": "코너 자르기" },
+  "sketch.error.loopsTouch": { "label": "닫힌 루프끼리 닿거나 겹칩니다 — 구멍은 바깥 루프 안에 떨어뜨려 그리세요" },
+  "props.holes": { "label": "구멍", "ifc": "IfcArbitraryProfileDefWithVoids.InnerCurves" }
 }

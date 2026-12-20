@@ -2,7 +2,7 @@
 // 그립 드래그 같은 미리보기는 모델을 바꾸지 않고 메시만 임시로 바꾼다(놓을 때 명령 1회).
 import * as THREE from 'three';
 import type { GlobalId } from '../model/globalId';
-import { profileToLoop, tessellateLoop, type Loop } from '../model/profile';
+import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
 import type { Element } from '../model/types';
 import type { Viewport } from './viewport';
@@ -10,6 +10,8 @@ import type { Viewport } from './viewport';
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
 export interface ExtrusionShape {
   readonly loop: Loop;
+  /** 구멍 (반시계). 면 그립은 바깥 경계만 바꾸고 구멍은 그대로 둔다 */
+  readonly holes: readonly Loop[];
   /** 아래면 절대 Z (mm) */
   readonly baseZ: number;
   readonly height: number;
@@ -139,11 +141,13 @@ export class ModelView {
 }
 
 export function elementShape(el: Element, baseZ: number, height: number): ExtrusionShape {
-  return { loop: profileToLoop(el.recipe.profile), baseZ, height };
+  return { loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile), baseZ, height };
 }
 
 function buildMesh(shape: ExtrusionShape): THREE.Mesh {
-  const outline = new THREE.Shape(tessellateLoop(shape.loop).map(([x, y]) => new THREE.Vector2(x, y)));
+  const v2 = (l: Loop) => tessellateLoop(l).map(([x, y]) => new THREE.Vector2(x, y));
+  const outline = new THREE.Shape(v2(shape.loop));
+  for (const h of shape.holes) outline.holes.push(new THREE.Path(v2(h))); // 방향은 three.js가 맞춘다
   const geo = new THREE.ExtrudeGeometry(outline, { depth: shape.height, bevelEnabled: false, steps: 1 });
   const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const mesh = new THREE.Mesh(geo, mat);

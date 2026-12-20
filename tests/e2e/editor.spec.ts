@@ -64,7 +64,7 @@ test('직사각형을 숫자로 그려 완료 → 요소 1개, 실행 취소 1�
   expect(await count(page)).toBe(1);
 });
 
-test('호·원·다각형·모깎기·간격띄우기 → 루프마다 요소, 명령 1회', async ({ page }) => {
+test('호·원·다각형·모깎기·간격띄우기 → 바깥 경계마다 요소(품은 루프는 구멍), 명령 1회', async ({ page }) => {
   await rb(page, 'extrude');
   // 직사각형 + 한 모서리 모깎기
   await typeValue(page, '0,0');
@@ -110,13 +110,18 @@ test('호·원·다각형·모깎기·간격띄우기 → 루프마다 요소, �
   await expect(page.getByTestId('prop-loops')).toContainText('5개');
 
   await rb(page, 'finish');
-  expect(await count(page)).toBe(5);
+  // 바깥 간격띄우기 루프가 원래 직사각형을 품으므로 직사각형은 구멍이 된다(두께 100 고리) → 요소 넷
+  expect(await count(page)).toBe(4);
   const arcs = await page.evaluate(() =>
-    (window as any).__openbim.store.query().all('element').map((e: any) => e.recipe.profile.arcs?.length ?? 0).sort(),
+    (window as any).__openbim.store
+      .query()
+      .all('element')
+      .map((e: any) => `${e.recipe.profile.arcs?.length ?? 0}/${e.recipe.profile.holes?.map((h: any) => h.arcs?.length ?? 0).join(',') ?? '-'}`)
+      .sort(),
   );
-  expect(arcs).toEqual([0, 1, 1, 1, 2]);
+  expect(arcs).toEqual(['0/-', '1/-', '1/1', '2/-']); // 정육각형, D자, 고리(바깥 호 1 / 구멍 호 1), 원
   await page.keyboard.press('Control+z');
-  expect(await count(page)).toBe(0); // 다섯 개가 실행 취소 1단계
+  expect(await count(page)).toBe(0); // 네 개가 실행 취소 1단계
 });
 
 test('그립 클릭으로 높이 입력, 속성창으로 높이 변경', async ({ page }) => {
@@ -376,4 +381,50 @@ test('선 강조: 마우스를 올린 선은 연하게, 고른 선은 진하게 
   expect(await widths()).toEqual([2, 7]);
   await page.mouse.click(q.x, q.y);
   expect(await widths()).toEqual([3, 12]);
+});
+
+test('구멍: 직사각형 안에 원·사각형 → 구멍 둘 뚫린 요소 하나, 스케치 편집에서 구멍을 지우면 메워짐', async ({ page }) => {
+  await rb(page, 'extrude');
+  await typeValue(page, '0,0');
+  await typeValue(page, '6000,4000');
+  await typeValue(page, '1000,1000'); // 안쪽 사각형 = 구멍 (두 번째 입력은 너비,높이)
+  await typeValue(page, '1000,2000');
+  await rb(page, 'tool-circle');
+  await typeValue(page, '4500,2000'); // 안쪽 원 = 구멍
+  await typeValue(page, '800');
+  await rb(page, 'finish');
+  expect(await count(page)).toBe(1);
+  await expect(page.getByTestId('prop-holes')).toContainText('2개');
+  const net = (24 - 2 - Math.PI * 0.64).toFixed(4);
+  await expect(page.getByTestId('prop-footprintArea')).toContainText(`${net} m²`);
+  // 3D로 확인 (스크린샷)
+  await page.evaluate(() => {
+    const v = (window as any).__openbim.viewport;
+    v.view.theta = -Math.PI / 3;
+    v.view.phi = Math.PI / 4;
+    v.view.target.set(3000, 2000, 1500);
+    v.view.halfHeight = 5000;
+    v.updateCamera();
+  });
+  await page.screenshot({ path: 'test-results/holes-3d.png' });
+  await planView(page);
+  // 스케치 편집: 루프 셋(바깥 + 구멍 둘)이 다시 나온다
+  await rb(page, 'editSketch');
+  expect(await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops.length)).toBe(3);
+  // 사각 구멍을 골라 지우고 완료 → 구멍 하나
+  await clickAt(page, 1000, 2000);
+  await page.keyboard.press('Delete');
+  await rb(page, 'finish');
+  await expect(page.getByTestId('prop-holes')).toContainText('1개');
+});
+
+test('구멍: 닿거나 겹친 닫힌 루프는 [완료]에서 거부', async ({ page }) => {
+  await rb(page, 'extrude');
+  await typeValue(page, '0,0');
+  await typeValue(page, '4000,3000');
+  await typeValue(page, '3000,1000');
+  await typeValue(page, '5000,2000');
+  await rb(page, 'finish');
+  await expect(page.getByTestId('toast')).toContainText('닫힌 루프끼리 닿거나 겹칩니다');
+  expect(await count(page)).toBe(0);
 });

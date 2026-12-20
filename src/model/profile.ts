@@ -6,11 +6,11 @@
 // 계산 형식(루프): 꼭짓점마다 벌지(bulge = tan(중심각/4), + 반시계 / − 시계 / 0 직선)를 붙인 배열.
 //   간격띄우기·모깎기·면적 계산이 벌지로 하는 편이 간단해서, 저장 형식과 오갈 수 있게 변환 함수를 둔다.
 // 계산 중간값은 반올림하지 않는다. 반올림은 normalizeProfile(입력 정리)에서만 한다.
-import { isSimplePolygon, LENGTH_EPS, signedArea } from './geometry2d';
-import type { Point2, Profile, ProfileArc } from './types';
+import { isSimplePolygon, LENGTH_EPS, polygonInside, polygonsTouch, signedArea } from './geometry2d';
+import type { Point2, Profile, ProfileArc, ProfileRing } from './types';
 import { roundInput } from './units';
 
-export type { Profile, ProfileArc };
+export type { Profile, ProfileArc, ProfileRing };
 
 /** 계산용 꼭짓점: [x, y] 또는 [x, y, 벌지]. 벌지는 이 점에서 다음 점으로 가는 변의 것 */
 export type LoopVertex = readonly [number, number] | readonly [number, number, number];
@@ -136,8 +136,8 @@ export function isSimpleLoop(loop: Loop): boolean {
   return isSimplePolygon(tessellateLoop(loop));
 }
 
-/** 저장 형식 → 계산 형식 */
-export function profileToLoop(profile: Profile): LoopVertex[] {
+/** 저장 형식 → 계산 형식 (바깥 경계. 구멍은 profileHoleLoops) */
+export function profileToLoop(profile: ProfileRing): LoopVertex[] {
   const arcs = new Map((profile.arcs ?? []).map((a) => [a.edge, a.mid] as const));
   const n = profile.outer.length;
   return profile.outer.map((p, i) => {
@@ -146,8 +146,11 @@ export function profileToLoop(profile: Profile): LoopVertex[] {
   });
 }
 
+/** 구멍들의 계산 형식 (저장한 대로 반시계) */
+export const profileHoleLoops = (profile: Profile): LoopVertex[][] => (profile.holes ?? []).map(profileToLoop);
+
 /** 계산 형식 → 저장 형식 (반올림 없음) */
-export function loopToProfile(loop: Loop): Profile {
+export function loopToProfile(loop: Loop): ProfileRing {
   const outer = loop.map(xy);
   const arcs: ProfileArc[] = [];
   loop.forEach((v, i) => {
@@ -157,44 +160,82 @@ export function loopToProfile(loop: Loop): Profile {
   return arcs.length ? { outer, arcs } : { outer };
 }
 
-/** 프로파일 면적 (mm², 부호 있음) */
-export const profileArea = (profile: Profile): number => loopArea(profileToLoop(profile));
+/** 프로파일 면적 (mm²): 바깥 경계 부호 면적 − 구멍 면적 */
+export const profileArea = (profile: Profile): number =>
+  loopArea(profileToLoop(profile)) - (profile.holes ?? []).reduce((s, h) => s + Math.abs(loopArea(profileToLoop(h))), 0);
 
 /**
  * 입력 정리: 꼭짓점 0.01 mm 반올림, 반시계 방향으로 맞춤(호 번호도 함께 바꿈), 호는 변 번호순.
  * 호의 중간점은 반올림하지 않는다: 반지름·중심각에서 계산한 작도점이라, 반올림하면 반지름이 어긋난다
  * (예: R 2000 → 2000.01). 호 없는 프로파일은 arcs를 두지 않는다.
  */
-export function normalizeProfile(outerIn: readonly Point2[], arcsIn: readonly ProfileArc[] = []): Profile {
-  const r = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
-  let outer = outerIn.map(r);
-  let arcs = arcsIn.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1]] as Point2 }));
-  const n = outer.length;
-  if (profileArea(arcs.length ? { outer, arcs } : { outer }) < 0) {
-    // 뒤집으면 꼭짓점 k' = n-1-k, 변 e(k→k+1)는 변 n-2-e(꼭짓점 n-2-e → n-1-e)가 된다
-    outer = outer.slice().reverse();
-    arcs = arcs.map((a) => ({ edge: (((n - 2 - a.edge) % n) + n) % n, mid: a.mid }));
-  }
-  arcs.sort((a, b) => a.edge - b.edge);
+export function normalizeProfile(outerIn: readonly Point2[], arcsIn: readonly ProfileArc[] = [], holesIn: readonly HoleInput[] = []): Profile {
+  const ring = normalizeRing(outerIn, arcsIn);
+  if (!holesIn.length) return ring;
+  return { ...ring, holes: holesIn.map((h) => normalizeRing(h.profile, h.arcs ?? [])) };
+}
+
+/** 구멍 입력: 명령 인자와 같은 모양 */
+export interface HoleInput {
+  readonly profile: readonly Point2[];
+  readonly arcs?: readonly ProfileArc[];
+}
+
+/** 닫힌 선의 방향을 뒤집는다 (호 중간점은 그대로, 변 번호만 바뀜 — 정확히 같은 곡선) */
+export function reverseRing(ring: ProfileRing): ProfileRing {
+  const n = ring.outer.length;
+  const outer = ring.outer.slice().reverse();
+  // 뒤집으면 꼭짓점 k' = n-1-k, 변 e(k→k+1)는 변 n-2-e(꼭짓점 n-2-e → n-1-e)가 된다
+  const arcs = (ring.arcs ?? []).map((a) => ({ edge: (((n - 2 - a.edge) % n) + n) % n, mid: a.mid })).sort((a, b) => a.edge - b.edge);
   return arcs.length ? { outer, arcs } : { outer };
+}
+
+function normalizeRing(outerIn: readonly Point2[], arcsIn: readonly ProfileArc[]): ProfileRing {
+  const r = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
+  const outer = outerIn.map(r);
+  const arcs = arcsIn.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1]] as Point2 })).sort((a, b) => a.edge - b.edge);
+  const ring: ProfileRing = arcs.length ? { outer, arcs } : { outer };
+  return loopArea(profileToLoop(ring)) < 0 ? reverseRing(ring) : ring;
 }
 
 export type ProfileProblem = readonly [code: string, message: string];
 
 /** 프로파일 검사. 문제 목록(없으면 빈 배열) */
 export function checkProfile(profile: Profile): ProfileProblem[] {
-  const one = checkStructure(profile);
-  if (one) return [one];
-  const out: ProfileProblem[] = [];
-  const loop = profileToLoop(profile);
-  if (!isSimpleLoop(loop)) out.push(['profile.selfIntersect', '프로파일이 자기 교차하거나 점이 겹침']);
-  const area = loopArea(loop);
-  if (Math.abs(area) <= LENGTH_EPS) out.push(['profile.area', '프로파일 면적이 0']);
-  else if (area < 0) out.push(['profile.orientation', '프로파일이 시계 방향 (반시계여야 함)']);
+  const out = checkRing(profile, '프로파일');
+  const holes = profile.holes;
+  if (holes === undefined) return out;
+  if (!Array.isArray(holes) || !holes.length) return [...out, ['profile.holes', 'holes가 비어 있지 않은 배열이 아님']];
+  holes.forEach((h, k) => out.push(...checkRing(h, `구멍 ${k + 1}`)));
+  if (out.length) return out;
+  // 구멍은 바깥 경계 안에, 서로 닿거나 겹치지 않게 (호는 펼친 다각형으로 본다)
+  const outerPoly = tessellateLoop(profileToLoop(profile));
+  const holePolys = holes.map((h) => tessellateLoop(profileToLoop(h)));
+  holePolys.forEach((hp, k) => {
+    if (!polygonInside(hp, outerPoly)) out.push(['profile.holeOutside', `구멍 ${k + 1}이 바깥 경계 안에 있지 않거나 경계에 닿음`]);
+    for (let j = 0; j < k; j++) {
+      const other = holePolys[j]!;
+      if (polygonsTouch(hp, other) || polygonInside(hp, other) || polygonInside(other, hp)) {
+        out.push(['profile.holeOverlap', `구멍 ${j + 1}과 구멍 ${k + 1}이 닿거나 겹침`]);
+      }
+    }
+  });
   return out;
 }
 
-function checkStructure(profile: Profile): ProfileProblem | null {
+function checkRing(ring: ProfileRing, what: string): ProfileProblem[] {
+  const one = checkStructure(ring);
+  if (one) return [[one[0], what === '프로파일' ? one[1] : `${what}: ${one[1]}`]];
+  const out: ProfileProblem[] = [];
+  const loop = profileToLoop(ring);
+  if (!isSimpleLoop(loop)) out.push(['profile.selfIntersect', `${what}이 자기 교차하거나 점이 겹침`]);
+  const area = loopArea(loop);
+  if (Math.abs(area) <= LENGTH_EPS) out.push(['profile.area', `${what} 면적이 0`]);
+  else if (area < 0) out.push(['profile.orientation', `${what}이 시계 방향 (반시계여야 함)`]);
+  return out;
+}
+
+function checkStructure(profile: ProfileRing): ProfileProblem | null {
   const pts = profile.outer;
   if (!Array.isArray(pts) || pts.some((p) => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite))) {
     return ['profile.coords', '프로파일 좌표가 유한한 숫자 쌍이 아님'];
@@ -241,8 +282,10 @@ export function transformLoop(loop: Loop, T: PlaneTransform): LoopVertex[] {
 
 /** 저장 형식 프로파일에 변환 적용 → 입력 정리(반올림·반시계 맞춤·호 번호)까지. 호 중간점은 그대로 변환하면 호 위에 남는다 */
 export function transformProfile(profile: Profile, T: PlaneTransform): Profile {
-  return normalizeProfile(
-    profile.outer.map((p) => transformPoint(p, T)),
-    (profile.arcs ?? []).map((a) => ({ edge: a.edge, mid: transformPoint(a.mid, T) })),
-  );
+  const ring = (r: ProfileRing) => ({
+    profile: r.outer.map((p) => transformPoint(p, T)),
+    arcs: (r.arcs ?? []).map((a) => ({ edge: a.edge, mid: transformPoint(a.mid, T) })),
+  });
+  const o = ring(profile);
+  return normalizeProfile(o.profile, o.arcs, (profile.holes ?? []).map(ring));
 }
