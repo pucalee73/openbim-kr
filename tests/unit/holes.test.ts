@@ -20,6 +20,7 @@ import { ModelStore } from '../../src/model/store';
 import type { Element, Point2 } from '../../src/model/types';
 import { finishCommand, nestLoops } from '../../src/ui/sketch/sketchState';
 import { EMPTY_SKETCH } from '../../src/ui/sketch/sketchState';
+import { profileOf } from './recipeHelpers';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Point2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const codes = (p: Parameters<typeof checkProfile>[0]) => checkProfile(p).map((x) => x[0]);
@@ -105,18 +106,18 @@ describe('구멍 명령', () => {
     const els = store.query().all('element') as Element[];
     expect(els).toHaveLength(1);
     const el = els[0]!;
-    expect(el.recipe.profile.holes).toHaveLength(1);
+    expect(profileOf(el).holes).toHaveLength(1);
     // 면 그립처럼 바깥만 바꾸면 구멍은 그대로
     expect(exec.execute({ command: 'extrusion.edit', args: { elementId: el.id, profile: rect(0, 0, 5000, 3000) } }).ok).toBe(true);
-    expect(store.query().get(el.id, 'element')!.recipe.profile.holes).toHaveLength(1);
+    expect(profileOf(store.query().get(el.id, 'element')!).holes).toHaveLength(1);
     // 바깥을 줄여 구멍이 밖으로 나가면 검증 실패 → 롤백
     const bad = exec.execute({ command: 'extrusion.edit', args: { elementId: el.id, profile: rect(1000, 0, 5000, 3000) } });
     expect(bad.ok).toBe(false);
-    expect(profileToLoop(store.query().get(el.id, 'element')!.recipe.profile)[1]).toEqual([5000, 0]);
+    expect(profileToLoop(profileOf(store.query().get(el.id, 'element')!))[1]).toEqual([5000, 0]);
     // 스케치 편집에서 안쪽 루프를 지우면 구멍도 없어짐
     const edit = finishCommand({ ...EMPTY_SKETCH, loops: [rect(0, 0, 4000, 3000)] }, ctx(level.id, el.id));
     expect(exec.execute(edit).ok).toBe(true);
-    expect(store.query().get(el.id, 'element')!.recipe.profile.holes).toBeUndefined();
+    expect(profileOf(store.query().get(el.id, 'element')!).holes).toBeUndefined();
   });
 
   it('편집 중 바깥 경계가 둘이면 거부 (구멍은 세지 않음)', () => {

@@ -7,7 +7,7 @@
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
-import type { CommandResult } from '../../commands/types';
+import { CommandError, type CommandResult } from '../../commands/types';
 import { t, tf, type TermKey } from '../../i18n';
 import {
   arcCenters,
@@ -45,7 +45,7 @@ import {
   type LoopVertex,
   type PlaneTransform,
 } from '../../model/profile';
-import type { Point2 } from '../../model/types';
+import type { Point2, ProfileArc } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
@@ -120,8 +120,17 @@ export interface SketchSetup {
   readonly tool: SketchTool;
   readonly height: number;
   readonly baseOffset: number;
-  /** 스케치 편집이면 대상 요소와 그 프로파일 */
+  /** 스케치 편집이면 대상 요소와 그 프로파일 (인플레이스 형상 편집이면 id = 형상 id) */
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop; readonly holes?: readonly Loop[] };
+  /** 모델 인플레이스의 형상 스케치: [완료]는 명령을 실행하지 않고 프로파일만 돌려준다(collectProfiles) */
+  readonly form?: { readonly void: boolean };
+}
+
+/** 스케치 [완료]로 얻은 프로파일 (명령 인자와 같은 모양) */
+export interface CollectedProfile {
+  readonly profile: Point2[];
+  readonly arcs?: ProfileArc[];
+  readonly holes?: { profile: Point2[]; arcs?: ProfileArc[] }[];
 }
 
 /** 곡선 참조: 닫힌 루프 또는 열린 선 */
@@ -408,13 +417,38 @@ export class SketchController {
   /** [완료] */
   finish(): CommandResult<unknown> {
     const r = this.session.finish(this.executor);
-    if (!r.ok) {
-      const key = r.reason === 'rejected' ? ERROR_TERMS[r.code] : undefined;
-      if (key === 'sketch.error.editLoops') this.host.toast(tf(key, { n: this.countLoops() }));
-      else if (key === 'sketch.error.openLines') this.host.toast(tf(key, { n: endChain(this.session.state).opens.length }));
-      else this.host.toast(key ? t(key) : t('sketch.error.invalid'));
-    }
+    if (!r.ok) this.reportError(r.reason === 'rejected' ? r.code : '');
     return r;
+  }
+
+  /**
+   * 인플레이스 형상 스케치의 [완료]: 모델은 바꾸지 않고 바깥 경계마다 프로파일(구멍 포함)을 돌려준다.
+   * 형상 편집 중이면 바깥 경계가 하나여야 한다. 실패하면 알리고 null(스케치는 열린 채)
+   */
+  collectProfiles(): CollectedProfile[] | null {
+    try {
+      const call = finishCommand(this.session.state, {
+        levelId: this._setup.levelId,
+        editingId: this._setup.editing?.id ?? null,
+        height: this.height,
+        baseOffset: this.baseOffset,
+      });
+      const a = call.args as { profiles?: CollectedProfile[] } & CollectedProfile;
+      return a.profiles ?? [{ profile: a.profile, ...(a.arcs ? { arcs: a.arcs } : {}), ...(a.holes?.length ? { holes: a.holes } : {}) }];
+    } catch (e) {
+      if (e instanceof CommandError) {
+        this.reportError(e.code);
+        return null;
+      }
+      throw e;
+    }
+  }
+
+  private reportError(code: string): void {
+    const key = ERROR_TERMS[code];
+    if (key === 'sketch.error.editLoops') this.host.toast(tf(key, { n: this.countLoops() }));
+    else if (key === 'sketch.error.openLines') this.host.toast(tf(key, { n: endChain(this.session.state).opens.length }));
+    else this.host.toast(key ? t(key) : t('sketch.error.invalid'));
   }
 
   /** 바깥 경계 개수 (안쪽 루프는 구멍이라 세지 않음) */

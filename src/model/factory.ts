@@ -8,6 +8,7 @@ import {
   MODEL_VERSION,
   type Building,
   type Element,
+  type InPlaceForm,
   type ElementType,
   type Entity,
   type Level,
@@ -137,4 +138,50 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
   const out: Entity[] = [element, relation('contains', input.levelId, element.id, newId)];
   if (input.typeId) out.push(relation('definesByType', input.typeId, element.id, newId));
   return out;
+}
+
+/** 모델 인플레이스 형상 입력 (명령 인자와 같은 모양) */
+export interface InPlaceFormInput {
+  /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
+  id?: GlobalId;
+  void?: boolean;
+  profile: readonly Point2[];
+  arcs?: readonly ProfileArc[];
+  holes?: readonly HoleInput[];
+  /** 익스트루전 시작·끝 (mm, 요소 기준면에서). 시작 기본 0 */
+  start?: number;
+  end: number;
+}
+
+export interface NewInPlaceInput {
+  levelId: GlobalId;
+  forms: readonly InPlaceFormInput[];
+  baseOffset?: number;
+  name?: string;
+}
+
+/** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림) */
+export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
+  return forms.map((f) => ({
+    id: f.id ?? newId(),
+    ...(f.void ? { void: true as const } : {}),
+    profile: normalizeProfile(f.profile, f.arcs, f.holes),
+    start: roundInput(f.start ?? 0),
+    end: roundInput(f.end),
+  }));
+}
+
+/** 모델 인플레이스 요소(레빗 "모델 인플레이스", 일반 모델)와 레벨 포함 관계 */
+export function newInPlace(input: NewInPlaceInput, newId: IdSource = newGlobalId): Entity[] {
+  const params: Record<string, number> = {};
+  if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
+  const element: Element = {
+    kind: 'element',
+    ifcClass: 'IfcBuildingElementProxy',
+    id: newId(),
+    name: input.name ?? t('element.inPlace'),
+    recipe: { kind: 'inPlace', forms: normalizeForms(input.forms, newId) },
+    params,
+  };
+  return [element, relation('contains', input.levelId, element.id, newId)];
 }

@@ -16,6 +16,7 @@ import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelStore, type CommandRecord } from '../../src/model/store';
 import type { Element, ModelDoc, Point2 } from '../../src/model/types';
 import { SketchSession } from '../../src/ui/tools/sketchSession';
+import { profileOf } from './recipeHelpers';
 
 const SQUARE: Point2[] = [[0, 0], [1000, 0], [1000, 1000], [0, 1000]];
 
@@ -41,7 +42,7 @@ function createBox(exec: CommandExecutor, levelId: string, extra: Record<string,
 describe('명령 레지스트리', () => {
   it('기본 명령이 등록되고 목록·스키마를 내준다', () => {
     const names = createDefaultCommands().list().map((c) => c.name);
-    expect(names).toEqual(['extrusion.create', 'extrusion.createMany', 'extrusion.edit', 'elements.move', 'elements.copy', 'elements.mirror', 'params.set', 'entity.rename', 'elements.delete', 'level.create', 'level.edit', 'level.delete', 'elements.setLevel']);
+    expect(names).toEqual(['extrusion.create', 'extrusion.createMany', 'extrusion.edit', 'elements.move', 'elements.copy', 'elements.mirror', 'params.set', 'entity.rename', 'elements.delete', 'inPlace.create', 'inPlace.edit', 'level.create', 'level.edit', 'level.delete', 'elements.setLevel']);
   });
 
   it('이름 형식이 틀리거나 중복이면 등록 거부', () => {
@@ -67,8 +68,8 @@ describe('명령 실행기', () => {
     if (!r.ok) return;
     const el = store.doc.entities[r.result.elementId] as Element;
     expect(el.params.height).toBe(3000);
-    expect(el.recipe.profile.outer).toContainEqual([0, 1000]); // 0.01 mm 반올림
-    expect(signedArea(el.recipe.profile.outer)).toBeGreaterThan(0); // 반시계로 맞춤
+    expect(profileOf(el).outer).toContainEqual([0, 1000]); // 0.01 mm 반올림
+    expect(signedArea(profileOf(el).outer)).toBeGreaterThan(0); // 반시계로 맞춤
     expect(store.query().typeOf(el.id)?.id).toBe(type.id);
     expect(store.undoLabel).toBe('익스트루전 만들기');
 
@@ -188,7 +189,7 @@ describe('기본 명령', () => {
     }));
     el = store.doc.entities[id] as Element;
     expect(el.params).toEqual({ height: 1234.57 });
-    expect(el.recipe.profile.outer).toEqual([[2000, 0], [2000, 2000], [0, 2000], [0, 0]]); // 뒤집어 반시계로
+    expect(profileOf(el).outer).toEqual([[2000, 0], [2000, 2000], [0, 2000], [0, 0]]); // 뒤집어 반시계로
     expect(store.undoLabel).toBe('익스트루전 편집');
 
     const none = exec.execute({ command: 'extrusion.edit', args: { elementId: id } });

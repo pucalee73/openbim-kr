@@ -9,6 +9,7 @@ import { loopArea, type LoopVertex } from '../../src/model/profile';
 import { ModelStore } from '../../src/model/store';
 import { SketchSession } from '../../src/ui/tools/sketchSession';
 import { EMPTY_SKETCH, finishCommand, type SketchState } from '../../src/ui/sketch/sketchState';
+import { profileOf } from './recipeHelpers';
 
 const RECT: LoopVertex[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
 
@@ -89,7 +90,7 @@ describe('스케치 [완료] 명령', () => {
     expect(r.ok).toBe(true);
     const el = store.query().get(id, 'element')!;
     expect(el.name).toBe('익스트루전');
-    expect(el.recipe.profile.arcs).toHaveLength(1);
+    expect(profileOf(el).arcs).toHaveLength(1);
     expect(Math.abs(loopArea(D))).toBeGreaterThan(12e6);
     expect(store.undoLabel).toBe('익스트루전 편집');
     expect(undoDepth()).toBe(1);

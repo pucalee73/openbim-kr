@@ -8,6 +8,7 @@ import { createDefaultRegistry, ParameterRegistry, BUILTIN_PARAMETERS } from '..
 import { ModelQuery } from '../../src/model/query';
 import type { Element, Entity, ModelDoc, Point2 } from '../../src/model/types';
 import { validateModel } from '../../src/model/validate';
+import { profileOf } from './recipeHelpers';
 
 const registry = createDefaultRegistry();
 const ajv = new Ajv2020({ allErrors: true, strict: false });
@@ -65,8 +66,8 @@ describe('익스트루전 생성', () => {
       profile: [[0, 0], [0, 1000.004], [2000.006, 1000.004], [2000.006, 0]], // 시계 방향
       height: 2999.995,
     }) as [Element];
-    expect(el.recipe.profile.outer).toEqual([[2000.01, 0], [2000.01, 1000], [0, 1000], [0, 0]]);
-    expect(signedArea(el.recipe.profile.outer)).toBeGreaterThan(0);
+    expect(profileOf(el).outer).toEqual([[2000.01, 0], [2000.01, 1000], [0, 1000], [0, 0]]);
+    expect(signedArea(profileOf(el).outer)).toBeGreaterThan(0);
     expect(el.params.height).toBe(3000);
     expect(el.params).not.toHaveProperty('baseOffset'); // 기본값은 저장하지 않음
     expect(doc).toBeTruthy();

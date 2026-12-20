@@ -82,7 +82,30 @@ export interface ExtrusionRecipe {
   readonly profile: Profile;
 }
 
-export type Recipe = ExtrusionRecipe;
+/**
+ * 모델 인플레이스의 형상 하나: 솔리드 또는 보이드 익스트루전 (레빗 "솔리드/보이드 익스트루전").
+ * 프로파일을 요소 기준면(레벨 + 기준 간격띄우기)에서 start → end 높이로 압출한다.
+ * id는 레시피 안에서 형상을 가리키는 식별자(스케치 편집·선택용, GlobalId 형식). IFC 객체는 아님.
+ */
+export interface InPlaceForm {
+  readonly id: GlobalId;
+  /** 보이드면 true (없으면 솔리드) */
+  readonly void?: true;
+  readonly profile: Profile;
+  /** 익스트루전 시작 (mm, 요소 기준면에서) */
+  readonly start: number;
+  /** 익스트루전 끝 (mm), start보다 커야 함 */
+  readonly end: number;
+}
+
+/** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자른다) */
+export interface InPlaceRecipe {
+  readonly kind: 'inPlace';
+  readonly forms: readonly InPlaceForm[];
+}
+
+export type Recipe = ExtrusionRecipe | InPlaceRecipe;
+export type RecipeKind = Recipe['kind'];
 
 export type ElementClass = 'IfcBuildingElementProxy';
 export type TypeClass = 'IfcBuildingElementProxyType';

@@ -1,8 +1,8 @@
-// 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치)에 따라 다른 그룹을 보인다.
+// 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치 / 모델 인플레이스)에 따라 다른 그룹을 보인다.
 import { t, type TermKey } from '../i18n';
 import { h, icon } from './dom';
 
-export type RibbonMode = 'idle' | 'sketch';
+export type RibbonMode = 'idle' | 'sketch' | 'inPlace';
 
 export interface RibbonButton {
   readonly id: string;
@@ -47,11 +47,24 @@ const I = {
   mirrorDraw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2v13" stroke="#1f6fd1" stroke-width="2" stroke-dasharray="2.5 1.5"/><path d="M9 6L3 18h6z" fill="#cfe0f7"/><path d="M15 6l6 12h-6z" stroke-dasharray="2 1.6"/><path d="M12 22l-1.5-4 4-4 1.5 1.5-4 4z" fill="#fff"/></svg>',
   clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z"/></svg>',
   finish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 13l5 5L20 6"/></svg>',
+  inPlace:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 15l6 3 6-3-6-3z" fill="#cfe0f7"/><path d="M3 15V9l6 3v6M9 12l6-3v6M3 9l6-3 6 3"/><path d="M14 4l6 3v6l-6 3" stroke="#e8731a" stroke-dasharray="2 1.5"/></svg>',
+  solid:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#bfc6cc"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3"/></svg>',
+  voidForm:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#fbe0c8"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3" stroke-dasharray="2.2 1.6"/></svg>',
   cancel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
 export const RIBBON: readonly RibbonGroup[] = [
-  { mode: 'idle', caption: 'ribbon.group.form', buttons: [{ id: 'extrude', label: 'ribbon.extrude', title: 'ribbon.extrude.title', icon: I.extrude }] },
+  {
+    mode: 'idle',
+    caption: 'ribbon.group.form',
+    buttons: [
+      { id: 'extrude', label: 'ribbon.extrude', title: 'ribbon.extrude.title', icon: I.extrude },
+      { id: 'inPlace', label: 'ribbon.inPlace', title: 'ribbon.inPlace.title', icon: I.inPlace },
+    ],
+  },
   {
     mode: 'idle',
     caption: 'ribbon.group.edit',
@@ -125,6 +138,33 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'cancel', label: 'ribbon.cancel', title: 'ribbon.cancel.title', icon: I.cancel, cls: 'cancel' },
     ],
   },
+  // 모델 인플레이스 편집 모드
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.inPlaceForms',
+    buttons: [
+      { id: 'ip-solid', label: 'ribbon.ipSolid', title: 'ribbon.ipSolid.title', icon: I.solid },
+      { id: 'ip-void', label: 'ribbon.ipVoid', title: 'ribbon.ipVoid.title', icon: I.voidForm },
+    ],
+  },
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.edit',
+    buttons: [
+      { id: 'ip-undo', label: 'ribbon.undo', title: 'ribbon.skUndo.title', icon: I.undo },
+      { id: 'ip-redo', label: 'ribbon.redo', title: 'ribbon.skRedo.title', icon: I.redo },
+      { id: 'ip-editForm', label: 'ribbon.ipEditForm', title: 'ribbon.ipEditForm.title', icon: I.editSketch },
+      { id: 'ip-delete', label: 'ribbon.ipDelete', title: 'ribbon.ipDelete.title', icon: I.delete },
+    ],
+  },
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.inPlace',
+    buttons: [
+      { id: 'ip-finish', label: 'ribbon.ipFinish', title: 'ribbon.ipFinish.title', icon: I.finish, cls: 'ok' },
+      { id: 'ip-cancel', label: 'ribbon.ipCancel', title: 'ribbon.ipCancel.title', icon: I.cancel, cls: 'cancel' },
+    ],
+  },
 ];
 
 export class Ribbon {
@@ -161,7 +201,7 @@ export class Ribbon {
 
   update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[] }): void {
     for (const g of this.groups) g.el.style.display = g.mode === mode ? '' : 'none';
-    this.contextTab.style.display = mode === 'sketch' ? '' : 'none';
+    this.contextTab.style.display = mode === 'idle' ? 'none' : '';
     this.contextTab.textContent = contextLabel;
     const on = new Set(state.on);
     const disabled = new Set(state.disabled);

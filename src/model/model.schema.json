@@ -118,11 +118,59 @@
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
         "ifcClass": { "enum": ["IfcBuildingElementProxy"] },
-        "recipe": { "$ref": "#/$defs/extrusionRecipe" },
+        "recipe": { "oneOf": [{ "$ref": "#/$defs/extrusionRecipe" }, { "$ref": "#/$defs/inPlaceRecipe" }] },
         "params": { "$ref": "#/$defs/params" },
         "psets": { "$ref": "#/$defs/psets" }
       },
       "unevaluatedProperties": false
+    },
+    "inPlaceRecipe": {
+      "type": "object",
+      "description": "모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (결정사항 2026-12-20 (3))",
+      "required": ["kind", "forms"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "inPlace" },
+        "forms": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "profile", "start", "end"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/globalId" },
+              "void": { "const": true },
+              "profile": { "$ref": "#/$defs/profile" },
+              "start": { "type": "number" },
+              "end": { "type": "number" }
+            }
+          }
+        }
+      }
+    },
+    "profile": {
+      "type": "object",
+      "required": ["outer"],
+      "additionalProperties": false,
+      "properties": {
+        "outer": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" }, "description": "꼭짓점. 호가 없으면 3개 이상" },
+        "arcs": { "$ref": "#/$defs/profileArcs" },
+        "holes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "구멍: 바깥 경계 안의 닫힌 선들(반시계로 저장, 서로·바깥 경계와 닿지 않음)",
+          "items": {
+            "type": "object",
+            "required": ["outer"],
+            "additionalProperties": false,
+            "properties": {
+              "outer": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" } },
+              "arcs": { "$ref": "#/$defs/profileArcs" }
+            }
+          }
+        }
+      }
     },
     "extrusionRecipe": {
       "type": "object",
@@ -130,29 +178,7 @@
       "additionalProperties": false,
       "properties": {
         "kind": { "const": "extrusion" },
-        "profile": {
-          "type": "object",
-          "required": ["outer"],
-          "additionalProperties": false,
-          "properties": {
-            "outer": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" }, "description": "꼭짓점. 호가 없으면 3개 이상" },
-            "arcs": { "$ref": "#/$defs/profileArcs" },
-            "holes": {
-              "type": "array",
-              "minItems": 1,
-              "description": "구멍: 바깥 경계 안의 닫힌 선들(반시계로 저장, 서로·바깥 경계와 닿지 않음)",
-              "items": {
-                "type": "object",
-                "required": ["outer"],
-                "additionalProperties": false,
-                "properties": {
-                  "outer": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" } },
-                  "arcs": { "$ref": "#/$defs/profileArcs" }
-                }
-              }
-            }
-          }
-        }
+        "profile": { "$ref": "#/$defs/profile" }
       }
     },
     "type": {

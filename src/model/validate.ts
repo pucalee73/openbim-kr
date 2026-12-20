@@ -8,6 +8,8 @@ import {
   MODEL_FORMAT,
   MODEL_VERSION,
   type Element,
+  type InPlaceRecipe,
+  type Profile,
   type ElementType,
   type EntityKind,
   type ModelDoc,
@@ -111,7 +113,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     if (containers.length !== 1) err('element.level', `소속 레벨이 ${containers.length}개`, el.id);
     const types = q.relatingOf('definesByType', el.id);
     if (types.length > 1) err('element.type', `유형이 ${types.length}개 지정됨`, el.id);
-    checkParams(el.params, el.ifcClass, 'instance', el.id, registry, err);
+    checkParams(el.params, el.ifcClass, 'instance', el.id, registry, err, el.recipe?.kind);
     checkRecipe(el, err);
   }
   for (const type of q.all('type')) {
@@ -127,17 +129,38 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 
 function checkRecipe(el: Element, err: (code: string, message: string, id?: string) => void) {
   const recipe = el.recipe;
+  if (recipe?.kind === 'inPlace') return checkInPlace(recipe, el.id, err);
   if (recipe?.kind !== 'extrusion') {
     err('recipe.kind', `알 수 없는 레시피: ${String((recipe as { kind?: unknown })?.kind)}`, el.id);
     return;
   }
-  const pts = recipe.profile?.outer;
+  checkOneProfile(recipe.profile, el.id, err, '');
+}
+
+function checkOneProfile(profile: Profile, id: string, err: (code: string, message: string, id?: string) => void, prefix: string) {
+  const pts = profile?.outer;
   if (!Array.isArray(pts) || pts.length < 2) {
-    err('profile.points', '프로파일 점이 3개 미만', el.id);
+    err('profile.points', `${prefix}프로파일 점이 3개 미만`, id);
     return;
   }
   // 호 변 검사 포함 (src/model/profile.ts)
-  for (const [code, message] of checkProfile(recipe.profile)) err(code, message, el.id);
+  for (const [code, message] of checkProfile(profile)) err(code, prefix + message, id);
+}
+
+/** 모델 인플레이스: 형상 1개 이상, 솔리드 1개 이상, 형상 id 형식·중복, 시작 < 끝, 각 프로파일 */
+function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, message: string, id?: string) => void) {
+  const forms = recipe.forms;
+  if (!Array.isArray(forms) || !forms.length) return err('inPlace.empty', '인플레이스에 형상이 없음', id);
+  if (!forms.some((f) => !f.void)) err('inPlace.noSolid', '솔리드 형상이 하나도 없음 (보이드만으로는 형상이 생기지 않음)', id);
+  const seen = new Set<string>();
+  forms.forEach((f, i) => {
+    const p = `형상 ${i + 1}: `;
+    if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
+    else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
+    seen.add(f.id);
+    if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || !(f.end > f.start)) err('inPlace.formRange', `${p}익스트루전 끝이 시작보다 커야 함`, id);
+    checkOneProfile(f.profile, id, err, p);
+  });
 }
 
 function checkParams(
@@ -147,6 +170,7 @@ function checkParams(
   id: string,
   registry: ParameterRegistry,
   err: (code: string, message: string, id?: string) => void,
+  recipe?: string,
 ) {
   if (params === null || typeof params !== 'object') {
     err('param.container', 'params가 객체가 아님', id);
@@ -160,6 +184,7 @@ function checkParams(
     }
     if (def.scope !== scope) err('param.scope', `${key}는 ${def.scope} 파라미터`, id);
     if (!(def.appliesTo as readonly string[]).includes(ifcClass)) err('param.class', `${key}는 ${ifcClass}에 적용되지 않음`, id);
+    if (recipe && def.recipes && !(def.recipes as readonly string[]).includes(recipe)) err('param.recipe', `${key}는 ${recipe} 레시피에 쓰지 않음`, id);
     if (def.derived) err('param.derived', `${key}는 파생값이라 저장하지 않음`, id);
     const problem = checkValue(def, value);
     if (problem) err('param.value', `${key}: ${problem}`, id);

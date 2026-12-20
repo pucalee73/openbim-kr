@@ -2,7 +2,7 @@
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
-import type { Point2, ProfileArc, ProfileRing } from '../model/types';
+import type { Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
 import { stepLength, stepReal, stepString } from './step';
 
 export type { Point2 };
@@ -21,6 +21,13 @@ export interface ExtrusionInput {
   /** 소속 레벨 (ExportOptions.levels의 id). 없으면 첫 레벨 */
   levelId?: GlobalId;
   height: number;
+  /**
+   * 모델 인플레이스: 있으면 profile·arcs·holes·height 대신 이 형상들로 쓴다 — 솔리드 합치기(UNION) 후
+   * 보이드 빼기(DIFFERENCE)의 IfcBooleanResult 트리('CSG' 표현). 솔리드 하나뿐이면 지금처럼 SweptSolid
+   */
+  forms?: readonly { void: boolean; profile: Profile; z0: number; z1: number }[];
+  /** 체적 (mm³). 인플레이스는 형상 커널이 계산한 값을 넣는다. 없으면 Volume 물량을 쓰지 않음 */
+  volume?: number;
 }
 
 export interface ExportOptions {
@@ -94,31 +101,53 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const shading = E(`IFCSURFACESTYLESHADING(${colour},0.)`);
   const style = E(`IFCSURFACESTYLE('Default',.BOTH.,(${shading}))`);
 
+  let usesCsg = false;
+  const profileDef = (p: Profile): string => {
+    const outerCurve = profileCurve(E, p);
+    // 구멍은 관례대로 시계 방향(바깥과 반대)으로 쓴다
+    return p.holes?.length
+      ? E(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${outerCurve},(${p.holes.map((h) => profileCurve(E, reverseRing(h))).join(',')}))`)
+      : E(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outerCurve})`);
+  };
+  const extruded = (p: Profile, z0: number, z1: number): string => {
+    const position = E(`IFCAXIS2PLACEMENT3D(${z0 ? P3(0, 0, z0) : origin},$,$)`);
+    return E(`IFCEXTRUDEDAREASOLID(${profileDef(p)},${position},${dirZ},${stepLength(z1 - z0)})`);
+  };
+
   for (const el of elements) {
     const st = storeyOf(el.levelId);
-    const outerCurve = profileCurve(E, { outer: el.profile, arcs: el.arcs });
-    // 구멍은 관례대로 시계 방향(바깥과 반대)으로 쓴다
-    const profile = el.holes?.length
-      ? E(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${outerCurve},(${el.holes.map((h) => profileCurve(E, reverseRing(h))).join(',')}))`)
-      : E(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outerCurve})`);
-    const position = E(`IFCAXIS2PLACEMENT3D(${origin},$,$)`);
-    const solid = E(`IFCEXTRUDEDAREASOLID(${profile},${position},${dirZ},${stepLength(el.height)})`);
-    E(`IFCSTYLEDITEM(${solid},(${style}),$)`);
-    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solid}))`);
+    const forms = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
+    const solids = forms.filter((f) => !f.void).map((f) => extruded(f.profile, f.z0, f.z1));
+    const voids = forms.filter((f) => f.void).map((f) => extruded(f.profile, f.z0, f.z1));
+    // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
+    let item = solids[0]!;
+    for (const s of solids.slice(1)) item = E(`IFCBOOLEANRESULT(.UNION.,${item},${s})`);
+    for (const v of voids) item = E(`IFCBOOLEANRESULT(.DIFFERENCE.,${item},${v})`);
+    const csg = item !== solids[0];
+    usesCsg ||= csg;
+    E(`IFCSTYLEDITEM(${item},(${style}),$)`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : "'SweptSolid'"},(${item}))`);
     const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
     const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
     const proxy = E(
       `IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`,
     );
-    const area = Math.abs(profileArea({ outer: el.profile, arcs: el.arcs, holes: el.holes })) / 1e6; // m² (호 포함 정확값, 구멍 뺀 순면적)
-    const volume = (area * el.height) / 1000; // m³
-    const quantities = E(
-      `IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${[
+    const qs: string[] = [];
+    if (!el.forms) {
+      const area = Math.abs(profileArea({ outer: el.profile, arcs: el.arcs, holes: el.holes })) / 1e6; // m² (호 포함 정확값, 구멍 뺀 순면적)
+      qs.push(
         E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(el.height)},$)`),
         E(`IFCQUANTITYAREA('FootprintArea',$,$,${stepReal(area)},$)`),
-        E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(volume)},$)`),
-      ].join(',')}))`,
-    );
+        E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal((area * el.height) / 1000)},$)`),
+      );
+    } else {
+      // 인플레이스: 높이 = 형상들의 위·아래 범위, 체적 = 형상 커널의 불리언 결과
+      const z0 = Math.min(...forms.map((f) => f.z0));
+      const z1 = Math.max(...forms.map((f) => f.z1));
+      qs.push(E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(z1 - z0)},$)`));
+      if (el.volume !== undefined) qs.push(E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`));
+    }
+    const quantities = E(`IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${qs.join(',')}))`);
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${proxy}),${quantities})`);
     st.products.push(proxy);
   }
@@ -130,7 +159,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   return [
     'ISO-10303-21;',
     'HEADER;',
-    "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
+    // 불리언 트리(CSG)는 Reference View에 없어서 그때는 Design Transfer View로 표시
+    `FILE_DESCRIPTION(('ViewDefinition [${usesCsg ? 'DesignTransferView_V1.0' : 'ReferenceView_V1.2'}]'),'2;1');`,
     `FILE_NAME(${stepString(options.fileName)},'${timestamp}',(${stepString(options.author ?? '')}),(''),'OpenBIM-KR','OpenBIM-KR','');`,
     "FILE_SCHEMA(('IFC4'));",
     'ENDSEC;',

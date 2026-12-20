@@ -1,5 +1,5 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
-import { defaultLevelName, newExtrusion, newLevel, normalizeProfile, relation } from '../model/factory';
+import { defaultLevelName, newExtrusion, newInPlace, newLevel, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -284,9 +284,11 @@ export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
 // ── 이동 · 복사 · 대칭 (레빗 이동 MV · 복사 CO · 대칭 MM/DM) ──
 const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueItems: true };
 
-/** 요소의 프로파일을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
+/** 요소의 프로파일(인플레이스는 형상마다)을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
 function transformed(el: Element, T: PlaneTransform): Element {
-  return { ...el, recipe: { ...el.recipe, profile: transformProfile(el.recipe.profile, T) } };
+  const r = el.recipe;
+  if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => ({ ...f, profile: transformProfile(f.profile, T) })) } };
+  return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
 }
 
 /** 요소를 복사한다: 새 GlobalId, 같은 레벨 포함 관계, 같은 유형 지정 관계 */
@@ -390,6 +392,68 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
       return { elementIds: args.ids };
     }
     return { elementIds: els.map((el) => copyElement(tx, el, T, newId)) };
+  },
+});
+
+// ── 모델 인플레이스 (레빗 "모델 인플레이스": 솔리드·보이드 익스트루전 + 불리언) ──
+const inPlaceForms: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  items: {
+    type: 'object',
+    properties: { id: globalId, void: { type: 'boolean' }, profile, arcs, holes, start: { type: 'number' }, end: { type: 'number' } },
+    required: ['profile', 'end'],
+    additionalProperties: false,
+  },
+};
+
+export interface InPlaceCreateArgs {
+  levelId: GlobalId;
+  forms: InPlaceFormInput[];
+  baseOffset?: number;
+  name?: string;
+}
+
+export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: GlobalId }>({
+  name: 'inPlace.create',
+  termKey: 'command.inPlace.create',
+  description:
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. 솔리드가 하나 이상 있어야 한다.',
+  argsSchema: {
+    type: 'object',
+    properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank },
+    required: ['levelId', 'forms'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    const entities = newInPlace(args, newId);
+    tx.add(...entities);
+    return { elementId: entities[0]!.id };
+  },
+});
+
+export interface InPlaceEditArgs {
+  elementId: GlobalId;
+  /** 형상 전체를 이것으로 바꾼다 (id를 넣은 형상은 그 형상을 이어 가리킴) */
+  forms: InPlaceFormInput[];
+}
+
+export const inPlaceEdit = defineCommand<InPlaceEditArgs, { elementId: GlobalId }>({
+  name: 'inPlace.edit',
+  termKey: 'command.inPlace.edit',
+  description: '모델 인플레이스의 형상 목록을 통째로 바꾼다(인플레이스 편집 모드의 [모델 완료]). 형식은 inPlace.create의 forms와 같다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, forms: inPlaceForms },
+    required: ['elementId', 'forms'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!el || el.recipe.kind !== 'inPlace') throw new CommandError('element.notFound', `모델 인플레이스가 아님: ${args.elementId}`);
+    tx.put({ ...el, recipe: { kind: 'inPlace', forms: normalizeForms(args.forms, newId) } });
+    return { elementId: el.id };
   },
 });
 
@@ -527,6 +591,8 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   paramsSet,
   entityRename,
   elementsDelete,
+  inPlaceCreate,
+  inPlaceEdit,
   levelCreate,
   levelEdit,
   levelDelete,
