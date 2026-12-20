@@ -9,13 +9,16 @@ import type { ModelQuery } from '../model/query';
 import type { Element, ParamValue } from '../model/types';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
+import type { InPlaceEditor } from './inPlace/inPlaceEditor';
 import type { SketchController, SketchTool } from './sketch/sketchTool';
 import type { TransformOptions, TransformTool } from './transformTool';
 
 export interface PropsActions {
   setParam(id: GlobalId, key: string, value: ParamValue): void;
   rename(id: GlobalId, name: string): void;
-  sketchParam(key: 'height' | 'baseOffset' | 'sides' | 'offset' | 'fillet', value: number): void;
+  sketchParam(key: SketchParamKey, value: number): void;
+  /** 모델 인플레이스 편집: 고른 형상의 시작·끝·솔리드/보이드 */
+  formParam(change: { start?: number; end?: number; void?: boolean }): void;
   toast(msg: string): void;
   /** 레벨 (작업 4) */
   readonly activeLevelId: GlobalId | null;
@@ -24,6 +27,41 @@ export interface PropsActions {
   editLevel(id: GlobalId, change: { name?: string; elevation?: number }): void;
   deleteLevel(id: GlobalId): void;
   setElementLevel(ids: GlobalId[], levelId: GlobalId): void;
+}
+
+export type SketchParamKey = 'height' | 'baseOffset' | 'sides' | 'offset' | 'fillet' | 'formStart' | 'formEnd';
+
+/** 형상 커널 결과 요약 (불리언 요소) */
+export interface KernelInfo {
+  readonly volume: number | null;
+  readonly solids: number | null;
+}
+
+const kernelVolumeText = (k: KernelInfo | null | undefined): string =>
+  !k || k.volume === null ? t('props.kernelPending') : k.solids === 0 ? t('props.kernelGone') : k.solids && k.solids > 1 ? tf('props.kernelParts', { v: (k.volume / 1e9).toFixed(4), n: k.solids }) : `${(k.volume / 1e9).toFixed(4)} m³`;
+
+/** 모델 인플레이스 편집 모드 */
+export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLElement[] {
+  const out: HTMLElement[] = [h('h3', { text: ip.editingId ? `${t('props.inPlaceEditing')} — ${ip.setup.editing!.name}` : t('props.inPlace') })];
+  const s = ip.forms.filter((f) => !f.void).length;
+  out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: ip.forms.length - s })), 'prop-ip-forms'));
+  out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'));
+  out.push(row(t('props.workPlane'), ro(tf('props.workPlane.value', { name: ip.setup.levelName, z: fmtS(ip.setup.baseZ) }))));
+  const f = ip.form(ip.selected);
+  if (f) {
+    out.push(sec(t('props.form')));
+    const kind = h('select', { 'data-testid': 'prop-form-kind', class: 'lsel' });
+    kind.append(h('option', { value: 'solid', text: t('props.formKind.solid'), selected: !f.void }), h('option', { value: 'void', text: t('props.formKind.void'), selected: !!f.void }));
+    kind.addEventListener('change', () => {
+      act.formParam({ void: kind.value === 'void' });
+      kind.blur();
+    });
+    out.push(row(t('props.formKind'), kind));
+    out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
+    out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
+  }
+  out.push(help(t('help.inPlace')));
+  return out;
 }
 
 /** 레벨 고르기: "이름 (높이)" */
@@ -75,16 +113,26 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
 
 export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActions): HTMLElement[] {
   const s = sk.session.state;
-  const out: HTMLElement[] = [h('h3', { text: sk.editingId ? t('props.sketchEdit') : t('props.sketch') })];
-  if (sk.setup.editing) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
+  const form = sk.setup.form;
+  const title = form ? t(sk.editingId ? 'ribbon.tab.formEdit' : form.void ? 'ribbon.tab.formVoid' : 'ribbon.tab.formSolid') : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
+  const out: HTMLElement[] = [h('h3', { text: title })];
+  if (sk.setup.editing && !form) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
   out.push(sec(t('group.constraints')));
-  out.push(row(`${t('param.height')} (mm)`, numberInput(sk.height, (v) => act.sketchParam('height', v), 'prop-sk-height')));
-  out.push(row(`${t('param.baseOffset')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('baseOffset', v), 'prop-sk-base')));
-  // 작업 기준면: 새 스케치는 레벨을 고를 수 있고, 편집 중엔 요소의 레벨 고정
+  if (form) {
+    // 인플레이스 형상: 익스트루전 시작·끝 (새 형상만 — 고칠 때는 형상의 값을 그대로 둔다)
+    if (!sk.editingId) {
+      out.push(row(`${t('props.formStart')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('formStart', v), 'prop-sk-start')));
+      out.push(row(`${t('props.formEnd')} (mm)`, numberInput(sk.baseOffset + sk.height, (v) => act.sketchParam('formEnd', v), 'prop-sk-end')));
+    }
+  } else {
+    out.push(row(`${t('param.height')} (mm)`, numberInput(sk.height, (v) => act.sketchParam('height', v), 'prop-sk-height')));
+    out.push(row(`${t('param.baseOffset')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('baseOffset', v), 'prop-sk-base')));
+  }
+  // 작업 기준면: 새 스케치는 레벨을 고를 수 있고, 편집 중·인플레이스 형상은 고정
   out.push(
     row(
       t('props.workPlane'),
-      sk.editingId ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
+      sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
       'prop-workplane',
     ),
   );
@@ -114,8 +162,9 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   return out;
 }
 
-export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegistry, act: PropsActions): HTMLElement[] {
-  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc('element.genericExtrusion')}` })];
+export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegistry, act: PropsActions, kernel?: KernelInfo | null): HTMLElement[] {
+  const r = el.recipe;
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc(r.kind === 'inPlace' ? 'element.inPlace' : 'element.genericExtrusion')}` })];
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
   const type = q.typeOf(el.id);
   out.push(row(t('props.type'), ro(type?.name ?? t('props.none'))));
@@ -123,13 +172,22 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
   const derived = q.derived(el, registry);
   const groups: ParamGroup[] = ['constraints', 'dimensions', 'identity'];
   for (const g of groups) {
-    const defs = registry.forClass(el.ifcClass, 'instance').filter((d) => d.group === g);
+    const defs = registry.forClass(el.ifcClass, 'instance', r.kind).filter((d) => d.group === g);
     if (!defs.length) continue;
     out.push(sec(t(`group.${g}` as TermKey)));
     for (const d of defs) {
       const label = t(d.termKey);
       if (d.derived) {
-        const v = d.key === 'footprintArea' ? `${(derived.footprintArea / 1e6).toFixed(4)} m²` : d.key === 'volume' ? `${(derived.volume / 1e9).toFixed(4)} m³` : '';
+        // 인플레이스 체적은 형상 커널(불리언) 결과
+        const v = !derived
+          ? d.key === 'volume'
+            ? kernelVolumeText(kernel)
+            : ''
+          : d.key === 'footprintArea'
+            ? `${(derived.footprintArea / 1e6).toFixed(4)} m²`
+            : d.key === 'volume'
+              ? `${(derived.volume / 1e9).toFixed(4)} m³`
+              : '';
         out.push(row(label, ro(v), `prop-${d.key}`));
         continue;
       }
@@ -139,7 +197,14 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
       else out.push(row(label, ro(String(value ?? ''))));
     }
   }
-  const loop = profileToLoop(el.recipe.profile);
+  if (r.kind === 'inPlace') {
+    const s = r.forms.filter((f) => !f.void).length;
+    out.push(sec(t('props.forms')));
+    out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: r.forms.length - s })), 'prop-forms'));
+    out.push(help(t('help.inPlaceElement')));
+    return out;
+  }
+  const loop = profileToLoop(r.profile);
   const circle = circleInfo(loop);
   out.push(sec(tf('props.vertices', { n: loop.length })));
   if (circle) out.push(row(t('props.circle'), ro(tf('props.circle.value', { x: fmt(circle.center[0]), y: fmt(circle.center[1]), r: fmtS(circle.radius) }))));
@@ -151,7 +216,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
       out.push(row(`　↳ ${t('props.arc')}`, ro(tf('props.arc.value', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }))));
     }
   });
-  const holes = el.recipe.profile.holes ?? [];
+  const holes = r.profile.holes ?? [];
   if (holes.length) out.push(row(t('props.holes'), ro(tf('props.count', { n: holes.length })), 'prop-holes'));
   return out;
 }

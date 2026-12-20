@@ -1,10 +1,14 @@
 // 모델 → three.js 메시. 저장소 이벤트의 "다시 계산할 요소"만 새로 만든다.
 // 그립 드래그 같은 미리보기는 모델을 바꾸지 않고 메시만 임시로 바꾼다(놓을 때 명령 1회).
+// 모델 인플레이스처럼 불리언이 필요한 요소는 형상 커널(OCCT, Worker)의 결과를 기다리는 동안 솔리드 형상들을 그대로 보여 준다.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { jobKey, type GeometryKernel, type SolidResult } from '../geometry/kernel';
+import { elementForms, needsKernel } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
-import type { Element } from '../model/types';
+import type { Profile } from '../model/types';
 import type { Viewport } from './viewport';
 
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
@@ -15,6 +19,8 @@ export interface ExtrusionShape {
   /** 아래면 절대 Z (mm) */
   readonly baseZ: number;
   readonly height: number;
+  /** 모델 인플레이스의 보이드 형상 */
+  readonly void?: boolean;
 }
 
 const COLOR = 0xd6d6d6;
@@ -28,27 +34,52 @@ export class ModelView {
   private selected = new Set<GlobalId>();
   /** 이동·복사·대칭 미리보기 (모서리만) */
   private readonly ghostGroup = new THREE.Group();
+  /** 커널 결과를 기다리는 요소: 요청한 레시피 키 */
+  private readonly pending = new Map<GlobalId, string>();
+  /** 커널 결과 (체적 등) — 속성창이 쓴다 */
+  private readonly results = new Map<GlobalId, SolidResult>();
+  /** 커널 결과가 들어와 화면이 바뀌면 */
+  onKernelResult: ((id: GlobalId) => void) | null = null;
 
   constructor(
     private readonly vp: Viewport,
     private readonly store: ModelStore,
+    private readonly kernel: GeometryKernel,
   ) {
     vp.scene.add(this.group);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
-      for (const id of ev.affected.removed) this.drop(id);
+      for (const id of ev.affected.removed) {
+        this.drop(id);
+        this.pending.delete(id); // 지운 요소의 커널 결과는 버림
+        this.results.delete(id);
+      }
       for (const id of ev.affected.regenerate) this.rebuild(id);
       vp.requestRender();
     });
     for (const el of store.query().all('element')) this.rebuild(el.id);
   }
 
-  /** 요소의 현재 형상 (모델 기준) */
+  /** 일반 익스트루전 요소의 현재 형상 (면 그립·스케치 편집용). 모델 인플레이스는 null — shapesOf를 쓴다 */
   shapeOf(id: GlobalId): ExtrusionShape | null {
     const q = this.store.query();
     const el = q.get(id, 'element');
-    if (!el) return null;
-    return elementShape(el, q.baseZ(el, this.store.registry), Number(this.store.registry.valueOf(el.params, 'height')));
+    if (!el || el.recipe.kind !== 'extrusion') return null;
+    return this.shapesOf(id)[0] ?? null;
+  }
+
+  /** 요소의 압출 형상들 (절대 Z). 스냅·박스 선택·이동 미리보기·선 선택용. 보이드도 포함(void 표시) */
+  shapesOf(id: GlobalId): ExtrusionShape[] {
+    const q = this.store.query();
+    const el = q.get(id, 'element');
+    if (!el) return [];
+    const baseZ = q.baseZ(el, this.store.registry);
+    return elementForms(el, this.store.registry).map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0, f.void));
+  }
+
+  /** 형상 커널 결과(불리언 요소만). 아직이면 undefined */
+  kernelResult(id: GlobalId): SolidResult | undefined {
+    return this.results.get(id);
   }
 
   private drop(id: GlobalId): void {
@@ -60,14 +91,58 @@ export class ModelView {
   }
 
   private rebuild(id: GlobalId): void {
-    const shape = this.shapeOf(id);
     this.drop(id);
-    if (!shape) return;
-    this.put(id, shape);
+    this.results.delete(id);
+    const el = this.store.query().get(id, 'element');
+    if (!el) {
+      this.pending.delete(id);
+      return;
+    }
+    if (!needsKernel(el)) {
+      this.pending.delete(id);
+      const shape = this.shapesOf(id)[0];
+      if (shape) this.put(id, shape);
+      return;
+    }
+    // 불리언 요소: 결과가 올 때까지 솔리드 형상들을 합쳐 보여 주고, 커널에 계산을 맡긴다
+    const shapes = this.shapesOf(id);
+    this.putMesh(id, mergedMesh(shapes.filter((s) => !s.void)));
+    const job = { forms: elementForms(el, this.store.registry) };
+    const key = jobKey(job);
+    const baseZ = this.store.query().baseZ(el, this.store.registry);
+    this.pending.set(id, key);
+    this.kernel.build(job).then(
+      (r) => {
+        if (this.pending.get(id) !== key) return; // 그사이 바뀜
+        this.pending.delete(id);
+        this.results.set(id, r);
+        const visible = this.meshes.get(id)?.visible ?? true;
+        this.drop(id);
+        const m = kernelMesh(r);
+        m.position.z = baseZ;
+        this.putMesh(id, m);
+        m.visible = visible;
+        this.vp.requestRender();
+        this.onKernelResult?.(id);
+      },
+      (e: unknown) => {
+        if (this.pending.get(id) !== key) return;
+        this.pending.delete(id);
+        console.warn('형상 커널 실패 — 솔리드를 합치지 않은 형상으로 표시', e);
+      },
+    );
+  }
+
+  /** 커널 계산을 기다리는 요소가 있는가 */
+  get busy(): boolean {
+    return this.pending.size > 0;
   }
 
   private put(id: GlobalId, shape: ExtrusionShape): void {
-    const m = buildMesh(shape);
+    this.putMesh(id, buildMesh(shape));
+  }
+
+  private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
     this.meshes.set(id, m);
     this.group.add(m);
@@ -140,8 +215,40 @@ export class ModelView {
   }
 }
 
-export function elementShape(el: Element, baseZ: number, height: number): ExtrusionShape {
-  return { loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile), baseZ, height };
+export function formShape(profile: Profile, baseZ: number, height: number, isVoid = false): ExtrusionShape {
+  return { loop: profileToLoop(profile), holes: profileHoleLoops(profile), baseZ, height, ...(isVoid ? { void: true } : {}) };
+}
+
+/** 커널 결과 → 메시 (모서리는 커널이 준 실제 모서리) */
+export function kernelMesh(r: SolidResult): THREE.Mesh {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3));
+  geo.setIndex(new THREE.BufferAttribute(r.indices, 1));
+  const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const mesh = new THREE.Mesh(geo, mat);
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.BufferAttribute(r.edges, 3));
+  mesh.add(new THREE.LineSegments(eg, edgeMat));
+  return mesh;
+}
+
+/** 형상 여러 개를 메시 하나로 (커널 결과 전 임시 표시, 위치는 각 형상의 절대 Z를 정점에 넣음) */
+function mergedMesh(shapes: readonly ExtrusionShape[]): THREE.Mesh {
+  const parts = shapes.map(buildMesh);
+  const geos: THREE.BufferGeometry[] = [];
+  const edges: THREE.BufferGeometry[] = [];
+  for (const m of parts) {
+    m.updateMatrix();
+    geos.push(m.geometry.clone().applyMatrix4(m.matrix).toNonIndexed());
+    edges.push((m.children[0] as THREE.LineSegments).geometry.clone().applyMatrix4(m.matrix));
+    dispose(m);
+  }
+  const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  const geo = geos.length ? mergeGeometries(geos.map((g) => (g.deleteAttribute('uv'), g))) : new THREE.BufferGeometry();
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.add(new THREE.LineSegments(edges.length ? mergeGeometries(edges) : new THREE.BufferGeometry(), edgeMat));
+  return mesh;
 }
 
 function buildMesh(shape: ExtrusionShape): THREE.Mesh {

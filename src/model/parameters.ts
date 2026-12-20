@@ -2,7 +2,7 @@
 // 파라미터마다 정의를 한 번 등록하고, 속성창·일람표·검증·IFC 내보내기가 같은 정의를 따른다.
 // 국내 표준 프로파일 매핑(작업 10)은 이 정의에 필드를 더하는 방식으로 붙인다.
 import type { TermKey } from '../i18n';
-import type { ElementClass, ParamValue, TypeClass } from './types';
+import type { ElementClass, ParamValue, RecipeKind, TypeClass } from './types';
 
 /** 길이 mm, 면적 mm², 체적 mm³, 각도 rad (내부값). 화면 단위 변환은 표시 단계에서 */
 export type ParamDataType =
@@ -37,6 +37,8 @@ export interface ParameterDef {
   readonly group: ParamGroup;
   /** 이 파라미터를 갖는 IFC 클래스 (인스턴스 파라미터는 요소 클래스, 유형 파라미터는 유형 클래스) */
   readonly appliesTo: readonly (ElementClass | TypeClass)[];
+  /** 이 파라미터를 갖는 레시피 종류 (없으면 모두). 예: 높이는 일반 익스트루전만 — 인플레이스는 형상마다 시작·끝 */
+  readonly recipes?: readonly RecipeKind[];
   /** 값이 없을 때 쓰는 값 */
   readonly defaultValue: ParamValue;
   /** 형상에서 계산되는 읽기 전용 값. 파일에 저장하지 않는다. */
@@ -68,8 +70,8 @@ export class ParameterRegistry {
   }
 
   /** 해당 클래스·범위에 적용되는 정의 (등록 순서 유지) */
-  forClass(ifcClass: ElementClass | TypeClass, scope: ParamScope): ParameterDef[] {
-    return this.all().filter((d) => d.scope === scope && d.appliesTo.includes(ifcClass));
+  forClass(ifcClass: ElementClass | TypeClass, scope: ParamScope, recipe?: RecipeKind): ParameterDef[] {
+    return this.all().filter((d) => d.scope === scope && d.appliesTo.includes(ifcClass) && (!recipe || !d.recipes || d.recipes.includes(recipe)));
   }
 
   /** 저장된 값이 없으면 기본값 */
@@ -102,6 +104,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     scope: 'instance',
     group: 'dimensions',
     appliesTo: [PROXY],
+    recipes: ['extrusion'],
     defaultValue: 3000,
     min: { value: 0, exclusive: true },
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Height' },
@@ -113,6 +116,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     scope: 'instance',
     group: 'dimensions',
     appliesTo: [PROXY],
+    recipes: ['extrusion'],
     defaultValue: null,
     derived: true,
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'FootprintArea' },

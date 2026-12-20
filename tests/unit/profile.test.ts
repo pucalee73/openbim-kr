@@ -26,6 +26,7 @@ import {
 } from '../../src/model/profile';
 import { ModelStore } from '../../src/model/store';
 import type { Point2 } from '../../src/model/types';
+import { profileOf } from './recipeHelpers';
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
 const RECT: LoopVertex[] = [[0, 0], [4000, 0], [4000, 3000], [0, 3000]];
@@ -140,8 +141,8 @@ describe('호가 있는 익스트루전 명령', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const el = store.query().get(r.result.elementId, 'element')!;
-    expect(el.recipe.profile.arcs).toHaveLength(2);
-    const d = store.query().derived(el, registry);
+    expect(profileOf(el).arcs).toHaveLength(2);
+    const d = store.query().derived(el, registry)!;
     close(d.footprintArea, Math.PI * 1e6, 1);
     close(d.volume, Math.PI * 1e6 * 3000, 3000);
   });
@@ -169,7 +170,7 @@ describe('호가 있는 익스트루전 명령', () => {
     const id = r.result.elementId;
     expect(exec.execute({ command: 'extrusion.edit', args: { elementId: id, arcs: [] } })).toMatchObject({ ok: false, reason: 'invalidArgs' });
     expect(exec.execute({ command: 'extrusion.edit', args: { elementId: id, profile: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]] } }).ok).toBe(true);
-    expect(store.query().get(id, 'element')!.recipe.profile.arcs).toBeUndefined();
+    expect(profileOf(store.query().get(id, 'element')!).arcs).toBeUndefined();
     const arc = arcInfo([0, 0], [1, 0], 1);
     close(arc.radius, 0.5);
   });

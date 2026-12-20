@@ -6,6 +6,7 @@ import { createDefaultRegistry } from '../../src/model/parameters';
 import { checkProfile, loopArea, profileArea, transformLoop, transformPoint, type LoopVertex } from '../../src/model/profile';
 import { ModelStore } from '../../src/model/store';
 import { validateModel } from '../../src/model/validate';
+import { profileOf } from './recipeHelpers';
 
 const close = (a: number, b: number, eps = 1e-6) => expect(Math.abs(a - b)).toBeLessThan(eps);
 
@@ -47,13 +48,13 @@ describe('이동 · 복사 · 대칭 명령', () => {
     const r = exec.execute({ command: 'elements.move', args: { ids: [d], delta: [1000, -500] } });
     expect(r.ok).toBe(true);
     const after = store.query().get(d, 'element')!;
-    expect(after.recipe.profile.outer[0]).toEqual([1000, -500]);
-    expect(after.recipe.profile.arcs![0]!.mid).toEqual([6500, 1000]);
-    close(profileArea(after.recipe.profile), profileArea(before.recipe.profile), 1e-3);
-    expect(store.query().derived(after, registry).volume).toBeCloseTo(store.query().derived(before, registry).volume, 3);
+    expect(profileOf(after).outer[0]).toEqual([1000, -500]);
+    expect(profileOf(after).arcs![0]!.mid).toEqual([6500, 1000]);
+    close(profileArea(profileOf(after)), profileArea(profileOf(before)), 1e-3);
+    expect(store.query().derived(after, registry)!.volume).toBeCloseTo(store.query().derived(before, registry)!.volume, 3);
     expect(store.undoLabel).toBe('이동');
     store.undo();
-    expect(store.query().get(d, 'element')!.recipe.profile.outer[0]).toEqual([0, 0]);
+    expect(profileOf(store.query().get(d, 'element')!).outer[0]).toEqual([0, 0]);
   });
 
   it('복사 ×3: 새 GlobalId, 같은 레벨·유형·이름, 간격대로', () => {
@@ -71,7 +72,7 @@ describe('이동 · 복사 · 대칭 명령', () => {
     }
     const third = q.get(r.result.elementIds[4]!, 'element')!; // k=3의 D
     expect(third.name).toBe('D');
-    expect(third.recipe.profile.outer[0]).toEqual([0, 15000]);
+    expect(profileOf(third).outer[0]).toEqual([0, 15000]);
     expect(validateModel(store.doc, store.registry).filter((i) => i.severity === 'error')).toEqual([]);
     store.undo();
     expect(store.query().all('element')).toHaveLength(2);
@@ -83,13 +84,13 @@ describe('이동 · 복사 · 대칭 명령', () => {
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     const q = store.query();
-    expect(q.get(d, 'element')!.recipe.profile.outer[0]).toEqual([0, 0]);
+    expect(profileOf(q.get(d, 'element')!).outer[0]).toEqual([0, 0]);
     const m = q.get(r.result.elementIds[0]!, 'element')!;
-    expect(profileArea(m.recipe.profile)).toBeGreaterThan(0);
-    expect(checkProfile(m.recipe.profile)).toEqual([]);
+    expect(profileArea(profileOf(m))).toBeGreaterThan(0);
+    expect(checkProfile(profileOf(m))).toEqual([]);
     // 호가 x = -1000 − 1500 = -6000 쪽으로 볼록
-    expect(m.recipe.profile.arcs![0]!.mid[0]).toBeCloseTo(-6500, 6);
-    close(profileArea(m.recipe.profile), profileArea(q.get(d, 'element')!.recipe.profile), 1e-3);
+    expect(profileOf(m).arcs![0]!.mid[0]).toBeCloseTo(-6500, 6);
+    close(profileArea(profileOf(m)), profileArea(profileOf(q.get(d, 'element')!)), 1e-3);
   });
 
   it('대칭 이동(copy=false)은 원본을 바꾸고, 축의 두 점이 같으면 거부', () => {
@@ -98,7 +99,7 @@ describe('이동 · 복사 · 대칭 명령', () => {
     const r = exec.execute({ command: 'elements.mirror', args: { ids: [rect], axis: [[0, 0], [0, 1]], copy: false } });
     expect(r.ok).toBe(true);
     expect(store.query().all('element')).toHaveLength(2);
-    const xs = store.query().get(rect, 'element')!.recipe.profile.outer.map((p) => p[0]);
+    const xs = profileOf(store.query().get(rect, 'element')!).outer.map((p) => p[0]);
     expect(Math.min(...xs)).toBe(-8000);
   });
 

@@ -98,8 +98,12 @@ export class ModelQuery {
     return level.elevation + Number(registry.valueOf(element.params, 'baseOffset'));
   }
 
-  /** 파생값: 면적(mm², 호 포함 정확값)과 체적(mm³). 형상 커널 도입 전까지는 압출 공식으로 계산 */
-  derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } {
+  /**
+   * 파생값: 면적(mm², 호 포함 정확값)과 체적(mm³) — 일반 익스트루전은 압출 공식으로 바로.
+   * 모델 인플레이스는 불리언 결과라 형상 커널이 계산해야 해서 null (화면·IFC는 커널 결과를 쓴다)
+   */
+  derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } | null {
+    if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));
     return { footprintArea: area, volume: area * Number(registry.valueOf(element.params, 'height')) };
   }
