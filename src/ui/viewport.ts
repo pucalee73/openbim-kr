@@ -105,6 +105,19 @@ export class Viewport {
     return () => this.cameraHooks.delete(f);
   }
 
+  private grid: THREE.GridHelper | null = null;
+
+  /** 그리드를 작업 레벨 높이로 (mm) */
+  setGridZ(z: number): void {
+    if (!this.grid || this.grid.position.z === z) return;
+    this.grid.position.z = z;
+    this.requestRender();
+  }
+
+  get gridZ(): number {
+    return this.grid?.position.z ?? 0;
+  }
+
   private setupScene(): void {
     this.scene.add(new THREE.AmbientLight(0xffffff, 1.5));
     const sun = new THREE.DirectionalLight(0xffffff, 1.7);
@@ -115,6 +128,7 @@ export class Viewport {
     this.scene.add(fill);
     const grid = new THREE.GridHelper(100_000, 100, 0xd3d8dd, 0xebeef0);
     grid.rotation.x = Math.PI / 2;
+    this.grid = grid;
     this.scene.add(grid);
     const axis = (to: THREE.Vector3, color: number) =>
       this.scene.add(

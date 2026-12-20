@@ -123,3 +123,17 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .select-box { position: absolute; display: none; border: 1px solid #1f6fd1; background: rgba(31, 111, 209, .08); pointer-events: none; }
 .select-box.crossing { border-style: dashed; background: rgba(46, 139, 87, .08); border-color: #2e8b57; }
 .prow input.chk { width: auto; margin-left: auto; display: block; }
+
+/* 레벨 목록 (작업 4) */
+.lvrow { display: grid; grid-template-columns: 22px 1fr 84px 22px 22px; align-items: center; gap: 2px; padding: 3px 6px 3px 4px; border-bottom: 1px solid #e4e7ea; }
+.lvrow.on { background: #eef4fc; }
+.lvrow input { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; background: #fff; min-width: 0; }
+.lvrow input.lv-z { text-align: right; font-variant-numeric: tabular-nums; }
+.lv-unit { color: var(--muted); font-size: 11px; }
+.lv-pick, .lv-del { border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 13px; padding: 0; }
+.lv-pick.on { color: #1f6fd1; }
+.lv-del:hover { color: #c0392b; }
+.lvadd { padding: 6px 8px; border-bottom: 1px solid #e4e7ea; }
+.lv-add { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fff; cursor: pointer; }
+.lv-add:hover { border-color: #1f6fd1; color: #1f6fd1; }
+.prow select.lsel { width: 100%; font: inherit; padding: 2px 4px; }

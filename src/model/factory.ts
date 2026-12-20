@@ -1,6 +1,6 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
 // 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
-import { t } from '../i18n';
+import { t, tf } from '../i18n';
 import { normalizeProfile, type HoleInput } from './profile';
 import { newGlobalId, type GlobalId } from './globalId';
 import {
@@ -87,15 +87,21 @@ export interface NewLevelInput {
   elevation: number;
 }
 
-export function newLevel(input: NewLevelInput): Entity[] {
+export function newLevel(input: NewLevelInput, newId: IdSource = newGlobalId): Entity[] {
   const level: Level = {
     kind: 'level',
     ifcClass: 'IfcBuildingStorey',
-    id: newGlobalId(),
+    id: newId(),
     name: input.name,
     elevation: roundInput(input.elevation),
   };
-  return [level, relation('aggregates', input.buildingId, level.id)];
+  return [level, relation('aggregates', input.buildingId, level.id, newId)];
+}
+
+/** 이름을 정하지 않은 새 레벨의 이름: 순번 대신 높이로 (예: "레벨 +3600", "레벨 -3000") */
+export function defaultLevelName(elevation: number): string {
+  const e = roundInput(elevation);
+  return tf('level.defaultName', { e: `${e > 0 ? '+' : ''}${e}` });
 }
 
 export interface NewExtrusionInput {

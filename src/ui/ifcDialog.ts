@@ -1,7 +1,7 @@
 // IFC 내보내기 대화상자: 파일 이름, 미리보기, 복사, 다운로드.
 import { t, tf } from '../i18n';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
-import { extrusionInputsFromModel } from '../ifc/fromModel';
+import { extrusionInputsFromModel, levelsFromModel } from '../ifc/fromModel';
 import type { ModelStore } from '../model/store';
 import { h } from './dom';
 
@@ -75,6 +75,7 @@ export class IfcDialog {
     const txt = exportExtrusionsIfc(extrusionInputsFromModel(this.store.doc, this.store.registry), {
       projectName: q.project().name,
       fileName,
+      levels: levelsFromModel(this.store.doc),
     });
     this.text.value = txt;
     if (this.url) URL.revokeObjectURL(this.url);

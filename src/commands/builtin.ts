@@ -1,5 +1,5 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
-import { newExtrusion, normalizeProfile, relation } from '../model/factory';
+import { defaultLevelName, newExtrusion, newLevel, normalizeProfile, relation } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -393,6 +393,130 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
   },
 });
 
+// ── 레벨 (작업 4: 다중 레벨) ──
+const finiteNumber: JsonSchema = { type: 'number' };
+
+function levelNameTaken(tx: Transaction, name: string, except?: GlobalId): boolean {
+  return tx.query().levels().some((l) => l.id !== except && l.name === name);
+}
+
+export interface LevelCreateArgs {
+  elevation: number;
+  name?: string;
+  /** 없으면 첫 건물 */
+  buildingId?: GlobalId;
+}
+
+export const levelCreate = defineCommand<LevelCreateArgs, { levelId: GlobalId }>({
+  name: 'level.create',
+  termKey: 'command.level.create',
+  description:
+    '건물에 레벨(층)을 더한다. 높이(elevation)는 프로젝트 기준점에서 mm, 0.01 mm로 반올림. 이름을 빼면 높이로 짓는다(예: "레벨 +3600"). 같은 이름의 레벨이 있으면 거부.',
+  argsSchema: {
+    type: 'object',
+    properties: { elevation: finiteNumber, name: nonBlank, buildingId: globalId },
+    required: ['elevation'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const q = tx.query();
+    const building = args.buildingId ? tx.get(args.buildingId, 'building') : q.all('building')[0];
+    if (!building) throw new CommandError('building.notFound', `없는 건물: ${args.buildingId ?? '(건물 없음)'}`);
+    const name = args.name?.trim() ?? defaultLevelName(args.elevation);
+    if (levelNameTaken(tx, name)) throw new CommandError('level.nameTaken', `같은 이름의 레벨이 있음: ${name}`);
+    const entities = newLevel({ buildingId: building.id, name, elevation: args.elevation }, newId);
+    tx.add(...entities);
+    return { levelId: entities[0]!.id };
+  },
+});
+
+export interface LevelEditArgs {
+  levelId: GlobalId;
+  name?: string;
+  elevation?: number;
+}
+
+export const levelEdit = defineCommand<LevelEditArgs, { levelId: GlobalId }>({
+  name: 'level.edit',
+  termKey: 'command.level.edit',
+  description: '레벨 이름·높이를 바꾼다. 높이를 바꾸면 그 레벨에 속한 요소가 함께 움직인다(요소는 레벨 + 기준 간격띄우기에 놓이므로). 같은 이름의 레벨이 있으면 거부.',
+  argsSchema: {
+    type: 'object',
+    properties: { levelId: globalId, name: nonBlank, elevation: finiteNumber },
+    required: ['levelId'],
+    minProperties: 2,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const level = tx.get(args.levelId, 'level');
+    if (!level) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    const name = args.name?.trim() ?? level.name;
+    if (levelNameTaken(tx, name, level.id)) throw new CommandError('level.nameTaken', `같은 이름의 레벨이 있음: ${name}`);
+    tx.put({ ...level, name, elevation: args.elevation === undefined ? level.elevation : roundInput(args.elevation) });
+    return { levelId: level.id };
+  },
+});
+
+export interface LevelDeleteArgs {
+  levelId: GlobalId;
+}
+
+export const levelDelete = defineCommand<LevelDeleteArgs, null>({
+  name: 'level.delete',
+  termKey: 'command.level.delete',
+  description: '레벨을 지운다. 요소가 남아 있는 레벨과 마지막 레벨은 지우지 않는다(요소를 먼저 지우거나 다른 레벨로 옮긴다).',
+  argsSchema: { type: 'object', properties: { levelId: globalId }, required: ['levelId'], additionalProperties: false },
+  run(args, { tx }) {
+    const q = tx.query();
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    if (q.levels().length <= 1) throw new CommandError('level.last', '마지막 레벨은 지울 수 없음');
+    const n = q.elementsOn(args.levelId).length;
+    if (n) throw new CommandError('level.notEmpty', `레벨에 요소가 ${n}개 있음`);
+    tx.remove(args.levelId, { withRelations: true });
+    return null;
+  },
+});
+
+export interface ElementsSetLevelArgs {
+  ids: GlobalId[];
+  levelId: GlobalId;
+  /** true면 높이(절대 Z)를 그대로 두고 기준 간격띄우기를 고친다. 기본 false = 간격띄우기 유지(새 레벨로 따라 움직임, 레빗 벽과 같음) */
+  keepElevation?: boolean;
+}
+
+export const elementsSetLevel = defineCommand<ElementsSetLevelArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.setLevel',
+  termKey: 'command.elements.setLevel',
+  description:
+    '요소의 기준 레벨을 바꾼다(레벨 포함 관계를 새로). 기본은 기준 간격띄우기를 그대로 두어 새 레벨 높이로 움직이고, keepElevation이면 제자리에 두고 간격띄우기를 고친다.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, levelId: globalId, keepElevation: { type: 'boolean' } },
+    required: ['ids', 'levelId'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId, registry }) {
+    const target = tx.get(args.levelId, 'level');
+    if (!target) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    for (const el of elementsOf(tx, args.ids)) {
+      const q = tx.query();
+      const from = q.levelOf(el.id);
+      if (!from) throw new CommandError('element.noLevel', `레벨에 속하지 않은 요소: ${el.id}`);
+      if (from.id === target.id) continue;
+      for (const r of q.all('relation')) if (r.relType === 'contains' && r.related === el.id) tx.remove(r.id);
+      tx.add(relation('contains', target.id, el.id, newId));
+      if (args.keepElevation) {
+        const off = roundInput(Number(registry.valueOf(el.params, 'baseOffset')) + from.elevation - target.elevation);
+        const params: Record<string, ParamValue> = { ...el.params };
+        if (off === 0) delete params.baseOffset;
+        else params.baseOffset = off;
+        tx.put({ ...el, params });
+      }
+    }
+    return { elementIds: args.ids };
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -403,6 +527,10 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   paramsSet,
   entityRename,
   elementsDelete,
+  levelCreate,
+  levelEdit,
+  levelDelete,
+  elementsSetLevel,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

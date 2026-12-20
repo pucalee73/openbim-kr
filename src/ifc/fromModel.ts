@@ -2,7 +2,7 @@
 import type { ParameterRegistry } from '../model/parameters';
 import { ModelQuery } from '../model/query';
 import type { ModelDoc } from '../model/types';
-import type { ExtrusionInput } from './exportExtrusions';
+import type { ExportLevel, ExtrusionInput } from './exportExtrusions';
 
 export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegistry): ExtrusionInput[] {
   const q = new ModelQuery(doc);
@@ -14,7 +14,13 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
       arcs: el.recipe.profile.arcs,
       holes: el.recipe.profile.holes,
       baseElevation: q.baseZ(el, registry),
+      levelId: level.id,
       height: Number(registry.valueOf(el.params, 'height')),
     })),
   );
+}
+
+/** 레벨 목록 → IFC 내보내기 옵션 */
+export function levelsFromModel(doc: ModelDoc): ExportLevel[] {
+  return new ModelQuery(doc).levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation }));
 }
