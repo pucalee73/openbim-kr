@@ -56,4 +56,11 @@ describe('OCCT 솔리드 만들기', () => {
     expect(minZ).toBeCloseTo(500, 3);
     expect(() => buildSolid(k, { forms: [box(rect(0, 0, 1, 1), 0, 1, true)] })).toThrow('솔리드 형상이 없음');
   });
+
+  it('아래로 압출한 형상(요소 기준면 아래)도 체적이 양수', () => {
+    const r = buildSolid(k, { forms: [box(rect(0, 0, 1000, 1000), -1500, 0), box(rect(200, 200, 800, 800), -2000, -1000, true)] });
+    expect(r.solids).toBe(1);
+    expect(r.volume).toBeCloseTo(1000 * 1000 * 1500 - 600 * 600 * 500, -1);
+  });
 });
+

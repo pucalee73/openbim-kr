@@ -92,9 +92,9 @@ export interface InPlaceForm {
   /** 보이드면 true (없으면 솔리드) */
   readonly void?: true;
   readonly profile: Profile;
-  /** 익스트루전 시작 (mm, 요소 기준면에서) */
+  /** 익스트루전 시작 (mm, 요소 기준면에서). 음수 가능 */
   readonly start: number;
-  /** 익스트루전 끝 (mm), start보다 커야 함 */
+  /** 익스트루전 끝 (mm). 음수 가능, 시작보다 작아도 됨(아래로 압출 — 레빗처럼). 시작과 같으면 안 됨 */
   readonly end: number;
 }
 

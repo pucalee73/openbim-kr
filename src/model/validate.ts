@@ -158,7 +158,7 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
-    if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || !(f.end > f.start)) err('inPlace.formRange', `${p}익스트루전 끝이 시작보다 커야 함`, id);
+    if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || f.end === f.start) err('inPlace.formRange', `${p}익스트루전 시작과 끝이 같음`, id);
     checkOneProfile(f.profile, id, err, p);
   });
 }

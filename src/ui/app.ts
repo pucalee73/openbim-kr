@@ -368,7 +368,7 @@ export class App {
       // 인플레이스 형상: 시작·끝 → 스케치의 간격띄우기·높이
       const start = key === 'formStart' ? roundTo(v, 0) : sk.baseOffset;
       const end = key === 'formEnd' ? roundTo(v, 0) : sk.baseOffset + sk.height;
-      if (!(end > start)) this.toast(t('msg.inPlaceRange'));
+      if (end === start) this.toast(t('msg.inPlaceRange')); // 끝이 시작보다 아래면 아래로 압출
       else {
         sk.baseOffset = start;
         sk.height = end - start;

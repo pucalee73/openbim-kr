@@ -7,8 +7,11 @@ import type { Element } from './types';
 export function elementForms(el: Element, registry: ParameterRegistry): SolidForm[] {
   const r = el.recipe;
   if (r.kind === 'extrusion') return [{ void: false, profile: r.profile, z0: 0, z1: Number(registry.valueOf(el.params, 'height')) }];
-  return r.forms.map((f) => ({ void: !!f.void, profile: f.profile, z0: f.start, z1: f.end }));
+  return r.forms.map((f) => ({ void: !!f.void, profile: f.profile, ...formSpan(f) }));
 }
+
+/** 형상의 아래·위 높이: 끝이 시작보다 낮으면(아래로 압출) 뒤집어서 */
+export const formSpan = (f: { readonly start: number; readonly end: number }): { z0: number; z1: number } => ({ z0: Math.min(f.start, f.end), z1: Math.max(f.start, f.end) });
 
 /** 불리언이 필요한가 (형상 커널을 거쳐야 하는가) */
 export const needsKernel = (el: Element): boolean => el.recipe.kind === 'inPlace' && (el.recipe.forms.length > 1 || !!el.recipe.forms[0]?.void);
