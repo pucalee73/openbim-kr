@@ -5,6 +5,8 @@ import * as THREE from 'three';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
 
@@ -37,4 +39,21 @@ export function addHighlight(group: THREE.Object3D, pts: readonly Point2[], z: n
   const s = STYLE[kind];
   group.add(fat(v, GLOW, s.glow, s.glowOpacity, vp, 9));
   group.add(fat(v, BLUE, s.core, 1, vp, 13));
+}
+
+/** 3D 선분들 강조 (positions: 두 점씩 XYZ). 단면 상자 테두리처럼 높이가 제각각인 선에 */
+export function addSegmentsHighlight(group: THREE.Object3D, positions: readonly number[], kind: HighlightKind, vp: Viewport): void {
+  const s = STYLE[kind];
+  for (const [color, width, opacity, order] of [
+    [GLOW, s.glow, s.glowOpacity, 9],
+    [BLUE, s.core, 1, 13],
+  ] as const) {
+    const g = new LineSegmentsGeometry();
+    g.setPositions(positions as number[]);
+    const m = new LineMaterial({ color, linewidth: width, transparent: true, opacity, depthTest: false, worldUnits: false });
+    m.resolution.set(vp.width, vp.height);
+    const l = new LineSegments2(g, m);
+    l.renderOrder = order;
+    group.add(l);
+  }
 }
