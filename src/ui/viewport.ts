@@ -52,7 +52,9 @@ export class Viewport {
   private readonly raycaster = new THREE.Raycaster();
 
   constructor(private readonly host: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    // stencil: 단면 상자의 잘린 면 채움, localClipping: 요소 재질마다 자르기
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
+    this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     host.appendChild(this.renderer.domElement);
     this.overlay = document.createElement('div');
@@ -191,9 +193,25 @@ export class Viewport {
     return this.raycaster.ray.clone();
   }
 
+  /** 단면 상자: 이 상자 밖의 교점은 무시한다 (잘려 안 보이는 부분을 클릭하지 않게) */
+  clipBox: THREE.Box3 | null = null;
+
   intersect(ev: { clientX: number; clientY: number }, objects: THREE.Object3D[]): THREE.Intersection | undefined {
     this.raycaster.ray.copy(this.ray(ev));
-    return this.raycaster.intersectObjects(objects, false)[0];
+    const box = this.clipBox?.clone().expandByScalar(0.5);
+    if (!box) return this.raycaster.intersectObjects(objects, false)[0];
+    // 단면 상자: 잘린 면(캡)을 클릭하면 광선이 상자 안에서 처음 만나는 면은 그 솔리드의 뒷면이다 — 뒷면도 맞힌다
+    const sides = objects.map((o) => {
+      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
+      const side = m?.side;
+      if (m) m.side = THREE.DoubleSide;
+      return [m, side] as const;
+    });
+    try {
+      return this.raycaster.intersectObjects(objects, false).find((h) => box.containsPoint(h.point));
+    } finally {
+      for (const [m, side] of sides) if (m && side !== undefined) m.side = side;
+    }
   }
 
   /** 높이 z인 수평 작업면과 마우스 광선의 교점. 작업면이 화면과 거의 평행하면 null */

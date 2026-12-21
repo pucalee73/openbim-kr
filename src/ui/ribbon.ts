@@ -47,6 +47,8 @@ const I = {
   mirrorDraw: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 2v13" stroke="#1f6fd1" stroke-width="2" stroke-dasharray="2.5 1.5"/><path d="M9 6L3 18h6z" fill="#cfe0f7"/><path d="M15 6l6 12h-6z" stroke-dasharray="2 1.6"/><path d="M12 22l-1.5-4 4-4 1.5 1.5-4 4z" fill="#fff"/></svg>',
   clear: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20h16M7 16l9-9 3 3-9 9H7z"/></svg>',
   finish: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M4 13l5 5L20 6"/></svg>',
+  sectionBox:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 8l8-4 8 4v9l-8 4-8-4z" stroke="#e8731a" stroke-dasharray="2.4 1.6"/><path d="M4 8l8 4 8-4M12 12v9" stroke="#e8731a" stroke-dasharray="2.4 1.6"/><path d="M7 12l5 2.5 5-2.5v4l-5 2.5-5-2.5z" fill="#8d969e" stroke="none"/></svg>',
   inPlace:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 15l6 3 6-3-6-3z" fill="#cfe0f7"/><path d="M3 15V9l6 3v6M9 12l6-3v6M3 9l6-3 6 3"/><path d="M14 4l6 3v6l-6 3" stroke="#e8731a" stroke-dasharray="2 1.5"/></svg>',
   solid:
@@ -85,7 +87,14 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
   },
-  { mode: 'idle', caption: 'ribbon.group.view', buttons: [{ id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit }] },
+  {
+    mode: 'idle',
+    caption: 'ribbon.group.view',
+    buttons: [
+      { id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit },
+      { id: 'sectionBox', label: 'ribbon.sectionBox', title: 'ribbon.sectionBox.title', icon: I.sectionBox },
+    ],
+  },
   { mode: 'idle', caption: 'ribbon.group.export', buttons: [{ id: 'ifc', label: 'ribbon.ifc', title: 'ribbon.ifc.title', icon: I.ifc }] },
   {
     mode: 'sketch',
@@ -156,6 +165,11 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'ip-editForm', label: 'ribbon.ipEditForm', title: 'ribbon.ipEditForm.title', icon: I.editSketch },
       { id: 'ip-delete', label: 'ribbon.ipDelete', title: 'ribbon.ipDelete.title', icon: I.delete },
     ],
+  },
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.view',
+    buttons: [{ id: 'ip-sectionBox', label: 'ribbon.sectionBox', title: 'ribbon.sectionBox.title', icon: I.sectionBox }],
   },
   {
     mode: 'inPlace',

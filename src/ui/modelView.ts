@@ -40,6 +40,10 @@ export class ModelView {
   private readonly results = new Map<GlobalId, SolidResult>();
   /** 커널 결과가 들어와 화면이 바뀌면 */
   onKernelResult: ((id: GlobalId) => void) | null = null;
+  /** 요소 메시가 바뀌면 (단면 상자 캡을 다시 만든다) */
+  onMeshesChanged: (() => void) | null = null;
+  /** 단면 상자 클리핑 평면 (null = 안 자름) */
+  private clip: THREE.Plane[] | null = null;
 
   constructor(
     private readonly vp: Viewport,
@@ -56,6 +60,7 @@ export class ModelView {
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
       vp.requestRender();
+      this.onMeshesChanged?.();
     });
     for (const el of store.query().all('element')) this.rebuild(el.id);
   }
@@ -124,6 +129,7 @@ export class ModelView {
         m.visible = visible;
         this.vp.requestRender();
         this.onKernelResult?.(id);
+        this.onMeshesChanged?.();
       },
       (e: unknown) => {
         if (this.pending.get(id) !== key) return;
@@ -144,6 +150,7 @@ export class ModelView {
 
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
+    (m.material as THREE.Material).clippingPlanes = this.clip;
     this.meshes.set(id, m);
     this.group.add(m);
     this.applyLook(id);
@@ -188,6 +195,22 @@ export class ModelView {
       dispose(m);
     }
     this.vp.requestRender();
+  }
+
+  /** 단면 상자로 자르기 (null = 끄기). 요소 재질과 모서리 재질에 같은 평면을 건다 */
+  setClipping(planes: THREE.Plane[] | null): void {
+    this.clip = planes;
+    for (const m of this.meshes.values()) (m.material as THREE.Material).clippingPlanes = planes;
+    edgeMat.clippingPlanes = planes;
+    edgeMatSelected.clippingPlanes = planes;
+    edgeMat.needsUpdate = edgeMatSelected.needsUpdate = true;
+    for (const m of this.meshes.values()) (m.material as THREE.Material).needsUpdate = true;
+    this.vp.requestRender();
+  }
+
+  /** 보이는 요소 메시 (단면 상자 캡용) */
+  visibleMeshes(): THREE.Mesh[] {
+    return [...this.meshes.values()].filter((m) => m.visible);
   }
 
   /** 화면에 보이는 요소들 */
