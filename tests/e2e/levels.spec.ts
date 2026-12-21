@@ -31,7 +31,7 @@ test('레벨 추가 → 현재 작업 레벨, 그 레벨에 스케치 → 높이
   await expect(page.getByTestId('status-level')).toHaveValue(await page.evaluate(() => (window as any).__openbim.store.query().levels()[1].id));
   expect(await page.evaluate(() => (window as any).__openbim.viewport.gridZ)).toBe(3000);
   // 그 레벨에 스케치
-  await page.getByTestId('rb-extrude').click();
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await expect(page.getByTestId('prop-sk-level')).toHaveValue(await page.evaluate(() => (window as any).__openbim.store.query().levels()[1].id));
   await typeValue(page, '0,0');
   await typeValue(page, '3000,2000');
@@ -64,7 +64,7 @@ test('레벨 추가 → 현재 작업 레벨, 그 레벨에 스케치 → 높이
 test('스케치 중 작업 레벨 바꾸기: 그린 선이 새 레벨 높이로 옮겨 가고, 편집 중엔 바꿀 수 없음', async ({ page }) => {
   await page.getByTestId('level-add').click();
   const [l1, l2] = await page.evaluate(() => (window as any).__openbim.store.query().levels().map((l: any) => l.id));
-  await page.getByTestId('rb-extrude').click();
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await typeValue(page, '0,0');
   await typeValue(page, '2000,2000');
   await page.getByTestId('status-level').selectOption(l1);
@@ -75,7 +75,7 @@ test('스케치 중 작업 레벨 바꾸기: 그린 선이 새 레벨 높이로 
   await page.getByTestId('rb-finish').click();
   expect(await zOf(page)).toEqual([3000]);
   // 스케치 편집: 요소의 레벨 고정
-  await page.getByTestId('rb-editSketch').click();
+  await page.getByTestId('rb-editModel').click();
   await expect(page.getByTestId('prop-workplane')).toContainText('레벨 +3000 · Z = 3000');
   await expect(page.getByTestId('status-level')).toBeDisabled();
 });
