@@ -4,16 +4,27 @@
 // - 자르기: 상자 면 6개를 three.js 클리핑 평면으로 요소 재질에 건다(모델·레시피는 그대로).
 // - 잘린 면 채움(캡): 스텐실 — 평면마다 요소의 뒷면은 +1, 앞면은 −1로 세고, 0이 아닌 곳(솔리드 안)에 그 평면을 단색으로 그린다.
 //   정확한 단면 형상(단면도)은 나중에 OCCT로 뽑는다.
-// - 크기 조정: 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
+// - 고르기: 테두리 선을 클릭(화면 거리 7px 안). 마우스를 올리면 연한 파란 강조, 고르면 진한 파란 강조(레빗처럼).
+// - 크기 조정: 고른 상자의 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
 import * as THREE from 'three';
+import { addSegmentsHighlight } from './highlight';
 import type { ExtrusionShape } from './modelView';
 import type { Viewport } from './viewport';
 
 const FRAME_COLOR = 0xe8731a;
 const CAP_COLOR = 0x8d969e;
 
+/** 테두리 선 고르기 허용 거리 (화면 px) */
+const PICK_PX = 7;
+
 export class SectionBox {
   enabled = false;
+  /** 골랐는가 (그립·진한 강조) */
+  selected = false;
+  /** 마우스가 테두리 위에 있는가 (연한 강조) */
+  hovered = false;
+  private readonly hl = new THREE.Group();
+  private edges: number[] = [];
   readonly box = new THREE.Box3();
   /** 안쪽을 남기는 평면 6개: x ≥ min, x ≤ max, y ≥ min, y ≤ max, z ≥ min, z ≤ max */
   readonly planes: THREE.Plane[] = [
@@ -33,7 +44,7 @@ export class SectionBox {
     this.frame = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: FRAME_COLOR, dashSize: 120, gapSize: 80, depthTest: false, transparent: true, opacity: 0.9 }));
     this.frame.renderOrder = 20;
     this.frame.visible = false;
-    vp.scene.add(this.frame, this.caps);
+    vp.scene.add(this.frame, this.caps, this.hl);
     // 평면마다 캡 (다른 다섯 평면으로 잘라 상자 면 크기에 맞춤)
     this.planes.forEach((plane, i) => {
       const mat = new THREE.MeshBasicMaterial({
@@ -67,6 +78,48 @@ export class SectionBox {
     this.vp.clipBox = on ? this.box : null;
     this.frame.visible = on;
     this.caps.visible = on;
+    if (!on) this.selected = this.hovered = false;
+    this.updateLook();
+  }
+
+  select(on: boolean): void {
+    if (this.selected === on) return;
+    this.selected = on && this.enabled;
+    this.updateLook();
+  }
+
+  /** 마우스 위치로 강조. 바뀌었으면 true */
+  hover(ev: { clientX: number; clientY: number } | null): boolean {
+    const h = !!ev && this.hitTest(ev);
+    if (h === this.hovered) return false;
+    this.hovered = h;
+    this.updateLook();
+    return true;
+  }
+
+  /** 테두리 선 위인가 (화면 거리) */
+  hitTest(ev: { clientX: number; clientY: number }): boolean {
+    if (!this.enabled) return false;
+    const r = this.vp.canvas.getBoundingClientRect();
+    const px = ev.clientX - r.left;
+    const py = ev.clientY - r.top;
+    const e = this.edges;
+    for (let i = 0; i < e.length; i += 6) {
+      const a = this.vp.toScreen(e[i]!, e[i + 1]!, e[i + 2]!);
+      const b = this.vp.toScreen(e[i + 3]!, e[i + 4]!, e[i + 5]!);
+      if (segDist(px, py, a.x, a.y, b.x, b.y) <= PICK_PX) return true;
+    }
+    return false;
+  }
+
+  /** 보통 = 주황 점선, 올림 = 연한 파란 강조, 고름 = 진한 파란 강조 */
+  private updateLook(): void {
+    for (const c of this.hl.children.slice()) {
+      this.hl.remove(c);
+      (c as THREE.Mesh).geometry.dispose();
+      ((c as THREE.Mesh).material as THREE.Material).dispose();
+    }
+    if (this.enabled && (this.selected || this.hovered)) addSegmentsHighlight(this.hl, this.edges, this.selected ? 'picked' : 'hover', this.vp);
     this.vp.requestRender();
   }
 
@@ -92,6 +145,8 @@ export class SectionBox {
     this.frame.geometry.dispose();
     this.frame.geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     this.frame.computeLineDistances();
+    this.edges = pts;
+    this.updateLook();
     // 캡 평면: 상자 면 위치·크기
     const size = b.getSize(new THREE.Vector3()).length() * 2 + 1000;
     const center = b.getCenter(new THREE.Vector3());
@@ -162,4 +217,13 @@ function stencilMat(plane: THREE.Plane, side: THREE.Side, op: THREE.StencilOp): 
     stencilZFail: op,
     stencilZPass: op,
   });
+}
+
+/** 점과 선분 사이 거리 (화면) */
+function segDist(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const L = dx * dx + dy * dy;
+  const k = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+  return Math.hypot(px - (ax + k * dx), py - (ay + k * dy));
 }

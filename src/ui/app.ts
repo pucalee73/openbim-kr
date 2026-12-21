@@ -24,7 +24,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import { elementForms } from '../model/forms';
 import { normalizeProfile } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
-import { elementProps, inPlaceEditorProps, multiProps, opProps, projectProps, sketchProps, type PropsActions, type SketchParamKey } from './propsPanel';
+import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, type PropsActions, type SketchParamKey } from './propsPanel';
 import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type PickEdge, type SketchOptions, type SketchTool } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
@@ -246,6 +246,8 @@ export class App {
       ? this.op.hint()
       : sk
         ? sk.hint()
+        : this.sectionBox.selected
+          ? t('hint.sectionBox')
         : ip
           ? t(ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
           : this.selection.length > 1
@@ -335,6 +337,8 @@ export class App {
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
     const nodes = this.sketch
       ? sketchProps(this.sketch, q, act)
+      : this.sectionBox.selected
+        ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
         ? inPlaceEditorProps(this.inPlace, act)
         : el
@@ -397,6 +401,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
+    this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
   }
@@ -419,9 +424,9 @@ export class App {
   }
 
   private updateGrips(): void {
-    // 단면 상자 그립: 켜져 있고 아무것도 고르지 않았을 때 (요소·형상 그립과 겹치지 않게)
-    const free = !this.sketch && !this.op && !this.selection.length && !this.inPlace?.selected;
-    this.boxGrips.show(this.sectionBox.enabled && free ? { id: 'sectionBox' as GlobalId, shape: this.sectionBox.shape() } : null);
+    // 단면 상자 그립: 상자를 골랐을 때만 (레빗처럼)
+    const sb = this.sectionBox;
+    this.boxGrips.show(sb.enabled && sb.selected && !this.sketch && !this.op ? { id: 'sectionBox' as GlobalId, shape: sb.shape() } : null);
     // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
     if (this.sketch || this.op) return this.grips.show(null);
     const ip = this.inPlace;
@@ -945,9 +950,31 @@ export class App {
       if (ipMesh) fit.expandByObject(ipMesh);
       if (sb.box.isEmpty() && fit.isEmpty()) return this.toast(t('msg.sectionBoxEmpty'));
       sb.setEnabled(true, sb.box.isEmpty() ? fit : undefined);
+      // 켜자마자 크기를 맞추기 쉽게 상자를 골라 둔다
+      if (this.selection.length) this.setSelection([]);
+      this.inPlace?.select(null);
+      sb.select(true);
       this.toast(t('msg.sectionBoxOn'));
     }
     this.updateSectionCaps();
+    this.refresh();
+  }
+
+  /** 단면 상자를 보이는 요소에 맞춤 */
+  private fitSectionBox(): void {
+    const fit = this.modelView.bounds();
+    const ipMesh = this.inPlace?.resultMesh();
+    if (ipMesh) fit.expandByObject(ipMesh);
+    if (fit.isEmpty()) return this.toast(t('msg.sectionBoxEmpty'));
+    this.sectionBox.setEnabled(true, fit);
+    this.refresh();
+  }
+
+  /** 속성창 숫자 입력: 최소·최대 좌표 */
+  private setSectionBox(b: THREE.Box3): void {
+    const s = b.getSize(new THREE.Vector3());
+    if (!(s.x >= 1 && s.y >= 1 && s.z >= 1)) return this.toast(t('msg.sectionBoxTooSmall'));
+    this.sectionBox.setBox(b);
     this.refresh();
   }
 
@@ -998,6 +1025,16 @@ export class App {
       this.numInput.close();
       if (this.op) return this.op.pointerDown(e);
       if (this.sketch) return this.sketch.pointerDown(e);
+      // 단면 상자 테두리 위면 상자를 고른다 (요소보다 먼저 — 테두리는 가늘어서)
+      if (this.sectionBox.hitTest(e)) {
+        this.boxGrips.noteCanvasDown(e);
+        this.inPlace?.select(null);
+        if (this.selection.length) this.setSelection([]);
+        this.sectionBox.select(true);
+        this.refresh();
+        return;
+      }
+      this.sectionBox.select(false);
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         this.grips.noteCanvasDown(e);
@@ -1038,6 +1075,11 @@ export class App {
       }
       const hp = this.viewport.planePoint(e, 0);
       this.xyEl.textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
+      // 단면 상자 테두리 사전 강조
+      if (!this.boxGrips.dragging && !this.grips.dragging) {
+        this.sectionBox.hover(e);
+        c.style.cursor = this.sectionBox.hovered ? 'pointer' : '';
+      }
     });
     c.addEventListener('pointerup', (e) => {
       if (e.button !== 0) return;
@@ -1097,6 +1139,7 @@ export class App {
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteForm();
       if (e.key === 'Escape') {
         ip.select(null);
+        this.sectionBox.select(false);
         return this.refresh();
       }
     } else {
@@ -1109,7 +1152,10 @@ export class App {
         return this.redo();
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
-      if (e.key === 'Escape') return this.select(null);
+      if (e.key === 'Escape') {
+        this.sectionBox.select(false);
+        return this.select(null);
+      }
     }
     if (!mod && /^[a-zA-Z]$/.test(e.key)) {
       const now = performance.now();

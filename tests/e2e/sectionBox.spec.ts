@@ -65,8 +65,9 @@ test('켜기(모델에 맞춤) → 윗면 그립으로 내려 자르기 → 잘�
   expect(x1).toBeGreaterThan(8000);
   expect(z0).toBeLessThan(0);
   expect(z1).toBeGreaterThan(3000);
-  // 아무것도 고르지 않았으니 상자 그립이 보인다
+  // 켜면 상자가 골라져 그립이 보인다
   await expect(page.getByTestId('sbox-top')).toBeVisible();
+  await expect(page.getByTestId('prop-sbox-size')).toBeVisible();
   // 윗면을 1000까지 내리면 A는 잘려 단면(회색 캡)이 보이고 B(1500)도 잘림 — 그립은 3D 보기에서
   await page.getByTestId('sbox-top').click();
   await typeValue(page, String(1000 - z1));
@@ -144,6 +145,8 @@ test('인플레이스 편집 중에도 단면 상자 (보이드가 뚫린 안쪽
   await page.getByTestId('rb-ip-sectionBox').click();
   await expect(page.getByTestId('rb-ip-sectionBox')).toHaveClass(/on/);
   expect((await box(page))[3]).toBeGreaterThan(13000); // 편집 중 형상까지 감쌈
+  await expect(page.getByTestId('sbox-top')).toBeVisible(); // 켜면 상자가 골라져 있음
+  await page.keyboard.press('Escape');
   // 형상을 고르면 상자 그립은 숨고 형상 그립
   await page.evaluate(() => {
     const a = (window as any).__openbim.app;
@@ -152,4 +155,48 @@ test('인플레이스 편집 중에도 단면 상자 (보이드가 뚫린 안쪽
   });
   await expect(page.getByTestId('sbox-top')).toHaveCount(0);
   await expect(page.getByTestId('grip-top')).toBeVisible();
+});
+
+test('단면 상자 고르기: 테두리에 올리면 연한 강조, 클릭하면 진한 강조 + 그립 + 속성, Esc·빈 곳 클릭으로 놓기, 숫자로 범위', async ({ page }) => {
+  const hl = () =>
+    page.evaluate(() => {
+      const sb = (window as any).__openbim.app.sectionBox;
+      return { hovered: sb.hovered, selected: sb.selected, widths: sb.hl.children.map((c: any) => c.material.linewidth).sort((a: number, b: number) => a - b) };
+    });
+  await page.getByTestId('rb-sectionBox').click();
+  await page.keyboard.press('Escape');
+  expect(await hl()).toEqual({ hovered: false, selected: false, widths: [] });
+  await expect(page.getByTestId('sbox-top')).toHaveCount(0);
+  // 아래 테두리(앞쪽 가로 모서리) 가운데
+  const [x0, y0, z0, x1] = await box(page);
+  const mid = await screen(page, (x0 + x1) / 2, y0, z0);
+  await page.mouse.move(mid.x, mid.y + 3);
+  expect(await hl()).toEqual({ hovered: true, selected: false, widths: [2, 7] });
+  await page.mouse.click(mid.x, mid.y + 3);
+  expect((await hl()).selected).toBe(true);
+  expect((await hl()).widths).toEqual([3, 12]); // 고르면 진한 강조
+  await expect(page.getByTestId('sbox-top')).toBeVisible();
+  await expect(page.getByTestId('status-hint')).toContainText('단면 상자 선택됨');
+  // 속성창 숫자: 최대 Z = 1200
+  const zmax = page.getByTestId('prop-sbox-maxz');
+  await zmax.fill('1200');
+  await zmax.press('Enter');
+  expect((await box(page))[5]).toBe(1200);
+  // Esc → 놓기
+  await page.keyboard.press('Escape');
+  expect((await hl()).selected).toBe(false);
+  await expect(page.getByTestId('sbox-top')).toHaveCount(0);
+  // 다시 고른 뒤 빈 곳 클릭 → 놓기
+  await page.mouse.click(mid.x, mid.y + 3);
+  expect((await hl()).selected).toBe(true);
+  await page.mouse.move(5, 5);
+  const far = await page.getByTestId('viewport').boundingBox();
+  await page.mouse.click(far!.x + far!.width - 40, far!.y + far!.height - 40);
+  expect((await hl()).selected).toBe(false);
+  // [모델에 맞춤]·[끄기]
+  await page.mouse.click(mid.x, mid.y + 3);
+  await page.getByTestId('sbox-fit').click();
+  expect((await box(page))[5]).toBeGreaterThan(3000);
+  await page.getByTestId('sbox-off').click();
+  await expect(page.getByTestId('rb-sectionBox')).not.toHaveClass(/on/);
 });

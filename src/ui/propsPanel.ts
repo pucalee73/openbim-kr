@@ -9,7 +9,9 @@ import type { ModelQuery } from '../model/query';
 import type { Element, ParamValue } from '../model/types';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
+import type * as THREE from 'three';
 import type { InPlaceEditor } from './inPlace/inPlaceEditor';
+import type { SectionBox } from './sectionBox';
 import type { SketchController, SketchTool } from './sketch/sketchTool';
 import type { TransformOptions, TransformTool } from './transformTool';
 
@@ -282,5 +284,42 @@ export function opProps(op: TransformTool, opt: TransformOptions, changed: () =>
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   out.push(help(t('help.op')));
+  return out;
+}
+
+/** 단면 상자를 골랐을 때: 범위(최소·최대 좌표) 입력, 모델에 맞춤, 끄기 */
+export function sectionBoxProps(
+  sb: SectionBox,
+  act: { fit(): void; off(): void; set(b: THREE.Box3): void },
+): HTMLElement[] {
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t('props.sectionBox')}` })];
+  out.push(sec(t('props.sectionBoxRange')));
+  const { min, max } = sb.box;
+  const axes = ['x', 'y', 'z'] as const;
+  for (const a of axes) {
+    for (const end of ['min', 'max'] as const) {
+      const v = sb.box[end][a];
+      out.push(
+        row(
+          `${t(end === 'min' ? 'props.sectionBoxMin' : 'props.sectionBoxMax')} ${a.toUpperCase()} (mm)`,
+          numberInput(v, (n) => {
+            if (!Number.isFinite(n)) return;
+            const b = sb.box.clone();
+            b[end][a] = n;
+            if (b.min[a] > b.max[a]) return;
+            act.set(b);
+          }, `prop-sbox-${end}${a}`),
+        ),
+      );
+    }
+  }
+  const size = `${fmtS(max.x - min.x)} × ${fmtS(max.y - min.y)} × ${fmtS(max.z - min.z)}`;
+  out.push(row(t('props.sectionBoxSize'), ro(size), 'prop-sbox-size'));
+  const fit = h('button', { class: 'lv-add', 'data-testid': 'sbox-fit', text: t('props.sectionBoxFit') });
+  fit.addEventListener('click', () => act.fit());
+  const off = h('button', { class: 'lv-add', 'data-testid': 'sbox-off', text: t('props.sectionBoxOff') });
+  off.addEventListener('click', () => act.off());
+  out.push(h('div', { class: 'lvadd' }, fit, ' ', off));
+  out.push(help(t('help.sectionBox')));
   return out;
 }
