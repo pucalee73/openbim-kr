@@ -153,8 +153,42 @@ export interface Relation {
   readonly related: GlobalId;
 }
 
+/**
+ * 뷰 (결정사항 2026-12-21 (5)): 프로젝트 문서에 함께 저장하지만 IFC로는 내보내지 않는다 — IFC 클래스가 없는 유일한 객체.
+ * 명령으로만 바꾸고 실행 취소가 된다(카메라 위치는 뷰에 넣지 않음).
+ */
+interface ViewBase {
+  readonly kind: 'view';
+  readonly id: GlobalId;
+  readonly name: string;
+}
+
+/** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */
+export interface PlanView extends ViewBase {
+  readonly viewType: 'plan';
+  readonly levelId: GlobalId;
+  /** 절단면 높이 (mm, 레벨에서) */
+  readonly cutHeight: number;
+  /** 뷰 깊이 (mm, 레벨에서, 절단면보다 낮게. 음수면 레벨 아래까지) */
+  readonly viewDepth: number;
+}
+
+/** 단면 상자 범위 (절대 좌표 mm) */
+export interface ViewBox {
+  readonly min: readonly [number, number, number];
+  readonly max: readonly [number, number, number];
+}
+
+/** 3D 뷰: 단면 상자(없으면 꺼짐) */
+export interface View3D extends ViewBase {
+  readonly viewType: '3d';
+  readonly sectionBox?: ViewBox;
+}
+
+export type View = PlanView | View3D;
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

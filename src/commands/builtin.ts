@@ -1,5 +1,5 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
-import { defaultLevelName, newExtrusion, newInPlace, newLevel, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { defaultLevelName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -490,6 +490,8 @@ export const levelCreate = defineCommand<LevelCreateArgs, { levelId: GlobalId }>
     if (levelNameTaken(tx, name)) throw new CommandError('level.nameTaken', `같은 이름의 레벨이 있음: ${name}`);
     const entities = newLevel({ buildingId: building.id, name, elevation: args.elevation }, newId);
     tx.add(...entities);
+    // 레벨마다 평면도 (레빗처럼). 같은 이름의 평면도가 이미 있으면 만들지 않음
+    if (!tx.query().all('view').some((v) => v.viewType === 'plan' && v.name === name)) tx.add(newPlanView({ id: entities[0]!.id, name }, newId));
     return { levelId: entities[0]!.id };
   },
 });
@@ -517,6 +519,12 @@ export const levelEdit = defineCommand<LevelEditArgs, { levelId: GlobalId }>({
     const name = args.name?.trim() ?? level.name;
     if (levelNameTaken(tx, name, level.id)) throw new CommandError('level.nameTaken', `같은 이름의 레벨이 있음: ${name}`);
     tx.put({ ...level, name, elevation: args.elevation === undefined ? level.elevation : roundInput(args.elevation) });
+    // 레벨 이름을 바꾸면 그 레벨의 평면도 중 이름이 같던 것도 (레빗은 물어봄 — 여기서는 늘 따라감)
+    if (name !== level.name) {
+      for (const v of tx.query().all('view')) {
+        if (v.viewType === 'plan' && v.levelId === level.id && v.name === level.name && !tx.query().all('view').some((w) => w.viewType === 'plan' && w.name === name)) tx.put({ ...v, name });
+      }
+    }
     return { levelId: level.id };
   },
 });
@@ -536,6 +544,8 @@ export const levelDelete = defineCommand<LevelDeleteArgs, null>({
     if (q.levels().length <= 1) throw new CommandError('level.last', '마지막 레벨은 지울 수 없음');
     const n = q.elementsOn(args.levelId).length;
     if (n) throw new CommandError('level.notEmpty', `레벨에 요소가 ${n}개 있음`);
+    // 그 레벨의 평면도도 함께
+    for (const v of q.all('view')) if (v.viewType === 'plan' && v.levelId === args.levelId) tx.remove(v.id);
     tx.remove(args.levelId, { withRelations: true });
     return null;
   },
@@ -581,6 +591,65 @@ export const elementsSetLevel = defineCommand<ElementsSetLevelArgs, { elementIds
   },
 });
 
+// ── 뷰 (결정사항 2026-12-21 (5)): 문서에 저장, IFC로는 안 나감 ──
+const point3: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
+
+export interface ViewEditArgs {
+  viewId: GlobalId;
+  name?: string;
+  /** 평면도: 절단면 높이 (mm, 레벨에서) */
+  cutHeight?: number;
+  /** 평면도: 뷰 깊이 (mm, 레벨에서) */
+  viewDepth?: number;
+  /** 3D 뷰: 단면 상자 범위, null이면 끔 */
+  sectionBox?: { min: [number, number, number]; max: [number, number, number] } | null;
+}
+
+export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
+  name: 'view.edit',
+  termKey: 'command.view.edit',
+  description:
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      viewId: globalId,
+      name: nonBlank,
+      cutHeight: { type: 'number' },
+      viewDepth: { type: 'number' },
+      sectionBox: { oneOf: [{ type: 'null' }, { type: 'object', properties: { min: point3, max: point3 }, required: ['min', 'max'], additionalProperties: false }] },
+    },
+    required: ['viewId'],
+    minProperties: 2,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const v = tx.get(args.viewId, 'view');
+    if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
+    const name = args.name?.trim() ?? v.name;
+    if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
+    if (v.viewType === 'plan') {
+      if (args.sectionBox !== undefined) throw new CommandError('view.notThreeD', '단면 상자는 3D 뷰에만');
+      tx.put({
+        ...v,
+        name,
+        cutHeight: args.cutHeight === undefined ? v.cutHeight : roundInput(args.cutHeight),
+        viewDepth: args.viewDepth === undefined ? v.viewDepth : roundInput(args.viewDepth),
+      });
+    } else {
+      if (args.cutHeight !== undefined || args.viewDepth !== undefined) throw new CommandError('view.notPlan', '절단면·뷰 깊이는 평면도에만');
+      const { sectionBox: _drop, ...rest } = v;
+      const box = args.sectionBox === undefined ? v.sectionBox : args.sectionBox;
+      tx.put(
+        box
+          ? { ...rest, name, sectionBox: { min: box.min.map(roundInput) as [number, number, number], max: box.max.map(roundInput) as [number, number, number] } }
+          : { ...rest, name },
+      );
+    }
+    return { viewId: v.id };
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -597,6 +666,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   levelEdit,
   levelDelete,
   elementsSetLevel,
+  viewEdit,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

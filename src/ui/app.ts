@@ -11,14 +11,16 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Level, ParamValue, Point2 } from '../model/types';
+import type { Level, ParamValue, Point2, View } from '../model/types';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog } from './ifcDialog';
 import { ModelView, type ExtrusionShape } from './modelView';
-import { SectionBox } from './sectionBox';
+import { SectionBox, type ClipState } from './sectionBox';
+import { Dock } from './dock';
+import { ProjectBrowser } from './projectBrowser';
 import { InPlaceEditor, type DraftForm } from './inPlace/inPlaceEditor';
 import { OcctKernelClient } from '../geometry/kernelClient';
 import { elementForms } from '../model/forms';
@@ -48,8 +50,17 @@ export class App {
   readonly overlays: Overlays;
   readonly numInput: NumberInput;
   private readonly grips: Grips;
-  /** 단면 상자 (뷰 설정) */
+  /** 단면 상자·평면도 뷰 범위 (뷰가 정함) */
   readonly sectionBox: SectionBox;
+  /** 지금 열린 뷰 (앱 상태). 없거나 지워졌으면 첫 뷰(3D) */
+  private activeViewId: GlobalId | null = null;
+  /** 뷰마다 마지막 카메라 (파일에는 저장하지 않음) */
+  private readonly cams = new Map<GlobalId, { theta: number; phi: number; target: THREE.Vector3; halfHeight: number }>();
+  /** 3D 뷰마다 끄기 직전 단면 상자 (다시 켜면 그대로) */
+  private readonly lastBox = new Map<GlobalId, THREE.Box3>();
+  private readonly dock: Dock;
+  private readonly browser: ProjectBrowser;
+  private vpHost!: HTMLElement;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -93,8 +104,11 @@ export class App {
     this.executor = new CommandExecutor(this.store, createDefaultCommands());
 
     this.ribbon = new Ribbon(t('app.title'), (id) => this.onRibbon(id));
-    this.props = h('aside', { class: 'props', 'data-testid': 'props' });
+    this.props = h('div', { class: 'props', 'data-testid': 'props' });
+    this.browser = new ProjectBrowser((id) => this.openView(id));
+    this.dock = new Dock(this.props, this.browser.el);
     const vpHost = h('main', { class: 'viewport', 'data-testid': 'viewport' });
+    this.vpHost = vpHost;
     const toastEl = h('div', { class: 'toast', 'data-testid': 'toast' });
     this.hintEl = h('span', { class: 'hint', 'data-testid': 'status-hint' });
     this.xyEl = h('span', { class: 'xy', 'data-testid': 'status-xy', text: 'X —   Y —' });
@@ -122,7 +136,7 @@ export class App {
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
     );
     this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
-    root.replaceChildren(this.ribbon.el, this.props, vpHost, status, this.ifcDialog.el);
+    root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, status, this.ifcDialog.el);
 
     this.viewport = new Viewport(vpHost);
     vpHost.append(toastEl);
@@ -166,8 +180,9 @@ export class App {
           if (!edit) boxBefore = null;
         },
         commit: (_id, edit) => {
-          if (!this.sectionBox.setFromShape(edit.shape)) this.toast(t('msg.sectionBoxTooSmall'));
           boxBefore = null;
+          if (!this.sectionBox.setFromShape(edit.shape)) this.toast(t('msg.sectionBoxTooSmall'));
+          else this.saveSectionBox(this.sectionBox.box.clone());
           this.refresh();
         },
         askDistance: (_id, key, at) =>
@@ -177,7 +192,7 @@ export class App {
             if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
             const edit = applyGrip(this.sectionBox.shape(), key, roundTo(v, 0));
             if (!edit || !this.sectionBox.setFromShape(edit.shape)) return this.toast(t('msg.sectionBoxTooSmall'));
-            this.refresh();
+            this.saveSectionBox(this.sectionBox.box.clone());
           }),
         doubleClick: () => {},
         labels: (specs) => this.overlays.set(specs, null),
@@ -212,11 +227,12 @@ export class App {
 
   // ───────── 상태 표시 ─────────
   refresh(): void {
+    this.applyView();
     const sk = this.sketch;
     const ip = this.inPlace;
     const mode = sk ? 'sketch' : ip ? 'inPlace' : 'idle';
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
-    if (this.sectionBox.enabled) on.push('sectionBox', 'ip-sectionBox');
+    if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op) on.push(`${sk ? 'sk-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -257,6 +273,7 @@ export class App {
             : t('hint.idle');
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
     this.refreshLevels();
+    this.browser.render(this.store.query(), this.activeView()?.id ?? null);
     this.renderProps();
     this.updateGrips();
   }
@@ -288,6 +305,12 @@ export class App {
     const level = this.store.query().get(id, 'level');
     if (!level) return;
     if (this.sketch?.editingId) return this.toast(t('msg.editKeepsLevel'));
+    // 평면도가 열려 있으면 그 레벨의 평면도로 (평면도의 레벨 = 작업 레벨)
+    const v = this.activeView();
+    if (v?.viewType === 'plan' && v.levelId !== id && !this.sketch) {
+      const plan = this.store.query().views().find((w) => w.viewType === 'plan' && w.levelId === id);
+      if (plan) return this.openView(plan.id);
+    }
     this.activeLevelId = id;
     this.sketch?.setWorkLevel(level);
     this.toast(tf('msg.levelActive', { name: level.name }));
@@ -332,6 +355,12 @@ export class App {
       deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
       setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
       formParam: (change) => this.setFormParam(change),
+      activeView: this.activeView(),
+      editView: (change) => {
+        const v = this.activeView();
+        if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...change } });
+      },
+      toggleSectionBox: () => this.toggleSectionBox(),
     };
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
@@ -938,44 +967,115 @@ export class App {
   }
 
   // ───────── 단면 상자 ─────────
+  /** 단면 상자 켜기·끄기 — 3D 뷰의 속성이라 명령(view.edit)으로, 실행 취소가 된다 */
   toggleSectionBox(): void {
+    const v = this.activeView();
+    if (!v || v.viewType !== '3d') return this.toast(t('msg.sectionBoxPlan'));
     const sb = this.sectionBox;
-    if (sb.enabled) {
-      sb.setEnabled(false);
-      this.toast(t('msg.sectionBoxOff'));
-    } else {
-      // 처음엔 보이는 요소(편집 중인 인플레이스 포함)를 감싸는 크기로, 한 번 켰던 상자는 그대로
-      const fit = this.modelView.bounds();
-      const ipMesh = this.inPlace?.resultMesh();
-      if (ipMesh) fit.expandByObject(ipMesh);
-      if (sb.box.isEmpty() && fit.isEmpty()) return this.toast(t('msg.sectionBoxEmpty'));
-      sb.setEnabled(true, sb.box.isEmpty() ? fit : undefined);
-      // 켜자마자 크기를 맞추기 쉽게 상자를 골라 둔다
-      if (this.selection.length) this.setSelection([]);
-      this.inPlace?.select(null);
-      sb.select(true);
-      this.toast(t('msg.sectionBoxOn'));
+    if (v.sectionBox) {
+      this.lastBox.set(v.id, sb.box.clone());
+      if (this.saveSectionBox(null)) this.toast(t('msg.sectionBoxOff'));
+      return;
     }
-    this.updateSectionCaps();
+    // 처음엔 보이는 요소(편집 중인 인플레이스 포함)를 감싸는 크기로, 한 번 켰던 상자는 그대로
+    const fit = this.fitBox();
+    const box = this.lastBox.get(v.id) ?? fit;
+    if (!box) return this.toast(t('msg.sectionBoxEmpty'));
+    if (!this.saveSectionBox(box)) return;
+    // 켜자마자 크기를 맞추기 쉽게 상자를 골라 둔다
+    if (this.selection.length) this.setSelection([]);
+    this.inPlace?.select(null);
+    sb.select(true);
+    this.toast(t('msg.sectionBoxOn'));
     this.refresh();
+  }
+
+  /** 보이는 요소를 감싸는 상자 + 여유 (없으면 null) */
+  private fitBox(): THREE.Box3 | null {
+    const fit = this.modelView.bounds();
+    const ipMesh = this.inPlace?.resultMesh();
+    if (ipMesh) fit.expandByObject(ipMesh);
+    if (fit.isEmpty()) return null;
+    return fit.expandByScalar(Math.max(200, fit.getSize(new THREE.Vector3()).length() * 0.02));
   }
 
   /** 단면 상자를 보이는 요소에 맞춤 */
   private fitSectionBox(): void {
-    const fit = this.modelView.bounds();
-    const ipMesh = this.inPlace?.resultMesh();
-    if (ipMesh) fit.expandByObject(ipMesh);
-    if (fit.isEmpty()) return this.toast(t('msg.sectionBoxEmpty'));
-    this.sectionBox.setEnabled(true, fit);
-    this.refresh();
+    const fit = this.fitBox();
+    if (!fit) return this.toast(t('msg.sectionBoxEmpty'));
+    this.saveSectionBox(fit);
   }
 
-  /** 속성창 숫자 입력: 최소·최대 좌표 */
+  /** 속성창 숫자 입력·그립: 최소·최대 좌표 */
   private setSectionBox(b: THREE.Box3): void {
     const s = b.getSize(new THREE.Vector3());
     if (!(s.x >= 1 && s.y >= 1 && s.z >= 1)) return this.toast(t('msg.sectionBoxTooSmall'));
-    this.sectionBox.setBox(b);
+    this.saveSectionBox(b);
+  }
+
+  /** 지금 3D 뷰의 단면 상자를 모델에 (view.edit 1회) */
+  private saveSectionBox(b: THREE.Box3 | null): boolean {
+    const v = this.activeView();
+    if (!v || v.viewType !== '3d') return false;
+    const r = this.run({ command: 'view.edit', args: { viewId: v.id, sectionBox: b ? { min: b.min.toArray(), max: b.max.toArray() } : null } });
+    if (!r.ok) this.refresh(); // 모델대로 되돌림
+    return r.ok;
+  }
+
+  // ───────── 뷰 ─────────
+  activeView(): View | undefined {
+    const q = this.store.query();
+    return (this.activeViewId ? q.get(this.activeViewId, 'view') : undefined) ?? q.views()[0];
+  }
+
+  /** 뷰 열기: 카메라를 그 뷰의 마지막 상태로(처음이면 평면도는 위에서 맞춤), 자르기는 뷰 속성대로 */
+  openView(id: GlobalId): void {
+    const q = this.store.query();
+    const v = q.get(id, 'view');
+    if (!v) return;
+    const cur = this.activeView();
+    const vw = this.viewport.view;
+    if (cur) this.cams.set(cur.id, { theta: vw.theta, phi: vw.phi, target: vw.target.clone(), halfHeight: vw.halfHeight });
+    this.activeViewId = id;
+    if (v.viewType === 'plan') {
+      const level = q.get(v.levelId, 'level');
+      if (level && !this.sketch?.editingId) this.activeLevelId = level.id;
+      if (level && this.sketch && !this.sketch.editingId && !this.sketch.setup.form) this.sketch.setWorkLevel(level);
+    }
+    const saved = this.cams.get(id);
+    if (saved) {
+      vw.theta = saved.theta;
+      vw.phi = saved.phi;
+      vw.target.copy(saved.target);
+      vw.halfHeight = saved.halfHeight;
+      this.viewport.updateCamera();
+    } else if (v.viewType === 'plan') {
+      vw.theta = -Math.PI / 2;
+      vw.phi = Math.PI / 2 - 1e-4;
+      this.viewport.updateCamera();
+      this.viewport.fit();
+    }
+    this.sectionBox.select(false);
+    this.dock.show('props');
     this.refresh();
+  }
+
+  /** 열린 뷰의 자르기·회전 잠금을 모델에 맞춘다 (refresh마다, 같으면 아무것도 안 함) */
+  private applyView(): void {
+    const v = this.activeView();
+    const q = this.store.query();
+    let state: ClipState = { kind: 'off' };
+    if (v?.viewType === 'plan') {
+      const level = q.get(v.levelId, 'level');
+      if (level) state = { kind: 'plan', z0: level.elevation + v.viewDepth, z1: level.elevation + v.cutHeight };
+    } else if (v?.sectionBox && !this.boxGrips?.dragging) {
+      state = { kind: 'box', box: new THREE.Box3(new THREE.Vector3(...v.sectionBox.min), new THREE.Vector3(...v.sectionBox.max)) };
+    } else if (this.boxGrips?.dragging) return;
+    const plan = v?.viewType === 'plan';
+    this.viewport.lockRotation = plan;
+    this.viewport.setGridVisible(!plan);
+    this.vpHost.classList.toggle('plan-view', plan);
+    if (this.sectionBox.apply(state)) this.updateSectionCaps();
   }
 
   /** 단면 상자 클리핑을 요소·인플레이스에 걸고 잘린 면 채움을 다시 만든다 */

@@ -9,6 +9,7 @@ import {
   type Building,
   type Element,
   type InPlaceForm,
+  type PlanView,
   type ElementType,
   type Entity,
   type Level,
@@ -79,7 +80,18 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     relation('aggregates', project.id, site.id),
     relation('aggregates', site.id, building.id),
     relation('aggregates', building.id, level.id),
+    // 뷰: 3D 뷰 하나 + 레벨 평면도
+    { kind: 'view', viewType: '3d', id: newGlobalId(), name: t('view.default3d') },
+    newPlanView(level),
   ]);
+}
+
+/** 평면도 기본값: 절단면 1200, 뷰 깊이 0 (레빗 기본 뷰 범위와 같은 생각) */
+export const PLAN_DEFAULTS = { cutHeight: 1200, viewDepth: 0 } as const;
+
+/** 레벨의 평면도 (이름 = 레벨 이름) */
+export function newPlanView(level: Pick<Level, 'id' | 'name'>, newId: IdSource = newGlobalId): PlanView {
+  return { kind: 'view', viewType: 'plan', id: newId(), name: level.name, levelId: level.id, ...PLAN_DEFAULTS };
 }
 
 export interface NewLevelInput {

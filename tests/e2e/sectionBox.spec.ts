@@ -109,7 +109,7 @@ test('켜기(모델에 맞춤) → 윗면 그립으로 내려 자르기 → 잘�
     v.updateCamera();
   });
   await page.screenshot({ path: 'test-results/section-box-3d.png' });
-  // 끄기(BX): 다시 B를 클릭할 수 있음, 모델은 그대로(실행 취소 대상 아님)
+  // 끄기(BX): 다시 B를 클릭할 수 있음
   await page.keyboard.type('BX');
   await expect(page.getByTestId('rb-sectionBox')).not.toHaveClass(/on/);
   await expect(page.getByTestId('sbox-top')).toHaveCount(0);
@@ -122,11 +122,17 @@ test('켜기(모델에 맞춤) → 윗면 그립으로 내려 자르기 → 잘�
   const bp2 = await screen(page, 7000, 1000, 1500);
   await page.mouse.click(bp2.x, bp2.y);
   expect(await page.evaluate(() => (window as any).__openbim.app.selection.length)).toBe(1);
-  expect(await page.evaluate(() => (window as any).__openbim.store.undoLabel)).toBe('익스트루전 만들기');
+  // 단면 상자는 3D 뷰의 속성 — 바꿀 때마다 실행 취소 한 단계 (12-21 (5))
+  expect(await page.evaluate(() => (window as any).__openbim.store.undoLabel)).toBe('뷰 편집');
   // 다시 켜면 마지막 상자 그대로
   await page.keyboard.press('Escape');
   await page.getByTestId('rb-sectionBox').click();
   expect((await box(page))[5]).toBe(1000);
+  // 실행 취소: 켜기 전(꺼짐) → 다시 실행: 켜짐
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('rb-sectionBox')).not.toHaveClass(/on/);
+  await page.keyboard.press('Control+y');
+  await expect(page.getByTestId('rb-sectionBox')).toHaveClass(/on/);
 });
 
 test('인플레이스 편집 중에도 단면 상자 (보이드가 뚫린 안쪽 확인)', async ({ page }) => {

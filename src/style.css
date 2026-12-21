@@ -137,3 +137,31 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .lv-add { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 3px; background: #fff; cursor: pointer; }
 .lv-add:hover { border-color: #1f6fd1; color: #1f6fd1; }
 .prow select.lsel { width: 100%; font: inherit; padding: 2px 4px; }
+
+/* 왼쪽 도킹: 속성 + 프로젝트 탐색기 (위아래 / 탭) */
+.dock { display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
+.dock .pane { display: flex; flex-direction: column; min-height: 0; }
+.dock .pane[hidden] { display: none; }
+.dock .pane > .props, .dock .pane > .browser { flex: 1 1 auto; overflow: auto; min-height: 0; border-right: none; }
+.pane-head { display: flex; align-items: center; justify-content: space-between; padding: 3px 4px 3px 10px; font-size: 11px; font-weight: 600; color: var(--muted); background: #eceff2; border-bottom: 1px solid var(--line); }
+.dock.dock-tabs .pane-head { display: none; }
+.pane-tools { display: inline-flex; gap: 2px; margin-left: auto; }
+.pane-btn { width: 22px; height: 20px; padding: 2px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; }
+.pane-btn:hover { border-color: var(--line); background: #fff; color: var(--text); }
+.pane-btn svg { width: 14px; height: 14px; display: block; margin: auto; }
+.dock-split { flex: 0 0 5px; cursor: row-resize; background: #e3e7eb; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.dock-split:hover { background: #cfe0f7; }
+.dock-tabbar { display: flex; align-items: flex-end; gap: 2px; padding: 4px 4px 0 6px; background: #eceff2; border-bottom: 1px solid var(--line); }
+.dock-tab { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; background: none; color: var(--muted); cursor: pointer; }
+.dock-tab.on { background: var(--panel); border-color: var(--line); color: var(--text); font-weight: 600; margin-bottom: -1px; }
+.dock-tabbar .pane-tools { align-self: center; padding-bottom: 3px; }
+/* 프로젝트 탐색기 */
+.browser { padding: 4px 0; font-size: 12px; }
+.tree-root { padding: 4px 10px; font-weight: 600; }
+.tree-group, .tree-item { display: block; width: 100%; text-align: left; font: inherit; border: 0; background: none; cursor: pointer; color: var(--text); }
+.tree-group { padding: 3px 10px 3px 16px; color: var(--muted); }
+.tree-item { padding: 3px 10px 3px 34px; }
+.tree-item:hover { background: #eef4fc; }
+.tree-item.on { font-weight: 700; color: #1f6fd1; background: #e3edf9; }
+/* 평면도: 뷰큐브 숨김 (돌리지 않음) */
+.viewport.plan-view .viewcube { display: none; }
