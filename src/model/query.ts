@@ -15,6 +15,7 @@ import type {
   Relation,
   RelationType,
   Site,
+  View,
 } from './types';
 
 type ByKind = {
@@ -25,6 +26,7 @@ type ByKind = {
   element: Element;
   type: ElementType;
   relation: Relation;
+  view: View;
 };
 
 export class ModelQuery {
@@ -46,6 +48,12 @@ export class ModelQuery {
 
   all<K extends EntityKind>(kind: K): ByKind[K][] {
     return Object.values(this.doc.entities).filter((e): e is ByKind[K] => e.kind === kind);
+  }
+
+  /** 뷰: 3D 뷰 먼저, 평면도는 레벨 높이순 */
+  views(): View[] {
+    const levels = new Map(this.levels().map((l, i) => [l.id, i]));
+    return this.all('view').sort((a, b) => (a.viewType === b.viewType ? (a.viewType === 'plan' && b.viewType === 'plan' ? (levels.get(a.levelId) ?? 0) - (levels.get(b.levelId) ?? 0) : a.name.localeCompare(b.name, 'ko')) : a.viewType === '3d' ? -1 : 1));
   }
 
   project(): Project {

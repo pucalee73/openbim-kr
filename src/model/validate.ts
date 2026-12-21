@@ -91,6 +91,21 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     }
   }
 
+  // 뷰: 평면도는 있는 레벨을 가리키고 절단면 > 뷰 깊이, 단면 상자는 최소 < 최대. 같은 종류끼리 이름이 겹치면 안 됨
+  const viewNames = new Set<string>();
+  for (const v of q.all('view')) {
+    const key = `${v.viewType}:${v.name}`;
+    if (viewNames.has(key)) err('view.nameTaken', `같은 이름의 뷰: ${v.name}`, v.id);
+    viewNames.add(key);
+    if (v.viewType === 'plan') {
+      if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
+      if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
+    } else if (v.viewType === '3d') {
+      const b = v.sectionBox;
+      if (b && ![0, 1, 2].every((i) => Number.isFinite(b.min[i]) && Number.isFinite(b.max[i]) && b.min[i]! < b.max[i]!)) err('view.sectionBox', '단면 상자 최소가 최대보다 작아야 함', v.id);
+    } else err('view.type', `알 수 없는 뷰 종류: ${String((v as { viewType?: unknown }).viewType)}`, (v as { id: string }).id);
+  }
+
   // 3. 공간 구조: 프로젝트 외 공간 객체는 상위가 정확히 하나
   for (const kind of ['site', 'building', 'level'] as const) {
     for (const s of q.all(kind)) {

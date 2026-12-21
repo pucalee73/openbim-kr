@@ -6,7 +6,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
-import type { Element, ParamValue } from '../model/types';
+import type { Element, ParamValue, View } from '../model/types';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
@@ -29,6 +29,10 @@ export interface PropsActions {
   editLevel(id: GlobalId, change: { name?: string; elevation?: number }): void;
   deleteLevel(id: GlobalId): void;
   setElementLevel(ids: GlobalId[], levelId: GlobalId): void;
+  /** 뷰 */
+  readonly activeView: View | undefined;
+  editView(change: { name?: string; cutHeight?: number; viewDepth?: number }): void;
+  toggleSectionBox(): void;
 }
 
 export type SketchParamKey = 'height' | 'baseOffset' | 'sides' | 'offset' | 'fillet' | 'formStart' | 'formEnd';
@@ -223,9 +227,30 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
   return out;
 }
 
+/** 열린 뷰의 속성 (아무것도 고르지 않았을 때, 레빗처럼) */
+function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
+  const v = act.activeView;
+  if (!v) return [];
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(v.viewType === 'plan' ? 'props.view.plan' : 'props.view.3d')}` })];
+  out.push(row(t('props.view.name'), textInput(v.name, (s) => act.editView({ name: s }), 'prop-view-name')));
+  if (v.viewType === 'plan') {
+    const level = q.get(v.levelId, 'level');
+    out.push(row(t('spatial.level'), ro(level ? `${level.name} (${fmtS(level.elevation)})` : '—'), 'prop-view-level'));
+    out.push(sec(t('props.view.range')));
+    out.push(row(`${t('props.view.cutHeight')} (mm)`, numberInput(v.cutHeight, (n) => Number.isFinite(n) && act.editView({ cutHeight: n }), 'prop-view-cut')));
+    out.push(row(`${t('props.view.viewDepth')} (mm)`, numberInput(v.viewDepth, (n) => Number.isFinite(n) && act.editView({ viewDepth: n }), 'prop-view-depth')));
+    out.push(help(t('help.viewRange')));
+  } else {
+    const on = h('button', { class: 'lv-add', 'data-testid': 'prop-view-sbox', text: t(v.sectionBox ? 'props.view.sboxOff' : 'props.view.sboxOn') });
+    on.addEventListener('click', () => act.toggleSectionBox());
+    out.push(row(t('props.sectionBox'), on));
+  }
+  return out;
+}
+
 export function projectProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   const project = q.project();
-  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t('spatial.project')}` })];
+  const out: HTMLElement[] = [...viewProps(q, act), h('h3', { text: `${t('props.title')} — ${t('spatial.project')}` })];
   out.push(row(t('props.projectName'), textInput(project.name, (v) => act.rename(project.id, v), 'prop-project-name')));
   out.push(...levelList(q, act));
   out.push(sec(t('props.model')));

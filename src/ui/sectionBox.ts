@@ -17,8 +17,17 @@ const CAP_COLOR = 0x8d969e;
 /** 테두리 선 고르기 허용 거리 (화면 px) */
 const PICK_PX = 7;
 
+/** 뷰가 정하는 자르기 상태: 끔 / 3D 단면 상자 / 평면도 뷰 범위(위·아래만) */
+export type ClipState = { readonly kind: 'off' } | { readonly kind: 'box'; readonly box: THREE.Box3 } | { readonly kind: 'plan'; readonly z0: number; readonly z1: number };
+
+/** 평면도 뷰 범위의 가로 크기 (사실상 무한) */
+const PLAN_XY = 1e7;
+const PLAN_DEPTH_EPS = 1;
+
 export class SectionBox {
   enabled = false;
+  /** 평면도 뷰 범위로 쓰는 중 (테두리·고르기·그립 없음) */
+  planMode = false;
   /** 골랐는가 (그립·진한 강조) */
   selected = false;
   /** 마우스가 테두리 위에 있는가 (연한 강조) */
@@ -97,9 +106,36 @@ export class SectionBox {
     return true;
   }
 
+  /**
+   * 뷰 상태 적용(같으면 아무것도 안 함). 켜짐·꺼짐이 바뀌었으면 true — 그때 요소 클리핑·캡을 다시 건다
+   */
+  apply(s: ClipState): boolean {
+    const was = this.enabled;
+    if (s.kind === 'off') {
+      if (was) this.setEnabled(false);
+      this.planMode = false;
+      return was;
+    }
+    // 평면도: 뷰 깊이 면은 1 mm 아래로 — 뷰 깊이에 딱 놓인 바닥 윗면이 보이게(겹친 면 깜빡임 없이)
+    const box =
+      s.kind === 'box' ? s.box : new THREE.Box3(new THREE.Vector3(-PLAN_XY, -PLAN_XY, s.z0 - PLAN_DEPTH_EPS), new THREE.Vector3(PLAN_XY, PLAN_XY, s.z1));
+    const modeChanged = this.planMode !== (s.kind === 'plan');
+    this.planMode = s.kind === 'plan';
+    if (!this.box.equals(box) || !was || modeChanged) {
+      this.enabled = true;
+      this.vp.clipBox = this.box;
+      this.setBox(box);
+      this.frame.visible = !this.planMode;
+      this.caps.visible = true;
+      if (this.planMode) this.selected = this.hovered = false;
+      this.updateLook();
+    }
+    return !was || modeChanged;
+  }
+
   /** 테두리 선 위인가 (화면 거리) */
   hitTest(ev: { clientX: number; clientY: number }): boolean {
-    if (!this.enabled) return false;
+    if (!this.enabled || this.planMode) return false;
     const r = this.vp.canvas.getBoundingClientRect();
     const px = ev.clientX - r.left;
     const py = ev.clientY - r.top;
@@ -186,6 +222,8 @@ export class SectionBox {
     }
     if (!this.enabled) return;
     this.planes.forEach((plane, i) => {
+      // 평면도는 절단면(위)만 채운다 — 레빗처럼 뷰 깊이 면은 채우지 않음
+      if (this.planMode && i !== 5) return;
       const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp);
       const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp);
       for (const mesh of meshes) {

@@ -116,6 +116,13 @@ export class Viewport {
     this.requestRender();
   }
 
+  /** 그리드 보이기 (평면도에서는 숨김 — 바닥 윗면과 겹쳐 깜빡임) */
+  setGridVisible(on: boolean): void {
+    if (!this.grid || this.grid.visible === on) return;
+    this.grid.visible = on;
+    this.requestRender();
+  }
+
   get gridZ(): number {
     return this.grid?.position.z ?? 0;
   }
@@ -192,6 +199,9 @@ export class Viewport {
     this.raycaster.setFromCamera(ndc, this.camera);
     return this.raycaster.ray.clone();
   }
+
+  /** 평면도: 화면 돌리기 막기 */
+  lockRotation = false;
 
   /** 단면 상자: 이 상자 밖의 교점은 무시한다 (잘려 안 보이는 부분을 클릭하지 않게) */
   clipBox: THREE.Box3 | null = null;
@@ -275,7 +285,8 @@ export class Viewport {
       }
       this.lastMiddle = now;
       this.anim = null;
-      this.drag = { mode: e.shiftKey ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
+      // 평면도에서는 돌리지 않는다 (팬만)
+      this.drag = { mode: e.shiftKey && !this.lockRotation ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {

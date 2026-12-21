@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation"] }
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view"] }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
@@ -79,8 +79,46 @@
         { "if": { "properties": { "kind": { "const": "level" } } }, "then": { "$ref": "#/$defs/level" } },
         { "if": { "properties": { "kind": { "const": "element" } } }, "then": { "$ref": "#/$defs/element" } },
         { "if": { "properties": { "kind": { "const": "type" } } }, "then": { "$ref": "#/$defs/type" } },
-        { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } }
+        { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } },
+        { "if": { "properties": { "kind": { "const": "view" } } }, "then": { "$ref": "#/$defs/view" } }
       ]
+    },
+    "view": {
+      "type": "object",
+      "description": "뷰 (IFC로 내보내지 않음, 결정사항 2026-12-21 (5))",
+      "required": ["kind", "id", "name", "viewType"],
+      "properties": {
+        "kind": { "const": "view" },
+        "id": { "$ref": "#/$defs/globalId" },
+        "name": { "$ref": "#/$defs/name" },
+        "viewType": { "enum": ["plan", "3d"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "viewType": { "const": "plan" } } },
+          "then": {
+            "required": ["levelId", "cutHeight", "viewDepth"],
+            "properties": { "levelId": { "$ref": "#/$defs/globalId" }, "cutHeight": { "type": "number" }, "viewDepth": { "type": "number" } }
+          }
+        },
+        {
+          "if": { "properties": { "viewType": { "const": "3d" } } },
+          "then": {
+            "properties": {
+              "sectionBox": {
+                "type": "object",
+                "required": ["min", "max"],
+                "additionalProperties": false,
+                "properties": {
+                  "min": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 },
+                  "max": { "type": "array", "items": { "type": "number" }, "minItems": 3, "maxItems": 3 }
+                }
+              }
+            }
+          }
+        }
+      ],
+      "unevaluatedProperties": false
     },
     "project": {
       "$ref": "#/$defs/base",
