@@ -163,7 +163,11 @@ export class Grips {
   } | null = null;
   private lastDown = { t: 0, x: 0, y: 0 };
 
-  constructor(private readonly host: GripHost) {
+  /** @param testPrefix 그립 data-testid 앞부분 (요소 = 'grip', 단면 상자 = 'sbox') */
+  constructor(
+    private readonly host: GripHost,
+    private readonly testPrefix = 'grip',
+  ) {
     this.layer = document.createElement('div');
     this.layer.className = 'grips';
     host.vp.overlay.append(this.layer);
@@ -189,7 +193,7 @@ export class Grips {
     for (const f of faceList(target.shape)) {
       const el = document.createElement('div');
       el.className = 'grip';
-      el.dataset.testid = `grip-${f.key}`;
+      el.dataset.testid = `${this.testPrefix}-${f.key}`;
       el.innerHTML = GRIP_SVG;
       el.title = `${t(TITLE[typeof f.key === 'number' ? 'side' : f.key])} · ${t('grip.clickToType')}`;
       el.addEventListener('pointerdown', (e) => this.start(e, f.key));

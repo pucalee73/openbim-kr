@@ -17,7 +17,8 @@ import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog } from './ifcDialog';
-import { ModelView } from './modelView';
+import { ModelView, type ExtrusionShape } from './modelView';
+import { SectionBox } from './sectionBox';
 import { InPlaceEditor, type DraftForm } from './inPlace/inPlaceEditor';
 import { OcctKernelClient } from '../geometry/kernelClient';
 import { elementForms } from '../model/forms';
@@ -32,7 +33,7 @@ import { Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim',
   MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -47,6 +48,9 @@ export class App {
   readonly overlays: Overlays;
   readonly numInput: NumberInput;
   private readonly grips: Grips;
+  /** 단면 상자 (뷰 설정) */
+  readonly sectionBox: SectionBox;
+  private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
   private readonly hintEl: HTMLElement;
@@ -149,6 +153,39 @@ export class App {
       alignCandidates: (except) => this.alignCandidates(except),
       snapIncrement: () => this.snapInc,
     });
+    this.sectionBox = new SectionBox(this.viewport);
+    this.modelView.onMeshesChanged = () => this.updateSectionCaps();
+    // 단면 상자 면 그립: 놓을 때·드래그 중 모두 뷰 상태만 바뀜 (모델·실행 취소와 무관)
+    let boxBefore: ExtrusionShape | null = null;
+    this.boxGrips = new Grips(
+      {
+        vp: this.viewport,
+        preview: (_id, edit) => {
+          boxBefore ??= this.sectionBox.shape();
+          if (!this.sectionBox.setFromShape(edit?.shape ?? boxBefore)) this.sectionBox.setFromShape(boxBefore);
+          if (!edit) boxBefore = null;
+        },
+        commit: (_id, edit) => {
+          if (!this.sectionBox.setFromShape(edit.shape)) this.toast(t('msg.sectionBoxTooSmall'));
+          boxBefore = null;
+          this.refresh();
+        },
+        askDistance: (_id, key, at) =>
+          this.numInput.open(at, { width: this.viewport.width, height: this.viewport.height }, '', t('grip.input'), (str) => {
+            const v = parseFloat(str);
+            if (!str.trim()) return;
+            if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
+            const edit = applyGrip(this.sectionBox.shape(), key, roundTo(v, 0));
+            if (!edit || !this.sectionBox.setFromShape(edit.shape)) return this.toast(t('msg.sectionBoxTooSmall'));
+            this.refresh();
+          }),
+        doubleClick: () => {},
+        labels: (specs) => this.overlays.set(specs, null),
+        alignCandidates: () => this.alignCandidates('' as GlobalId),
+        snapIncrement: () => this.snapInc,
+      },
+      'sbox',
+    );
     this.box = new BoxSelect(this.viewport);
     this.store.subscribe(() => {
       const q = this.store.query();
@@ -179,6 +216,7 @@ export class App {
     const ip = this.inPlace;
     const mode = sk ? 'sketch' : ip ? 'inPlace' : 'idle';
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
+    if (this.sectionBox.enabled) on.push('sectionBox', 'ip-sectionBox');
     if (this.op) on.push(`${sk ? 'sk-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -381,6 +419,9 @@ export class App {
   }
 
   private updateGrips(): void {
+    // 단면 상자 그립: 켜져 있고 아무것도 고르지 않았을 때 (요소·형상 그립과 겹치지 않게)
+    const free = !this.sketch && !this.op && !this.selection.length && !this.inPlace?.selected;
+    this.boxGrips.show(this.sectionBox.enabled && free ? { id: 'sectionBox' as GlobalId, shape: this.sectionBox.shape() } : null);
     // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
     if (this.sketch || this.op) return this.grips.show(null);
     const ip = this.inPlace;
@@ -488,6 +529,7 @@ export class App {
       this.sketchOptions,
     );
     if (el) this.modelView.setVisible(el.id, false);
+    this.updateSectionCaps();
     this.selection = [];
     this.modelView.setSelected([]);
     this.refresh();
@@ -534,7 +576,10 @@ export class App {
       }
     } else {
       if (!sk.editingId && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
-      if (sk.editingId) this.modelView.setVisible(sk.editingId, true);
+      if (sk.editingId) {
+        this.modelView.setVisible(sk.editingId, true);
+        this.updateSectionCaps();
+      }
     }
     sk.dispose();
     this.sketch = null;
@@ -573,7 +618,7 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
-    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, changed: () => this.refresh() }, this.executor, {
+    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,
       baseZ: level.elevation + baseOffset,
@@ -581,6 +626,7 @@ export class App {
       editing: el && el.recipe.kind === 'inPlace' ? { id: el.id, name: el.name, forms: el.recipe.forms } : undefined,
     });
     if (el) this.modelView.setVisible(el.id, false);
+    this.updateSectionCaps();
     this.selection = [];
     this.modelView.setSelected([]);
     this.refresh();
@@ -593,6 +639,7 @@ export class App {
     if (ip.editingId) this.modelView.setVisible(ip.editingId, true);
     ip.dispose();
     this.inPlace = null;
+    this.updateSectionCaps();
   }
 
   finishInPlace(): void {
@@ -832,6 +879,9 @@ export class App {
         return this.inPlace ? this.startFormSketch(false) : undefined; // 메인에서는 모델 인플레이스로
       case 'inPlace':
         return this.enterInPlace();
+      case 'sectionBox':
+      case 'ip-sectionBox':
+        return this.toggleSectionBox();
       case 'ip-solid':
         return this.startFormSketch(false);
       case 'ip-void':
@@ -880,6 +930,37 @@ export class App {
   }
   redo(): void {
     if (this.store.redo()) this.toast(t('msg.redo'));
+  }
+
+  // ───────── 단면 상자 ─────────
+  toggleSectionBox(): void {
+    const sb = this.sectionBox;
+    if (sb.enabled) {
+      sb.setEnabled(false);
+      this.toast(t('msg.sectionBoxOff'));
+    } else {
+      // 처음엔 보이는 요소(편집 중인 인플레이스 포함)를 감싸는 크기로, 한 번 켰던 상자는 그대로
+      const fit = this.modelView.bounds();
+      const ipMesh = this.inPlace?.resultMesh();
+      if (ipMesh) fit.expandByObject(ipMesh);
+      if (sb.box.isEmpty() && fit.isEmpty()) return this.toast(t('msg.sectionBoxEmpty'));
+      sb.setEnabled(true, sb.box.isEmpty() ? fit : undefined);
+      this.toast(t('msg.sectionBoxOn'));
+    }
+    this.updateSectionCaps();
+    this.refresh();
+  }
+
+  /** 단면 상자 클리핑을 요소·인플레이스에 걸고 잘린 면 채움을 다시 만든다 */
+  private updateSectionCaps(): void {
+    const sb = this.sectionBox;
+    const planes = sb.enabled ? sb.planes : null;
+    this.modelView.setClipping(planes);
+    this.inPlace?.setClipping(planes);
+    const meshes = this.modelView.visibleMeshes();
+    const ipMesh = this.inPlace?.resultMesh();
+    if (ipMesh) meshes.push(ipMesh);
+    sb.rebuildCaps(meshes);
   }
 
   private deleteForm(): void {
@@ -1040,6 +1121,7 @@ export class App {
       if (cmd === 'fit') this.viewport.fit();
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.startFormSketch(false);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
+      else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd.startsWith('tool-') && this.sketch) {
         this.endOp();
         this.sketch.setTool(cmd.slice(5) as SketchTool);

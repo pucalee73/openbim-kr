@@ -67,6 +67,8 @@ export class InPlaceEditor {
   volume: number | null = null;
   /** 결과 솔리드 개수 (0이면 보이드가 다 덮음) */
   solids: number | null = null;
+  /** 단면 상자 클리핑 평면 */
+  private clip: THREE.Plane[] | null = null;
 
   constructor(
     private readonly host: InPlaceHost,
@@ -240,7 +242,30 @@ export class InPlaceEditor {
     }
     // 드래그 중엔 결과(커널)를 다시 계산하지 않는다 — 놓을 때 한 번
     if (!gp) this.updateResult(visible);
+    this.applyClip();
     this.host.vp.requestRender();
+  }
+
+  /** 단면 상자로 자르기 (보이는 메시·선 모두) */
+  setClipping(planes: THREE.Plane[] | null): void {
+    this.clip = planes;
+    this.applyClip();
+    this.host.vp.requestRender();
+  }
+
+  /** 단면 상자 캡에 쓸 결과 메시 */
+  resultMesh(): THREE.Mesh | null {
+    return this.result;
+  }
+
+  private applyClip(): void {
+    this.group.traverse((o) => {
+      const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
+      if (mat && mat.clippingPlanes !== this.clip) {
+        mat.clippingPlanes = this.clip;
+        mat.needsUpdate = true;
+      }
+    });
   }
 
   /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (같은 내용이면 다시 안 함) */
@@ -261,6 +286,7 @@ export class InPlaceEditor {
         const m = kernelMesh(r);
         m.position.z = this.setup.baseZ;
         this.setResult(m);
+        this.applyClip();
         this.volume = r.volume;
         this.solids = r.solids;
         this.host.vp.requestRender();
