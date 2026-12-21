@@ -50,9 +50,14 @@ test('인플레이스: 솔리드 − 관통 보이드 → 체적(OCCT) → 모�
   await expect(page.getByTestId('prop-form-kind')).toHaveValue('void');
   await setNum(page, 'prop-form-end', '1500');
   await expect(page.getByTestId('prop-ip-volume')).toContainText('34.5000 m³', { timeout: 20_000 });
-  // 끝 ≤ 시작은 거부
+  // 시작 = 끝은 거부
   await setNum(page, 'prop-form-end', '0');
-  await expect(page.getByTestId('toast')).toHaveText('익스트루전 끝이 시작보다 커야 합니다');
+  await expect(page.getByTestId('toast')).toHaveText('익스트루전 시작과 끝이 같으면 안 됩니다');
+  // 끝을 시작보다 아래로(음수): 보이드가 0~−1000 — 솔리드(0~3000) 밖이라 체적 36
+  await setNum(page, 'prop-form-end', '-1000');
+  await expect(page.getByTestId('prop-form-end')).toHaveValue('-1000.00');
+  await expect(page.getByTestId('prop-ip-volume')).toContainText('36.0000 m³', { timeout: 20_000 });
+  await page.keyboard.press('Control+z');
   // 인플레이스 안 실행 취소 → 끝 3000
   await page.keyboard.press('Control+z');
   await expect(page.getByTestId('prop-ip-volume')).toContainText('33.0000 m³', { timeout: 20_000 });

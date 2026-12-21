@@ -90,4 +90,26 @@ describe('모델 인플레이스 명령', () => {
     ok(exec.execute({ command: 'elements.setLevel', args: { ids: [elementId], levelId } }));
     expect(q().levelOf(elementId)!.id).toBe(levelId);
   });
+
+  it('음수 시작·끝, 끝이 시작보다 아래(아래로 압출) 허용 — 형상은 아래·위로 정리, 시작 = 끝은 거부', () => {
+    const { exec, q, store, level } = setup();
+    const { elementId } = ok(
+      exec.execute<{ elementId: GlobalId }>({
+        command: 'inPlace.create',
+        args: {
+          levelId: level.id,
+          forms: [
+            { profile: rect(0, 0, 1000, 1000), start: 0, end: -1500 }, // 아래로
+            { profile: rect(2000, 0, 3000, 1000), start: -300, end: -100 }, // 둘 다 음수
+            { void: true, profile: rect(200, 200, 800, 800), start: -2000, end: -1000 },
+          ],
+        },
+      }),
+    );
+    const el = q().get(elementId, 'element')!;
+    expect(forms(el).map((f) => [f.start, f.end])).toEqual([[0, -1500], [-300, -100], [-2000, -1000]]); // 넣은 그대로 저장
+    expect(elementForms(el, store.registry).map((f) => [f.z0, f.z1])).toEqual([[-1500, 0], [-300, -100], [-2000, -1000]]);
+    expect(code(exec.execute({ command: 'inPlace.edit', args: { elementId, forms: [{ profile: rect(0, 0, 1, 1), start: -5, end: -5 }] } }))).toBe('invalidModel');
+  });
 });
+

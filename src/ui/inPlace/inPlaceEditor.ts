@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
+import { formSpan } from '../../model/forms';
 import { checkProfile, loopToProfile, profileToLoop, tessellateLoop, type Loop } from '../../model/profile';
 import { roundTo } from '../format';
 import { jobKey, type GeometryKernel } from '../../geometry/kernel';
@@ -113,12 +114,16 @@ export class InPlaceEditor {
   applyShape(id: GlobalId, shape: ExtrusionShape): boolean {
     const f = this.form(id);
     if (!f) return false;
-    const start = roundTo(shape.baseZ - this.setup.baseZ, 0);
-    const end = roundTo(start + shape.height, 0);
+    // 그립은 아래·위로 다루고, 형상의 방향(끝이 시작보다 아래인지)은 그대로 둔다
+    const lo = roundTo(shape.baseZ - this.setup.baseZ, 0);
+    const hi = roundTo(lo + shape.height, 0);
+    const down = f.end < f.start;
+    const start = down ? hi : lo;
+    const end = down ? lo : hi;
     // 옆면·반지름 그립이면 바깥 경계만 바뀌고 구멍은 그대로
     const same = JSON.stringify(shape.loop) === JSON.stringify(profileToLoop(f.profile));
     const profile: Profile = same ? f.profile : { ...loopToProfile(shape.loop), ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
-    if (!(end > start) || checkProfile(profile).length) return false;
+    if (!(hi > lo) || checkProfile(profile).length) return false;
     this.gripPreview = null;
     this.session.apply(t('inPlace.step.grip'), this.forms.map((x) => (x.id === id ? { ...x, profile, start, end } : x)));
     this.redraw();
@@ -134,7 +139,7 @@ export class InPlaceEditor {
   /** 형상 하나의 절대 위치 (그립용) */
   shapeOf(id: GlobalId): ExtrusionShape | null {
     const f = this.form(id);
-    return f ? formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start, !!f.void) : null;
+    return f ? formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0, !!f.void) : null;
   }
 
   replaceProfile(id: GlobalId, profile: Profile): void {
@@ -148,7 +153,7 @@ export class InPlaceEditor {
     if (!f) return false;
     const start = change.start ?? f.start;
     const end = change.end ?? f.end;
-    if (!(end > start)) return false;
+    if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
     const isVoid = change.void ?? !!f.void;
     const next: DraftForm = { id: f.id, profile: f.profile, start, end, ...(isVoid ? { void: true as const } : {}) };
     this.session.apply(t('inPlace.step.params'), this.forms.map((x) => (x.id === id ? next : x)));
@@ -190,7 +195,7 @@ export class InPlaceEditor {
   // ── 화면 ──
   /** 형상의 절대 위치 (스냅·선 선택·스케치 편집용) */
   shapes(): ExtrusionShape[] {
-    return this.forms.filter((f) => f.id !== this.hidden).map((f) => formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start, !!f.void));
+    return this.forms.filter((f) => f.id !== this.hidden).map((f) => formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0, !!f.void));
   }
 
   /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
@@ -216,7 +221,7 @@ export class InPlaceEditor {
     const gp = this.gripPreview;
     for (const f of visible) {
       // 그립 드래그 중인 형상은 미리보기 모양으로
-      const s = gp?.id === f.id ? { ...gp.shape, void: !!f.void } : formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start);
+      const s = gp?.id === f.id ? { ...gp.shape, void: !!f.void } : formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0);
       const geo = extrudeGeo(s);
       const sel = f.id === this.selected;
       // 고르기용 메시 (보이지 않음)
@@ -270,7 +275,7 @@ export class InPlaceEditor {
 
   /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (같은 내용이면 다시 안 함) */
   private updateResult(visible: readonly DraftForm[]): void {
-    const job = { forms: visible.map((f) => ({ void: !!f.void, profile: f.profile, z0: f.start, z1: f.end })) };
+    const job = { forms: visible.map((f) => ({ void: !!f.void, profile: f.profile, ...formSpan(f) })) };
     const key = jobKey(job);
     if (key === this.resultKey) return;
     this.resultKey = key;
