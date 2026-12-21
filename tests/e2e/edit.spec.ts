@@ -54,7 +54,7 @@ const rb = (page: Page, id: string) => page.getByTestId(`rb-${id}`).click();
 
 /** 직사각형 (0,0)-(3000,2000)과 원 (6000,1000) R1000 */
 async function twoElements(page: Page) {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-rect');
   await typeValue(page, '0,0');
   await typeValue(page, '3000,2000');
@@ -163,7 +163,7 @@ test('대칭 - 축 그리기(복사) · 축 선택(원본 이동)', async ({ pag
 });
 
 test('스케치: 박스로 루프 두 개 → 이동 · 복사 · 대칭, 세션 실행 취소', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-line');
   for (const loop of [['0,0', '1000,0', '1000,1000', '0,1000'], ['2000,0', '3000,0', '3000,1000', '2000,1000']]) {
     for (const p of loop) await typeValue(page, p);

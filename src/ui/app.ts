@@ -32,7 +32,7 @@ import { Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace',
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim',
   MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -136,10 +136,15 @@ export class App {
     };
     this.grips = new Grips({
       vp: this.viewport,
-      preview: (id, edit) => this.modelView.preview(id, edit?.shape ?? null),
-      commit: (id, edit) => this.commitGrip(id, edit),
+      // 인플레이스 편집 중이면 그립 대상은 고른 형상(id = 형상 id)
+      preview: (id, edit) => (this.inPlace ? this.inPlace.previewShape(id, edit?.shape ?? null) : this.modelView.preview(id, edit?.shape ?? null)),
+      commit: (id, edit) => (this.inPlace ? this.commitFormGrip(id, edit) : this.commitGrip(id, edit)),
       askDistance: (id, key, at) => this.askGripDistance(id, key, at),
-      doubleClick: (id) => this.enterSketch(id),
+      doubleClick: (id) => {
+        const f = this.inPlace?.form(id);
+        if (f) this.startFormSketch(!!f.void, f);
+        else if (!this.inPlace) this.enterSketch(id);
+      },
       labels: (specs) => this.overlays.set(specs, null),
       alignCandidates: (except) => this.alignCandidates(except),
       snapIncrement: () => this.snapInc,
@@ -180,7 +185,7 @@ export class App {
     if (noTargets && !this.op) for (const o of ['move', 'copy', 'mirrorPick', 'mirrorDraw']) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
-    if (!this.selected) disabled.push('editSketch');
+    if (!this.selected) disabled.push('editModel');
     if (!this.selection.length) disabled.push('delete');
     if (sk && !sk.session.canUndo) disabled.push('sk-undo');
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
@@ -377,8 +382,26 @@ export class App {
 
   private updateGrips(): void {
     // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
-    const shape = !this.sketch && !this.op && this.selected ? this.modelView.shapeOf(this.selected) : null;
+    if (this.sketch || this.op) return this.grips.show(null);
+    const ip = this.inPlace;
+    if (ip) {
+      // 인플레이스 편집: 고른 솔리드·보이드 형상에 밀고 당기는 그립
+      const shape = ip.selected ? ip.shapeOf(ip.selected) : null;
+      return this.grips.show(shape && ip.selected ? { id: ip.selected, shape } : null);
+    }
+    const shape = this.selected ? this.modelView.shapeOf(this.selected) : null;
     this.grips.show(shape && this.selected ? { id: this.selected, shape } : null);
+  }
+
+  /** 인플레이스 형상 그립을 놓았을 때: 편집 세션 한 단계 (모델은 [모델 완료] 때) */
+  private commitFormGrip(id: GlobalId, edit: GripEdit): void {
+    const ip = this.inPlace;
+    if (!ip) return;
+    if (!ip.applyShape(id, edit.shape)) {
+      ip.previewShape(id, null);
+      this.toast(t('grip.broken'));
+    }
+    this.refresh();
   }
 
   private commitGrip(id: GlobalId, edit: GripEdit): void {
@@ -402,11 +425,12 @@ export class App {
       if (!str.trim()) return;
       const v = parseFloat(str);
       if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
-      const shape = this.modelView.shapeOf(id);
+      const shape = this.inPlace ? this.inPlace.shapeOf(id) : this.modelView.shapeOf(id);
       if (!shape) return;
       const edit = applyGrip(shape, key, roundTo(v, 0));
       if (!edit) return this.toast(t('grip.broken'));
-      this.commitGrip(id, edit);
+      if (this.inPlace) this.commitFormGrip(id, edit);
+      else this.commitGrip(id, edit);
       this.toast(tf('grip.moved', { d: `${v > 0 ? '+' : ''}${fmtS(v)}` }));
     });
   }
@@ -414,8 +438,12 @@ export class App {
   private alignCandidates(except: GlobalId): THREE.Vector3[] {
     const out = [new THREE.Vector3()];
     const q = this.store.query();
+    // 인플레이스 편집 중: 같은 인플레이스의 다른 형상에도 맞춘다
+    for (const s of this.inPlace?.forms.filter((f) => f.id !== except).map((f) => this.inPlace!.shapeOf(f.id)!) ?? []) {
+      for (const [x, y] of s.loop) out.push(new THREE.Vector3(x, y, s.baseZ), new THREE.Vector3(x, y, s.baseZ + s.height));
+    }
     for (const el of q.all('element')) {
-      if (el.id === except) continue;
+      if (el.id === except || el.id === this.inPlace?.editingId) continue;
       for (const s of this.modelView.shapesOf(el.id)) {
         for (const [x, y] of s.loop) out.push(new THREE.Vector3(x, y, s.baseZ), new THREE.Vector3(x, y, s.baseZ + s.height));
       }
@@ -801,7 +829,7 @@ export class App {
     if (id.startsWith('op-') || id.startsWith('sk-op-')) return this.startOp(id.replace(/^(sk-)?op-/, '') as TransformOp);
     switch (id) {
       case 'extrude':
-        return this.inPlace ? this.startFormSketch(false) : this.enterSketch();
+        return this.inPlace ? this.startFormSketch(false) : undefined; // 메인에서는 모델 인플레이스로
       case 'inPlace':
         return this.enterInPlace();
       case 'ip-solid':
@@ -826,7 +854,7 @@ export class App {
         return this.undo();
       case 'redo':
         return this.redo();
-      case 'editSketch':
+      case 'editModel':
         return this.selected ? this.enterSketch(this.selected) : undefined;
       case 'delete':
         return this.deleteSelected();
@@ -890,7 +918,8 @@ export class App {
       if (this.op) return this.op.pointerDown(e);
       if (this.sketch) return this.sketch.pointerDown(e);
       if (this.inPlace) {
-        // 인플레이스 편집: 형상 고르기
+        // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
+        this.grips.noteCanvasDown(e);
         this.inPlace.select(this.inPlace.pick(e));
         this.refresh();
         return;
@@ -1009,7 +1038,7 @@ export class App {
       const cmd = KEY_COMMANDS[this.keyBuf];
       if (!cmd) return;
       if (cmd === 'fit') this.viewport.fit();
-      else if (cmd === 'extrude' && !this.sketch) this.inPlace ? this.startFormSketch(false) : this.enterSketch();
+      else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.startFormSketch(false);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd.startsWith('tool-') && this.sketch) {
         this.endOp();

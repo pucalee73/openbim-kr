@@ -49,7 +49,7 @@ test.afterEach(async ({ page }) => {
 });
 
 test('직사각형을 숫자로 그려 완료 → 요소 1개, 실행 취소 1단계', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await expect(page.getByTestId('tab-context')).toHaveText('수정 | 익스트루전 작성');
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
@@ -65,7 +65,7 @@ test('직사각형을 숫자로 그려 완료 → 요소 1개, 실행 취소 1�
 });
 
 test('호·원·다각형·모깎기·간격띄우기 → 바깥 경계마다 요소(품은 루프는 구멍), 명령 1회', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   // 직사각형 + 한 모서리 모깎기
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
@@ -125,7 +125,7 @@ test('호·원·다각형·모깎기·간격띄우기 → 바깥 경계마다 �
 });
 
 test('그립 클릭으로 높이 입력, 속성창으로 높이 변경', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await typeValue(page, '0,0');
   await typeValue(page, '3000,3000');
   await rb(page, 'finish');
@@ -150,7 +150,7 @@ test('그립 클릭으로 높이 입력, 속성창으로 높이 변경', async (
 });
 
 test('더블클릭 스케치 편집: 꼭짓점 드래그 후 완료하면 같은 요소가 바뀐다', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
   await rb(page, 'finish');
@@ -172,7 +172,7 @@ test('더블클릭 스케치 편집: 꼭짓점 드래그 후 완료하면 같은
 });
 
 test('IFC 내보내기: 호는 IfcIndexedPolyCurve로', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-circle');
   await typeValue(page, '0,0');
   await typeValue(page, '1000');
@@ -202,7 +202,7 @@ async function clickAt(page: Page, x: number, y: number, button: 'left' | 'right
 }
 
 test('우클릭으로 선 끝내기 → 열린 선 둘을 모깎기 호로 이어 닫기', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-line');
   await typeValue(page, '0,0');
   await typeValue(page, '3000,0');
@@ -237,7 +237,7 @@ test('우클릭으로 선 끝내기 → 열린 선 둘을 모깎기 호로 이�
 });
 
 test('중심-끝 호: 커서를 돌린 방향으로 반원, 선으로 이어 닫기', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-arcCenter');
   await clickAt(page, 8000, 1500);
   await clickAt(page, 9000, 1500);
@@ -261,7 +261,7 @@ test('중심-끝 호: 커서를 돌린 방향으로 반원, 선으로 이어 닫
 });
 
 test('접선 끝 호: 선에서 이어 반원, Enter로 닫기 · 선 선택으로 같은 외곽 복사', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-line');
   await typeValue(page, '0,0');
   await typeValue(page, '2000,0');
@@ -277,7 +277,7 @@ test('접선 끝 호: 선에서 이어 반원, Enter로 닫기 · 선 선택으�
 
   // 선 선택: 방금 만든 요소의 모서리 네 개를 골라 같은 외곽의 새 요소
   await page.keyboard.press('Escape');
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-pick');
   for (const [x, y] of [[1000, 0], [3000, 1000], [1000, 2000], [0, 1000]] as const) await clickAt(page, x, y);
   expect(await sketchCounts(page)).toEqual({ loops: 1, opens: 0, chain: 0 });
@@ -291,7 +291,7 @@ test('접선 끝 호: 선에서 이어 반원, Enter로 닫기 · 선 선택으�
 });
 
 test('모깎기 호: 두 선을 고른 뒤 마우스로 반지름 조정, 접점이 따라 움직임', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-rect');
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
@@ -321,7 +321,7 @@ test('모깎기 호: 두 선을 고른 뒤 마우스로 반지름 조정, 접점
 });
 
 test('코너로 자르기/연장(TR): 지나친 선은 클릭한 쪽을 남기고, 모자란 선은 늘여 한 점에서', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-line');
   // ㄱ자로 만날 두 선: 가로선은 교점(x=3000)을 지나치고, 세로선은 위에서 모자람
   await typeValue(page, '0,0');
@@ -353,7 +353,7 @@ test('선 강조: 마우스를 올린 선은 연하게, 고른 선은 진하게 
     page.evaluate(() =>
       (window as any).__openbim.app.sketch.group.children.filter((c: any) => c.isLine2).map((c: any) => c.material.linewidth).sort((a: number, b: number) => a - b),
     );
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await rb(page, 'tool-line');
   await typeValue(page, '0,0');
   await typeValue(page, '5000,0');
@@ -384,7 +384,7 @@ test('선 강조: 마우스를 올린 선은 연하게, 고른 선은 진하게 
 });
 
 test('구멍: 직사각형 안에 원·사각형 → 구멍 둘 뚫린 요소 하나, 스케치 편집에서 구멍을 지우면 메워짐', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await typeValue(page, '0,0');
   await typeValue(page, '6000,4000');
   await typeValue(page, '1000,1000'); // 안쪽 사각형 = 구멍 (두 번째 입력은 너비,높이)
@@ -409,7 +409,7 @@ test('구멍: 직사각형 안에 원·사각형 → 구멍 둘 뚫린 요소 �
   await page.screenshot({ path: 'test-results/holes-3d.png' });
   await planView(page);
   // 스케치 편집: 루프 셋(바깥 + 구멍 둘)이 다시 나온다
-  await rb(page, 'editSketch');
+  await rb(page, 'editModel');
   expect(await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops.length)).toBe(3);
   // 사각 구멍을 골라 지우고 완료 → 구멍 하나
   await clickAt(page, 1000, 2000);
@@ -419,7 +419,7 @@ test('구멍: 직사각형 안에 원·사각형 → 구멍 둘 뚫린 요소 �
 });
 
 test('구멍: 닿거나 겹친 닫힌 루프는 [완료]에서 거부', async ({ page }) => {
-  await rb(page, 'extrude');
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch()); // 일반 익스트루전 (메뉴에서는 뺌, 예전 파일·API용)
   await typeValue(page, '0,0');
   await typeValue(page, '4000,3000');
   await typeValue(page, '3000,1000');

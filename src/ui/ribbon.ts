@@ -61,7 +61,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     mode: 'idle',
     caption: 'ribbon.group.form',
     buttons: [
-      { id: 'extrude', label: 'ribbon.extrude', title: 'ribbon.extrude.title', icon: I.extrude },
+      // 새 형상은 모델 인플레이스 하나로 (그 안에서 솔리드·보이드 익스트루전) — 12-21 콜리 요청
       { id: 'inPlace', label: 'ribbon.inPlace', title: 'ribbon.inPlace.title', icon: I.inPlace },
     ],
   },
@@ -71,7 +71,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'undo', label: 'ribbon.undo', title: 'ribbon.undo.title', icon: I.undo },
       { id: 'redo', label: 'ribbon.redo', title: 'ribbon.redo.title', icon: I.redo },
-      { id: 'editSketch', label: 'ribbon.editSketch', title: 'ribbon.editSketch.title', icon: I.editSketch },
+      { id: 'editModel', label: 'ribbon.editModel', title: 'ribbon.editModel.title', icon: I.editSketch },
       { id: 'delete', label: 'ribbon.delete', title: 'ribbon.delete.title', icon: I.delete },
     ],
   },

@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { tessellateLoop, type Loop } from '../../model/profile';
+import { checkProfile, loopToProfile, profileToLoop, tessellateLoop, type Loop } from '../../model/profile';
+import { roundTo } from '../format';
 import { jobKey, type GeometryKernel } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
@@ -57,6 +58,8 @@ export class InPlaceEditor {
   selected: GlobalId | null = null;
   /** 지금 스케치로 고치는 형상 (그동안 화면에서 숨김) */
   hidden: GlobalId | null = null;
+  /** 그립 드래그 미리보기: 이 형상을 이 모양으로 (세션은 그대로) */
+  private gripPreview: { id: GlobalId; shape: ExtrusionShape } | null = null;
   private readonly pickMeshes: THREE.Mesh[] = [];
   private resultKey = '';
   private result: THREE.Mesh | null = null;
@@ -100,6 +103,36 @@ export class InPlaceEditor {
     this.selected = made.at(-1)?.id ?? null;
     this.redraw();
     return made.map((f) => f.id);
+  }
+
+  /**
+   * 그립 결과 반영: 형상의 프로파일·시작·끝을 한 단계로. 형상이 깨지면(자기 교차, 구멍이 밖으로, 끝 ≤ 시작) false
+   */
+  applyShape(id: GlobalId, shape: ExtrusionShape): boolean {
+    const f = this.form(id);
+    if (!f) return false;
+    const start = roundTo(shape.baseZ - this.setup.baseZ, 0);
+    const end = roundTo(start + shape.height, 0);
+    // 옆면·반지름 그립이면 바깥 경계만 바뀌고 구멍은 그대로
+    const same = JSON.stringify(shape.loop) === JSON.stringify(profileToLoop(f.profile));
+    const profile: Profile = same ? f.profile : { ...loopToProfile(shape.loop), ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
+    if (!(end > start) || checkProfile(profile).length) return false;
+    this.gripPreview = null;
+    this.session.apply(t('inPlace.step.grip'), this.forms.map((x) => (x.id === id ? { ...x, profile, start, end } : x)));
+    this.redraw();
+    return true;
+  }
+
+  /** 그립 드래그 중 미리보기 (null = 끝) */
+  previewShape(id: GlobalId, shape: ExtrusionShape | null): void {
+    this.gripPreview = shape ? { id, shape } : null;
+    this.redraw();
+  }
+
+  /** 형상 하나의 절대 위치 (그립용) */
+  shapeOf(id: GlobalId): ExtrusionShape | null {
+    const f = this.form(id);
+    return f ? formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start, !!f.void) : null;
   }
 
   replaceProfile(id: GlobalId, profile: Profile): void {
@@ -178,8 +211,10 @@ export class InPlaceEditor {
     }
     this.pickMeshes.length = 0;
     const visible = this.forms.filter((f) => f.id !== this.hidden);
+    const gp = this.gripPreview;
     for (const f of visible) {
-      const s = formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start);
+      // 그립 드래그 중인 형상은 미리보기 모양으로
+      const s = gp?.id === f.id ? { ...gp.shape, void: !!f.void } : formShape(f.profile, this.setup.baseZ + f.start, f.end - f.start);
       const geo = extrudeGeo(s);
       const sel = f.id === this.selected;
       // 고르기용 메시 (보이지 않음)
@@ -203,7 +238,8 @@ export class InPlaceEditor {
         this.group.add(e);
       }
     }
-    this.updateResult(visible);
+    // 드래그 중엔 결과(커널)를 다시 계산하지 않는다 — 놓을 때 한 번
+    if (!gp) this.updateResult(visible);
     this.host.vp.requestRender();
   }
 
