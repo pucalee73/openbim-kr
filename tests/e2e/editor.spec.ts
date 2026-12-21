@@ -411,8 +411,13 @@ test('구멍: 직사각형 안에 원·사각형 → 구멍 둘 뚫린 요소 �
   // 스케치 편집: 루프 셋(바깥 + 구멍 둘)이 다시 나온다
   await rb(page, 'editModel');
   expect(await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops.length)).toBe(3);
-  // 사각 구멍을 골라 지우고 완료 → 구멍 하나
-  await clickAt(page, 1000, 2000);
+  // 사각 구멍을 골라 지우고 완료 → 구멍 하나 (선은 변 단위로 골라지므로 Tab으로 이어진 선 전체)
+  const p = await screen(page, 1000, 2000);
+  await page.mouse.move(p.x, p.y);
+  await page.keyboard.press('Tab');
+  await expect(page.getByTestId('status-hint')).toContainText('이어진 선 모두');
+  await page.mouse.click(p.x, p.y);
+  await expect(page.getByTestId('status-hint')).toContainText('선 4개 선택됨');
   await page.keyboard.press('Delete');
   await rb(page, 'finish');
   await expect(page.getByTestId('prop-holes')).toContainText('1개');

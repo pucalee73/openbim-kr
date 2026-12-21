@@ -4,6 +4,7 @@
 // 입력: 마우스(끝점·호 중심 스냅, Ortho 각도 스냅, 정렬 스냅, 스냅 증분) + 숫자 입력(길이 · x,y · @dx,dy · 반지름 · 각도).
 // 곡선은 닫힌 루프(loops)와 열린 선(opens) 두 가지. 우클릭·Esc로 끝낸 체인과 선 선택은 열린 선이 되고,
 // 끝점이 맞닿으면 자동으로 이어져 닫히면 루프가 된다(레빗과 같은 방식).
+// 수정 도구는 선분(변) 단위: 직사각형도 변 하나씩 고르고, 끌어서 밀고 당기면(이웃 선은 늘어남) 지우고 자른다(src/geometry/sketchEdges.ts).
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
@@ -28,6 +29,21 @@ import {
   reverseChain,
   samePoint,
 } from '../../geometry/sketch2d';
+import {
+  copyEdges,
+  cornerTrim,
+  curveEdges,
+  deleteEdges,
+  edgeJoined,
+  edgeNormal,
+  edgeSeg,
+  findCorner,
+  findEdge,
+  mapPoints,
+  pushEdgeBy,
+  transformEdges,
+  type CornerError,
+} from '../../geometry/sketchEdges';
 import type { GlobalId } from '../../model/globalId';
 import {
   arcInfo,
@@ -38,7 +54,7 @@ import {
   canCloseLoop,
   tessellateChain,
   tessellateLoop,
-  transformLoop,
+  transformPoint,
   withBulge,
   xy,
   type Loop,
@@ -143,7 +159,7 @@ interface VertexHit extends CurveRef {
 }
 const sameEdge = (a: EdgeHit, b: EdgeHit): boolean => sameRef(a, b) && a.ei === b.ei;
 
-interface EdgeHit extends CurveRef {
+export interface EdgeHit extends CurveRef {
   readonly ei: number;
 }
 /** 모깎기 호·코너 자르기에서 고른 선 (클릭 위치는 자를 때 남길 쪽) */
@@ -190,7 +206,8 @@ type StepKey =
   | 'sketch.step.pick'
   | 'sketch.step.move'
   | 'sketch.step.copy'
-  | 'sketch.step.mirror';
+  | 'sketch.step.mirror'
+  | 'sketch.step.push';
 
 const ERROR_TERMS: Record<string, TermKey> = {
   'sketch.noLoop': 'sketch.error.noLoop',
@@ -212,6 +229,13 @@ const FILLET_ERRORS: Record<string, TermKey> = {
   parallel: 'sketch.msg.filletParallel',
   notEnds: 'sketch.msg.filletNotEnds',
   flipped: 'sketch.msg.filletFlipped',
+};
+
+const CORNER_ERRORS: Record<CornerError, TermKey> = {
+  notLines: 'sketch.msg.filletNotLines',
+  parallel: 'sketch.msg.filletParallel',
+  flipped: 'sketch.msg.filletFlipped',
+  already: 'sketch.msg.trimAlready',
 };
 
 const curvePts = (s: SketchState, r: CurveRef): Loop => (r.set === 'loops' ? s.loops[r.i]! : s.opens[r.i]!);
@@ -239,15 +263,28 @@ export class SketchController {
   baseOffset: number;
   /** 수정 도구: 선택한 꼭짓점 (vi가 null이면 쓰지 않음 — 곡선 선택은 picked) */
   selection: (CurveRef & { vi: number | null }) | null = null;
-  /** 수정 도구: 선택한 곡선들 (클릭, Ctrl+클릭 더하기/빼기, 박스 선택). 이동·복사·대칭·삭제 대상 */
-  picked: CurveRef[] = [];
+  /** 수정 도구: 선택한 변들 (클릭, Ctrl+클릭 더하기/빼기, 박스, Tab = 이어진 선 모두). 밀기·이동·복사·대칭·삭제 대상 */
+  picked: EdgeHit[] = [];
   /** 이동·복사·대칭 미리보기 */
   private ghost: { pts: Loop; closed: boolean }[] | null = null;
   private readonly box: BoxSelect;
   private hoverV: VertexHit | null = null;
   private hoverE: EdgeHit | null = null;
-  /** 수정 도구: 마우스를 올린 곡선 (꼭짓점 위가 아닐 때) */
-  private hoverCurve: CurveRef | null = null;
+  /** 수정 도구: 마우스를 올린 변 (꼭짓점 위가 아닐 때). chain이면 Tab으로 이어진 선 전체 */
+  private hoverEdge: { e: EdgeHit; chain: boolean } | null = null;
+  /** 변 끌기(밀고 당기기) 중: 놓을 때 세션 1단계 */
+  private edgeDrag: {
+    e: EdgeHit;
+    x: number;
+    y: number;
+    moved: boolean;
+    grab: Point2;
+    /** 이어진 선이 있으면 법선 방향으로만(밀기), 없으면 자유 이동 */
+    push: boolean;
+    state: SketchState;
+    d: number;
+    label: { text: string; at: Point2 } | null;
+  } | null = null;
   private hoverPick: PickEdge | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
@@ -313,7 +350,7 @@ export class SketchController {
   }
   /** 화면에 보이는 상태 (드래그 중이면 임시 상태) */
   get state(): SketchState {
-    return this.drag?.state ?? this.session.state;
+    return this.drag?.state ?? this.edgeDrag?.state ?? this.session.state;
   }
 
   dispose(): void {
@@ -325,9 +362,10 @@ export class SketchController {
   }
 
   // ───────── 상태 바꾸기 ─────────
-  private apply(label: StepKey, next: SketchState): void {
+  private apply(label: StepKey, next: SketchState, repick: [Point2, Point2][] = []): void {
     this.session.apply(t(label), next);
-    this.picked = []; // 곡선 번호가 바뀔 수 있으므로 (열린 선 잇기 등)
+    // 곡선·변 번호가 바뀔 수 있으므로 (열린 선 잇기 등) 다시 찾는다 — 밀기 뒤에도 그 선이 선택된 채로
+    this.picked = repick.map(([a, b]) => findEdge(next, a, b)).filter((e): e is EdgeHit => !!e);
     this.redraw();
     this.host.changed();
   }
@@ -335,14 +373,14 @@ export class SketchController {
   private resetHover(): void {
     this.hoverV = null;
     this.hoverE = null;
-    this.hoverCurve = null;
+    this.hoverEdge = null;
     this.hoverPick = null;
     this.toolPreview = null;
     this.toolKey = '';
   }
 
   undo(): void {
-    if (this.drag) return;
+    if (this.drag || this.edgeDrag) return;
     if (!this.session.undo()) {
       this.host.toast(t('sketch.msg.nothingToUndo'));
       return;
@@ -356,7 +394,7 @@ export class SketchController {
   }
 
   redo(): void {
-    if (this.drag || !this.session.redo()) return;
+    if (this.drag || this.edgeDrag || !this.session.redo()) return;
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
@@ -741,6 +779,7 @@ export class SketchController {
 
   pointerUp(ev: PointerEvent): void {
     if (this.box.active) return this.boxPick(ev);
+    if (this.edgeDrag) return this.edgeDragEnd(ev);
     const d = this.drag;
     if (!d) return;
     // 마지막 pointermove가 pointerup에 합쳐져 오지 않을 수 있으므로 놓은 위치로 한 번 더 계산
@@ -752,7 +791,7 @@ export class SketchController {
     if (d.moved) {
       // 열린 선의 끝점을 다른 끝점에 놓으면 이어진다
       const s = d.state;
-      this.apply('sketch.step.vertex', d.set === 'opens' ? withOpens({ ...s, opens: [] }, s.opens) : s);
+      this.apply('sketch.step.vertex', withOpens({ ...s, opens: [] }, s.opens));
     } else this.redraw();
   }
 
@@ -839,10 +878,22 @@ export class SketchController {
       const he = this.hitEdge(ev);
       this.selection = null;
       if (he) {
-        const ref: CurveRef = { set: he.set, i: he.i };
-        // Ctrl+클릭 = 더하기/빼기, 그냥 클릭 = 그 곡선만
-        if (additive) this.picked = this.picked.some((r) => sameRef(r, ref)) ? this.picked.filter((r) => !sameRef(r, ref)) : [...this.picked, ref];
-        else this.picked = [ref];
+        // Tab으로 이어진 선 전체를 가리키고 있으면 그 곡선의 변 모두
+        const set: EdgeHit[] = this.hoverEdge?.chain && sameEdge(this.hoverEdge.e, he) ? curveEdges(this.session.state, he) : [he];
+        const has = (e: EdgeHit) => this.picked.some((r) => sameEdge(r, e));
+        // Ctrl+클릭 = 더하기/빼기, 그냥 클릭 = 그 선만
+        if (additive) this.picked = set.every(has) ? this.picked.filter((r) => !set.some((e) => sameEdge(e, r))) : [...this.picked, ...set.filter((e) => !has(e))];
+        else {
+          this.picked = set;
+          // 끌면 밀고 당기기 (선 하나일 때)
+          if (set.length === 1) {
+            const grab = this.planeXY(ev);
+            if (grab) {
+              this.edgeDrag = { e: he, x: ev.clientX, y: ev.clientY, moved: false, grab, push: edgeJoined(this.session.state, he), state: this.session.state, d: 0, label: null };
+              this.host.vp.canvas.setPointerCapture(ev.pointerId);
+            }
+          }
+        }
       } else {
         if (!additive) this.picked = [];
         this.box.begin(ev); // 빈 곳에서 끌면 박스 선택
@@ -857,12 +908,15 @@ export class SketchController {
   private boxPick(ev: PointerEvent): void {
     const b = this.box.end(ev);
     if (!b) return;
-    const found: CurveRef[] = [];
+    const found: EdgeHit[] = [];
     this.forEachCurve((ref, pts, closed) => {
-      const pl = (closed ? [...tessellateLoop(pts), xy(pts[0]!)] : tessellateChain(pts)).map((p) => this.host.vp.toScreen(p[0], p[1], this.z));
-      if (boxMatches(b, [pl])) found.push(ref);
+      for (let ei = 0; ei < (closed ? pts.length : pts.length - 1); ei++) {
+        const e = { ...ref, ei };
+        const pl = this.edgePts(e).map((p) => this.host.vp.toScreen(p[0], p[1], this.z));
+        if (boxMatches(b, [pl])) found.push(e);
+      }
     });
-    const base = b.additive ? this.picked.filter((r) => !found.some((f) => sameRef(f, r))) : [];
+    const base = b.additive ? this.picked.filter((r) => !found.some((f) => sameEdge(f, r))) : [];
     this.picked = [...base, ...found];
     this.redraw();
     this.host.changed();
@@ -870,14 +924,151 @@ export class SketchController {
 
   private movedState(d: VertexHit, p: Point2): SketchState {
     const base = this.session.state;
+    // 같은 자리의 꼭짓점(다른 곡선에서 이어진 끝)도 함께 옮긴다. 변이 0이 되면 그 곡선만 옮긴다
+    const old = xy(curvePts(base, d)[d.vi]!);
+    const all = mapPoints(base, (q) => (samePoint(q, old) ? p : null));
+    if (all) return { ...base, loops: all.loops, opens: all.opens };
     const moved = moveVertex(curvePts(base, d), d.vi, p);
     return d.set === 'loops'
       ? { ...base, loops: base.loops.map((l, i) => (i === d.i ? moved : l)) }
       : { ...base, opens: base.opens.map((l, i) => (i === d.i ? moved : l)) };
   }
 
+  // ───────── 변 밀고 당기기 ─────────
+  /** 커서 → 밀 거리(법선 방향, 스냅 증분·스냅 점) 또는 자유 이동량 */
+  private edgeDragState(ev: PointerEvent): void {
+    const g = this.edgeDrag!;
+    const base = this.session.state;
+    const seg = edgeSeg(base, g.e);
+    const hp = this.planeXY(ev);
+    if (!seg || !hp) return;
+    const inc = this.host.snapIncrement();
+    // 스냅 점 (다른 꼭짓점·요소 점) 위면 그 점을 지나게
+    const m = this.host.vp.local(ev);
+    let snapPt: Point2 | null = null;
+    let best = 11;
+    const a = xy(seg[0]!);
+    const b = xy(seg[1]!);
+    for (const c of this.snapPoints()) {
+      if (samePoint(c, a) || samePoint(c, b)) continue;
+      const q = this.host.vp.toScreen(c[0], c[1], this.z);
+      const dd = Math.hypot(q.x - m.x, q.y - m.y);
+      if (dd < best) {
+        best = dd;
+        snapPt = c;
+      }
+    }
+    const bu = bulgeOf(seg[0]!);
+    let next: SketchState | null = null;
+    let text = '';
+    let at: Point2 = hp;
+    if (g.push) {
+      let d: number;
+      if (bu) {
+        const C0 = arcInfo(a, b, bu).center;
+        const r0 = Math.hypot(a[0] - C0[0], a[1] - C0[1]);
+        const P = snapPt ?? hp;
+        d = Math.hypot(P[0] - C0[0], P[1] - C0[1]) - (snapPt ? r0 : Math.hypot(g.grab[0] - C0[0], g.grab[1] - C0[1]));
+        // 볼록한 쪽이 바깥 — 벌지 부호와 관계없이 반지름이 커지면 +
+      } else {
+        const n = edgeNormal(seg);
+        const P = snapPt ?? hp;
+        d = snapPt ? (P[0] - a[0]) * n[0] + (P[1] - a[1]) * n[1] : (P[0] - g.grab[0]) * n[0] + (P[1] - g.grab[1]) * n[1];
+      }
+      if (!snapPt) d = roundTo(d, inc);
+      d = roundTo(d, 0);
+      g.d = d;
+      const r = d ? pushEdgeBy(base, g.e, d) : base;
+      if (r) next = { ...base, loops: r.loops, opens: r.opens };
+      text = fmtS(Math.abs(d));
+      at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    } else {
+      // 이어진 데 없는 선: 자유 이동 (Ortho면 가로·세로만)
+      let dx = (snapPt ? snapPt[0] - a[0] : hp[0] - g.grab[0]);
+      let dy = (snapPt ? snapPt[1] - a[1] : hp[1] - g.grab[1]);
+      if (!snapPt) {
+        if (this.host.ortho() !== ev.shiftKey) {
+          if (Math.abs(dx) > Math.abs(dy)) dy = 0;
+          else dx = 0;
+        }
+        dx = roundTo(dx, inc);
+        dy = roundTo(dy, inc);
+      }
+      const r = transformEdges(base, [g.e], { kind: 'move', d: [roundTo(dx, 0), roundTo(dy, 0)] });
+      if (r) next = { ...base, loops: r.loops, opens: r.opens };
+      g.d = Math.hypot(dx, dy);
+      text = fmtS(g.d);
+    }
+    if (next) g.state = next;
+    else text = t('sketch.msg.pushFlip');
+    g.label = { text, at };
+  }
+
+  private edgeDragEnd(ev: PointerEvent): void {
+    const g = this.edgeDrag!;
+    if (g.moved) this.edgeDragState(ev);
+    this.edgeDrag = null;
+    if (!g.moved || g.state === this.session.state) return this.redraw();
+    // 민 변을 다시 선택해 둔다 (계속 밀거나 숫자 입력)
+    const seg = this.pushedSeg(g.state, g.e);
+    this.apply('sketch.step.push', g.state, seg ? [seg] : []);
+  }
+
+  /** 밀고 난 상태에서 원래 변 자리의 새 끝점 (선택 유지용) */
+  private pushedSeg(next: SketchState, e: EdgeHit): [Point2, Point2] | null {
+    const s = edgeSeg(next, e);
+    if (s && next.loops.length === this.session.state.loops.length && next.opens.length === this.session.state.opens.length) return [xy(s[0]!), xy(s[1]!)];
+    return null;
+  }
+
+  /** 선택한 변 하나를 커서 쪽으로 L만큼 밀기 (숫자 입력). L이 음수면 반대쪽 */
+  private pushSelected(str: string): void {
+    const e = this.picked[0];
+    const L = parseFloat(str);
+    if (!e || this.picked.length !== 1) return;
+    if (!Number.isFinite(L)) return this.host.toast(t('sketch.msg.badNumber'));
+    const s = this.session.state;
+    const seg = edgeSeg(s, e);
+    if (!seg) return;
+    const a = xy(seg[0]!);
+    const b = xy(seg[1]!);
+    const cur = this.host.vp.planePoint(this.lastMouseEvent(), this.z);
+    const P: Point2 = cur ? [cur.x, cur.y] : a;
+    const bu = bulgeOf(seg[0]!);
+    let side = 1;
+    if (bu) {
+      const c = arcInfo(a, b, bu);
+      side = Math.hypot(P[0] - c.center[0], P[1] - c.center[1]) >= c.radius ? 1 : -1;
+    } else {
+      const n = edgeNormal(seg);
+      side = (P[0] - a[0]) * n[0] + (P[1] - a[1]) * n[1] >= 0 ? 1 : -1;
+    }
+    const r = pushEdgeBy(s, e, roundTo(L, 0) * side);
+    if (!r) return this.host.toast(t('sketch.msg.pushFlip'));
+    const next = { ...s, loops: r.loops, opens: r.opens };
+    const ns = this.pushedSeg(next, e);
+    this.apply('sketch.step.push', next, ns ? [ns] : []);
+    this.host.toast(tf('sketch.msg.pushDone', { d: fmtS(Math.abs(L)) }));
+  }
+
+  /** 숫자 입력 때 커서 위치 계산용 (마지막 마우스 위치의 가짜 이벤트) */
+  private lastMouseEvent(): MouseEvent {
+    const r = this.host.vp.canvas.getBoundingClientRect();
+    return { clientX: r.left + this.lastMouse.x, clientY: r.top + this.lastMouse.y } as MouseEvent;
+  }
+
   private modifyMove(ev: PointerEvent): void {
     if (this.box.active) return this.box.move(ev);
+    const g = this.edgeDrag;
+    if (g) {
+      if (!g.moved) {
+        if (Math.hypot(ev.clientX - g.x, ev.clientY - g.y) < 3) return;
+        g.moved = true;
+      }
+      this.edgeDragState(ev);
+      this.redraw();
+      return;
+    }
     const d = this.drag;
     if (d) {
       if (!d.moved) {
@@ -892,11 +1083,14 @@ export class SketchController {
     }
     const hv = this.hitVertex(ev);
     const he = hv ? null : this.hitEdge(ev);
-    const hc: CurveRef | null = he ? { set: he.set, i: he.i } : null;
-    if (JSON.stringify(hv) !== JSON.stringify(this.hoverV) || JSON.stringify(hc) !== JSON.stringify(this.hoverCurve)) {
+    // 같은 곡선 위에 머무는 동안은 Tab(이어진 선 전체) 상태 유지
+    const chain = !!he && !!this.hoverEdge?.chain && sameRef(this.hoverEdge.e, he);
+    const hc = he ? { e: he, chain } : null;
+    if (JSON.stringify(hv) !== JSON.stringify(this.hoverV) || JSON.stringify(hc) !== JSON.stringify(this.hoverEdge)) {
       this.hoverV = hv;
-      this.hoverCurve = hc;
+      this.hoverEdge = hc;
       this.redraw();
+      this.host.changed();
     }
   }
 
@@ -949,11 +1143,10 @@ export class SketchController {
     const sel = this.selection;
     const s = this.session.state;
     if (!sel && this.picked.length) {
-      const drop = (set: 'loops' | 'opens') => new Set(this.picked.filter((r) => r.set === set).map((r) => r.i));
-      const dl = drop('loops');
-      const dop = drop('opens');
+      // 변 단위로 지운다: 루프의 변을 지우면 열린 선이 된다
+      const r = deleteEdges(s, this.picked);
       this.picked = [];
-      return this.apply('sketch.step.delete', { ...s, loops: s.loops.filter((_, i) => !dl.has(i)), opens: s.opens.filter((_, i) => !dop.has(i)) });
+      return this.apply('sketch.step.delete', { ...s, loops: r.loops, opens: r.opens });
     }
     if (!sel || !(sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i])) return;
     const pts = curvePts(s, sel);
@@ -1001,13 +1194,14 @@ export class SketchController {
    * replace(pts)로 결과 곡선을 스케치에 넣는다. 모깎기 호와 코너 자르기/연장이 같이 쓴다.
    */
   private twoLines(s: SketchState, a: TwoLinePick, b: TwoLinePick): TwoLineCorner | { error: TermKey } {
-    if (a.set === 'loops' && b.set === 'loops' && a.i !== b.i) return { error: 'sketch.msg.filletNotEnds' };
+    if (a.set === 'loops' && b.set === 'loops' && a.i !== b.i) return this.twoLinesAny(s, a, b);
     const prep = prepareTwoLineFillet(
       { pts: curvePts(s, a), closed: a.set === 'loops', ei: a.ei, click: a.click },
       { pts: curvePts(s, b), closed: b.set === 'loops', ei: b.ei, click: b.click },
       sameRef(a, b),
     );
-    if (!prep.ok) return { error: FILLET_ERRORS[prep.reason]! };
+    // 루프의 변·열린 선 가운데 변 등 끝 변끼리가 아니면: 선분 단위로 잘라 잇는다
+    if (!prep.ok) return prep.reason === 'notEnds' ? this.twoLinesAny(s, a, b) : { error: FILLET_ERRORS[prep.reason]! };
     if (prep.kind === 'adjacent') {
       const closed = a.set === 'loops';
       return { chain: curvePts(s, a), vi: prep.vi, closed, joined: false, replace: (pts) => setCurve(s, a, pts) };
@@ -1020,6 +1214,17 @@ export class SketchController {
       joined: true,
       replace: (pts) => (prep.closed ? { ...base, loops: [...s.loops, pts] } : withOpens(base, [pts])),
     };
+  }
+
+  /** 어느 두 직선 변이든: 교점까지 자르거나 늘여 그 점에서 잇는다 (레빗 TR 코너) */
+  private twoLinesAny(s: SketchState, a: TwoLinePick, b: TwoLinePick): TwoLineCorner | { error: TermKey } {
+    const r = cornerTrim(s, a, b);
+    if (!r.ok) return { error: CORNER_ERRORS[r.reason] };
+    const next: SketchState = { ...s, loops: r.curves.loops, opens: r.curves.opens };
+    const at = findCorner(next, r.X, r.keepA, r.keepB);
+    if (!at) return { error: 'sketch.msg.filletNotEnds' };
+    const ref: CurveRef = { set: at.set, i: at.i };
+    return { chain: curvePts(next, ref), vi: at.vi, closed: at.set === 'loops', joined: true, replace: (pts) => setCurve(next, ref, pts) };
   }
 
   /** 모깎기 호: 반지름 R로 계산한 결과 (R은 0.01 반올림, 범위를 넘으면 최대값으로) */
@@ -1190,6 +1395,13 @@ export class SketchController {
       return true;
     }
     if (mod) return false;
+    if (e.key === 'Tab' && this.tool === 'modify' && this.hoverEdge) {
+      // Tab: 마우스를 올린 선 ↔ 이어진 선 전체 (레빗처럼)
+      this.hoverEdge = { ...this.hoverEdge, chain: !this.hoverEdge.chain };
+      this.redraw();
+      this.host.changed();
+      return true;
+    }
     if (/^[0-9.\-@]$/.test(e.key)) {
       this.openNumberInput(e.key);
       return true;
@@ -1199,7 +1411,10 @@ export class SketchController {
       // 진행 중인 입력 취소·체인 끝내기(그린 선은 남음) → 모깎기 첫 선 해제 → 수정 도구 → 선택 해제
       if (hasPending(s) || this.filletPair || this.filletFirst) this.rightClick();
       else if (this.tool !== 'modify') return this.setTool('modify'), true;
-      else this.selection = null;
+      else {
+        this.selection = null;
+        this.picked = [];
+      }
       this.redraw();
       this.host.changed();
       return true;
@@ -1232,6 +1447,9 @@ export class SketchController {
     }
     if (this.tool === 'pick' || this.tool === 'trim') return;
     if (this.tool === 'modify') {
+      // 선 하나를 골랐으면 숫자 = 커서 쪽으로 그만큼 밀기
+      if (this.selection?.vi == null && this.picked.length === 1)
+        return this.host.numInput.open(at, size, first, t('sketch.input.push'), (v) => this.pushSelected(v));
       if (this.selection?.vi == null) return this.host.toast(t('sketch.msg.pickVertexFirst'));
       return this.host.numInput.open(at, size, first, t('sketch.input.vertex'), (v) => this.applyVertexNumeric(v));
     }
@@ -1377,11 +1595,28 @@ export class SketchController {
 
     this.forEachCurve((ref, pts, closed) => {
       const tess = closed ? tessellateLoop(pts) : tessellateChain(pts);
-      const chosen = this.picked.some((r) => sameRef(r, ref));
-      const hovered = !chosen && (sameRef(hl, ref) || (this.tool === 'modify' && !this.drag && sameRef(this.hoverCurve, ref)));
-      this.line(tess, { loop: closed, color: chosen || hovered ? BLUE : SK_COLOR });
-      if (chosen || hovered) addHighlight(this.group, tess, this.z, chosen ? 'picked' : 'hover', this.host.vp, closed);
+      const hovered = sameRef(hl, ref);
+      this.line(tess, { loop: closed, color: hovered ? BLUE : SK_COLOR });
+      if (hovered) addHighlight(this.group, tess, this.z, 'hover', this.host.vp, closed);
     });
+    // 수정 도구: 고른 변은 진하게, 마우스를 올린 변(Tab이면 이어진 선 전체)은 연하게
+    if (this.tool === 'modify') {
+      const he = this.hoverEdge;
+      const hoverSet: EdgeHit[] = he && !this.drag && !this.edgeDrag ? (he.chain ? curveEdges(s, he.e) : [he.e]) : [];
+      for (const e of hoverSet) {
+        if (this.picked.some((r) => sameEdge(r, e)) || !edgeSeg(s, e)) continue;
+        const pts = this.edgePts(e);
+        this.line(pts, { color: BLUE });
+        addHighlight(this.group, pts, this.z, 'hover', this.host.vp);
+      }
+      for (const e of this.picked) {
+        if (!edgeSeg(s, e)) continue;
+        const pts = this.edgePts(e);
+        this.line(pts, { color: BLUE });
+        addHighlight(this.group, pts, this.z, 'picked', this.host.vp);
+      }
+      if (this.edgeDrag?.moved && this.edgeDrag.label) label(this.edgeDrag.label.text, this.edgeDrag.label.at, 'grip');
+    }
     for (const g of this.ghost ?? []) this.line(g.closed ? tessellateLoop(g.pts) : tessellateChain(g.pts), { loop: g.closed, color: BLUE, dashed: true, opacity: 0.9 });
     if (this.toolPreview?.pts.length) {
       const tp = this.toolPreview;
@@ -1526,7 +1761,9 @@ export class SketchController {
     switch (this.tool) {
       case 'modify':
         if (this.selection?.vi != null) return t('hint.modify.vertex');
-        if (this.picked.length) return tf('hint.modify.loop', { n: this.picked.length });
+        if (this.edgeDrag?.moved) return t('hint.modify.push');
+        if (this.picked.length) return tf(this.picked.length === 1 ? 'hint.modify.edge' : 'hint.modify.loop', { n: this.picked.length });
+        if (this.hoverEdge?.chain) return t('hint.modify.chain');
         return t('hint.modify');
       case 'line':
         return t(a ? 'hint.line.next' : 'hint.line.start');
@@ -1557,10 +1794,13 @@ export class SketchController {
   }
 
   // ───────── 이동 · 복사 · 대칭 (src/ui/transformTool.ts가 부름) ─────────
-  /** 변환 대상 곡선 */
-  transformTargets(): { ref: CurveRef; pts: Loop; closed: boolean }[] {
+  /** 변환 대상 변 (미리보기는 변마다) */
+  transformTargets(): { ref: EdgeHit; pts: Loop; closed: boolean }[] {
     const s = this.session.state;
-    return this.picked.filter((r) => (r.set === 'loops' ? s.loops[r.i] : s.opens[r.i])).map((r) => ({ ref: r, pts: curvePts(s, r), closed: r.set === 'loops' }));
+    return this.picked.flatMap((r) => {
+      const seg = edgeSeg(s, r);
+      return seg ? [{ ref: r, pts: seg, closed: false }] : [];
+    });
   }
 
   setGhost(ghost: { pts: Loop; closed: boolean }[] | null): void {
@@ -1574,25 +1814,17 @@ export class SketchController {
     const targets = this.transformTargets();
     if (!targets.length) return;
     const step = (k: number): PlaneTransform => (T.kind === 'move' ? { kind: 'move', d: [T.d[0] * k, T.d[1] * k] } : T);
-    let loops = [...s.loops];
-    let opens = [...s.opens];
-    if (copies === 0) {
-      for (const tg of targets) {
-        const moved = transformLoop(tg.pts, T);
-        if (tg.ref.set === 'loops') loops[tg.ref.i] = moved;
-        else opens[tg.ref.i] = moved;
-      }
-    } else {
-      for (let k = 1; k <= copies; k++) {
-        for (const tg of targets) {
-          const c = transformLoop(tg.pts, step(k));
-          if (tg.closed) loops = [...loops, c];
-          else opens = [...opens, c];
-        }
-      }
-    }
+    const edges = targets.map((tg) => tg.ref);
     this.ghost = null;
-    this.apply(label, withOpens({ ...s, loops, opens: [] }, opens));
+    if (copies === 0) {
+      // 제자리: 고른 변의 끝점을 옮기고, 이어진 다른 선은 늘어나 따라온다
+      const r = transformEdges(s, edges, T);
+      if (!r) return this.host.toast(t('sketch.msg.pushFlip'));
+      const moved = targets.map((tg): [Point2, Point2] => [roundPt(transformPoint(tg.pts[0]!, T)), roundPt(transformPoint(tg.pts[1]!, T))]);
+      return this.apply(label, { ...s, loops: r.loops, opens: r.opens }, moved);
+    }
+    const r = copyEdges(s, edges, Array.from({ length: copies }, (_, k) => step(k + 1)));
+    this.apply(label, { ...s, loops: r.loops, opens: r.opens });
   }
 
   /** 대칭축 후보: 스케치 곡선과 다른 요소의 직선 변 */
@@ -1611,6 +1843,8 @@ export class SketchController {
     return s.chain.length + [s.rectStart, s.arcEnd, s.center, s.arcStart].filter(Boolean).length;
   }
 }
+
+const roundPt = (p: Point2): Point2 => [roundTo(p[0], 0), roundTo(p[1], 0)];
 
 function insidePolygon(pt: Point2, pts: readonly Point2[]): boolean {
   let c = false;

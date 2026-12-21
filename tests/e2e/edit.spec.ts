@@ -171,7 +171,7 @@ test('스케치: 박스로 루프 두 개 → 이동 · 복사 · 대칭, 세션
   }
   await rb(page, 'tool-modify');
   await drag(page, [-500, 1500], [3500, -500]);
-  await expect(page.getByTestId('status-hint')).toContainText('2개 선택됨');
+  await expect(page.getByTestId('status-hint')).toContainText('8개 선택됨'); // 변 단위: 직사각형 둘 = 선 8개
   const loops = () => page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops.length);
   const minY = () => page.evaluate(() => Math.min(...(window as any).__openbim.app.sketch.session.state.loops.flat().map((p: number[]) => p[1])));
   // 이동
@@ -185,9 +185,12 @@ test('스케치: 박스로 루프 두 개 → 이동 · 복사 · 대칭, 세션
   await typeValue(page, '0,0');
   await typeValue(page, '@0,3000');
   expect(await loops()).toBe(4);
-  // 선 하나(첫 루프의 아래 변) → 대칭(복사) 축 x = -1000
+  // 첫 루프(아래 변에 올리고 Tab = 이어진 선 모두) → 대칭(복사) 축 x = -1000
   const e = await screen(page, 500, -2000);
+  await page.mouse.move(e.x, e.y);
+  await page.keyboard.press('Tab');
   await page.mouse.click(e.x, e.y);
+  await expect(page.getByTestId('status-hint')).toContainText('선 4개 선택됨');
   await page.keyboard.type('DM');
   await typeValue(page, '-1000,0');
   await typeValue(page, '-1000,1000');
