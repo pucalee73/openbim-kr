@@ -1,6 +1,7 @@
 // 모델 → three.js 메시. 저장소 이벤트의 "다시 계산할 요소"만 새로 만든다.
 // 그립 드래그 같은 미리보기는 모델을 바꾸지 않고 메시만 임시로 바꾼다(놓을 때 명령 1회).
 // 모델 인플레이스처럼 불리언이 필요한 요소는 형상 커널(OCCT, Worker)의 결과를 기다리는 동안 솔리드 형상들을 그대로 보여 준다.
+// 모서리선: 꺾인 모서리만(접선으로 이어진 면 사이는 없음) + 곡면은 보는 방향에 따른 윤곽선(실루엣, 카메라가 바뀌면 다시 계산).
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { jobKey, type GeometryKernel, type SolidResult } from '../geometry/kernel';
@@ -10,6 +11,7 @@ import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../m
 import type { ModelStore } from '../model/store';
 import type { Profile } from '../model/types';
 import type { Viewport } from './viewport';
+import { extrusionEdges, silhouetteCandidates, silhouetteSegments } from './edgeLines';
 
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
 export interface ExtrusionShape {
@@ -63,6 +65,23 @@ export class ModelView {
       this.onMeshesChanged?.();
     });
     for (const el of store.query().all('element')) this.rebuild(el.id);
+    vp.onCamera(() => this.updateSilhouettes());
+  }
+
+  private readonly viewDir = new THREE.Vector3();
+
+  /** 곡면 윤곽선을 지금 보는 방향으로 */
+  private updateSilhouettes(only?: THREE.Mesh): void {
+    this.vp.camera.getWorldDirection(this.viewDir);
+    for (const m of only ? [only] : this.meshes.values()) {
+      const sil = m.children.find((c) => c.userData.silhouette) as THREE.LineSegments | undefined;
+      const cands = m.userData.silCands as Float32Array | undefined;
+      if (!sil || !cands?.length) continue;
+      sil.geometry.dispose();
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(silhouetteSegments(cands, this.viewDir), 3));
+      sil.geometry = g;
+    }
   }
 
   /** 일반 익스트루전 요소의 현재 형상 (면 그립·스케치 편집용). 모델 인플레이스는 null — shapesOf를 쓴다 */
@@ -150,6 +169,15 @@ export class ModelView {
 
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
+    // 곡면 윤곽선 (후보 변은 한 번만 계산)
+    const cands = silhouetteCandidates(m.geometry);
+    if (cands.length) {
+      m.userData.silCands = cands;
+      const sil = new THREE.LineSegments(new THREE.BufferGeometry(), edgeMat);
+      sil.userData.silhouette = true;
+      m.add(sil);
+      this.updateSilhouettes(m);
+    }
     (m.material as THREE.Material).clippingPlanes = this.clip;
     this.meshes.set(id, m);
     this.group.add(m);
@@ -223,7 +251,7 @@ export class ModelView {
     if (!m) return;
     const sel = this.selected.has(id);
     (m.material as THREE.MeshLambertMaterial).color.set(sel ? COLOR_SELECTED : COLOR);
-    (m.children[0] as THREE.LineSegments).material = sel ? edgeMatSelected : edgeMat;
+    for (const c of m.children) (c as THREE.LineSegments).material = sel ? edgeMatSelected : edgeMat;
   }
 
   pick(ev: { clientX: number; clientY: number }): GlobalId | null {
@@ -282,7 +310,10 @@ function buildMesh(shape: ExtrusionShape): THREE.Mesh {
   const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.z = shape.baseZ;
-  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), edgeMat));
+  // 꺾인 모서리만 (직선·호가 접선으로 이어지는 자리엔 수직선 없음)
+  const eg = new THREE.BufferGeometry();
+  eg.setAttribute('position', new THREE.BufferAttribute(extrusionEdges([shape.loop, ...shape.holes], shape.height), 3));
+  mesh.add(new THREE.LineSegments(eg, edgeMat));
   return mesh;
 }
 

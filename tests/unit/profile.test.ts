@@ -175,3 +175,33 @@ describe('호가 있는 익스트루전 명령', () => {
     close(arc.radius, 0.5);
   });
 });
+
+describe('3D 모서리선: 꺾인 꼭짓점만 수직선', () => {
+  it('직사각형은 네 모서리, D자(직선에 접하는 반원)는 꺾인 두 모서리만', async () => {
+    const { extrusionEdges, isSharpCorner } = await import('../../src/ui/edgeLines');
+    const vert = (e: Float32Array) => {
+      let n = 0;
+      for (let i = 0; i < e.length; i += 6) if (e[i] === e[i + 3] && e[i + 1] === e[i + 4] && e[i + 2] !== e[i + 5]) n++;
+      return n;
+    };
+    expect(vert(extrusionEdges([[[0, 0], [1000, 0], [1000, 1000], [0, 1000]]], 3000))).toBe(4);
+    const D = [[0, 0], [2000, 0, 1], [2000, 2000], [0, 2000]] as [number, number, number?][];
+    expect(D.map((_, i) => isSharpCorner(D as never, i))).toEqual([true, false, false, true]);
+    expect(vert(extrusionEdges([D as never], 3000))).toBe(2);
+    // 원(반원 둘)은 수직선 없음, 안으로 볼록한 호(접선 아님)는 꺾임
+    expect(vert(extrusionEdges([[[1000, 0, 1], [-1000, 0, 1]]], 3000))).toBe(0);
+    const inward = [[0, 0], [2000, 0, -0.5], [2000, 2000], [0, 2000]];
+    expect(isSharpCorner(inward as never, 1)).toBe(true);
+  });
+
+  it('원기둥 실루엣: 옆에서 보면 양쪽 가장자리 두 줄, 위에서 보면 없음', async () => {
+    const THREE = await import('three');
+    const { silhouetteCandidates, silhouetteSegments } = await import('../../src/ui/edgeLines');
+    const geo = new THREE.CylinderGeometry(1000, 1000, 3000, 64, 1, false);
+    const c = silhouetteCandidates(geo);
+    expect(c.length).toBeGreaterThan(0);
+    const side = silhouetteSegments(c, new THREE.Vector3(0, 0, -1)); // 원기둥 축 = y, z 방향에서 봄
+    expect(side.length / 6).toBe(2);
+    expect(silhouetteSegments(c, new THREE.Vector3(0, -1, 0)).length).toBe(0);
+  });
+});
