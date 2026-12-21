@@ -101,7 +101,7 @@
   "hint.rect.next": { "label": "반대쪽 모서리 클릭 · 또는 숫자 입력 \"가로,세로\" 후 Enter (하나만 넣으면 정사각형)" },
   "hint.arc.start": { "label": "호 시작점 클릭 · 또는 숫자 입력 \"x,y\" 후 Enter · 선(LI)으로 그리던 체인에서 바로 이어 그릴 수도 있음" },
   "hint.arc.end": { "label": "호 끝점 클릭 · 숫자 = 커서 방향 현 길이 · x,y · @dx,dy · 시작점을 끝점으로 찍으면 닫힘 · 우클릭/Esc 선 끝내기" },
-  "hint.arc.through": { "label": "호가 지나갈 점 클릭 · 숫자 = 반지름(커서 쪽으로 볼록, 180° 이하) · Esc 끝점 다시 찍기" },
+  "hint.arc.through": { "label": "호가 지나갈 점 클릭 · 끝점에 이어진 선이 있으면 접하는 호 가까이에서 스냅(파란 호, \"접선\") · 숫자 = 반지름(커서 쪽으로 볼록, 180° 이하) · Esc 끝점 다시 찍기" },
   "hint.circle.start": { "label": "원 중심 클릭 · 또는 숫자 입력 \"x,y\" 후 Enter" },
   "hint.circle.next": { "label": "원 둘레 점 클릭 · 숫자 = 반지름 · Esc 중심 취소" },
   "hint.polygon.start": { "label": "정{n}각형 중심 클릭 · 또는 숫자 입력 \"x,y\" 후 Enter" },
@@ -438,5 +438,7 @@
   "sketch.step.push": { "label": "선 밀기" },
   "sketch.input.push": { "label": "밀 거리 (커서 쪽 +)" },
   "sketch.msg.pushFlip": { "label": "그만큼 옮기면 이어진 선이 뒤집히거나 길이가 0이 됩니다" },
-  "sketch.msg.pushDone": { "label": "{d} mm 밀기" }
+  "sketch.msg.pushDone": { "label": "{d} mm 밀기" },
+  "sketch.label.tangent": { "label": "접선" },
+  "sketch.label.tangentBoth": { "label": "양쪽 접선" }
 }

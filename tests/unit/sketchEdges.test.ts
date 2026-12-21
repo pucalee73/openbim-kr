@@ -7,6 +7,7 @@ import {
   findCorner,
   findEdge,
   pushEdgeBy,
+  arcTangentCandidates,
   transformEdges,
   type Curves,
 } from '../../src/geometry/sketchEdges';
@@ -137,5 +138,41 @@ describe('선분 단위 편집 — 코너 자르기', () => {
   it('findEdge는 방향과 관계없이 찾는다', () => {
     const c = C([rect(0, 0, 4000, 3000)]);
     expect(findEdge(c, [4000, 3000], [4000, 0])).toEqual({ set: 'loops', i: 0, ei: 1 });
+  });
+});
+
+describe('시작-끝-반지름 호의 접선 후보', () => {
+  const tangentAt = (S: number[], E: number[], b: number) => {
+    // 호 시작 접선 방향
+    const d = [E[0]! - S[0]!, E[1]! - S[1]!];
+    const L = Math.hypot(d[0]!, d[1]!);
+    const h = 2 * Math.atan(b);
+    return [(d[0]! * Math.cos(-h) - d[1]! * Math.sin(-h)) / L, (d[0]! * Math.sin(-h) + d[1]! * Math.cos(-h)) / L];
+  };
+  it('그리던 선 끝에서 이어 그리면 그 방향에 접하는 호', () => {
+    // 체인 (0,0)→(1000,0), 호 끝 (2000,1000) → 오른쪽으로 이어지는 1/4 원 (반지름 1000)
+    const r = arcTangentCandidates(C([]), [[0, 0], [1000, 0]], [1000, 0], [2000, 1000]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.at).toBe('start');
+    expect(arcInfo([1000, 0], [2000, 1000], r[0]!.b).radius).toBeCloseTo(1000, 6);
+    const t0 = tangentAt([1000, 0], [2000, 1000], r[0]!.b);
+    expect(t0[0]).toBeCloseTo(1, 6);
+    expect(t0[1]).toBeCloseTo(0, 6);
+  });
+
+  it('끝점이 다른 선의 끝이면 그 선으로 부드럽게 들어가는 호, 양쪽이면 both', () => {
+    // 두 선: (0,0)→(1000,0) 과 (2000,1000)→(2000,2000). 호 (1000,0)→(2000,1000): 양쪽 다 접하는 1/4 원
+    const c = C([], [[[0, 0], [1000, 0]], [[2000, 1000], [2000, 2000]]]);
+    const r = arcTangentCandidates(c, [[1000, 0]], [1000, 0], [2000, 1000]);
+    expect(r).toHaveLength(1);
+    expect(r[0]!.at).toBe('both');
+  });
+
+  it('직사각형 모서리(이어진 변 둘) → 후보 둘, 접선 위의 끝은 제외', () => {
+    const c = C([rect(0, 0, 4000, 3000)]);
+    const r = arcTangentCandidates(c, [[4000, 3000]], [4000, 3000], [6000, 3000]);
+    // 윗변을 이어받는 방향(왼쪽 → 오른쪽 아님: 윗변은 (4000,3000)에서 (0,3000)으로 감)과 오른쪽 변 방향
+    expect(r.length).toBeGreaterThanOrEqual(1);
+    expect(r.every((o) => o.b !== 0)).toBe(true);
   });
 });

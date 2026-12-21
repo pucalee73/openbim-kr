@@ -30,6 +30,7 @@ import {
   samePoint,
 } from '../../geometry/sketch2d';
 import {
+  arcTangentCandidates,
   copyEdges,
   cornerTrim,
   curveEdges,
@@ -295,6 +296,8 @@ export class SketchController {
   /** 모깎기 호: 두 선을 고른 뒤 반지름 조정 단계 */
   private filletPair: { base: TwoLineCorner; corner: FilletCorner; R: number } | null = null;
   private filletLabel: { text: string; at: Point2 } | null = null;
+  /** 시작-끝-반지름 호 세 번째 점: 이어진 선에 접하는 호로 스냅됨 */
+  private arcSnap: { b: number; at: 'start' | 'end' | 'both' } | null = null;
   /** 중심-끝 호: 커서를 따라 쌓은 중심각 */
   private sweep = { acc: 0, last: 0 };
   /** 꼭짓점 드래그 중의 임시 상태 (놓을 때 세션 1단계) */
@@ -635,8 +638,10 @@ export class SketchController {
           if (samePoint(p, last)) return;
           return this.apply('sketch.step.point', { ...s, arcEnd: p });
         }
-        const b = bulgeThrough(xy(last), s.arcEnd, p);
+        // 이어진 선에 접하는 호로 스냅돼 있으면 그 호
+        const b = this.arcSnap?.b ?? bulgeThrough(xy(last), s.arcEnd, p);
         if (!b) return this.host.toast(t('sketch.msg.arcCollinear'));
+        this.arcSnap = null;
         return this.commitArc(b);
       }
       case 'arcTangent':
@@ -671,6 +676,32 @@ export class SketchController {
       default:
         return;
     }
+  }
+
+  /**
+   * 시작-끝-반지름 호의 접선 스냅: 시작점·끝점에 이어진 선(그리던 체인 포함)이 있으면, 그 선에 부드럽게 이어지는 호 가까이(화면 12 px)
+   * 커서가 오면 그 호로. 호 가운데 부분(양 끝 15 % 빼고)으로 잰다 — 끝점 근처에서는 어느 호나 가까우므로.
+   */
+  private arcTangentSnap(ev: PointerEvent): { b: number; at: 'start' | 'end' | 'both' } | null {
+    const s = this.session.state;
+    if (!s.arcEnd || !s.chain.length) return null;
+    const S = xy(s.chain[s.chain.length - 1]!);
+    const E = s.arcEnd;
+    const m = this.host.vp.local(ev);
+    let best = 12;
+    let res: { b: number; at: 'start' | 'end' | 'both' } | null = null;
+    for (const c of arcTangentCandidates(s, s.chain, S, E)) {
+      const pts = arcPoints(S, E, c.b);
+      const k = Math.floor(pts.length * 0.15);
+      const mid = pts.slice(k, pts.length - k);
+      if (mid.length < 2) continue;
+      const d = this.screenDist(m, mid, this.z);
+      if (d < best) {
+        best = d;
+        res = c;
+      }
+    }
+    return res;
   }
 
   /** 호 확정: 체인 마지막 점의 벌지를 정하고 끝점을 잇는다. 시작점이면 닫힘 */
@@ -774,6 +805,7 @@ export class SketchController {
     if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'pick') return this.toolHover(ev);
     this.preview = this.sketchPoint(ev);
     if (this.preview && this.tool === 'arcCenter') this.trackSweep(this.preview.p);
+    this.arcSnap = this.tool === 'arc' ? this.arcTangentSnap(ev) : null;
     this.redraw();
   }
 
@@ -1663,11 +1695,15 @@ export class SketchController {
       }
       if (lastPt && s.arcEnd) {
         const e = s.arcEnd;
-        const b = pv ? bulgeThrough(lastPt, e, pv.p) : 0;
+        const ts = this.arcSnap;
+        const b = ts?.b ?? (pv ? bulgeThrough(lastPt, e, pv.p) : 0);
         if (b) {
-          this.line([lastPt, ...arcPoints(lastPt, e, b), e]);
+          this.line([lastPt, ...arcPoints(lastPt, e, b), e], ts ? { color: BLUE } : {});
           const ai = arcInfo(lastPt, e, b);
-          label(tf('sketch.label.arc', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) }), arcMid(lastPt, e, b));
+          const text = tf('sketch.label.arc', { r: fmtS(ai.radius), deg: fmtS((Math.abs(ai.sweep) * 180) / Math.PI) });
+          label(ts ? `${text} · ${t(ts.at === 'both' ? 'sketch.label.tangentBoth' : 'sketch.label.tangent')}` : text, arcMid(lastPt, e, b), ts ? 'grip' : undefined);
+          // 접하는 선 쪽 끝에 점 표시
+          if (ts) this.points([...(ts.at !== 'end' ? [lastPt] : []), ...(ts.at !== 'start' ? [e] : [])], BLUE, 9);
         } else this.line([lastPt, e], { dashed: true, opacity: 0.6 });
       }
     } else if (this.tool === 'arcTangent') {
