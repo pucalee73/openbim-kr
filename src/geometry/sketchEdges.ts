@@ -299,3 +299,60 @@ export function findCorner(c: Curves, X: Point2, p: Point2, q: Point2): { set: '
   }
   return null;
 }
+
+/**
+ * 시작-끝-반지름 호의 접선 후보 (세 번째 점 스냅): 시작점 S나 끝점 E에 이어진 선이 있으면 그 선에 부드럽게 이어지는 호의 벌지.
+ * chain = 그리는 중인 체인(마지막 점 = S). 선이 S에서 끝나면 그 진행 방향을 이어받고, E에서는 호가 그 선으로 이어져 들어간다.
+ * 같은 벌지(양쪽 다 접선)는 하나로 합친다.
+ */
+export function arcTangentCandidates(c: Curves, chain: Loop, S: Point2, E: Point2): { b: number; at: 'start' | 'end' | 'both' }[] {
+  /** 점 P에서 끝나는 변들의 "P를 지나 이어지는" 방향 */
+  const outDirs = (P: Point2, withChain: boolean): Point2[] => {
+    const segs: Loop[] = incidentEdges(c, P).map((h) => (h.end === 'b' ? h.seg : reverseSeg(h.seg)));
+    if (withChain && chain.length >= 2) {
+      const n = chain.length;
+      if (samePoint(chain[n - 1]!, P)) segs.push([chain[n - 2]!, xy(chain[n - 1]!)]);
+      if (samePoint(chain[0]!, P)) segs.push(reverseSeg([chain[0]!, xy(chain[1]!)]));
+    }
+    return segs.map((s) => segEndDir(s)).filter((d): d is Point2 => !!d);
+  };
+  const out: { b: number; at: 'start' | 'end' | 'both' }[] = [];
+  const add = (b: number, at: 'start' | 'end') => {
+    if (!b || !Number.isFinite(b) || Math.abs(b) > 1e3) return;
+    const same = out.find((o) => Math.abs(o.b - b) < 1e-6 * (1 + Math.abs(b)));
+    if (same) {
+      if (same.at !== at) same.at = 'both';
+    } else out.push({ b, at });
+  };
+  for (const d of outDirs(S, true)) add(tangentBulge(S, d, E), 'start');
+  // 끝: 호가 E에서 그 선 쪽으로 들어가야 하므로, E에서 거꾸로(선의 반대 방향으로) 출발하는 호를 뒤집은 것
+  for (const d of outDirs(E, true)) add(-tangentBulge(E, d, S), 'end');
+  return out;
+}
+
+function reverseSeg(seg: Loop): LoopVertex[] {
+  return [withBulge(xy(seg[1]!), -bulgeOf(seg[0]!)), xy(seg[0]!)];
+}
+
+/** 변 [a, b]의 b에서의 진행 방향 (단위 벡터) */
+function segEndDir(seg: Loop): Point2 | null {
+  const a = seg[0]!;
+  const b = seg[1]!;
+  const d = sub(b, a);
+  const L = len(d);
+  if (L < 1e-9) return null;
+  const u: Point2 = [d[0] / L, d[1] / L];
+  const bu = bulgeOf(a);
+  if (!bu) return u;
+  const half = 2 * Math.atan(bu); // 중심각의 절반
+  return [u[0] * Math.cos(half) - u[1] * Math.sin(half), u[0] * Math.sin(half) + u[1] * Math.cos(half)];
+}
+
+/** 시작점 s에서 방향 t로 접하며 e에서 끝나는 호의 벌지 (e가 접선 위면 0) */
+function tangentBulge(s: Point2, t: Point2, e: Point2): number {
+  const d = sub(e, s);
+  if (len(d) < 1e-9) return 0;
+  const half = Math.atan2(cross(t, d), dot(t, d));
+  if (Math.abs(half) < 1e-6) return 0;
+  return Math.tan(half / 2);
+}

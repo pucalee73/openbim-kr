@@ -433,3 +433,27 @@ test('구멍: 닿거나 겹친 닫힌 루프는 [완료]에서 거부', async ({
   await expect(page.getByTestId('toast')).toContainText('닫힌 루프끼리 닿거나 겹칩니다');
   expect(await count(page)).toBe(0);
 });
+
+test('시작-끝-반지름 호: 이어진 선에 접하는 호 가까이 커서를 두면 접선 스냅, 멀면 지나는 점 그대로', async ({ page }) => {
+  await page.evaluate(() => (window as any).__openbim.app.enterSketch());
+  await rb(page, 'tool-line');
+  await typeValue(page, '0,0');
+  await typeValue(page, '2000,0');
+  await rb(page, 'tool-arc'); // 그리던 체인에서 이어 그림 → 시작점 (2000,0)
+  await typeValue(page, '3000,1000'); // 끝점
+  // 접하는 1/4 원의 가운데 (2707,293) 근처 — 몇 px 벗어나도 스냅
+  const near = await screen(page, 2780, 240);
+  await page.mouse.move(near.x - 20, near.y);
+  await page.mouse.move(near.x, near.y, { steps: 3 });
+  await page.screenshot({ path: 'test-results/arc-tangent.png' });
+  await page.mouse.click(near.x, near.y);
+  const b1 = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.chain[1][2]);
+  expect(b1).toBeCloseTo(Math.tan(Math.PI / 8), 4); // 90° 호 = 접선
+  // 되돌리고 멀리 찍으면 그 점을 지나는 호 (접선 아님)
+  await page.keyboard.press('Control+z');
+  const far = await screen(page, 3200, -300);
+  await page.mouse.move(far.x, far.y, { steps: 3 });
+  await page.mouse.click(far.x, far.y);
+  const b2 = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.chain[1][2]);
+  expect(Math.abs(b2 - Math.tan(Math.PI / 8))).toBeGreaterThan(0.05);
+});
