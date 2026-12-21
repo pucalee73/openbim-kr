@@ -141,6 +141,9 @@ test('인플레이스 형상 그립: 윗면 = 끝, 아랫면 = 시작, 옆면 = 
   await typeValue(page, '1000');
   expect((await forms())[0].outer).toContainEqual([5000, 3000]);
   // 드래그: 윗면 그립을 위로 끌면 끝이 커진다
+  // 그립은 다음 화면 갱신 때 다시 놓인다 — 보일 때까지 기다린다
+  await expect(page.getByTestId('grip-top')).toBeVisible();
+  await expect.poll(async () => (await page.getByTestId('grip-top').boundingBox()) !== null).toBe(true);
   const g = await page.getByTestId('grip-top').boundingBox();
   await page.mouse.move(g!.x + g!.width / 2, g!.y + g!.height / 2);
   await page.mouse.down();
