@@ -6,12 +6,14 @@ import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
-import type { Element, ParamValue, View } from '../model/types';
+import type { Element, ParamValue, View, Point3 } from '../model/types';
+import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { FormChange, InPlaceEditor } from './inPlace/inPlaceEditor';
 import type { EdgePicker } from './edgePicker';
+import type { Path3DTool } from './path3dTool';
 import type { SectionBox } from './sectionBox';
 import type { FormSketchInfo, SketchController, SketchTool } from './sketch/sketchTool';
 import type { TransformOptions, TransformTool } from './transformTool';
@@ -66,7 +68,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
       kind.blur();
     });
     out.push(row(t('props.formKind'), kind));
-    out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : 'form.extrusion')), 'prop-form-method'));
+    out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined) {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
@@ -75,7 +77,8 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
         out.push(row(`${t('props.angleStart')} (°)`, numberInput(f.startAngle, (v) => act.formParam({ startAngle: v }), 'prop-form-angle0')));
         out.push(row(`${t('props.angleEnd')} (°)`, numberInput(f.endAngle, (v) => act.formParam({ endAngle: v }), 'prop-form-angle1')));
       }
-      if ('z' in f.plane) out.push(row(`${t('props.planeZ')} (mm)`, numberInput(f.plane.z, (v) => act.formParam({ planeZ: v }), 'prop-form-planeZ')));
+      if (f.kind === 'sweep3d') out.push(row(t('path3d.length'), ro(`${fmtS(pathLength(f.path))} mm`), 'prop-form-pathlen'));
+      else if ('z' in f.plane) out.push(row(`${t('props.planeZ')} (mm)`, numberInput(f.plane.z, (v) => act.formParam({ planeZ: v }), 'prop-form-planeZ')));
       else out.push(row(t('props.workPlane'), ro(t('props.workPlane.vertical'))));
       if (ip.badForm()?.id === f.id) out.push(h('div', { class: 'help warn', 'data-testid': 'prop-form-bad', text: t('msg.formInvalid') }));
     }
@@ -102,17 +105,24 @@ const ro = (text: string) => h('div', { class: 'ro', text });
 const sec = (label: string) => h('div', { class: 'sec', text: label });
 const help = (...lines: string[]) => h('div', { class: 'help' }, ...lines.flatMap((l, i) => (i ? [h('br'), rich(l)] : [rich(l)])));
 
+/** 입력칸의 Enter는 값만 넣는다. 창까지 올라가면 그리던 도구가 같이 끝난다. */
+function commitOnEnter(e: KeyboardEvent, el: HTMLInputElement): void {
+  if (e.key !== 'Enter') return;
+  e.stopPropagation();
+  el.blur();
+}
+
 function numberInput(value: number, onCommit: (v: number) => void, testid: string, attrs: Record<string, string> = {}): HTMLInputElement {
   const el = h('input', { type: 'number', step: '0.01', value: fmt(value), 'data-testid': testid, ...attrs });
   el.addEventListener('change', () => onCommit(parseFloat(el.value)));
-  el.addEventListener('keydown', (e) => e.key === 'Enter' && el.blur());
+  el.addEventListener('keydown', (e) => commitOnEnter(e, el));
   return el;
 }
 
 function textInput(value: string, onCommit: (v: string) => void, testid: string): HTMLInputElement {
   const el = h('input', { class: 'l', value, 'data-testid': testid });
   el.addEventListener('change', () => onCommit(el.value));
-  el.addEventListener('keydown', (e) => e.key === 'Enter' && el.blur());
+  el.addEventListener('keydown', (e) => commitOnEnter(e, el));
   return el;
 }
 
@@ -300,7 +310,7 @@ function levelList(q: ModelQuery, act: PropsActions): HTMLElement[] {
     pick.addEventListener('click', () => act.setActiveLevel(l.id));
     const name = h('input', { class: 'l lv-name', value: l.name, 'data-testid': `level-name-${l.name}`, title: t('props.level.name') });
     name.addEventListener('change', () => (name.value.trim() ? act.editLevel(l.id, { name: name.value }) : act.toast(t('msg.needName'))));
-    name.addEventListener('keydown', (e) => e.key === 'Enter' && name.blur());
+    name.addEventListener('keydown', (e) => commitOnEnter(e, name));
     const z = numberInput(l.elevation, (v) => (Number.isFinite(v) ? act.editLevel(l.id, { elevation: v }) : act.toast(t('msg.needNumber'))), `level-z-${l.name}`, { title: t('props.level.elevation') });
     z.classList.add('lv-z');
     const del = h('button', { class: 'lv-del', title: t('props.level.delete'), 'data-testid': `level-del-${l.name}`, text: '×' });
@@ -334,7 +344,7 @@ function checkbox(label: string, value: boolean, onChange: (v: boolean) => void,
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool | EdgePicker, opt: TransformOptions, changed: () => void, confirm: () => void): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker | Path3DTool, opt: TransformOptions, changed: () => void, confirm: () => void): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
@@ -342,6 +352,43 @@ export function opProps(op: TransformTool | EdgePicker, opt: TransformOptions, c
     const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
     b.addEventListener('click', confirm);
     out.push(row(t('props.workPlane'), b), help(t('help.workPlane')));
+    return out;
+  }
+  if (op.op === 'path3d') {
+    out.push(sec(t('path3d.points')));
+    const n = op.points.length;
+    // Tab = 다음 칸 (값을 넣으면 표를 다시 그려서, 옮길 칸을 직접 찾는다)
+    const tabbing = (el: HTMLInputElement, at: number) => {
+      el.addEventListener('keydown', (e) => {
+        const to = at + (e.shiftKey ? -1 : 1);
+        if (e.key !== 'Tab' || to < 0 || to >= n * 3) return;
+        e.preventDefault();
+        el.blur();
+        const next = document.querySelector<HTMLInputElement>(`[data-testid="prop-p3-${Math.floor(to / 3)}-${'xyz'[to % 3]}"]`);
+        next?.focus();
+        next?.select();
+      });
+      return el;
+    };
+    op.points.forEach((p, i) => {
+      const cell = (k: 0 | 1 | 2) =>
+        tabbing(numberInput(p[k], (v) => op.setPoint(i, p.map((x, j) => (j === k ? v : x)) as unknown as Point3), `prop-p3-${i}-${'xyz'[k]}`, { title: `P${i + 1} ${'XYZ'[k]}` }), i * 3 + k);
+      const del = h('button', { class: 'ibtn', text: '×', title: t('path3d.remove'), 'data-testid': `prop-p3-${i}-del` });
+      del.addEventListener('click', () => op.removePoint(i));
+      out.push(h('div', { class: 'p3row' }, h('span', { text: `P${i + 1}` }), cell(0), cell(1), cell(2), del));
+      if (i < n - 1 || op.closed) {
+        const plus = h('button', { class: 'ibtn', text: '+', title: t('path3d.split'), 'data-testid': `prop-p3-${i}-split` });
+        plus.addEventListener('click', () => op.splitEdge(i));
+        out.push(h('div', { class: 'p3edge' }, h('span', { text: op.edgeInfo(i) }), plus));
+      }
+    });
+    const btn = (key: TermKey, id: string, cls: string, f: () => void) => {
+      const b = h('button', { class: cls, text: t(key), 'data-testid': id });
+      b.addEventListener('click', f);
+      return b;
+    };
+    out.push(row('', h('div', {}, btn('path3d.done', 'op-path3d-done', 'pbtn primary', confirm), ...(op.drawing || op.closed ? [] : [' ', btn('path3d.resume', 'op-path3d-resume', 'pbtn', () => op.resume())]))));
+    out.push(help(t('help.path3d')));
     return out;
   }
   if (op.op === 'pickEdges') {

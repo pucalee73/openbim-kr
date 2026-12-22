@@ -411,6 +411,17 @@ const sweepPath: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
+const xyz: JsonSchema = { type: 'array', items: num, minItems: 3, maxItems: 3 };
+const path3d: JsonSchema = {
+  type: 'object',
+  properties: {
+    points: { type: 'array', items: xyz, minItems: 2 },
+    arcs: { type: 'array', items: { type: 'object', properties: { edge: { type: 'integer', minimum: 0 }, mid: xyz }, required: ['edge', 'mid'], additionalProperties: false } },
+    closed: { const: true },
+  },
+  required: ['points'],
+  additionalProperties: false,
+};
 const formBase = { id: globalId, void: { type: 'boolean' }, profile, arcs, holes };
 const inPlaceForms: JsonSchema = {
   type: 'array',
@@ -425,6 +436,7 @@ const inPlaceForms: JsonSchema = {
         additionalProperties: false,
       },
       { type: 'object', properties: { ...formBase, kind: { const: 'sweep' }, plane: workPlane, path: sweepPath }, required: ['kind', 'profile', 'plane', 'path'], additionalProperties: false },
+      { type: 'object', properties: { ...formBase, kind: { const: 'sweep3d' }, path: path3d }, required: ['kind', 'profile', 'path'], additionalProperties: false },
     ],
   },
 };
@@ -440,7 +452,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "revolve"는 작업면(plane: {z} 수평면 높이 또는 {line:[점,점]} 두 점을 지나는 수직면, 좌표 x = 첫 점에서 거리·y = 높이)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "revolve"는 작업면(plane: {z} 수평면 높이 또는 {line:[점,점]} 두 점을 지나는 수직면, 좌표 x = 첫 점에서 거리·y = 높이)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank },

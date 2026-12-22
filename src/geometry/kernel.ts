@@ -2,7 +2,7 @@
 // 화면·물량에 쓸 솔리드를 레시피에서 만든다. 우리 코드는 이 인터페이스로만 커널을 쓴다 —
 // 지금 구현은 OCCT(occt-wasm, Web Worker), 바꾸더라도 어댑터 하나만 고친다.
 import type { Vec3 } from './workPlane';
-import type { Point2, Profile, SweepPath, WorkPlane } from '../model/types';
+import type { Path3D, Point2, Profile, SweepPath, WorkPlane } from '../model/types';
 
 interface SolidBase {
   /** 빼는 형상 */
@@ -33,8 +33,14 @@ export interface SweepSolid extends SolidBase {
   readonly path: SweepPath;
 }
 
+/** 프로파일을 3D 경로를 따라 밀기 */
+export interface Sweep3DSolid extends SolidBase {
+  readonly kind: 'sweep3d';
+  readonly path: Path3D;
+}
+
 /** 형상 하나 */
-export type SolidForm = ExtrusionSolid | RevolveSolid | SweepSolid;
+export type SolidForm = ExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
 
 /** 솔리드 형상을 모두 합치고(union) 보이드를 모두 뺀다(difference) */
 export interface SolidJob {

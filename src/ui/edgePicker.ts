@@ -1,7 +1,7 @@
 // 기존 모델의 3D 모서리 고르기 (레빗 스윕의 "경로 선택"). 여러 뷰에서 돌려 보며 고르고, 다 고르면 작업면과 선으로 바꾼다.
 // 클릭 = 더하기/빼기, Tab = 같은 높이로 이어진 모서리 전체, Enter = 완료. 앞이 가려진 모서리는 고르지 않는다.
 import * as THREE from 'three';
-import { commonPlane, edgeChain, edgePolyline, type ModelEdge } from '../geometry/modelEdges';
+import { edgeChain, edgePolyline, type ModelEdge } from '../geometry/modelEdges';
 import type { Vec3 } from '../geometry/workPlane';
 import { t, tf } from '../i18n';
 import { addSegmentsHighlight, type HighlightKind } from './highlight';
@@ -13,8 +13,6 @@ export interface EdgePickerHost {
   edges(): ModelEdge[];
   /** 모서리를 가리는 메시들 */
   occluders(): THREE.Mesh[];
-  /** 작업면 높이를 재는 기준 */
-  readonly baseZ: number;
   done(edges: readonly ModelEdge[]): void;
   cancel(): void;
   changed(): void;
@@ -105,7 +103,6 @@ export class EdgePicker {
     if (!set.length) return;
     const add = set.filter((e) => !this.picked.includes(e));
     if (!add.length) for (const e of set) this.picked.splice(this.picked.indexOf(e), 1);
-    else if (!commonPlane([...this.picked, ...add], this.host.baseZ)) return this.host.toast(t('msg.edgesNotPlanar'));
     else this.picked.push(...add);
     this.redraw();
     this.host.changed();

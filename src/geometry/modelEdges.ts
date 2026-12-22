@@ -1,6 +1,6 @@
 // 모델의 실제 모서리(직선·원호)를 골라 스케치 선·스윕 경로로 쓰기 위한 계산 (결정사항 2026-12-22 (3)).
 import { arcPoints, bulgeThrough, loopArea, reverseLoop, withBulge, type Loop } from '../model/profile';
-import type { Point2, WorkPlane } from '../model/types';
+import type { Path3D, Point2, Point3, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { joinOpens } from './sketch2d';
 import { cross3, dot3, planeFrame, toLocal, type Frame, type Vec3 } from './workPlane';
@@ -125,4 +125,32 @@ export function edgeChain(e: ModelEdge, all: readonly ModelEdge[]): ModelEdge[] 
     }
   }
   return out;
+}
+
+/** 고른 모서리들을 이어 3D 경로로 (z는 baseZ에서). 갈라지거나 떨어져 하나로 이어지지 않으면 null */
+export function edgesToPath3d(edges: readonly ModelEdge[], baseZ: number): Path3D | null {
+  const left = [...edges];
+  let chain: { pts: readonly Vec3[] }[] = [left.shift()!];
+  const flip = (e: { pts: readonly Vec3[] }) => ({ pts: [...e.pts].reverse() });
+  const head = () => chain[0]!.pts[0]!;
+  const tail = () => chain.at(-1)!.pts.at(-1)!;
+  while (left.length) {
+    const i = left.findIndex((e) => [start(e), end(e)].some((p) => same(p, tail()) || same(p, head())));
+    if (i < 0) return null;
+    const e = left.splice(i, 1)[0]!;
+    if (same(start(e), tail())) chain.push(e);
+    else if (same(end(e), tail())) chain.push(flip(e));
+    else if (same(end(e), head())) chain.unshift(e);
+    else chain.unshift(flip(e));
+  }
+  const closed = chain.length > 1 && same(head(), tail());
+  // 닫힌 경로는 위에서 볼 때 반시계 (단면의 오른쪽 = 바깥)
+  if (closed && chain.reduce((s, e) => s + e.pts[0]![0] * e.pts.at(-1)![1] - e.pts.at(-1)![0] * e.pts[0]![1], 0) < 0) chain = chain.reverse().map(flip);
+  const local = (p: Vec3): Point3 => [p[0], p[1], p[2] - baseZ];
+  const rp = (p: Vec3): Point3 => local(p).map((v) => roundInput(v)) as unknown as Point3;
+  const points = [...chain.map((e) => rp(e.pts[0]!)), ...(closed ? [] : [rp(tail())])];
+  const arcs = chain.flatMap((e, edge) => (e.pts.length === 3 ? [{ edge, mid: local(e.pts[1]!) }] : []));
+  // 갈림길: 같은 점을 두 번 지남
+  if (points.some((p, i) => points.some((q, j) => j > i && same(p, q)))) return null;
+  return { points, ...(arcs.length ? { arcs } : {}), ...(closed ? { closed: true as const } : {}) };
 }

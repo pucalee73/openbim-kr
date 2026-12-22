@@ -87,7 +87,7 @@ export interface ExtrusionRecipe {
  * 프로파일을 요소 기준면(레벨 + 기준 간격띄우기)에서 start → end 높이로 압출한다.
  * id는 레시피 안에서 형상을 가리키는 식별자(스케치 편집·선택용, GlobalId 형식). IFC 객체는 아님.
  */
-export type InPlaceForm = ExtrusionForm | RevolveForm | SweepForm;
+export type InPlaceForm = ExtrusionForm | RevolveForm | SweepForm | Sweep3DForm;
 
 interface FormBase {
   readonly id: GlobalId;
@@ -132,6 +132,22 @@ export interface SweepForm extends FormBase {
   readonly kind: 'sweep';
   readonly plane: WorkPlane;
   readonly path: SweepPath;
+}
+
+/** 모델 좌표 점 (z는 요소 기준면에서) */
+export type Point3 = readonly [number, number, number];
+
+/** 3D 경로: 점마다 높이가 다를 수 있다. 원호는 세 점(변의 시작·mid·끝)으로, 어느 평면에든 놓일 수 있음 */
+export interface Path3D {
+  readonly points: readonly Point3[];
+  readonly arcs?: readonly { readonly edge: number; readonly mid: Point3 }[];
+  readonly closed?: true;
+}
+
+/** 3D 경로 스윕 (난간 등). 단면 좌표는 스윕과 같고, 단면은 늘 똑바로 선다 (src/geometry/path3d.ts) */
+export interface Sweep3DForm extends FormBase {
+  readonly kind: 'sweep3d';
+  readonly path: Path3D;
 }
 
 /** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자른다) */

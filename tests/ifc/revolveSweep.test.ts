@@ -39,6 +39,8 @@ it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 CSG
     { profile: rect(0, 6000, 4000, 9000), end: 300 },
     { kind: 'sweep', void: true, plane: { z: 300 }, path: { points: rect(500, 6500, 3500, 8500), closed: true }, profile: rect(-50, -100, 50, 100) },
   ]);
+  // 난간: 경사 → 참 → 경사진 채로 꺾임
+  add('난간', [{ kind: 'sweep3d', path: { points: [[0, 12000, 900], [3000, 12000, 2700], [4000, 12000, 2700], [4000, 15000, 4500], [6000, 15000, 5700]] }, profile: rect(-30, -20, 30, 20) }]);
   expect(validateModel(doc, registry)).toEqual([]);
 
   const k = await OcctKernel.init();
@@ -50,7 +52,7 @@ it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 CSG
   expect(() => exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), opts)).toThrow('메시가 없음');
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry, solids), opts);
   expect(ifc.match(/=IFCREVOLVEDAREASOLID/g)).toHaveLength(2);
-  expect(ifc.match(/=IFCTRIANGULATEDFACESET/g)).toHaveLength(2);
+  expect(ifc.match(/=IFCTRIANGULATEDFACESET/g)).toHaveLength(3);
   expect(ifc).toContain("'Body','Tessellation'");
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, 'revolve-sweep.ifc'), ifc);

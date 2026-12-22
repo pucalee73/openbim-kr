@@ -169,7 +169,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const forms: readonly SolidForm[] = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
     const items = forms.map((f, i) => {
       if (f.kind === 'revolve') return revolved(f);
-      if (f.kind !== 'sweep') return extruded(f.profile, f.z0, f.z1);
+      if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
       if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${el.name}`);
       return faceSet(mesh);
@@ -183,7 +183,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const csg = item !== solids[0];
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${style}),$)`);
-    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : forms.find((f) => !f.void)!.kind === 'sweep' ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
     const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
     const proxy = E(
