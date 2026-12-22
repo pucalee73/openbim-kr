@@ -64,3 +64,36 @@ describe('OCCT 솔리드 만들기', () => {
   });
 });
 
+
+describe('OCCT 모서리선: 접선으로 이어진 면 사이는 안 그림', () => {
+  /** 선분 쌍 중 수직선(x,y가 같은)의 (x,y) 목록 */
+  const verticals = (edges: Float32Array) => {
+    const out = new Set<string>();
+    for (let i = 0; i < edges.length; i += 6) {
+      if (Math.abs(edges[i]! - edges[i + 3]!) < 1e-3 && Math.abs(edges[i + 1]! - edges[i + 4]!) < 1e-3 && Math.abs(edges[i + 2]! - edges[i + 5]!) > 1)
+        out.add(`${Math.round(edges[i]!)},${Math.round(edges[i + 1]!)}`);
+    }
+    return out;
+  };
+
+  it('직선에 접하는 반원(D자) + 보이드: 직선·호 이음 수직선 없음, 꺾인 모서리는 있음', () => {
+    // D자: (0,0)→(2000,0) 직선, (2000,0)→(2000,2000) 오른쪽 반원(접선으로 이어짐), (2000,2000)→(0,2000), (0,2000)→(0,0)
+    const profile = loopToProfile([[0, 0], [2000, 0, 1], [2000, 2000], [0, 2000]]);
+    const r = buildSolid(k, { forms: [{ void: false, profile, z0: 0, z1: 3000 }, box(rect(200, 200, 600, 600), 0, 3000, true)] });
+    const v = verticals(r.edges);
+    expect(v.has('2000,0')).toBe(false);
+    expect(v.has('2000,2000')).toBe(false);
+    expect(v.has('0,0')).toBe(true);
+    expect(v.has('0,2000')).toBe(true);
+    expect(v.has('200,200')).toBe(true); // 보이드 구멍의 모서리
+  });
+
+  it('원기둥 − 보이드: 옆면에 수직선(반원 이음·이음매) 없음', () => {
+    const r = buildSolid(k, { forms: [circle([0, 0], 1000, 0, 3000), box(rect(-200, -200, 200, 200), 0, 3000, true)] });
+    const v = [...verticals(r.edges)].filter((s) => {
+      const [x, y] = s.split(',').map(Number) as [number, number];
+      return Math.hypot(x, y) > 900;
+    });
+    expect(v).toEqual([]);
+  });
+});

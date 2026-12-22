@@ -457,3 +457,57 @@ test('시작-끝-반지름 호: 이어진 선에 접하는 호 가까이 커서�
   const b2 = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.chain[1][2]);
   expect(Math.abs(b2 - Math.tan(Math.PI / 8))).toBeGreaterThan(0.05);
 });
+
+test('3D 모서리선: 접선으로 이어진 면 사이엔 선 없음, 곡면은 윤곽선(보는 방향 따라)', async ({ page }) => {
+  const made = await page.evaluate(async () => {
+    const o = (window as any).__openbim;
+    const levelId = o.store.query().levels()[0].id;
+    const circle = { profile: [[1000, 0], [-1000, 0]], arcs: [{ edge: 0, mid: [0, 1000] }, { edge: 1, mid: [0, -1000] }] };
+    const D = { profile: [[3000, -1000], [5000, -1000], [5000, 1000], [3000, 1000]], arcs: [{ edge: 1, mid: [6000, 0] }] };
+    const a = o.app.run({ command: 'extrusion.create', args: { levelId, ...circle, height: 3000 } });
+    // 인플레이스: D자 솔리드 − 네모 보이드 (OCCT)
+    const b = o.app.run({
+      command: 'inPlace.create',
+      args: { levelId, forms: [{ ...D, start: 0, end: 3000 }, { profile: [[3300, -300], [3900, -300], [3900, 300], [3300, 300]], start: 0, end: 3000, void: true }] },
+    });
+    return [a.result.elementId, b.result.elementId];
+  });
+  await page.waitForFunction(() => !(window as any).__openbim.app.modelView?.busy, null, { timeout: 30000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  const look = async (theta: number, phi: number) =>
+    page.evaluate(
+      ([ids, theta, phi]) => {
+        const o = (window as any).__openbim;
+        const v = o.viewport;
+        v.view.theta = theta;
+        v.view.phi = phi;
+        v.view.target.set(2500, 0, 1500);
+        v.view.halfHeight = 4500;
+        v.updateCamera();
+        const mv = o.app.modelView;
+        return (ids as string[]).map((id) => {
+          const m = mv.meshes.get(id);
+          const sil = m.children.find((c: any) => c.userData.silhouette);
+          const e = Array.from(m.children[0].geometry.getAttribute('position').array as Float32Array) as number[];
+          // 수직 모서리선 (x,y)
+          const vs: string[] = [];
+          for (let i = 0; i < e.length; i += 6) if (Math.abs(e[i]! - e[i + 3]!) < 1e-3 && Math.abs(e[i + 1]! - e[i + 4]!) < 1e-3 && Math.abs(e[i + 2]! - e[i + 5]!) > 1) vs.push(`${Math.round(e[i]!)},${Math.round(e[i + 1]!)}`);
+          return { sil: sil ? sil.geometry.getAttribute('position').count / 2 : 0, vs: [...new Set(vs)].sort() };
+        });
+      },
+      [made, theta, phi] as const,
+    );
+  const iso = await look(-Math.PI / 3, Math.PI / 4);
+  await page.screenshot({ path: 'test-results/edges-iso.png' });
+  // 원기둥: 수직 모서리선 없음, 윤곽선 두 줄
+  expect(iso[0]!.vs).toEqual([]);
+  expect(iso[0]!.sil).toBeGreaterThanOrEqual(2);
+  // D자 − 보이드: 직선·호 접선 자리(5000,±1000)엔 선 없음, 꺾인 모서리(3000,±1000)와 보이드 모서리는 있음
+  expect(iso[1]!.vs).not.toContain('5000,-1000');
+  expect(iso[1]!.vs).not.toContain('5000,1000');
+  expect(iso[1]!.vs).toEqual(expect.arrayContaining(['3000,-1000', '3000,1000', '3300,-300']));
+  expect(iso[1]!.sil).toBeGreaterThanOrEqual(1);
+  // 위에서 보면 옆면 윤곽선 없음
+  const top = await look(-Math.PI / 2, Math.PI / 2 - 1e-4);
+  expect(top[0]!.sil).toBe(0);
+});
