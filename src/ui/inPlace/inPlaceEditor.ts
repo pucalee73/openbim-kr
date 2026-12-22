@@ -8,7 +8,8 @@ import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
 import { checkPlane, checkRevolve, formSpan, isExtrusionForm, solidForm } from '../../model/forms';
-import { pathLoop, planeFrame, toWorld } from '../../geometry/workPlane';
+import type { ModelEdge } from '../../geometry/modelEdges';
+import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
 import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop } from '../../model/profile';
 import { roundTo } from '../format';
 import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
@@ -81,6 +82,7 @@ export class InPlaceEditor {
   private readonly pickMeshes: THREE.Mesh[] = [];
   private resultKey = '';
   private result: THREE.Mesh | null = null;
+  private resultCurves: SolidResult['curves'] = [];
   /** 커널 결과의 체적 (mm³) */
   volume: number | null = null;
   /** 결과 솔리드 개수 (0이면 보이드가 다 덮음) */
@@ -281,6 +283,11 @@ export class InPlaceEditor {
     return this.forms.filter((f): f is ExtrusionForm => f.id !== this.hidden && isExtrusionForm(f)).map((f) => this.extrusionShape(f));
   }
 
+  /** 편집 중인 결과(불리언 뒤)의 실제 모서리 */
+  edges(): ModelEdge[] {
+    return this.resultCurves.map((pts) => ({ owner: 'inPlace', pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + this.setup.baseZ]) }));
+  }
+
   /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
   pick(ev: { clientX: number; clientY: number }): GlobalId | null {
     const voids = this.pickMeshes.filter((m) => m.userData.void);
@@ -394,6 +401,7 @@ export class InPlaceEditor {
     this.resultKey = key;
     if (!job.forms.some((f) => !f.void)) {
       this.setResult(null);
+      this.resultCurves = [];
       this.volume = null;
       this.solids = null;
       return;
@@ -405,6 +413,7 @@ export class InPlaceEditor {
         m.position.z = this.setup.baseZ;
         this.setResult(m);
         this.applyClip();
+        this.resultCurves = r.curves;
         this.volume = r.volume;
         this.solids = r.solids;
         this.host.vp.requestRender();

@@ -3,6 +3,7 @@ import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'oc
 import { arcMid, bulgeOf, reverseRing, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
 import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type SweepSolid } from '../kernel';
+import { classifyCurve } from '../modelEdges';
 import { carryFrame, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
 
 const V = (x: number, y: number, z: number) => ({ x, y, z });
@@ -102,6 +103,7 @@ export function buildSolid(k: OcctKernel, job: SolidJob): SolidResult {
       normals: mesh ? mesh.normals.slice() : new Float32Array(),
       indices: mesh ? mesh.indices.slice() : new Uint32Array(),
       edges: wire ? polylinesToSegments(wire.points, wire.edgeGroups, keep) : new Float32Array(),
+      curves: wire && keep ? edgeCurves(k, shape, wire.edgeGroupsIndexed, keep) : [],
       volume,
       solids: n,
       zRange: bb ? [bb.zmin, bb.zmax] : null,
@@ -110,6 +112,26 @@ export function buildSolid(k: OcctKernel, job: SolidJob): SolidResult {
   } finally {
     k.releaseAll(); // 이 작업에서 만든 형상을 모두 회수 (결과는 복사해 둠)
   }
+}
+
+/** 그리는 모서리의 곡선. 커브 종류를 묻지 않고 점을 찍어 가린다 — 스윕이 만든 곧은 B스플라인도 직선으로 */
+function edgeCurves(k: OcctKernel, shape: ShapeHandle, indexed: Int32Array, keep: Set<number>): Vec3[][] {
+  const edges = k.getSubShapes(shape, 'edge');
+  const out: Vec3[][] = [];
+  for (const g of keep) {
+    const e = edges[indexed[g]!]!;
+    const { first, last } = k.curveParameters(e);
+    const at = (t: number): Vec3 => {
+      const p = k.curvePointAtParam(e, first + (last - first) * t);
+      return [p.x, p.y, p.z];
+    };
+    const spans = k.curveIsClosed(e) ? ([[0, 0.5], [0.5, 1]] as const) : ([[0, 1]] as const);
+    for (const [a, b] of spans) {
+      const c = classifyCurve([0, 0.25, 0.5, 0.75, 1].map((t) => at(a + (b - a) * t)));
+      if (c) out.push(c);
+    }
+  }
+  return out;
 }
 
 /** 두 면의 법선이 이 각도 안이면 접선으로 이어진 것(모서리선 안 그림) */

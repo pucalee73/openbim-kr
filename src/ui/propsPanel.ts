@@ -11,6 +11,7 @@ import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { FormChange, InPlaceEditor } from './inPlace/inPlaceEditor';
+import type { EdgePicker } from './edgePicker';
 import type { SectionBox } from './sectionBox';
 import type { FormSketchInfo, SketchController, SketchTool } from './sketch/sketchTool';
 import type { TransformOptions, TransformTool } from './transformTool';
@@ -333,14 +334,20 @@ function checkbox(label: string, value: boolean, onChange: (v: boolean) => void,
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool, opt: TransformOptions, changed: () => void, levelPlane: () => void): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker, opt: TransformOptions, changed: () => void, confirm: () => void): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   if (op.op === 'workPlane') {
     const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
-    b.addEventListener('click', levelPlane);
+    b.addEventListener('click', confirm);
     out.push(row(t('props.workPlane'), b), help(t('help.workPlane')));
+    return out;
+  }
+  if (op.op === 'pickEdges') {
+    const b = h('button', { class: 'pbtn primary', text: t('op.pickEdges.done'), 'data-testid': 'op-edges-done' });
+    b.addEventListener('click', confirm);
+    out.push(row(t('props.pickedEdges'), ro(tf('props.count', { n: op.picked.length })), 'prop-picked-edges'), row('', b), help(t('help.pickEdges')));
     return out;
   }
   out.push(help(t('help.op')));

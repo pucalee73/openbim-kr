@@ -1,6 +1,7 @@
 // 형상 커널 인터페이스 (결정사항 2026-12-20 (3)).
 // 화면·물량에 쓸 솔리드를 레시피에서 만든다. 우리 코드는 이 인터페이스로만 커널을 쓴다 —
 // 지금 구현은 OCCT(occt-wasm, Web Worker), 바꾸더라도 어댑터 하나만 고친다.
+import type { Vec3 } from './workPlane';
 import type { Point2, Profile, SweepPath, WorkPlane } from '../model/types';
 
 interface SolidBase {
@@ -47,6 +48,8 @@ export interface SolidResult {
   readonly indices: Uint32Array;
   /** 모서리 선분 (두 점씩 XYZ) — 같은 면 정리 뒤의 실제 모서리 */
   readonly edges: Float32Array;
+  /** 그리는 모서리의 정확한 곡선: 점 둘 = 직선, 셋 = 원호(시작·중간·끝). 원은 반원 둘. 다른 곡선은 빠짐 */
+  readonly curves: readonly (readonly Vec3[])[];
   /** 정확한 체적 (mm³, B-rep 기준) */
   readonly volume: number;
   /** 결과 솔리드 개수 (떨어진 덩어리가 있으면 2 이상, 모두 잘려 나가면 0) */
