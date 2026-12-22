@@ -2,7 +2,9 @@
 // - 꺾인 모서리만 그린다. 직선과 호가 접선으로 이어지는 자리(부드러운 면 사이)에는 선을 긋지 않는다.
 // - 곡면은 보는 방향에 따라 윤곽선(실루엣)을 그린다 — 원기둥 옆면의 양쪽 가장자리처럼.
 import * as THREE from 'three';
-import { arcInfo, bulgeOf, tessellateLoop, xy, type Loop } from '../model/profile';
+import type { ModelEdge } from '../geometry/modelEdges';
+import type { Vec3 } from '../geometry/workPlane';
+import { arcInfo, arcMid, bulgeOf, tessellateLoop, xy, type Loop } from '../model/profile';
 
 /** 두 변이 이 각도 안으로 이어지면 접선(부드러움) */
 const SMOOTH_DEG = 1;
@@ -54,6 +56,22 @@ export function extrusionEdges(loops: readonly Loop[], height: number): Float32A
     });
   }
   return new Float32Array(out);
+}
+
+/** 익스트루전의 실제 모서리 (모서리 선택용) */
+export function extrusionModelEdges(owner: string, s: { readonly loop: Loop; readonly holes: readonly Loop[]; readonly baseZ: number; readonly height: number }): ModelEdge[] {
+  const out: ModelEdge[] = [];
+  const [z0, z1] = [s.baseZ, s.baseZ + s.height];
+  for (const l of [s.loop, ...s.holes]) {
+    l.forEach((v, i) => {
+      const w = l[(i + 1) % l.length]!;
+      const b = bulgeOf(v);
+      const m = b ? [arcMid(v, w, b)] : [];
+      for (const z of [z0, z1]) out.push({ owner, pts: [xy(v), ...m, xy(w)].map((p): Vec3 => [p[0], p[1], z]) });
+      if (isSharpCorner(l, i)) out.push({ owner, pts: [[v[0], v[1], z0], [v[0], v[1], z1]] });
+    });
+  }
+  return out;
 }
 
 /**

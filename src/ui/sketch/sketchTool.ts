@@ -1258,7 +1258,8 @@ export class SketchController {
       const [a, b] = [e.seg[0]!, e.seg[1]!];
       const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
       for (const z of [...e.zs, this.z]) {
-        const d = this.screenDist(m, pts, z);
+        // 화면에서 겹치면 스케치 면에 내린 선보다 실제 높이의 (보이는) 모서리를 먼저
+        const d = this.screenDist(m, pts, z) + (e.zs.includes(z) ? 0 : 3);
         if (d < best) {
           best = d;
           res = e;

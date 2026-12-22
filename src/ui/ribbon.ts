@@ -69,6 +69,8 @@ const I = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><path d="M3 15h5v5H3z" fill="#fbe0c8"/><path d="M3 15l4-3M8 15l3-2.5M8 20l6-4.5M7 12c5-3.500 7-4 8-9M11 12.500c4-2 7-4 9-9.500M14 15.500c4-2 6-5 7.500-9M15 3h5l1.500 3.500" stroke-dasharray="2.2 1.6"/></svg>',
   axis: '<svg viewBox="0 0 24 24" fill="none" stroke="#2f9e44" stroke-width="1.8"><path d="M5 21L19 3" stroke-dasharray="6 2 1.500 2"/><path d="M8 8a6 6 0 0 1 7-3M16 16a6 6 0 0 1-7 3" stroke="currentColor" stroke-width="1.4"/></svg>',
   plane: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 3l11 4v14L7 17z" fill="#cfe0f7"/><path d="M2 19h20" stroke-dasharray="2.500 1.600"/></svg>',
+  pickEdges:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 8l9-5 9 4v10l-9 5-9-4zM3 8l9 4v10M21 7l-9 5"/><path d="M3 8l9 4 9-5" stroke="#1f6fd1" stroke-width="2.800"/></svg>',
   path: '<svg viewBox="0 0 24 24" fill="none" stroke="#c800c8" stroke-width="1.800"><path d="M4 20V11h7c5 0 8-3 8-8"/><circle cx="4" cy="20" r="1.600" fill="#fff"/></svg>',
   cancel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
@@ -136,6 +138,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'tool-pick', label: 'tool.pick', title: 'tool.pick.title', icon: I.pick },
       { id: 'tool-axis', label: 'tool.axis', title: 'tool.axis.title', icon: I.axis },
       { id: 'sk-plane', label: 'op.workPlane', title: 'op.workPlane.title', icon: I.plane },
+      { id: 'sk-pickEdges', label: 'op.pickEdges', title: 'op.pickEdges.title', icon: I.pickEdges },
     ],
   },
   {

@@ -513,5 +513,17 @@
   "msg.fileInEdit": { "label": "편집을 먼저 끝내세요 — 스케치 [완료], 인플레이스 [모델 완료] 뒤에 저장·열기를 할 수 있습니다" },
   "msg.fileTooNew": { "label": "더 새 버전에서 저장한 파일입니다 — 페이지를 새로고침한 뒤 다시 여세요" },
   "msg.fileNotObm": { "label": ".obm 파일이 아닙니다" },
-  "msg.fileDamaged": { "label": "파일이 손상되어 열 수 없습니다" }
+  "msg.fileDamaged": { "label": "파일이 손상되어 열 수 없습니다" },
+  "op.pickEdges": { "label": "모서리 선택" },
+  "op.pickEdges.title": { "label": "모서리 선택 — 기존 모델의 3D 모서리를 스윕 경로로" },
+  "op.pickEdges.done": { "label": "선택 완료 (Enter)" },
+  "hint.pickEdges": { "label": "경로로 쓸 모서리 클릭 · Tab = 같은 높이로 이어진 모서리 모두 · Shift+휠 드래그로 돌려 보기 · Esc 취소" },
+  "hint.pickEdges.more": { "label": "모서리 {n}개 선택됨 — 이어지는 모서리 더 클릭(다시 클릭 = 빼기) · Enter 완료 · Esc 비우기" },
+  "hint.pickEdges.chain": { "label": "이어진 모서리 모두 — 클릭하면 한꺼번에 선택 · Tab 다시 누르면 하나" },
+  "help.pickEdges": { "label": "고른 모서리가 놓인 면이 작업면이 됨 — 모두 같은 높이거나 한 수직면 위에 있어야 함. 완료하면 경로 스케치로 넘어가 더 고칠 수 있음. 가져온 선은 원래 모서리와 이어져 있지 않음(모델을 바꿔도 따라가지 않음)" },
+  "props.pickedEdges": { "label": "고른 모서리" },
+  "msg.edgesNotPlanar": { "label": "고른 모서리와 한 면 위에 있지 않습니다 — 경로는 수평면이나 수직면 하나에 놓여야 합니다" },
+  "msg.pickEdgesNone": { "label": "모서리를 하나 이상 고르세요" },
+  "msg.noEdges": { "label": "고를 수 있는 모서리가 없습니다" },
+  "msg.pathFromEdges": { "label": "모서리를 경로로 가져옴 — 고칠 것이 없으면 [완료]" }
 }

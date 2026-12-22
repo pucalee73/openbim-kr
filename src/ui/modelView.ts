@@ -11,7 +11,9 @@ import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../m
 import type { ModelStore } from '../model/store';
 import type { Profile } from '../model/types';
 import type { Viewport } from './viewport';
-import { extrusionEdges, silhouetteCandidates, silhouetteSegments } from './edgeLines';
+import type { ModelEdge } from '../geometry/modelEdges';
+import type { Vec3 } from '../geometry/workPlane';
+import { extrusionEdges, extrusionModelEdges, silhouetteCandidates, silhouetteSegments } from './edgeLines';
 
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
 export interface ExtrusionShape {
@@ -125,6 +127,16 @@ export class ModelView {
       for (let i = 0; i < n; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) push(pos, at(i + a)), push(pos, at(i + b));
     }
     return new Float32Array(out);
+  }
+
+  /** 요소의 실제 모서리 (직선·원호, 절대 좌표). 커널 요소는 계산이 끝난 뒤에만 */
+  edgesOf(id: GlobalId): ModelEdge[] {
+    const q = this.store.query();
+    const el = q.get(id, 'element');
+    if (!el || this.meshes.get(id)?.visible === false) return [];
+    if (!needsKernel(el)) return this.shapesOf(id).flatMap((s) => extrusionModelEdges(id, s));
+    const z = q.baseZ(el, this.store.registry);
+    return (this.results.get(id)?.curves ?? []).map((pts) => ({ owner: id, pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + z]) }));
   }
 
   /** 형상 커널 결과(불리언 요소만). 아직이면 undefined */
