@@ -9,7 +9,7 @@ import { buildSolid } from '../../src/geometry/occt/buildSolid';
 import { circleLoop } from '../../src/geometry/sketch2d';
 import { planeFrame, sweepProfileFrame, toLocal, toWorld } from '../../src/geometry/workPlane';
 import { createEmptyModel, normalizeForms, type InPlaceFormInput } from '../../src/model/factory';
-import { solidForm, transformForm } from '../../src/model/forms';
+import { raiseForm, solidForm, transformForm } from '../../src/model/forms';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { loopToProfile } from '../../src/model/profile';
 import { ModelStore } from '../../src/model/store';
@@ -126,5 +126,35 @@ describe('이동·대칭·검사 (명령)', () => {
     expect(go({ ...Q, startAngle: 0, endAngle: 400 }).ok).toBe(false);
     expect(go({ ...L, path: { points: [[0, 0], [0, 0]] } }).ok).toBe(false);
     expect(go({ ...L, end: 100 }).ok).toBe(false); // 다른 종류의 값이 섞임
+  });
+});
+
+describe('형상 하나를 높이로 옮기기', () => {
+  it('어느 작업면의 형상이든 그대로 dz만큼 올라간다', () => {
+    const line = [[0, 0], [1000, 1000]] as const;
+    const profile = rect(100, 200, 300, 500);
+    const list = normalizeForms([
+      { profile, start: 500, end: -100 },
+      { kind: 'revolve', plane: { z: 50 }, axis: [[0, 0], [0, 100]], startAngle: 0, endAngle: 90, profile },
+      { kind: 'revolve', plane: { line }, axis: [[0, 0], [0, 100]], startAngle: 0, endAngle: 200, profile },
+      { kind: 'sweep', plane: { z: 0 }, path: { points: [[0, 0], [1000, 0], [1000, 1000]] }, profile: rect(-20, -20, 20, 40) },
+      { kind: 'sweep', plane: { line }, path: { points: [[0, 0], [1000, 0], [2000, 1000]], arcs: [{ edge: 1, mid: [1700, 300] }] }, profile: rect(-20, -20, 20, 40) },
+      { kind: 'sweep3d', path: { points: [[0, 0, 0], [1000, 0, 0], [1000, 1000, 800]] }, profile: rect(-20, -20, 20, 40) },
+    ] as InPlaceFormInput[]);
+    for (const f of list) {
+      const a = buildSolid(k, { forms: [solidForm(f)] });
+      const b = buildSolid(k, { forms: [solidForm(raiseForm(f, 1234.5))] });
+      expect(b.volume / a.volume).toBeCloseTo(1, 6);
+      const zs = (p: Float32Array) => {
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (let i = 2; i < p.length; i += 3) (lo = Math.min(lo, p[i]!)), (hi = Math.max(hi, p[i]!));
+        return [lo, hi];
+      };
+      const [z0, z1] = [zs(a.positions), zs(b.positions)];
+      expect(z1[0]! - z0[0]!).toBeCloseTo(1234.5, 1);
+      expect(z1[1]! - z0[1]!).toBeCloseTo(1234.5, 1);
+    }
+    expect(raiseForm(list[0]!, 100)).toMatchObject({ start: 600, end: 0 });
   });
 });

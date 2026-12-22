@@ -82,6 +82,20 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
   return { ...f, plane, path, profile: flip ? transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : f.profile };
 }
 
+/** 형상 하나를 높이로 옮김 (id 유지). 수직 작업면은 세로가 높이라 면 안의 좌표를 올린다. 스윕 단면은 경로 기준이라 그대로 */
+export function raiseForm(f: InPlaceForm, dz: number): InPlaceForm {
+  if (!dz) return f;
+  if (isExtrusionForm(f)) return { ...f, start: roundInput(f.start + dz), end: roundInput(f.end + dz) };
+  if (f.kind === 'sweep3d') {
+    const up = (p: Point3): Point3 => [p[0], p[1], roundInput(p[2] + dz)];
+    return { ...f, path: { ...f.path, points: f.path.points.map(up), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1], a.mid[2] + dz] as const })) } : {}) } };
+  }
+  if ('z' in f.plane) return { ...f, plane: { z: roundInput(f.plane.z + dz) } };
+  const up = (p: Point2): Point2 => [p[0], roundInput(p[1] + dz)];
+  if (f.kind === 'revolve') return { ...f, axis: [up(f.axis[0]), up(f.axis[1])] as const, profile: transformProfile(f.profile, { kind: 'move', d: [0, dz] }) };
+  return { ...f, path: { ...f.path, points: f.path.points.map(up), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1] + dz] as const })) } : {}) } };
+}
+
 function transform3d(f: Sweep3DForm, T: PlaneTransform): Sweep3DForm {
   const raw = (p: Point3): Point3 => {
     const [x, y] = transformPoint([p[0], p[1]], T);
