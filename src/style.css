@@ -125,6 +125,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 /* 박스 선택 */
 .select-box { position: absolute; display: none; border: 1px solid #1f6fd1; background: rgba(31, 111, 209, .08); pointer-events: none; }
 .select-box.crossing { border-style: dashed; background: rgba(46, 139, 87, .08); border-color: #2e8b57; }
+.prow:has(input.chk) { grid-template-columns: 1fr 34px; }
+.prow:has(input.chk) label { cursor: pointer; }
 .prow input.chk { width: auto; margin-left: auto; display: block; }
 
 /* 레벨 목록 (작업 4) */

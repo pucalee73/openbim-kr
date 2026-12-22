@@ -25,6 +25,7 @@ export interface PropsActions {
   /** 모델 인플레이스 편집: 고른 형상의 시작·끝·솔리드/보이드 */
   formParam(change: FormChange): void;
   toast(msg: string): void;
+  refresh(): void;
   /** 레벨 (작업 4) */
   readonly activeLevelId: GlobalId | null;
   setActiveLevel(id: GlobalId): void;
@@ -184,6 +185,10 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   );
   out.push(sec(t('props.sketchSection')));
   out.push(row(t('props.tool'), ro(t(TOOL_NAME[sk.tool])), 'prop-tool'));
+  if (sk.tool === 'pick' && sk.canPickHeight) {
+    out.push(checkbox(t('props.pickHeight'), sk.options.pickHeight, (v) => ((sk.options.pickHeight = v), sk.redraw(), act.refresh()), 'opt-pick-height'));
+    out.push(help(t('help.pickHeight')));
+  }
   if (sk.tool === 'polygon') out.push(row(t('props.sides'), numberInput(sk.options.sides, (v) => act.sketchParam('sides', v), 'prop-sides', { step: '1', min: '3', max: '64' })));
   if (sk.tool === 'offset') out.push(row(`${t('props.offsetDistance')} (mm)`, numberInput(sk.options.offset, (v) => act.sketchParam('offset', v), 'prop-offset')));
   if (sk.tool === 'fillet') out.push(row(`${t('props.filletRadius')} (mm)`, numberInput(sk.options.fillet, (v) => act.sketchParam('fillet', v), 'prop-fillet')));
@@ -340,7 +345,9 @@ function checkbox(label: string, value: boolean, onChange: (v: boolean) => void,
     onChange(box.checked);
     box.blur();
   });
-  return row(label, box);
+  const r = row(label, box);
+  r.querySelector('label')?.addEventListener('click', () => box.click());
+  return r;
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */

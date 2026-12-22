@@ -25,6 +25,14 @@ export interface SketchState {
   readonly axis: readonly [Point2, Point2] | null;
   /** 회전축 첫 점 */
   readonly axisStart: Point2 | null;
+  /** 선 선택이 작업면을 옮겼으면 그 전후 (실행 취소·다시 실행 때 작업면도 함께 되돌린다) */
+  readonly lift?: { readonly from: PlaneHeight; readonly to: PlaneHeight };
+}
+
+/** 수평 작업면의 절대 높이와 익스트루전 시작 */
+export interface PlaneHeight {
+  readonly z: number;
+  readonly baseOffset: number;
 }
 
 export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null, axis: null, axisStart: null };
