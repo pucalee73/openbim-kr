@@ -292,12 +292,12 @@ function transformed(el: Element, T: PlaneTransform): Element {
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
 }
 
-/** 요소를 복사한다: 새 GlobalId, 같은 레벨 포함 관계, 같은 유형 지정 관계 */
-function copyElement(tx: Transaction, el: Element, T: PlaneTransform, newId: () => GlobalId): GlobalId {
+/** 요소를 placed 값(변환한 것)으로 복사한다: 새 GlobalId, 같은 레벨 포함 관계, 같은 유형 지정 관계 */
+function copyElement(tx: Transaction, el: Element, placed: Element, newId: () => GlobalId): GlobalId {
   const q = tx.query();
   const level = q.levelOf(el.id);
   if (!level) throw new CommandError('element.noLevel', `레벨에 속하지 않은 요소: ${el.id}`);
-  const copy: Element = { ...transformed(el, T), id: newId() };
+  const copy: Element = { ...placed, id: newId() };
   const out: Entity[] = [copy, relation('contains', level.id, copy.id, newId)];
   const type = q.typeOf(el.id);
   if (type) out.push(relation('definesByType', type.id, copy.id, newId));
@@ -313,31 +313,41 @@ function elementsOf(tx: Transaction, list: readonly GlobalId[]): Element[] {
   });
 }
 
+/** 이동 벡터: [dx, dy] 또는 높이까지 [dx, dy, dz] */
+export type MoveDelta = Point2 | readonly [number, number, number];
+const moveDelta: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3 };
+
+/** delta의 k배만큼 옮긴 요소 값. 높이는 레벨을 그대로 두고 기준 간격띄우기로 */
+function movedBy(el: Element, delta: MoveDelta, k = 1): Element {
+  const next = transformed(el, { kind: 'move', d: [delta[0] * k, delta[1] * k] });
+  const dz = (delta[2] ?? 0) * k;
+  return dz ? { ...next, params: { ...next.params, baseOffset: roundInput(Number(next.params.baseOffset ?? 0) + dz) } } : next;
+}
+
 export interface ElementsMoveArgs {
   ids: GlobalId[];
-  delta: Point2;
+  delta: MoveDelta;
 }
 
 export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: GlobalId[] }>({
   name: 'elements.move',
   termKey: 'command.elements.move',
-  description: '요소를 레벨 평면에서 delta(mm)만큼 옮긴다. 레벨·높이·파라미터는 그대로.',
+  description: '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다.',
   argsSchema: {
     type: 'object',
-    properties: { ids, delta: point2 },
+    properties: { ids, delta: moveDelta },
     required: ['ids', 'delta'],
     additionalProperties: false,
   },
   run(args, { tx }) {
-    const T: PlaneTransform = { kind: 'move', d: args.delta };
-    for (const el of elementsOf(tx, args.ids)) tx.put(transformed(el, T));
+    for (const el of elementsOf(tx, args.ids)) tx.put(movedBy(el, args.delta));
     return { elementIds: args.ids };
   },
 });
 
 export interface ElementsCopyArgs {
   ids: GlobalId[];
-  delta: Point2;
+  delta: MoveDelta;
   /** 같은 간격으로 몇 개 (기본 1) */
   count?: number;
 }
@@ -349,7 +359,7 @@ export const elementsCopy = defineCommand<ElementsCopyArgs, { elementIds: Global
     '요소를 delta(mm)만큼 떨어진 곳에 복사한다. count개면 delta, 2·delta … 에 놓는다. 복사본은 새 GlobalId, 같은 레벨·유형·이름·파라미터.',
   argsSchema: {
     type: 'object',
-    properties: { ids, delta: point2, count: { type: 'integer', minimum: 1, maximum: 1000 } },
+    properties: { ids, delta: moveDelta, count: { type: 'integer', minimum: 1, maximum: 1000 } },
     required: ['ids', 'delta'],
     additionalProperties: false,
   },
@@ -357,8 +367,7 @@ export const elementsCopy = defineCommand<ElementsCopyArgs, { elementIds: Global
     const els = elementsOf(tx, args.ids);
     const out: GlobalId[] = [];
     for (let k = 1; k <= (args.count ?? 1); k++) {
-      const T: PlaneTransform = { kind: 'move', d: [args.delta[0] * k, args.delta[1] * k] };
-      for (const el of els) out.push(copyElement(tx, el, T, newId));
+      for (const el of els) out.push(copyElement(tx, el, movedBy(el, args.delta, k), newId));
     }
     return { elementIds: out };
   },
@@ -392,7 +401,7 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
       for (const el of els) tx.put(transformed(el, T));
       return { elementIds: args.ids };
     }
-    return { elementIds: els.map((el) => copyElement(tx, el, T, newId)) };
+    return { elementIds: els.map((el) => copyElement(tx, el, transformed(el, T), newId)) };
   },
 });
 

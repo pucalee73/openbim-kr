@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
+import type { GlobalId } from '../../src/model/globalId';
 import { createEmptyModel } from '../../src/model/factory';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { checkProfile, loopArea, profileArea, transformLoop, transformPoint, type LoopVertex } from '../../src/model/profile';
@@ -108,5 +109,24 @@ describe('이동 · 복사 · 대칭 명령', () => {
     const before = store.doc;
     expect(exec.execute({ command: 'elements.move', args: { ids: ['0123456789012345678901'], delta: [1, 1] } })).toMatchObject({ ok: false, code: 'element.notFound' });
     expect(store.doc).toBe(before);
+  });
+});
+
+describe('높이까지 이동·복사', () => {
+  it('dz는 기준 간격띄우기에 더하고 레벨은 그대로, 복사는 간격마다 쌓인다', () => {
+    const { store, exec, registry, level, rect } = setup();
+    const get = (id: string) => store.query().get(id as GlobalId, 'element')!;
+    const off = (id: string) => Number(registry.valueOf(get(id).params, 'baseOffset'));
+    expect(exec.execute({ command: 'elements.move', args: { ids: [rect], delta: [100, 0, -250.5] } }).ok).toBe(true);
+    expect(off(rect)).toBe(-250.5);
+    expect(store.query().levelOf(rect as GlobalId)!.id).toBe(level.id);
+    expect(profileOf(get(rect)).outer[0]).toEqual([6100, 0]);
+    const r = exec.execute<{ elementIds: string[] }>({ command: 'elements.copy', args: { ids: [rect], delta: [0, 0, 3000], count: 2 } });
+    expect(r.ok && r.result.elementIds.map(off)).toEqual([2749.5, 5749.5]);
+    expect(validateModel(store.doc, registry)).toEqual([]);
+    store.undo();
+    store.undo();
+    expect(off(rect)).toBe(0);
+    expect(exec.execute({ command: 'elements.move', args: { ids: [rect], delta: [1, 2, 3, 4] } }).ok).toBe(false);
   });
 });

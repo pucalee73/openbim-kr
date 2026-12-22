@@ -12,7 +12,8 @@ import { createDefaultRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
 import type { Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
-import { pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
+import { roundInput } from '../model/units';
+import { dirToWorld, dot3, pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
@@ -113,6 +114,8 @@ export class App {
   /** 지금 그리는 인플레이스 형상 (작업면 지정 → 스케치 → 스윕이면 단면) */
   private formJob: FormJob | null = null;
   /** 레벨 면이 아닌 작업면에 스케치하는 동안의 좌표 어댑터 */
+  /** 이동·복사가 화면 기준(정면·측면)일 때의 작업면 */
+  private opSpace: PlaneSpace | null = null;
   private space: PlaneSpace | null = null;
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
@@ -1378,9 +1381,50 @@ export class App {
       sk.picked = picked;
     }
     this.grips.show(null);
-    const host: TransformHost = sk ? this.sketchOpHost(sk) : this.elementOpHost();
-    this.op = new TransformTool(host, op, this.opOptions);
+    if (sk) this.op = new TransformTool(this.sketchOpHost(sk), op, this.opOptions);
+    else this.startElementOp(op);
     this.refresh();
+  }
+
+  /** 요소의 이동·복사는 수평으로 볼 때(정면·측면) 화면과 나란한 수직면에서, 나머지는 레벨 면에서 (결정사항 2026-12-22 (6)) */
+  private startElementOp(op: TransformOp, anchor: Vec3 | null = null): void {
+    const frame = op === 'move' || op === 'copy' ? this.viewFrame() : null;
+    this.opSpace = frame ? new PlaneSpace(this.viewport, this.overlays, frame) : null;
+    let start = anchor;
+    if (anchor && frame) {
+      const [x, y] = toLocal(frame, anchor);
+      start = [x, y, dot3(anchor, frame.w) - dot3(frame.o, frame.w)];
+    }
+    this.op = new TransformTool(this.elementOpHost(frame), op, this.opOptions, start);
+  }
+
+  /** 이동·복사 중에 뷰를 돌리면 작업면도 따라 바꾼다. 찍어 둔 기준점은 그대로 */
+  private followView(): void {
+    const op = this.op;
+    if (this.sketch || !(op instanceof TransformTool) || (op.op !== 'move' && op.op !== 'copy')) return;
+    const old = this.opSpace?.frame ?? null;
+    const now = this.viewFrame();
+    if (!old && !now) return;
+    if (old && now && dot3(old.u, now.u) > 1 - 1e-9) return;
+    const p = op.anchorPoint;
+    const world: Vec3 | null = p && (old ? toWorld(old, p, p[2]) : [p[0], p[1], p[2]]);
+    op.dispose();
+    this.opSpace?.dispose();
+    this.startElementOp(op.op, world);
+    this.refresh();
+  }
+
+  /** 카메라가 수평이면 화면과 나란한 수직면: x = 화면 오른쪽, y = 높이. 깊이는 선택한 요소 자리 */
+  private viewFrame(): Frame | null {
+    if (Math.abs(Math.sin(this.viewport.view.phi)) >= 0.02) return null; // 레벨 면에 점을 찍을 수 있다
+    const { right } = this.viewport.axes();
+    const l = Math.hypot(right.x, right.y);
+    const tidy = (v: number) => (Math.abs(v) < 1e-6 ? 0 : Math.abs(v) > 1 - 1e-9 ? Math.sign(v) : v);
+    const u: Vec3 = [tidy(right.x / l), tidy(right.y / l), 0];
+    const w: Vec3 = [u[1], -u[0], 0];
+    const pts = this.selection.flatMap((id) => this.modelView.shapesOf(id).flatMap((s) => s.loop));
+    const depth = pts.length ? pts.reduce((s, p) => s + p[0] * w[0] + p[1] * w[1], 0) / pts.length : 0;
+    return { o: [w[0] * depth, w[1] * depth, 0], u, v: [0, 0, 1], w };
   }
 
   endOp(): void {
@@ -1388,6 +1432,8 @@ export class App {
     const op = this.op;
     this.op = null;
     op.dispose();
+    this.opSpace?.dispose();
+    this.opSpace = null;
     this.sketch?.redraw();
     this.refresh();
   }
@@ -1407,18 +1453,28 @@ export class App {
   }
 
   /** 3D 요소: 미리보기는 모서리, 적용은 명령 1회 */
-  private elementOpHost(): TransformHost {
+  private elementOpHost(frame: Frame | null): TransformHost {
     const ids = [...this.selection];
     const curved = ids.filter((id) => this.modelView.isCurved(id));
     const shapes = ids.filter((id) => !curved.includes(id)).flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
     const segs = curved.map((id) => this.modelView.segments(id));
-    const moved = (p: Float32Array, T: PlaneTransform) => {
+    const moved = (p: Float32Array, T: PlaneTransform, dz: number) => {
       const out = p.slice();
-      for (let i = 0; i < p.length; i += 3) [out[i], out[i + 1]] = transformPoint([p[i]!, p[i + 1]!], T) as [number, number];
+      for (let i = 0; i < p.length; i += 3) {
+        [out[i], out[i + 1]] = transformPoint([p[i]!, p[i + 1]!], T) as [number, number];
+        out[i + 2] = p[i + 2]! + dz;
+      }
       return out;
+    };
+    // 화면 기준 이동 → 모델의 수평 이동 + 높이
+    const toModel = (T: PlaneTransform): { T: PlaneTransform; dz: number } => {
+      if (!frame || T.kind !== 'move') return { T, dz: 0 };
+      const [x, y, z] = dirToWorld(frame, T.d);
+      return { T: { kind: 'move', d: [roundInput(x), roundInput(y)] }, dz: roundInput(z) };
     };
     return {
       ...this.commonOpHost(),
+      ...(this.opSpace ? { vp: this.opSpace.vp, overlays: this.opSpace.overlays, planeZ: () => 0, viewPlane: true } : {}),
       snapPoints: () => {
         const out: [number, number, number][] = [[0, 0, 0]];
         const q = this.store.query();
@@ -1428,17 +1484,22 @@ export class App {
             for (const v of [s.loop, ...s.holes].flat()) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
           }
         }
-        return out;
+        return frame ? out.map((p) => [...toLocal(frame, p), dot3(p, frame.w) - dot3(frame.o, frame.w)] as const) : out;
       },
       axisEdges: () => this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0)),
-      preview: (T, copies) => {
-        this.modelView.ghost(T ? shapes.map((s) => ({ ...s, loop: transformLoop(s.loop, T), holes: s.holes.map((h) => transformLoop(h, T)) })) : null, T ? segs.map((p) => moved(p, T)) : []);
-        for (const id of ids) this.modelView.setVisible(id, !T || copies > 0);
+      preview: (local, copies) => {
+        const m = local && toModel(local);
+        this.modelView.ghost(
+          m ? shapes.map((s) => ({ ...s, baseZ: s.baseZ + m.dz, loop: transformLoop(s.loop, m.T), holes: s.holes.map((h) => transformLoop(h, m.T)) })) : null,
+          m ? segs.map((p) => moved(p, m.T, m.dz)) : [],
+        );
+        for (const id of ids) this.modelView.setVisible(id, !m || copies > 0);
       },
-      commit: (T, copies, op) => {
+      commit: (local, copies, op) => {
+        const { T, dz } = toModel(local);
         this.modelView.ghost(null);
         for (const id of ids) this.modelView.setVisible(id, true);
-        const r = this.run<{ elementIds: GlobalId[] }>(elementCommand(ids, T, copies, op));
+        const r = this.run<{ elementIds: GlobalId[] }>(elementCommand(ids, T, dz, copies, op));
         if (!r.ok) return false;
         this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: r.result.elementIds.length }));
         // 복사본을 선택 (다중 복사 중에는 원본 선택 유지)
@@ -1797,6 +1858,7 @@ export class App {
     });
     c.addEventListener('wheel', () => (this.sketch?.redraw(), this.op?.redraw()), { passive: true });
     this.viewport.onCamera(() => {
+      this.followView();
       this.sketch?.redraw();
       this.op?.redraw();
     });
@@ -1899,7 +1961,7 @@ const flatEdges = (edges: readonly ModelEdge[]): PickEdge[] =>
   });
 
 /** 3D 요소 변환 명령 */
-function elementCommand(ids: GlobalId[], T: PlaneTransform, copies: number, op: TransformOp): CommandCall {
+function elementCommand(ids: GlobalId[], T: PlaneTransform, dz: number, copies: number, op: TransformOp): CommandCall {
   if (T.kind === 'mirror') return { command: 'elements.mirror', args: { ids, axis: [T.a, T.b], copy: copies > 0 } };
-  return op === 'copy' ? { command: 'elements.copy', args: { ids, delta: T.d } } : { command: 'elements.move', args: { ids, delta: T.d } };
+  return { command: op === 'copy' ? 'elements.copy' : 'elements.move', args: { ids, delta: dz ? [T.d[0], T.d[1], dz] : T.d } };
 }

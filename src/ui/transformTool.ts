@@ -31,6 +31,8 @@ export interface TransformHost {
   toast(msg: string): void;
   ortho(): boolean;
   snapIncrement(): number;
+  /** 화면 기준으로 움직이는 중 (정면·측면에서 볼 때: 가로 = 화면 오른쪽, 세로 = 높이) */
+  readonly viewPlane?: boolean;
   /** 작업면 높이 */
   planeZ(): number;
   /** 끝점 스냅 후보 (x, y, 화면에 보일 z) */
@@ -60,7 +62,9 @@ const OP_TERM: Record<TransformOp, TermKey> = {
 export class TransformTool {
   /** 이동·복사: 기준점, 대칭-축 그리기: 첫 점 */
   private anchor: Point2 | null = null;
-  private cursor: { p: Point2; snap: boolean } | null = null;
+  /** 기준점이 작업면에서 떨어진 높이 (다른 꼭짓점에 스냅했을 때). 뷰를 돌려 작업면이 바뀌면 필요하다 */
+  private anchorW = 0;
+  private cursor: { p: Point2; snap: boolean; w: number } | null = null;
   private hoverAxis: AxisEdge | null = null;
   private readonly group = new THREE.Group();
   private lastMouse = { x: 200, y: 200 };
@@ -69,13 +73,24 @@ export class TransformTool {
     private readonly host: TransformHost,
     readonly op: TransformOp,
     readonly options: TransformOptions,
+    /** 작업면이 바뀌어 도구를 다시 만들 때 이어받는 기준점 (새 작업면 좌표) */
+    anchor: readonly [number, number, number] | null = null,
   ) {
+    if (anchor) {
+      this.anchor = [anchor[0], anchor[1]];
+      this.anchorW = anchor[2];
+    }
     host.vp.scene.add(this.group);
     this.redraw();
   }
 
   get label(): string {
     return t(OP_TERM[this.op]);
+  }
+
+  /** 찍어 둔 기준점 (작업면 좌표 + 면에서 떨어진 높이) */
+  get anchorPoint(): readonly [number, number, number] | null {
+    return this.anchor && [this.anchor[0], this.anchor[1], this.anchorW];
   }
 
   dispose(): void {
@@ -91,6 +106,7 @@ export class TransformTool {
     switch (this.op) {
       case 'move':
       case 'copy':
+        if (this.host.viewPlane) return t(this.anchor ? 'hint.op.viewTarget' : 'hint.op.viewBase');
         return t(this.anchor ? (this.op === 'move' ? 'hint.op.moveTarget' : 'hint.op.copyTarget') : 'hint.op.base');
       case 'mirrorPick':
         return t('hint.op.mirrorPick');
@@ -119,7 +135,7 @@ export class TransformTool {
   }
 
   // ───────── 점 찍기 (끝점 스냅 · Ortho · 스냅 증분) ─────────
-  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean } | null {
+  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number } | null {
     const z = this.host.planeZ();
     const hit = this.host.vp.planePoint(ev, z);
     if (!hit) return null;
@@ -127,6 +143,7 @@ export class TransformTool {
     let best = 11;
     let p: [number, number] = [hit.x, hit.y];
     let snap = false;
+    let w = z;
     for (const c of this.host.snapPoints()) {
       const s = this.host.vp.toScreen(c[0], c[1], c[2]);
       const d = Math.hypot(s.x - m.x, s.y - m.y);
@@ -134,6 +151,7 @@ export class TransformTool {
         best = d;
         p = [c[0], c[1]];
         snap = true;
+        w = c[2];
       }
     }
     const inc = this.host.snapIncrement();
@@ -155,7 +173,7 @@ export class TransformTool {
         if (Math.abs(Math.cos(ang)) < 1e-9) p[0] = a[0];
       }
     }
-    return { p, snap };
+    return { p, snap, w };
   }
 
   private axisAt(ev: PointerEvent): AxisEdge | null {
@@ -200,20 +218,21 @@ export class TransformTool {
     }
     const pt = this.pointAt(ev);
     if (!pt) return this.host.toast(t('sketch.msg.planeParallel'));
-    this.place(pt.p);
+    this.place(pt.p, pt.w);
   }
 
   /** 점 하나 확정 (마우스·숫자 입력 공통) */
-  private place(p: Point2): void {
+  private place(p: Point2, w = this.host.planeZ()): void {
     if (!this.anchor) {
       this.anchor = p;
-      this.cursor = { p, snap: false };
+      this.anchorW = w;
+      this.cursor = { p, snap: false, w };
       this.redraw();
       this.host.changed();
       return;
     }
     if (samePoint(this.anchor, p)) return this.host.toast(t('op.msg.samePoint'));
-    this.cursor = { p, snap: false };
+    this.cursor = { p, snap: false, w };
     this.finish();
   }
 
@@ -249,7 +268,7 @@ export class TransformTool {
       return true;
     }
     if (/^[0-9.\-@]$/.test(e.key) && this.op !== 'mirrorPick') {
-      const ph = t(this.anchor ? (this.op === 'mirrorDraw' || this.op === 'workPlane' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
+      const ph = this.host.viewPlane ? t(this.anchor ? 'op.input.viewTarget' : 'op.input.viewBase') : t(this.anchor ? (this.op === 'mirrorDraw' || this.op === 'workPlane' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, ph, (v) => this.applyNumeric(v));
       return true;
     }
