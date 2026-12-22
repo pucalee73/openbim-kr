@@ -7,11 +7,11 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { checkPlane, checkRevolve, formSpan, isExtrusionForm, solidForm } from '../../model/forms';
+import { checkPlane, checkRevolve, formSpan, isExtrusionForm, raiseForm, solidForm, transformForm } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
-import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop } from '../../model/profile';
+import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop, type PlaneTransform } from '../../model/profile';
 import { roundTo } from '../format';
 import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
@@ -248,6 +248,25 @@ export class InPlaceEditor {
     this.session.apply(t('inPlace.step.params'), this.forms.map((x) => (x.id === id ? next : x)));
     this.redraw();
     return true;
+  }
+
+  /** 형상 하나를 옮기거나(copy = false) 옮긴 자리에 복사한다. 돌려주는 값은 옮긴·새 형상의 id */
+  transform(id: GlobalId, T: PlaneTransform, dz: number, copy: boolean): GlobalId | null {
+    const f = this.form(id);
+    if (!f) return null;
+    const next: DraftForm = { ...raiseForm(transformForm(f, T), dz), id: copy ? newGlobalId() : id };
+    this.session.apply(t(copy ? 'inPlace.step.copy' : 'inPlace.step.move'), copy ? [...this.forms, next] : this.forms.map((x) => (x.id === id ? next : x)));
+    this.redraw();
+    return next.id;
+  }
+
+  /** 이동·복사 미리보기용: 형상 하나의 모양 (익스트루전) 또는 모서리 선분 (회전·스윕), 절대 좌표 */
+  outline(id: GlobalId): { shapes: ExtrusionShape[]; segments: Float32Array[] } {
+    const f = this.form(id);
+    if (!f) return { shapes: [], segments: [] };
+    if (isExtrusionForm(f)) return { shapes: [this.extrusionShape(f)], segments: [] };
+    const r = this.formSolid(f);
+    return { shapes: [], segments: r ? [r.edges.map((v, i) => (i % 3 === 2 ? v + this.setup.baseZ : v))] : [] };
   }
 
   deleteSelected(): boolean {

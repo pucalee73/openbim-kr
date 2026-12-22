@@ -211,6 +211,14 @@ export const RIBBON: readonly RibbonGroup[] = [
   },
   {
     mode: 'inPlace',
+    caption: 'ribbon.group.modify',
+    buttons: [
+      { id: 'ip-op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
+      { id: 'ip-op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+    ],
+  },
+  {
+    mode: 'inPlace',
     caption: 'ribbon.group.view',
     buttons: [{ id: 'ip-sectionBox', label: 'ribbon.sectionBox', title: 'ribbon.sectionBox.title', icon: I.sectionBox }],
   },
