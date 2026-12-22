@@ -1,22 +1,23 @@
 // 모델 인플레이스 편집 모드 (레빗 "모델 인플레이스" / "내부 편집").
 //
-// - 모드 안에서 솔리드·보이드 익스트루전을 더하고, 고르고, 시작·끝을 바꾸고, 지우고, 스케치를 고친다.
+// - 모드 안에서 솔리드·보이드 익스트루전·회전·스윕을 더하고, 고르고, 시작·끝을 바꾸고, 지우고, 스케치를 고친다.
 //   이 조작은 모델을 바꾸지 않고 편집 세션(자체 실행 취소)만 바꾼다.
 // - [모델 완료] 때 명령을 1회 실행한다(새로 만들면 inPlace.create, 고치면 inPlace.edit).
 // - 화면: 솔리드 합치기 − 보이드 빼기 결과(형상 커널, 비동기) + 보이드는 주황 반투명으로 따로 보인다(레빗처럼).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { formSpan } from '../../model/forms';
-import { checkProfile, loopToProfile, profileToLoop, tessellateLoop, type Loop } from '../../model/profile';
+import { checkPlane, checkRevolve, formSpan, isExtrusionForm, solidForm } from '../../model/forms';
+import { pathLoop, planeFrame, toWorld } from '../../geometry/workPlane';
+import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop } from '../../model/profile';
 import { roundTo } from '../format';
-import { jobKey, type GeometryKernel } from '../../geometry/kernel';
+import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
-import type { InPlaceForm, Profile } from '../../model/types';
+import type { ExtrusionForm, InPlaceForm, Point2, Profile, RevolveForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import { formShape, kernelMesh, type ExtrusionShape } from '../modelView';
+import { formShape, kernelGeometry, kernelMesh, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
 import { t } from '../../i18n';
 
@@ -48,9 +49,25 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
   ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
-  start: f.start,
-  end: f.end,
+  ...(f.kind === 'revolve'
+    ? { kind: 'revolve', plane: f.plane, axis: f.axis, startAngle: f.startAngle, endAngle: f.endAngle }
+    : f.kind === 'sweep'
+      ? { kind: 'sweep', plane: f.plane, path: f.path }
+      : { start: f.start, end: f.end }),
 });
+
+/** 새 형상 (id 없이) */
+export type NewForm = Omit<ExtrusionForm, 'id'> | Omit<RevolveForm, 'id'> | Omit<SweepForm, 'id'>;
+/** 속성창에서 바꾸는 값 */
+export interface FormChange {
+  start?: number;
+  end?: number;
+  startAngle?: number;
+  endAngle?: number;
+  /** 수평 작업면 높이 */
+  planeZ?: number;
+  void?: boolean;
+}
 
 export class InPlaceEditor {
   readonly session: SketchSession<readonly DraftForm[]>;
@@ -68,6 +85,9 @@ export class InPlaceEditor {
   volume: number | null = null;
   /** 결과 솔리드 개수 (0이면 보이드가 다 덮음) */
   solids: number | null = null;
+  /** 회전·스윕 형상 하나씩의 커널 결과 (고르기·보이드 표시·검사용). 아직이면 'pending', 만들 수 없으면 'failed' */
+  private readonly formSolids = new Map<string, SolidResult | 'pending' | 'failed'>();
+  private readyHook: (() => void) | null = null;
   /** 단면 상자 클리핑 평면 */
   private clip: THREE.Plane[] | null = null;
 
@@ -100,7 +120,7 @@ export class InPlaceEditor {
   }
 
   // ── 편집 (세션 1단계씩) ──
-  addForms(forms: readonly Omit<DraftForm, 'id'>[]): GlobalId[] {
+  addForms(forms: readonly NewForm[]): GlobalId[] {
     const made = forms.map((f) => ({ ...f, id: newGlobalId() }) as DraftForm);
     this.session.apply(t('inPlace.step.add'), [...this.forms, ...made]);
     this.selected = made.at(-1)?.id ?? null;
@@ -113,7 +133,7 @@ export class InPlaceEditor {
    */
   applyShape(id: GlobalId, shape: ExtrusionShape): boolean {
     const f = this.form(id);
-    if (!f) return false;
+    if (!f || !isExtrusionForm(f)) return false;
     // 그립은 아래·위로 다루고, 형상의 방향(끝이 시작보다 아래인지)은 그대로 둔다
     const lo = roundTo(shape.baseZ - this.setup.baseZ, 0);
     const hi = roundTo(lo + shape.height, 0);
@@ -139,23 +159,86 @@ export class InPlaceEditor {
   /** 형상 하나의 절대 위치 (그립용) */
   shapeOf(id: GlobalId): ExtrusionShape | null {
     const f = this.form(id);
-    return f ? formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0, !!f.void) : null;
+    return f && isExtrusionForm(f) ? this.extrusionShape(f) : null;
   }
 
-  replaceProfile(id: GlobalId, profile: Profile): void {
-    this.session.apply(t('inPlace.step.sketch'), this.forms.map((f) => (f.id === id ? { ...f, profile } : f)));
+  private extrusionShape(f: ExtrusionForm): ExtrusionShape {
+    const { z0, z1 } = formSpan(f);
+    return formShape(f.profile, this.setup.baseZ + z0, z1 - z0, !!f.void);
+  }
+
+  /** 스케치를 고친 형상으로 바꾸기 (id 유지) */
+  replaceForm(form: DraftForm): void {
+    this.session.apply(t('inPlace.step.sketch'), this.forms.map((f) => (f.id === form.id ? form : f)));
     this.redraw();
   }
 
-  /** 시작·끝·솔리드/보이드 바꾸기. 끝 ≤ 시작이면 거부(false) */
-  setForm(id: GlobalId, change: { start?: number; end?: number; void?: boolean }): boolean {
+  /** 만들 수 없는(자기 교차 등) 형상. 없으면 undefined */
+  badForm(): DraftForm | undefined {
+    return this.forms.find((f) => {
+      const r = isExtrusionForm(f) ? undefined : this.formSolids.get(this.formKey(f));
+      return r === 'failed' || (typeof r === 'object' && !r.valid);
+    });
+  }
+  /** 회전·스윕 형상을 아직 계산하는 중인가 */
+  get computing(): boolean {
+    return this.forms.some((f) => !isExtrusionForm(f) && this.formSolids.get(this.formKey(f)) === 'pending');
+  }
+  /** 계산이 끝나면 한 번 부른다 */
+  whenReady(f: () => void): void {
+    this.readyHook = f;
+  }
+
+  private formKey(f: DraftForm): string {
+    return jobKey({ forms: [{ ...solidForm(f), void: false }] });
+  }
+
+  /** 회전·스윕 형상의 커널 결과. 없으면 맡기고, 오면 다시 그린다 */
+  private formSolid(f: DraftForm): SolidResult | null {
+    const key = this.formKey(f);
+    const r = this.formSolids.get(key);
+    if (r) return typeof r === 'object' ? r : null;
+    this.formSolids.set(key, 'pending');
+    const done = (v: SolidResult | 'failed') => {
+      this.formSolids.set(key, v);
+      if (!this.group.parent) return;
+      this.redraw();
+      this.host.changed();
+      if (!this.computing && this.readyHook) {
+        const hook = this.readyHook;
+        this.readyHook = null;
+        hook();
+      }
+    };
+    this.host.kernel.build({ forms: [{ ...solidForm(f), void: false }] }).then(done, (e: unknown) => {
+      console.warn('형상 커널 실패', e);
+      done('failed');
+    });
+    return null;
+  }
+
+  /** 시작·끝(높이 또는 각도)·작업면 높이·솔리드/보이드 바꾸기. 만들 수 없는 값이면 거부(false) */
+  setForm(id: GlobalId, change: FormChange): boolean {
     const f = this.form(id);
     if (!f) return false;
-    const start = change.start ?? f.start;
-    const end = change.end ?? f.end;
-    if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
-    const isVoid = change.void ?? !!f.void;
-    const next: DraftForm = { id: f.id, profile: f.profile, start, end, ...(isVoid ? { void: true as const } : {}) };
+    const { void: wasVoid, ...rest } = f;
+    const kind = (change.void ?? !!wasVoid) ? { void: true as const } : {};
+    let next: DraftForm;
+    if (isExtrusionForm(f)) {
+      const start = change.start ?? f.start;
+      const end = change.end ?? f.end;
+      if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
+      next = { ...rest, start, end, ...kind } as ExtrusionForm;
+    } else {
+      const plane = change.planeZ !== undefined && 'z' in f.plane ? { z: change.planeZ } : f.plane;
+      if (f.kind === 'revolve') {
+        const startAngle = change.startAngle ?? f.startAngle;
+        const endAngle = change.endAngle ?? f.endAngle;
+        if (checkRevolve(f.profile, f.axis, startAngle, endAngle)) return false;
+        next = { ...rest, plane, startAngle, endAngle, ...kind } as RevolveForm;
+      } else next = { ...rest, plane, ...kind } as SweepForm;
+      if (checkPlane(plane)) return false;
+    }
     this.session.apply(t('inPlace.step.params'), this.forms.map((x) => (x.id === id ? next : x)));
     this.redraw();
     return true;
@@ -195,7 +278,7 @@ export class InPlaceEditor {
   // ── 화면 ──
   /** 형상의 절대 위치 (스냅·선 선택·스케치 편집용) */
   shapes(): ExtrusionShape[] {
-    return this.forms.filter((f) => f.id !== this.hidden).map((f) => formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0, !!f.void));
+    return this.forms.filter((f): f is ExtrusionForm => f.id !== this.hidden && isExtrusionForm(f)).map((f) => this.extrusionShape(f));
   }
 
   /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
@@ -220,35 +303,65 @@ export class InPlaceEditor {
     const visible = this.forms.filter((f) => f.id !== this.hidden);
     const gp = this.gripPreview;
     for (const f of visible) {
-      // 그립 드래그 중인 형상은 미리보기 모양으로
-      const s = gp?.id === f.id ? { ...gp.shape, void: !!f.void } : formShape(f.profile, this.setup.baseZ + formSpan(f).z0, formSpan(f).z1 - formSpan(f).z0);
-      const geo = extrudeGeo(s);
       const sel = f.id === this.selected;
+      let geo: THREE.BufferGeometry;
+      let edges: THREE.BufferGeometry;
+      let z: number;
+      if (isExtrusionForm(f)) {
+        // 그립 드래그 중인 형상은 미리보기 모양으로
+        const s = gp?.id === f.id ? gp.shape : this.extrusionShape(f);
+        geo = extrudeGeo(s);
+        edges = new THREE.EdgesGeometry(geo, 15);
+        z = s.baseZ;
+      } else {
+        if (sel) this.drawGuide(f);
+        const r = this.formSolid(f);
+        if (!r) continue;
+        geo = kernelGeometry(r);
+        edges = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(r.edges, 3));
+        z = this.setup.baseZ;
+      }
       // 고르기용 메시 (보이지 않음)
       const pickMat = new THREE.MeshBasicMaterial({ visible: false });
       const pm = new THREE.Mesh(geo, pickMat);
-      pm.position.z = s.baseZ;
+      pm.position.z = z;
       pm.userData = { formId: f.id, void: !!f.void };
       this.pickMeshes.push(pm);
       this.group.add(pm);
-      if (f.void) {
-        // 보이드: 주황 반투명 + 모서리
-        const vm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: VOID_COLOR, transparent: true, opacity: sel ? 0.28 : 0.16, depthWrite: false }));
-        vm.position.z = s.baseZ;
+      if (f.void || (sel && !isExtrusionForm(f))) {
+        // 보이드: 주황 반투명 + 모서리. 고른 회전·스윕은 모서리가 적어 면도 파랗게
+        const vm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: f.void ? VOID_COLOR : SEL_COLOR, transparent: true, opacity: sel ? 0.28 : 0.16, depthWrite: false }));
+        vm.position.z = z;
         vm.renderOrder = 5;
         this.group.add(vm);
       }
       if (f.void || sel) {
-        const e = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({ color: sel ? SEL_COLOR : VOID_COLOR, depthTest: !sel, transparent: true, opacity: sel ? 1 : 0.9 }));
-        e.position.z = s.baseZ;
+        const e = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: sel ? SEL_COLOR : VOID_COLOR, depthTest: !sel, transparent: true, opacity: sel ? 1 : 0.9 }));
+        e.position.z = z;
         e.renderOrder = 6;
         this.group.add(e);
-      }
+      } else edges.dispose();
     }
     // 드래그 중엔 결과(커널)를 다시 계산하지 않는다 — 놓을 때 한 번
     if (!gp) this.updateResult(visible);
     this.applyClip();
     this.host.vp.requestRender();
+  }
+
+  /** 고른 회전의 축, 스윕의 경로 */
+  private drawGuide(f: RevolveForm | SweepForm): void {
+    const pf = planeFrame(f.plane);
+    let pts: Point2[];
+    if (f.kind === 'revolve') pts = [...f.axis];
+    else {
+      const l = pathLoop(f.path);
+      pts = f.path.closed ? [...tessellateLoop(l), xy(l[0]!)] : tessellateChain(l);
+    }
+    const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...toWorld(pf, p))));
+    const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: f.kind === 'revolve' ? 0x2f9e44 : 0xc800c8, depthTest: false, transparent: true }));
+    l.position.z = this.setup.baseZ;
+    l.renderOrder = 7;
+    this.group.add(l);
   }
 
   /** 단면 상자로 자르기 (보이는 메시·선 모두) */
@@ -275,7 +388,7 @@ export class InPlaceEditor {
 
   /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (같은 내용이면 다시 안 함) */
   private updateResult(visible: readonly DraftForm[]): void {
-    const job = { forms: visible.map((f) => ({ void: !!f.void, profile: f.profile, ...formSpan(f) })) };
+    const job = { forms: visible.map(solidForm) };
     const key = jobKey(job);
     if (key === this.resultKey) return;
     this.resultKey = key;

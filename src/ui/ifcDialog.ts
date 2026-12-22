@@ -3,6 +3,7 @@ import type { GeometryKernel } from '../geometry/kernel';
 import { t, tf } from '../i18n';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
 import { extrusionInputsFromModel, levelsFromModel } from '../ifc/fromModel';
+import { elementSolids, needsMesh, type ElementSolids } from '../ifc/kernelSolids';
 import { elementForms } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import type { ModelStore } from '../model/store';
@@ -17,8 +18,8 @@ export class IfcDialog {
   private readonly info: HTMLElement;
   private readonly download: HTMLAnchorElement;
   private url: string | null = null;
-  /** 모델 인플레이스 체적 (형상 커널 결과, mm³) */
-  private volumes = new Map<GlobalId, number>();
+  /** 모델 인플레이스의 커널 결과 (체적·높이 범위·스윕 메시) */
+  private solids = new Map<GlobalId, ElementSolids>();
   private buildSeq = 0;
 
   constructor(
@@ -68,9 +69,9 @@ export class IfcDialog {
       return;
     }
     this.name.value = safeName(q.project().name);
-    this.volumes = new Map();
+    this.solids = new Map();
     this.build();
-    void this.refreshVolumes();
+    void this.refreshSolids();
     this.el.classList.add('show');
   }
 
@@ -78,30 +79,44 @@ export class IfcDialog {
     this.el.classList.remove('show');
   }
 
-  /** 인플레이스 체적을 커널에서 받은 뒤 다시 쓴다 (먼저 체적 없이 바로 보여 줌) */
-  private async refreshVolumes(): Promise<void> {
+  /** 인플레이스의 커널 결과를 받은 뒤 다시 쓴다 (스윕이 없으면 체적 없이 바로 보여 줌) */
+  private async refreshSolids(): Promise<void> {
     const seq = ++this.buildSeq;
-    const q = this.store.query();
-    const els = q.all('element').filter((el) => el.recipe.kind === 'inPlace');
+    const els = this.store.query().all('element').filter((el) => el.recipe.kind === 'inPlace');
     if (!els.length) return;
     const pairs = await Promise.all(
       els.map(async (el) => {
         try {
-          return [el.id, (await this.kernel.build({ forms: elementForms(el, this.store.registry) })).volume] as const;
-        } catch {
+          return [el.id, await elementSolids(this.kernel, elementForms(el, this.store.registry))] as const;
+        } catch (e) {
+          console.warn('형상 커널 실패', e);
           return null;
         }
       }),
     );
     if (seq !== this.buildSeq) return;
-    this.volumes = new Map(pairs.filter((p): p is readonly [GlobalId, number] => !!p));
+    this.solids = new Map(pairs.filter((p) => !!p));
     this.build();
+    if (!this.ready()) this.info.textContent = t('ifc.failed');
+  }
+
+  /** 스윕은 커널 메시가 있어야 쓸 수 있다 */
+  private ready(): boolean {
+    return this.store.query().all('element').every((el) => !needsMesh(elementForms(el, this.store.registry)) || this.solids.has(el.id));
   }
 
   private build(): void {
+    const ready = this.ready();
+    this.download.classList.toggle('disabled', !ready);
+    if (!ready) {
+      this.text.value = '';
+      this.info.textContent = t('ifc.computing');
+      this.download.removeAttribute('href');
+      return;
+    }
     const q = this.store.query();
     const fileName = `${safeName(this.name.value.replace(/\.ifc$/i, ''))}.ifc`;
-    const txt = exportExtrusionsIfc(extrusionInputsFromModel(this.store.doc, this.store.registry, this.volumes), {
+    const txt = exportExtrusionsIfc(extrusionInputsFromModel(this.store.doc, this.store.registry, this.solids), {
       projectName: q.project().name,
       fileName,
       levels: levelsFromModel(this.store.doc),

@@ -5,7 +5,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { jobKey, type GeometryKernel, type SolidResult } from '../geometry/kernel';
-import { elementForms, needsKernel } from '../model/forms';
+import { elementForms, isExtrusionSolid, needsKernel } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
@@ -98,7 +98,33 @@ export class ModelView {
     const el = q.get(id, 'element');
     if (!el) return [];
     const baseZ = q.baseZ(el, this.store.registry);
-    return elementForms(el, this.store.registry).map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0, f.void));
+    return elementForms(el, this.store.registry)
+      .filter(isExtrusionSolid)
+      .map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0, f.void));
+  }
+
+  /** 회전·스윕이 있어 압출 형상만으로는 모양을 알 수 없는 요소인가 */
+  isCurved(id: GlobalId): boolean {
+    const el = this.store.query().get(id, 'element');
+    return !!el && elementForms(el, this.store.registry).some((f) => !isExtrusionSolid(f));
+  }
+
+  /** 화면 메시의 선분 (두 점씩 절대 XYZ). triangles면 삼각형 변, 아니면 모서리(모서리가 없는 구 같은 형상은 삼각형 변) */
+  segments(id: GlobalId, triangles = false): Float32Array {
+    const m = this.meshes.get(id);
+    const pos = m?.geometry.getAttribute('position');
+    if (!m || !pos) return new Float32Array();
+    const e = (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
+    const out: number[] = [];
+    const push = (a: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => out.push(a.getX(i), a.getY(i), a.getZ(i) + m.position.z);
+    if (!triangles && e?.count) for (let i = 0; i < e.count; i++) push(e, i);
+    else {
+      const idx = m.geometry.getIndex();
+      const n = idx ? idx.count : pos.count;
+      const at = (i: number) => (idx ? idx.getX(i) : i);
+      for (let i = 0; i < n; i += 3) for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) push(pos, at(i + a)), push(pos, at(i + b));
+    }
+    return new Float32Array(out);
   }
 
   /** 형상 커널 결과(불리언 요소만). 아직이면 undefined */
@@ -206,22 +232,23 @@ export class ModelView {
   }
 
   /** 미리보기 형상들 (모서리를 파란 선으로). null이면 지움 */
-  ghost(shapes: readonly ExtrusionShape[] | null): void {
+  ghost(shapes: readonly ExtrusionShape[] | null, segments: readonly Float32Array[] = []): void {
     for (const c of this.ghostGroup.children.slice()) {
       this.ghostGroup.remove(c);
       dispose(c);
     }
-    for (const s of shapes ?? []) {
-      const m = buildMesh(s);
-      const edges = new THREE.LineSegments(
-        (m.children[0] as THREE.LineSegments).geometry.clone(),
-        new THREE.LineBasicMaterial({ color: 0x1f6fd1, transparent: true, opacity: 0.85, depthTest: false }),
-      );
-      edges.position.z = s.baseZ;
+    const add = (g: THREE.BufferGeometry, z: number) => {
+      const edges = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0x1f6fd1, transparent: true, opacity: 0.85, depthTest: false }));
+      edges.position.z = z;
       edges.renderOrder = 12;
       this.ghostGroup.add(edges);
+    };
+    for (const s of shapes ?? []) {
+      const m = buildMesh(s);
+      add((m.children[0] as THREE.LineSegments).geometry.clone(), s.baseZ);
       dispose(m);
     }
+    for (const p of segments) add(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(p, 3)), 0);
     this.vp.requestRender();
   }
 
@@ -270,12 +297,18 @@ export function formShape(profile: Profile, baseZ: number, height: number, isVoi
   return { loop: profileToLoop(profile), holes: profileHoleLoops(profile), baseZ, height, ...(isVoid ? { void: true } : {}) };
 }
 
-/** 커널 결과 → 메시 (모서리는 커널이 준 실제 모서리) */
-export function kernelMesh(r: SolidResult): THREE.Mesh {
+/** 커널 결과의 면 */
+export function kernelGeometry(r: SolidResult): THREE.BufferGeometry {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3));
   geo.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3));
   geo.setIndex(new THREE.BufferAttribute(r.indices, 1));
+  return geo;
+}
+
+/** 커널 결과 → 메시 (모서리는 커널이 준 실제 모서리) */
+export function kernelMesh(r: SolidResult): THREE.Mesh {
+  const geo = kernelGeometry(r);
   const mat = new THREE.MeshLambertMaterial({ color: COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   const mesh = new THREE.Mesh(geo, mat);
   const eg = new THREE.BufferGeometry();

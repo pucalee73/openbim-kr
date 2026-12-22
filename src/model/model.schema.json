@@ -174,18 +174,58 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "required": ["id", "profile", "start", "end"],
-            "additionalProperties": false,
+            "description": "kind 없음 = 익스트루전, revolve = 회전, sweep = 스윕 (결정사항 2026-12-22)",
+            "required": ["id", "profile"],
             "properties": {
               "id": { "$ref": "#/$defs/globalId" },
               "void": { "const": true },
-              "profile": { "$ref": "#/$defs/profile" },
-              "start": { "type": "number" },
-              "end": { "type": "number" }
-            }
+              "profile": { "$ref": "#/$defs/profile" }
+            },
+            "oneOf": [
+              {
+                "required": ["start", "end"],
+                "properties": { "kind": false, "start": { "type": "number" }, "end": { "type": "number" } }
+              },
+              {
+                "required": ["kind", "plane", "axis", "startAngle", "endAngle"],
+                "properties": {
+                  "kind": { "const": "revolve" },
+                  "plane": { "$ref": "#/$defs/workPlane" },
+                  "axis": { "$ref": "#/$defs/twoPoints" },
+                  "startAngle": { "type": "number" },
+                  "endAngle": { "type": "number" }
+                }
+              },
+              {
+                "required": ["kind", "plane", "path"],
+                "properties": {
+                  "kind": { "const": "sweep" },
+                  "plane": { "$ref": "#/$defs/workPlane" },
+                  "path": {
+                    "type": "object",
+                    "required": ["points"],
+                    "additionalProperties": false,
+                    "properties": {
+                      "points": { "type": "array", "minItems": 2, "items": { "$ref": "#/$defs/point2" } },
+                      "arcs": { "$ref": "#/$defs/profileArcs" },
+                      "closed": { "const": true }
+                    }
+                  }
+                }
+              }
+            ],
+            "unevaluatedProperties": false
           }
         }
       }
+    },
+    "twoPoints": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/point2" } },
+    "workPlane": {
+      "description": "수평면(요소 기준면에서 높이 z) 또는 수직면(평면의 두 점을 지남)",
+      "oneOf": [
+        { "type": "object", "required": ["z"], "additionalProperties": false, "properties": { "z": { "type": "number" } } },
+        { "type": "object", "required": ["line"], "additionalProperties": false, "properties": { "line": { "$ref": "#/$defs/twoPoints" } } }
+      ]
     },
     "profile": {
       "type": "object",

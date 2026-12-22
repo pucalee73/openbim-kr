@@ -21,9 +21,13 @@ export interface SketchState {
   readonly center: Point2 | null;
   /** 중심-끝 호: 시작점 */
   readonly arcStart: Point2 | null;
+  /** 회전 형상 스케치의 회전축 */
+  readonly axis: readonly [Point2, Point2] | null;
+  /** 회전축 첫 점 */
+  readonly axisStart: Point2 | null;
 }
 
-export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null };
+export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null, axis: null, axisStart: null };
 
 /** 진행 중인 입력(체인·첫 모서리·중심 등)을 비운 상태 */
 export const clearPending = (s: SketchState, keepChain = false): SketchState => ({
@@ -33,9 +37,10 @@ export const clearPending = (s: SketchState, keepChain = false): SketchState => 
   arcEnd: null,
   center: null,
   arcStart: null,
+  axisStart: null,
 });
 
-export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center || !!s.arcStart;
+export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center || !!s.arcStart || !!s.axisStart;
 
 /** 열린 선을 더하고 끝점이 맞닿은 것끼리 잇는다 (닫히면 루프로) */
 export function withOpens(s: SketchState, added: readonly Loop[]): SketchState {

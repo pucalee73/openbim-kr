@@ -55,6 +55,17 @@ const I = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#bfc6cc"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3"/></svg>',
   voidForm:
     '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#fbe0c8"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3" stroke-dasharray="2.2 1.6"/></svg>',
+  revolve:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="7" rx="8" ry="3" fill="#bfc6cc"/><path d="M4 7v9c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M12 1.5v21" stroke="#2f9e44" stroke-dasharray="3 1.6"/></svg>',
+  revolveVoid:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><ellipse cx="12" cy="7" rx="8" ry="3" fill="#fbe0c8"/><path d="M4 7v9c0 1.7 3.6 3 8 3s8-1.3 8-3V7" stroke-dasharray="2.2 1.6"/><path d="M12 1.5v21" stroke="#2f9e44" stroke-dasharray="3 1.6"/></svg>',
+  sweep:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 15h5v5H3z" fill="#bfc6cc"/><path d="M3 15l4-3M8 15l3-2.5M8 20l6-4.5M7 12c5-3.500 7-4 8-9M11 12.500c4-2 7-4 9-9.500M14 15.500c4-2 6-5 7.500-9M15 3h5l1.500 3.500"/></svg>',
+  sweepVoid:
+    '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><path d="M3 15h5v5H3z" fill="#fbe0c8"/><path d="M3 15l4-3M8 15l3-2.5M8 20l6-4.5M7 12c5-3.500 7-4 8-9M11 12.500c4-2 7-4 9-9.500M14 15.500c4-2 6-5 7.500-9M15 3h5l1.500 3.500" stroke-dasharray="2.2 1.6"/></svg>',
+  axis: '<svg viewBox="0 0 24 24" fill="none" stroke="#2f9e44" stroke-width="1.8"><path d="M5 21L19 3" stroke-dasharray="6 2 1.500 2"/><path d="M8 8a6 6 0 0 1 7-3M16 16a6 6 0 0 1-7 3" stroke="currentColor" stroke-width="1.4"/></svg>',
+  plane: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M7 3l11 4v14L7 17z" fill="#cfe0f7"/><path d="M2 19h20" stroke-dasharray="2.500 1.600"/></svg>',
+  path: '<svg viewBox="0 0 24 24" fill="none" stroke="#c800c8" stroke-width="1.800"><path d="M4 20V11h7c5 0 8-3 8-8"/><circle cx="4" cy="20" r="1.600" fill="#fff"/></svg>',
   cancel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
@@ -109,6 +120,8 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'tool-circle', label: 'tool.circle', title: 'tool.circle.title', icon: I.circle },
       { id: 'tool-polygon', label: 'tool.polygon', title: 'tool.polygon.title', icon: I.polygon },
       { id: 'tool-pick', label: 'tool.pick', title: 'tool.pick.title', icon: I.pick },
+      { id: 'tool-axis', label: 'tool.axis', title: 'tool.axis.title', icon: I.axis },
+      { id: 'sk-plane', label: 'op.workPlane', title: 'op.workPlane.title', icon: I.plane },
     ],
   },
   {
@@ -153,7 +166,17 @@ export const RIBBON: readonly RibbonGroup[] = [
     caption: 'ribbon.group.inPlaceForms',
     buttons: [
       { id: 'ip-solid', label: 'ribbon.ipSolid', title: 'ribbon.ipSolid.title', icon: I.solid },
+      { id: 'ip-revolve', label: 'ribbon.ipRevolve', title: 'ribbon.ipRevolve.title', icon: I.revolve },
+      { id: 'ip-sweep', label: 'ribbon.ipSweep', title: 'ribbon.ipSweep.title', icon: I.sweep },
+    ],
+  },
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.inPlaceVoids',
+    buttons: [
       { id: 'ip-void', label: 'ribbon.ipVoid', title: 'ribbon.ipVoid.title', icon: I.voidForm },
+      { id: 'ip-revolveVoid', label: 'ribbon.ipRevolveVoid', title: 'ribbon.ipRevolveVoid.title', icon: I.revolveVoid },
+      { id: 'ip-sweepVoid', label: 'ribbon.ipSweepVoid', title: 'ribbon.ipSweepVoid.title', icon: I.sweepVoid },
     ],
   },
   {
@@ -163,6 +186,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'ip-undo', label: 'ribbon.undo', title: 'ribbon.skUndo.title', icon: I.undo },
       { id: 'ip-redo', label: 'ribbon.redo', title: 'ribbon.skRedo.title', icon: I.redo },
       { id: 'ip-editForm', label: 'ribbon.ipEditForm', title: 'ribbon.ipEditForm.title', icon: I.editSketch },
+      { id: 'ip-editPath', label: 'ribbon.ipEditPath', title: 'ribbon.ipEditPath.title', icon: I.path },
       { id: 'ip-delete', label: 'ribbon.ipDelete', title: 'ribbon.ipDelete.title', icon: I.delete },
     ],
   },
@@ -206,14 +230,14 @@ export class Ribbon {
         btns.append(el);
         this.buttons.set(b.id, el);
       }
-      const gel = h('div', { class: 'grp' }, btns, h('div', { class: 'cap', text: t(g.caption) }));
+      const gel = h('div', { class: g.buttons.some((b) => b.cls === 'ok') ? 'grp pin' : 'grp' }, btns, h('div', { class: 'cap', text: t(g.caption) }));
       bar.append(gel);
       this.groups.push({ mode: g.mode, el: gel });
     }
     this.el = h('div', { class: 'ribbon' }, tabs, bar);
   }
 
-  update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[] }): void {
+  update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[]; hidden?: readonly string[] }): void {
     for (const g of this.groups) g.el.style.display = g.mode === mode ? '' : 'none';
     this.contextTab.style.display = mode === 'idle' ? 'none' : '';
     this.contextTab.textContent = contextLabel;
@@ -222,6 +246,7 @@ export class Ribbon {
     for (const [id, b] of this.buttons) {
       b.classList.toggle('on', on.has(id));
       b.disabled = disabled.has(id);
+      b.style.display = state.hidden?.includes(id) ? 'none' : '';
     }
   }
 }

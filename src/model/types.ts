@@ -87,15 +87,51 @@ export interface ExtrusionRecipe {
  * 프로파일을 요소 기준면(레벨 + 기준 간격띄우기)에서 start → end 높이로 압출한다.
  * id는 레시피 안에서 형상을 가리키는 식별자(스케치 편집·선택용, GlobalId 형식). IFC 객체는 아님.
  */
-export interface InPlaceForm {
+export type InPlaceForm = ExtrusionForm | RevolveForm | SweepForm;
+
+interface FormBase {
   readonly id: GlobalId;
   /** 보이드면 true (없으면 솔리드) */
   readonly void?: true;
   readonly profile: Profile;
+}
+
+/** 익스트루전 (kind 없음) */
+export interface ExtrusionForm extends FormBase {
+  readonly kind?: undefined;
   /** 익스트루전 시작 (mm, 요소 기준면에서). 음수 가능 */
   readonly start: number;
   /** 익스트루전 끝 (mm). 음수 가능, 시작보다 작아도 됨(아래로 압출 — 레빗처럼). 시작과 같으면 안 됨 */
   readonly end: number;
+}
+
+/**
+ * 회전·스윕의 작업면. 수평면 = 요소 기준면에서 높이 z, 수직면 = 평면의 두 점을 지나는 면.
+ * 면 좌표: 수평면은 모델 X·Y, 수직면은 x = 첫 점에서 선 방향 거리, y = 요소 기준면에서 높이 (src/geometry/workPlane.ts)
+ */
+export type WorkPlane = { readonly z: number } | { readonly line: readonly [Point2, Point2] };
+
+/** 회전: 작업면에 그린 단면을 같은 면의 회전축 둘레로 돌린다 (축 첫 점 → 둘째 점 방향의 오른손 방향, 도) */
+export interface RevolveForm extends FormBase {
+  readonly kind: 'revolve';
+  readonly plane: WorkPlane;
+  readonly axis: readonly [Point2, Point2];
+  readonly startAngle: number;
+  readonly endAngle: number;
+}
+
+/** 스윕 경로: 점 목록 + 호(프로파일과 같은 형식). closed면 마지막 점에서 첫 점으로 이어짐 */
+export interface SweepPath {
+  readonly points: readonly Point2[];
+  readonly arcs?: readonly ProfileArc[];
+  readonly closed?: true;
+}
+
+/** 스윕: 단면을 경로를 따라 민다. 단면 좌표는 경로 시작점이 원점, x = 진행 방향의 오른쪽, y = 위. 꺾인 곳은 마이터 */
+export interface SweepForm extends FormBase {
+  readonly kind: 'sweep';
+  readonly plane: WorkPlane;
+  readonly path: SweepPath;
 }
 
 /** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자른다) */
