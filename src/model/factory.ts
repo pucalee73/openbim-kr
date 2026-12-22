@@ -10,6 +10,8 @@ import {
   type Element,
   type InPlaceForm,
   type SweepPath,
+  type Path3D,
+  type Point3,
   type WorkPlane,
   type PlanView,
   type ElementType,
@@ -155,7 +157,7 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
 }
 
 /** 모델 인플레이스 형상 입력 (명령 인자와 같은 모양) */
-export type InPlaceFormInput = ExtrusionFormInput | RevolveFormInput | SweepFormInput;
+export type InPlaceFormInput = ExtrusionFormInput | RevolveFormInput | SweepFormInput | Sweep3DFormInput;
 
 interface FormInputBase {
   /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
@@ -192,6 +194,11 @@ export interface NewInPlaceInput {
   name?: string;
 }
 
+export interface Sweep3DFormInput extends FormInputBase {
+  kind: 'sweep3d';
+  path: Path3D;
+}
+
 const rp = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
 const normalizePlane = (p: WorkPlane): WorkPlane => ('z' in p ? { z: roundInput(p.z) } : { line: [rp(p.line[0]), rp(p.line[1])] });
 
@@ -204,6 +211,10 @@ export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSour
     if (f.kind === 'sweep') {
       const { points, arcs, closed } = f.path;
       return { ...base, kind: 'sweep', plane: normalizePlane(f.plane), path: { points: points.map(rp), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) } };
+    }
+    if (f.kind === 'sweep3d') {
+      const { points, arcs, closed } = f.path;
+      return { ...base, kind: 'sweep3d', path: { points: points.map((p): Point3 => [roundInput(p[0]), roundInput(p[1]), roundInput(p[2])]), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) } };
     }
     return { ...base, start: roundInput(f.start ?? 0), end: roundInput(f.end) };
   });

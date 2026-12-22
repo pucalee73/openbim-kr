@@ -75,7 +75,7 @@ test('윗면 둘레를 Tab으로 한꺼번에 골라 스윕 (호 포함, 높이 
   await page.screenshot({ path: 'test-results/pick-edges-sweep.png' });
 });
 
-test('한 변씩 고르기·빼기, 다른 면이면 거부, 가려진 모서리는 안 잡힘, 취소하면 경로 스케치로', async ({ page }) => {
+test('한 변씩 고르기·빼기, 갈라지면 거부, 가려진 모서리는 안 잡힘, 취소하면 경로 스케치로', async ({ page }) => {
   await rb(page, 'ip-sweep');
   await rb(page, 'sk-pickEdges');
   // 뒤쪽 아래 모서리(y = 2000, z = 0)는 판에 가려 안 잡힌다
@@ -85,9 +85,11 @@ test('한 변씩 고르기·빼기, 다른 면이면 거부, 가려진 모서리
   await click(page, 0, 0, 150); // 수직 모서리: 앞 변과 같은 수직면(y = 0)
   await expect(page.getByTestId('prop-picked-edges')).toContainText('2');
   await click(page, 0, 1000, 300); // 옆 변은 그 면 위가 아님
-  await expect(page.getByTestId('toast')).toContainText('한 면 위에 있지 않습니다');
+  await expect(page.getByTestId('prop-picked-edges')).toContainText('3');
+  // 세 모서리는 한 꼭짓점에서 갈라져 경로가 안 된다
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('toast')).toContainText('하나로 이어지지 않습니다');
   await click(page, 0, 0, 150); // 빼기
-  await click(page, 0, 1000, 300); // 이제 윗면으로 됨
   await expect(page.getByTestId('prop-picked-edges')).toContainText('2');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('prop-picked-edges')).toContainText('0');

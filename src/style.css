@@ -175,3 +175,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .file-name + .badge { margin-left: 0; }
 .dlg .box.small { width: min(420px, 92vw); }
 .dlg .box.small p { margin: 14px 16px 18px; }
+.p3row { display: grid; grid-template-columns: 26px 1fr 1fr 1fr 22px; gap: 3px; align-items: center; padding: 3px 6px 0 10px; }
+.p3row input { min-width: 0; width: 100%; font: inherit; padding: 3px 4px; border: 1px solid var(--line); border-radius: 3px; text-align: right; }
+.p3row input::-webkit-inner-spin-button { display: none; }
+.p3edge { display: flex; justify-content: space-between; align-items: center; padding: 1px 6px 1px 36px; color: var(--muted); font-size: 11px; }
+.ibtn { border: none; background: none; color: var(--muted); cursor: pointer; font: inherit; width: 22px; padding: 2px 0; border-radius: 3px; }
+.ibtn:hover { background: var(--accent-bg); color: var(--accent); }

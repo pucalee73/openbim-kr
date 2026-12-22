@@ -11,7 +11,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Level, ModelDoc, ParamValue, Point2, SweepPath, View, WorkPlane } from '../model/types';
+import type { Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
 import { pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
@@ -33,7 +33,9 @@ import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { EdgePicker } from './edgePicker';
-import { commonPlane, edgeOnPlane, edgesToCurves, type ModelEdge } from '../geometry/modelEdges';
+import { commonPlane, edgeOnPlane, edgesToCurves, edgesToPath3d, type ModelEdge } from '../geometry/modelEdges';
+import { Path3DTool } from './path3dTool';
+import { path3dStartFrame } from '../geometry/path3d';
 import { FileAccess } from './fileAccess';
 import { askUnsaved } from './unsavedDialog';
 import { OBM_EXT, ObmError, packObm, unpackObm } from '../io/obm';
@@ -64,6 +66,8 @@ interface FormJob {
   plane: WorkPlane;
   /** 스윕 단면 단계: 그려 둔 경로 */
   readonly path?: SweepPath;
+  /** 스윕 단면 단계: 3D 경로 (plane·path 대신) */
+  readonly path3d?: Path3D;
   /** 경로 단계: 모서리에서 가져온 선 */
   readonly draft?: { readonly loops: readonly Loop[]; readonly opens: readonly Loop[] };
 }
@@ -113,7 +117,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | null = null;
   readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false };
   private box!: BoxSelect;
   ortho = true;
@@ -197,6 +201,7 @@ export class App {
       const box = this.modelView.bounds();
       const ipMesh = this.inPlace?.resultMesh(); // 편집 중인 인플레이스도
       if (ipMesh) box.expandByObject(ipMesh);
+      if (this.op instanceof Path3DTool) for (const p of this.op.bounds()) box.expandByPoint(p);
       const fr = this.space?.frame;
       for (const p of this.sketch?.boundsPoints() ?? []) box.expandByPoint(fr ? new THREE.Vector3(...toWorld(fr, [p.x, p.y], p.z)) : p);
       return box;
@@ -403,9 +408,10 @@ export class App {
     if (ip && !ip.session.canUndo) disabled.push('ip-undo');
     if (ip && !ip.session.canRedo) disabled.push('ip-redo');
     if (ip && !ip.selected) disabled.push('ip-editForm', 'ip-delete');
-    if (ip?.form(ip.selected)?.kind !== 'sweep') disabled.push('ip-editPath');
+    if (!ip?.form(ip.selected)?.kind?.startsWith('sweep')) disabled.push('ip-editPath');
     const job = this.formJob;
     if (!sk || !this.canChangePlane(sk)) disabled.push('sk-plane', 'sk-pickEdges');
+    if (!sk || (!this.canChangePlane(sk) && !sk.singlePath())) disabled.push('sk-path3d');
     const context = sk?.setup.form
       ? t(formSketchTitle(sk.setup.form, !!job?.edit))
       : sk
@@ -414,7 +420,7 @@ export class App {
           ? t(ip.editingId ? 'ribbon.tab.inPlaceEdit' : 'ribbon.tab.inPlaceCreate')
           : '';
     // 회전축은 회전 스케치에서만, 작업면 지정은 회전·경로 스케치에서만 보인다
-    const hidden = [...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job?.kind === 'revolve' || job?.kind === 'path' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges'])];
+    const hidden = [...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job?.kind === 'revolve' || job?.kind === 'path' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
     this.ribbon.update(mode, context, { on, disabled, hidden });
     const undoBtn = document.querySelector<HTMLButtonElement>('[data-testid="rb-undo"]');
     if (undoBtn) undoBtn.title = this.store.undoLabel ? tf('ribbon.undo.titleWith', { name: this.store.undoLabel }) : t('ribbon.undo.title');
@@ -541,7 +547,7 @@ export class App {
         : this.selection.length > 1
           ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean))
           : projectProps(q, act);
-    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker ? this.op.finish() : this.useLevelPlane())));
+    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane())));
     this.props.replaceChildren(...nodes);
   }
 
@@ -834,6 +840,10 @@ export class App {
     this.sketch.session.cancel();
     this.exitSketch();
     const job = this.formJob;
+    if (job?.kind === 'profile' && !job.edit && job.path3d) {
+      this.restoreView();
+      return this.drawPath3d(job, job.path3d);
+    }
     if (job?.kind === 'profile' && !job.edit && job.path) {
       // 새 스윕의 단면을 취소하면 그려 둔 경로로 돌아간다
       this.restoreView();
@@ -926,7 +936,11 @@ export class App {
     this.endOp();
     const base = { void: !!f.void, edit: f };
     if (f.kind === 'revolve') this.openFormSketch({ ...base, kind: 'revolve', plane: f.plane });
-    else if (f.kind === 'sweep') this.openFormSketch({ ...base, kind: path ? 'path' : 'profile', plane: f.plane, path: f.path });
+    else if (f.kind === 'sweep3d') {
+      const job: FormJob = { ...base, kind: path ? 'path' : 'profile', plane: { z: 0 }, path3d: f.path };
+      if (path) this.drawPath3d(job, f.path);
+      else this.openFormSketch(job);
+    } else if (f.kind === 'sweep') this.openFormSketch({ ...base, kind: path ? 'path' : 'profile', plane: f.plane, path: f.path });
     else this.openFormSketch({ ...base, kind: 'extrude', plane: { z: 0 } });
   }
 
@@ -994,7 +1008,6 @@ export class App {
     const baseZ = ip.setup.baseZ;
     const tool = new EdgePicker({
       vp: this.viewport,
-      baseZ,
       toast: (m) => this.toast(m),
       edges: () => this.modelEdges(),
       occluders: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m)],
@@ -1004,8 +1017,16 @@ export class App {
         this.openFormSketch(job);
       },
       done: (edges) => {
+        const plane = commonPlane(edges, baseZ);
+        if (!plane) {
+          // 한 면에 놓이지 않으면 3D 경로로
+          const path = edgesToPath3d(edges, baseZ);
+          if (!path) return this.toast(t('msg.edgesNotChain'));
+          this.endOp();
+          this.drawPath3d(job, path);
+          return this.toast(t('msg.pathFromEdges3d'));
+        }
         this.endOp();
-        const plane = commonPlane(edges, baseZ)!;
         this.openFormSketch({ ...job, plane, draft: edgesToCurves(edges, plane, baseZ) });
         this.toast(t('msg.pathFromEdges'));
       },
@@ -1019,6 +1040,67 @@ export class App {
     this.restoreView();
     this.formJob = job;
     this.op = tool;
+    this.refresh();
+  }
+
+  /** 경로 스케치에서 3D 경로로: 그려 둔 선이 하나면 그것을 가져간다 */
+  private sketchToPath3d(): void {
+    const sk = this.sketch;
+    const job = this.formJob;
+    const ip = this.inPlace;
+    if (!sk || !ip || job?.kind !== 'path') return;
+    let start: Path3D | null = null;
+    if (!this.canChangePlane(sk)) {
+      const path = sk.collectPath();
+      if (!path) return;
+      const f = planeFrame(job.plane);
+      const up = (p: Point2): Point3 => toWorld(f, p);
+      start = { points: path.points.map((p) => up(p).map((v) => roundTo(v, 0)) as unknown as Point3), ...(path.arcs ? { arcs: path.arcs.map((a) => ({ edge: a.edge, mid: up(a.mid) })) } : {}), ...(path.closed ? { closed: true as const } : {}) };
+    }
+    sk.session.cancel();
+    this.exitSketch();
+    this.restoreView();
+    this.drawPath3d(job, start);
+  }
+
+  /** 3D 경로 그리기·고치기. 완료하면 단면으로 (기존 스윕의 경로 편집이면 그 형상에 반영) */
+  private drawPath3d(job: FormJob, path: Path3D | null): void {
+    const ip = this.inPlace;
+    if (!ip) return;
+    const edit = job.edit;
+    this.formJob = { ...job, kind: 'path' };
+    this.grips.show(null);
+    if (edit) ip.hidden = edit.id;
+    ip.select(null);
+    const leave = () => {
+      this.endOp();
+      ip.hidden = null;
+      ip.redraw();
+    };
+    this.op = new Path3DTool(
+      {
+        ...this.commonOpHost(),
+        baseZ: ip.setup.baseZ,
+        edges: () => this.modelEdges(),
+        done: (p) => {
+          leave();
+          if (edit) {
+            const { id, profile } = edit;
+            ip.replaceForm({ id, profile, ...(edit.void ? { void: true as const } : {}), kind: 'sweep3d', path: p });
+            ip.select(id);
+            this.toast(t('msg.formSketched'));
+            return this.endFormJob();
+          }
+          this.openFormSketch({ kind: 'profile', void: job.void, edit: null, plane: { z: 0 }, path3d: p });
+          this.toast(t('msg.sweepProfile'));
+        },
+        cancel: () => {
+          leave();
+          this.endFormJob();
+        },
+      },
+      path,
+    );
     this.refresh();
   }
 
@@ -1039,7 +1121,7 @@ export class App {
     ip.select(edit?.id ?? null);
 
     // 작업면: 수평이면 지금 화면 그대로, 아니면 면 좌표 어댑터를 끼우고 정면으로 본다
-    const local = kind === 'profile' ? sweepProfileFrame(plane, job.path!) : 'line' in plane ? planeFrame(plane) : null;
+    const local = kind === 'profile' ? (job.path3d ? path3dStartFrame(job.path3d) : sweepProfileFrame(plane, job.path!)) : 'line' in plane ? planeFrame(plane) : null;
     const initial =
       kind === 'path' && job.draft
         ? job.draft
@@ -1130,6 +1212,7 @@ export class App {
     const { angles } = sk;
     const made = profiles.map((profile): NewForm => {
       if (job.kind === 'revolve') return { kind: 'revolve', plane: job.plane, axis: axis!, startAngle: angles.start, endAngle: angles.end, profile, ...v };
+      if (job.kind === 'profile' && job.path3d) return { kind: 'sweep3d', path: job.path3d, profile, ...v };
       if (job.kind === 'profile') return { kind: 'sweep', plane: job.plane, path: job.path!, profile, ...v };
       return { profile, start: sk.baseOffset, end: sk.baseOffset + sk.height, ...v };
     });
@@ -1420,11 +1503,13 @@ export class App {
         return this.startForm('path', true);
       case 'sk-plane':
         return this.changePlane();
+      case 'sk-path3d':
+        return this.sketchToPath3d();
       case 'sk-pickEdges':
         return this.pickPathEdges();
       case 'ip-editPath': {
         const f = this.inPlace?.form(this.inPlace.selected);
-        return f?.kind === 'sweep' ? this.editForm(f, true) : undefined;
+        return f?.kind === 'sweep' || f?.kind === 'sweep3d' ? this.editForm(f, true) : undefined;
       }
       case 'ip-editForm': {
         const f = this.inPlace?.form(this.inPlace.selected);

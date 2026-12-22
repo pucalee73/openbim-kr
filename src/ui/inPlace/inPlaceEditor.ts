@@ -9,6 +9,7 @@ import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
 import { checkPlane, checkRevolve, formSpan, isExtrusionForm, solidForm } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
+import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
 import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop } from '../../model/profile';
 import { roundTo } from '../format';
@@ -16,7 +17,7 @@ import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/ke
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
-import type { ExtrusionForm, InPlaceForm, Point2, Profile, RevolveForm, SweepForm } from '../../model/types';
+import type { ExtrusionForm, InPlaceForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { formShape, kernelGeometry, kernelMesh, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
@@ -54,11 +55,13 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
     ? { kind: 'revolve', plane: f.plane, axis: f.axis, startAngle: f.startAngle, endAngle: f.endAngle }
     : f.kind === 'sweep'
       ? { kind: 'sweep', plane: f.plane, path: f.path }
-      : { start: f.start, end: f.end }),
+      : f.kind === 'sweep3d'
+        ? { kind: 'sweep3d', path: f.path }
+        : { start: f.start, end: f.end }),
 });
 
 /** 새 형상 (id 없이) */
-export type NewForm = Omit<ExtrusionForm, 'id'> | Omit<RevolveForm, 'id'> | Omit<SweepForm, 'id'>;
+export type NewForm = Omit<ExtrusionForm, 'id'> | Omit<RevolveForm, 'id'> | Omit<SweepForm, 'id'> | Omit<Sweep3DForm, 'id'>;
 /** 속성창에서 바꾸는 값 */
 export interface FormChange {
   start?: number;
@@ -231,7 +234,8 @@ export class InPlaceEditor {
       const end = change.end ?? f.end;
       if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
       next = { ...rest, start, end, ...kind } as ExtrusionForm;
-    } else {
+    } else if (f.kind === 'sweep3d') next = { ...rest, ...kind } as Sweep3DForm;
+    else {
       const plane = change.planeZ !== undefined && 'z' in f.plane ? { z: change.planeZ } : f.plane;
       if (f.kind === 'revolve') {
         const startAngle = change.startAngle ?? f.startAngle;
@@ -356,19 +360,25 @@ export class InPlaceEditor {
   }
 
   /** 고른 회전의 축, 스윕의 경로 */
-  private drawGuide(f: RevolveForm | SweepForm): void {
-    const pf = planeFrame(f.plane);
+  private drawGuide(f: RevolveForm | SweepForm | Sweep3DForm): void {
+    let world: Vec3[];
+    if (f.kind === 'sweep3d') world = path3dPolyline(f.path);
+    else world = this.planeGuide(f).map((p) => toWorld(planeFrame(f.plane), p));
+    const g = new THREE.BufferGeometry().setFromPoints(world.map((p) => new THREE.Vector3(...p)));
+    const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: f.kind === 'revolve' ? 0x2f9e44 : 0xc800c8, depthTest: false, transparent: true }));
+    l.position.z = this.setup.baseZ;
+    l.renderOrder = 7;
+    this.group.add(l);
+  }
+
+  private planeGuide(f: RevolveForm | SweepForm): Point2[] {
     let pts: Point2[];
     if (f.kind === 'revolve') pts = [...f.axis];
     else {
       const l = pathLoop(f.path);
       pts = f.path.closed ? [...tessellateLoop(l), xy(l[0]!)] : tessellateChain(l);
     }
-    const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(...toWorld(pf, p))));
-    const l = new THREE.Line(g, new THREE.LineBasicMaterial({ color: f.kind === 'revolve' ? 0x2f9e44 : 0xc800c8, depthTest: false, transparent: true }));
-    l.position.z = this.setup.baseZ;
-    l.renderOrder = 7;
-    this.group.add(l);
+    return pts;
   }
 
   /** 단면 상자로 자르기 (보이는 메시·선 모두) */

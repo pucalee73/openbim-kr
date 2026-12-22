@@ -508,6 +508,12 @@ export class SketchController {
     }
   }
 
+  /** 이어진 선이 딱 하나인가 (3D 경로로 가져갈 수 있는가) */
+  singlePath(): boolean {
+    const s = endChain(this.session.state);
+    return s.opens.length + s.loops.length === 1;
+  }
+
   /** 스윕 경로 스케치의 [완료]: 이어진 선 하나(열린 선 또는 닫힌 루프) */
   collectPath(): SweepPath | null {
     const s = endChain(this.session.state);

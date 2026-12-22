@@ -1,6 +1,6 @@
 // 모델 검증. 트랜잭션은 확정 전에 이 검사를 통과해야 한다(작업 3).
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
-import { checkPath, checkPlane, checkRevolve } from './forms';
+import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
 import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
@@ -179,6 +179,11 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {
       if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || f.end === f.start) err('inPlace.formRange', `${p}익스트루전 시작과 끝이 같음`, id);
+      return;
+    }
+    if (f.kind === 'sweep3d') {
+      const bad = checkPath3d(f.path);
+      if (bad) err(bad[0], p + bad[1], id);
       return;
     }
     if (f.kind !== 'revolve' && f.kind !== 'sweep') return err('inPlace.formKind', `${p}알 수 없는 형상 종류: ${String((f as { kind?: unknown }).kind)}`, id);

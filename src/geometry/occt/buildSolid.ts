@@ -1,10 +1,11 @@
 // OCCT(occt-wasm)로 SolidJob → SolidResult. Worker와 Node 테스트가 함께 쓴다(브라우저 API를 쓰지 않음).
 import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
-import { arcMid, bulgeOf, reverseRing, type LoopVertex } from '../../model/profile';
+import { arcMid, bulgeOf, profileToLoop, reverseRing, tessellateLoop, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
-import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type SweepSolid } from '../kernel';
+import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
 import { classifyCurve } from '../modelEdges';
-import { carryFrame, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
+import { sweepRuns, type MiterCut } from '../path3d';
+import { carryFrame, cross3, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
 
 const V = (x: number, y: number, z: number) => ({ x, y, z });
 
@@ -73,9 +74,47 @@ function sweep(k: OcctKernel, s: SweepSolid): ShapeHandle {
   return s.profile.holes?.length ? k.cutAll(outer, s.profile.holes.map(run)) : outer;
 }
 
+/** 3D 경로: 한 번에 밀 수 있는 구간마다 밀고, 끊은 자리는 마이터 면에서 잘라 맞댄다 */
+function sweep3d(k: OcctKernel, s: Sweep3DSolid): ShapeHandle {
+  const loops = [s.profile, ...(s.profile.holes ?? [])].map(profileToLoop);
+  /** 원점(경로)에서 단면의 가장 먼 점까지 */
+  const R = Math.max(...loops.flatMap((l) => tessellateLoop(l)).map((p) => Math.hypot(p[0], p[1])));
+  const parts = sweepRuns(s.path).map((run) => {
+    const spine = run.edges.map((e) => (e.m ? k.makeArcEdge(vec(e.a), vec(e.m), vec(e.b)) : k.makeLineEdge(vec(e.a), vec(e.b))));
+    let section = run.section;
+    // 자를 쪽은 곧게 더 밀어 두었다가 마이터 면에서 자른다
+    const reach = (c: MiterCut) => R * c.tan + 10;
+    const far = (c: MiterCut): Vec3 => [c.p[0] + c.out[0] * reach(c), c.p[1] + c.out[1] * reach(c), c.p[2] + c.out[2] * reach(c)];
+    if (run.startCut) {
+      const o = far(run.startCut);
+      spine.unshift(k.makeLineEdge(vec(o), vec(run.startCut.p)));
+      section = { ...section, o };
+    }
+    if (run.endCut) spine.push(k.makeLineEdge(vec(run.endCut.p), vec(far(run.endCut))));
+    const wire = k.makeWire(spine);
+    const push = (ring: ProfileRing) => k.sweepFull(ringWire(k, ring, section), wire, { mode: SweepMode.Fixed, transitionMode: TransitionMode.RightCorner });
+    let shape = push(s.profile);
+    if (s.profile.holes?.length) shape = k.cutAll(shape, s.profile.holes.map(push));
+    const tools = [run.startCut && ([run.startCut, -1] as const), run.endCut && ([run.endCut, 1] as const)].filter((x) => !!x).map(([c, side]) => {
+      // 마이터 면 바깥쪽을 덮는 상자 (다른 구간까지 자르지 않게 필요한 만큼만)
+      const h = 2 * (R + reach(c));
+      const u0 = cross3(c.n, Math.abs(c.n[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]);
+      const l = Math.hypot(...u0);
+      const u: Vec3 = [u0[0] / l, u0[1] / l, u0[2] / l];
+      const f: Frame = { o: c.p, u, v: cross3(c.n, u), w: c.n };
+      const face = k.makeFace(ringWire(k, { outer: [[-h, -h], [h, -h], [h, h], [-h, h]] }, f));
+      return k.extrude(face, c.n[0] * h * side, c.n[1] * h * side, c.n[2] * h * side);
+    });
+    if (tools.length) shape = k.cutAll(shape, tools);
+    return shape;
+  });
+  return parts.length > 1 ? k.fuseAll(parts) : parts[0]!;
+}
+
 function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
   if (f.kind === 'revolve') return revolve(k, f);
   if (f.kind === 'sweep') return sweep(k, f);
+  if (f.kind === 'sweep3d') return sweep3d(k, f);
   return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
 }
 
