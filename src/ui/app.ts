@@ -11,13 +11,13 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, transformPoint, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Level, ParamValue, Point2, SweepPath, View, WorkPlane } from '../model/types';
+import type { Level, ModelDoc, ParamValue, Point2, SweepPath, View, WorkPlane } from '../model/types';
 import { pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
-import { IfcDialog } from './ifcDialog';
+import { IfcDialog, safeName } from './ifcDialog';
 import { ModelView, type ExtrusionShape } from './modelView';
 import { SectionBox, type ClipState } from './sectionBox';
 import { Dock } from './dock';
@@ -32,8 +32,11 @@ import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps,
 import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
+import { FileAccess } from './fileAccess';
+import { askUnsaved } from './unsavedDialog';
+import { OBM_EXT, ObmError, packObm, unpackObm } from '../io/obm';
 import { ViewCube } from './viewCube';
-import { Viewport } from './viewport';
+import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
@@ -117,6 +120,12 @@ export class App {
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
   private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300 };
+  private readonly files = new FileAccess();
+  /** 열린 파일 이름 (저장한 적 없으면 null) */
+  private fileName: string | null = null;
+  /** 마지막으로 저장했거나 연 상태 — 지금 모델과 다르면 "저장 안 됨" */
+  private savedDoc!: ModelDoc;
+  private fileBusy = false;
   private keyBuf = '';
   private keyTime = 0;
 
@@ -128,6 +137,7 @@ export class App {
   constructor(root: HTMLElement) {
     this.store = new ModelStore(createEmptyModel(), this.registry);
     this.executor = new CommandExecutor(this.store, createDefaultCommands());
+    this.savedDoc = this.store.doc;
 
     this.ribbon = new Ribbon(t('app.title'), (id) => this.onRibbon(id));
     this.props = h('div', { class: 'props', 'data-testid': 'props' });
@@ -172,7 +182,13 @@ export class App {
     new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     // 커널 결과가 오면 속성창(체적)을 새로
-    this.modelView.onKernelResult = (id) => this.selection.includes(id) && this.renderProps();
+    this.modelView.onKernelResult = (id) => {
+      if (this.selection.includes(id)) this.renderProps();
+      if (this.fitWhenReady && !this.modelView.busy) {
+        this.fitWhenReady = false;
+        this.viewport.fit();
+      }
+    };
     this.viewport.boundsProvider = () => {
       const box = this.modelView.bounds();
       const fr = this.space?.frame;
@@ -237,6 +253,17 @@ export class App {
     });
     this.bindCanvas();
     window.addEventListener('keydown', (e) => this.onKey(e));
+    // 저장 안 한 변경이 있으면 탭을 닫거나 새로고침할 때 브라우저가 묻는다
+    window.addEventListener('beforeunload', (e) => {
+      if (this.dirty || this.sketch || this.inPlace) e.preventDefault();
+    });
+    // .obm 파일을 창에 끌어다 놓아 열기
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const f = e.dataTransfer?.files[0];
+      if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
+    });
     this.refresh();
   }
 
@@ -251,6 +278,103 @@ export class App {
   toast(msg: string): void {
     this.toaster.show(msg);
   }
+
+  // ───────── 파일 (.obm) ─────────
+  /** 저장하지 않은 변경이 있는가. 실행 취소로 저장한 상태로 돌아오면 다시 false */
+  get dirty(): boolean {
+    const a = this.savedDoc.entities;
+    const b = this.store.doc.entities;
+    if (a === b) return false;
+    const keys = Object.keys(b);
+    return keys.length !== Object.keys(a).length || keys.some((k) => a[k] !== b[k]);
+  }
+
+  /** 스케치·인플레이스 편집 중이면 파일 작업을 막는다 (편집 세션은 아직 모델이 아니라서 빠진 채 저장됨) */
+  private fileBlocked(): boolean {
+    if (this.sketch || this.inPlace) this.toast(t('msg.fileInEdit'));
+    return this.fileBusy || !!this.sketch || !!this.inPlace;
+  }
+
+  async saveFile(as = false): Promise<boolean> {
+    (document.activeElement as HTMLElement | null)?.blur(); // 입력 중이던 속성 값도 넣고 저장
+    if (this.fileBlocked()) return false;
+    this.endOp();
+    this.fileBusy = true;
+    const doc = this.store.doc;
+    try {
+      const base = this.fileName ?? `${safeName(this.store.query().project().name)}${OBM_EXT}`;
+      const name = await this.files.save(base, as, () => packObm(doc, t('app.title')));
+      if (name === null) return false;
+      this.savedDoc = doc;
+      this.fileName = name;
+      this.toast(tf('msg.fileSaved', { name }));
+      return true;
+    } catch (e) {
+      console.warn('저장 실패', e);
+      this.toast(t('msg.fileSaveFailed'));
+      return false;
+    } finally {
+      this.fileBusy = false;
+      this.refresh();
+    }
+  }
+
+  /** 저장 안 한 변경이 있으면 묻는다. 계속해도 되면 true */
+  private async confirmLeave(): Promise<boolean> {
+    if (!this.dirty) return true;
+    const a = await askUnsaved(this.vpHost.parentElement!);
+    return a === 'discard' || (a === 'save' && (await this.saveFile()));
+  }
+
+  async openFile(pick = () => this.files.open()): Promise<void> {
+    if (this.fileBlocked()) return;
+    if (!(await this.confirmLeave())) return;
+    try {
+      const f = await pick();
+      if (!f) return;
+      const doc = await unpackObm(f.bytes);
+      this.loadDoc(doc, f.name);
+      this.files.adopt(f.handle);
+      const bad = this.store.issues.filter((i) => i.severity === 'error').length;
+      if (bad) console.warn('연 파일의 문제', this.store.issues);
+      this.toast(bad ? tf('msg.fileOpenedIssues', { name: f.name, n: bad }) : tf('msg.fileOpened', { name: f.name }));
+    } catch (e) {
+      console.warn('열기 실패', e);
+      const code = e instanceof ObmError ? e.code : 'damaged';
+      this.toast(t(code === 'tooNew' ? 'msg.fileTooNew' : code === 'notObm' ? 'msg.fileNotObm' : 'msg.fileDamaged'));
+    }
+  }
+
+  async newFile(): Promise<void> {
+    if (this.fileBlocked() || !(await this.confirmLeave())) return;
+    this.loadDoc(createEmptyModel(), null);
+    this.files.adopt(null);
+    this.toast(t('msg.fileNew'));
+  }
+
+  /** 모델 전체를 바꾼다. 화면 상태(선택·뷰·카메라)는 처음으로, 실행 취소 기록은 비움 */
+  private loadDoc(doc: ModelDoc, name: string | null): void {
+    this.endOp();
+    this.selection = [];
+    this.modelView.setSelected([]);
+    this.sectionBox.select(false);
+    this.activeViewId = null;
+    this.activeLevelId = null;
+    this.cams.clear();
+    this.lastBox.clear();
+    this.savedDoc = doc;
+    this.fileName = name;
+    this.store.reset(doc);
+    const vw = this.viewport.view;
+    this.viewport.stopAnimation();
+    vw.theta = HOME_VIEW.theta;
+    vw.phi = HOME_VIEW.phi;
+    this.viewport.fit();
+    this.refresh();
+    // 불리언·회전·스윕은 커널 계산이 끝나야 크기를 안다
+    this.fitWhenReady = this.modelView.busy;
+  }
+  private fitWhenReady = false;
 
   // ───────── 상태 표시 ─────────
   refresh(): void {
@@ -303,6 +427,9 @@ export class App {
           : this.selected
             ? t('hint.selected')
             : t('hint.idle');
+    const title = `${this.dirty ? '● ' : ''}${this.fileName ?? t('file.untitled')}`;
+    this.ribbon.setFile(title);
+    document.title = `${title} — ${t('app.title')}`;
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
     this.refreshLevels();
     this.browser.render(this.store.query(), this.activeView()?.id ?? null);
@@ -1215,6 +1342,14 @@ export class App {
     }
     if (id.startsWith('op-') || id.startsWith('sk-op-')) return this.startOp(id.replace(/^(sk-)?op-/, '') as TransformOp);
     switch (id) {
+      case 'file-new':
+        return void this.newFile();
+      case 'file-open':
+        return void this.openFile();
+      case 'file-save':
+        return void this.saveFile();
+      case 'file-saveAs':
+        return void this.saveFile(true);
       case 'extrude':
         return this.startForm('extrude', false); // 메인에서는 모델 인플레이스로
       case 'inPlace':
@@ -1529,6 +1664,13 @@ export class App {
       this.grips.cancel();
       this.toast(t('grip.cancelled'));
       return;
+    }
+    // 저장·열기는 입력창 안에서도 (브라우저의 페이지 저장·열기를 막음)
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && ['s', 'o'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      if (this.ifcDialog.isOpen || e.repeat) return;
+      if (e.key.toLowerCase() === 'o') return void this.openFile();
+      return void this.saveFile(e.shiftKey);
     }
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen) return;

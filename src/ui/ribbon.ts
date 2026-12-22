@@ -55,6 +55,10 @@ const I = {
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#bfc6cc"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3"/></svg>',
   voidForm:
     '<svg viewBox="0 0 24 24" fill="none" stroke="#e8731a" stroke-width="1.5"><path d="M4 17l6 3 10-5-6-3z" fill="#fbe0c8"/><path d="M4 17V8l6 3v9M10 11l10-5v9M4 8l10-5 6 3" stroke-dasharray="2.2 1.6"/></svg>',
+  fileNew: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M5 3h9l5 5v13H5z" fill="#fff"/><path d="M14 3v5h5M12 11v6M9 14h6"/></svg>',
+  fileOpen: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 19V5h6l2 2.500h8V10"/><path d="M3 19l3.500-9H22l-3 9z" fill="#ffe9b8"/></svg>',
+  fileSave: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 4h13l3 3v13H4z" fill="#cfe0f7"/><path d="M8 4v5h7V4M7 20v-7h10v7" fill="#fff"/></svg>',
+  fileSaveAs: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 4h12l3 3v5M3 4v15h7" /><path d="M7 4v4.500h6V4M6 19v-6h6"/><path d="M13 21l1-3.500 6-6 2.500 2.500-6 6z" fill="#fff"/></svg>',
   revolve:
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="12" cy="7" rx="8" ry="3" fill="#bfc6cc"/><path d="M4 7v9c0 1.7 3.6 3 8 3s8-1.3 8-3V7"/><path d="M12 1.5v21" stroke="#2f9e44" stroke-dasharray="3 1.6"/></svg>',
   revolveVoid:
@@ -70,6 +74,16 @@ const I = {
 };
 
 export const RIBBON: readonly RibbonGroup[] = [
+  {
+    mode: 'idle',
+    caption: 'ribbon.group.file',
+    buttons: [
+      { id: 'file-new', label: 'file.new', title: 'file.new.title', icon: I.fileNew },
+      { id: 'file-open', label: 'file.open', title: 'file.open.title', icon: I.fileOpen },
+      { id: 'file-save', label: 'file.save', title: 'file.save.title', icon: I.fileSave },
+      { id: 'file-saveAs', label: 'file.saveAs', title: 'file.saveAs.title', icon: I.fileSaveAs },
+    ],
+  },
   {
     mode: 'idle',
     caption: 'ribbon.group.form',
@@ -210,6 +224,7 @@ export class Ribbon {
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private readonly groups: { mode: RibbonMode; el: HTMLElement }[] = [];
   private readonly contextTab: HTMLElement;
+  private readonly fileEl = h('span', { class: 'file-name', 'data-testid': 'file-name' });
 
   constructor(appTitle: string, onClick: (id: string) => void) {
     this.contextTab = h('div', { class: 'tab ctx', 'data-testid': 'tab-context' });
@@ -219,6 +234,7 @@ export class Ribbon {
       h('strong', { class: 'app-title', 'data-testid': 'app-title', text: appTitle }),
       h('div', { class: 'tab on', text: t('ribbon.tab.architecture') }),
       this.contextTab,
+      this.fileEl,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
     const bar = h('div', { class: 'bar' });
@@ -235,6 +251,10 @@ export class Ribbon {
       this.groups.push({ mode: g.mode, el: gel });
     }
     this.el = h('div', { class: 'ribbon' }, tabs, bar);
+  }
+
+  setFile(text: string): void {
+    this.fileEl.textContent = text;
   }
 
   update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[]; hidden?: readonly string[] }): void {

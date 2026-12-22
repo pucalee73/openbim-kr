@@ -1,0 +1,91 @@
+// 작업 파일 .obm = zip (결정사항 2026-12-11, 2026-12-22 (2))
+//   manifest.json  파일 형식 이름·버전, 저장한 앱과 시각
+//   model.json     모델 문서 전체 (src/model/model.schema.json). 형상은 저장하지 않는다
+// 첨부(원본 IFC, 이미지 …)는 나중에 attachments/ 아래에 둔다. 모르는 파일이 있어도 열 수는 있다.
+import Ajv2020 from 'ajv/dist/2020';
+import JSZip from 'jszip';
+import schema from '../model/model.schema.json';
+import { MODEL_VERSION, type ModelDoc } from '../model/types';
+
+export const OBM_FORMAT = 'openbim-kr/obm';
+/** 묶음(zip) 형식의 버전. 모델 문서의 버전(MODEL_VERSION)과 따로 센다 */
+export const OBM_VERSION = 1;
+export const OBM_EXT = '.obm';
+
+export interface ObmManifest {
+  readonly format: typeof OBM_FORMAT;
+  readonly version: number;
+  readonly app: string;
+  readonly savedAt: string;
+}
+
+export type ObmErrorCode = 'notObm' | 'tooNew' | 'damaged';
+
+export class ObmError extends Error {
+  constructor(
+    readonly code: ObmErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+export async function packObm(doc: ModelDoc, app: string, savedAt = new Date()): Promise<Uint8Array> {
+  const manifest: ObmManifest = { format: OBM_FORMAT, version: OBM_VERSION, app, savedAt: savedAt.toISOString() };
+  const zip = new JSZip();
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.file('model.json', JSON.stringify(doc, null, 1));
+  return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
+
+type RawDoc = { version?: unknown } & Record<string, unknown>;
+/** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
+const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {};
+
+export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {
+  const v = doc.version;
+  if (typeof v !== 'number' || !Number.isInteger(v) || v < 1) throw new ObmError('damaged', '모델 문서에 버전이 없음');
+  if (v > target) throw new ObmError('tooNew', `더 새 버전의 모델 문서: ${v} > ${target}`);
+  let out = doc;
+  for (let k = v; k < target; k++) {
+    const up = migrations[k];
+    if (!up) throw new ObmError('damaged', `모델 문서 버전 ${k}를 올릴 방법이 없음`);
+    out = { ...up(out), version: k + 1 };
+  }
+  return out;
+}
+
+let checkStructure: ReturnType<Ajv2020['compile']> | null = null;
+
+/** 열기. 구조가 틀리면 ObmError. 뜻의 검사(참조·형상)는 저장소가 연 뒤에 한다 */
+export async function unpackObm(bytes: Uint8Array | ArrayBuffer): Promise<ModelDoc> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(bytes);
+  } catch {
+    throw new ObmError('notObm', 'zip이 아님');
+  }
+  const json = async (name: string, missing: ObmErrorCode): Promise<RawDoc> => {
+    const f = zip.file(name);
+    if (!f) throw new ObmError(missing, `${name}이 없음`);
+    let v: unknown;
+    try {
+      v = JSON.parse(await f.async('string'));
+    } catch {
+      throw new ObmError('damaged', `${name}을 읽을 수 없음`);
+    }
+    if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new ObmError('damaged', `${name}이 객체가 아님`);
+    return v as RawDoc;
+  };
+  const manifest = await json('manifest.json', 'notObm');
+  if (manifest.format !== OBM_FORMAT) throw new ObmError('notObm', `형식 이름이 다름: ${String(manifest.format)}`);
+  if (typeof manifest.version !== 'number') throw new ObmError('damaged', '형식 버전이 없음');
+  if (manifest.version > OBM_VERSION) throw new ObmError('tooNew', `더 새 버전의 파일: ${manifest.version} > ${OBM_VERSION}`);
+  const doc = migrateModel(await json('model.json', 'damaged'));
+  checkStructure ??= new Ajv2020({ strict: false }).compile(schema);
+  if (!checkStructure(doc)) {
+    const e = checkStructure.errors?.[0];
+    throw new ObmError('damaged', `모델 문서 구조가 틀림: ${e?.instancePath ?? ''} ${e?.message ?? ''}`);
+  }
+  return doc as unknown as ModelDoc;
+}

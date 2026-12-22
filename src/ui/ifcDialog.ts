@@ -9,7 +9,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ModelStore } from '../model/store';
 import { h } from './dom';
 
-const safeName = (s: string) => s.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'model';
+export const safeName = (s: string) => s.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'model';
 
 export class IfcDialog {
   readonly el: HTMLElement;
