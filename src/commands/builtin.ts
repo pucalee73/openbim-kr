@@ -1,4 +1,5 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
+import { transformForm } from '../model/forms';
 import { defaultLevelName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
@@ -287,7 +288,7 @@ const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueIte
 /** 요소의 프로파일(인플레이스는 형상마다)을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
 function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
-  if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => ({ ...f, profile: transformProfile(f.profile, T) })) } };
+  if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
 }
 
@@ -396,14 +397,35 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
 });
 
 // ── 모델 인플레이스 (레빗 "모델 인플레이스": 솔리드·보이드 익스트루전 + 불리언) ──
+const num: JsonSchema = { type: 'number' };
+const twoPoints: JsonSchema = { type: 'array', prefixItems: [point2, point2], items: false, minItems: 2 };
+const workPlane: JsonSchema = {
+  oneOf: [
+    { type: 'object', properties: { z: num }, required: ['z'], additionalProperties: false },
+    { type: 'object', properties: { line: twoPoints }, required: ['line'], additionalProperties: false },
+  ],
+};
+const sweepPath: JsonSchema = {
+  type: 'object',
+  properties: { points: { type: 'array', items: point2, minItems: 2 }, arcs, closed: { const: true } },
+  required: ['points'],
+  additionalProperties: false,
+};
+const formBase = { id: globalId, void: { type: 'boolean' }, profile, arcs, holes };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,
   items: {
-    type: 'object',
-    properties: { id: globalId, void: { type: 'boolean' }, profile, arcs, holes, start: { type: 'number' }, end: { type: 'number' } },
-    required: ['profile', 'end'],
-    additionalProperties: false,
+    oneOf: [
+      { type: 'object', properties: { ...formBase, start: num, end: num }, required: ['profile', 'end'], additionalProperties: false },
+      {
+        type: 'object',
+        properties: { ...formBase, kind: { const: 'revolve' }, plane: workPlane, axis: twoPoints, startAngle: num, endAngle: num },
+        required: ['kind', 'profile', 'plane', 'axis'],
+        additionalProperties: false,
+      },
+      { type: 'object', properties: { ...formBase, kind: { const: 'sweep' }, plane: workPlane, path: sweepPath }, required: ['kind', 'profile', 'plane', 'path'], additionalProperties: false },
+    ],
   },
 };
 
@@ -418,7 +440,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "revolve"는 작업면(plane: {z} 수평면 높이 또는 {line:[점,점]} 두 점을 지나는 수직면, 좌표 x = 첫 점에서 거리·y = 높이)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank },

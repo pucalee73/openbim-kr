@@ -11,7 +11,7 @@ import { fmtS, roundTo } from './format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'workPlane';
 
 /** 도구 옵션 (레빗: 대칭의 "복사" 기본 켬, 복사의 "다중") */
 export interface TransformOptions {
@@ -54,6 +54,7 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   copy: 'op.copy',
   mirrorPick: 'op.mirrorPick',
   mirrorDraw: 'op.mirrorDraw',
+  workPlane: 'op.workPlane',
 };
 
 export class TransformTool {
@@ -95,12 +96,14 @@ export class TransformTool {
         return t('hint.op.mirrorPick');
       case 'mirrorDraw':
         return t(this.anchor ? 'hint.op.mirrorDraw2' : 'hint.op.mirrorDraw1');
+      case 'workPlane':
+        return t(this.anchor ? 'hint.op.workPlane2' : 'hint.op.workPlane1');
     }
   }
 
   private copies(): number {
     if (this.op === 'copy') return 1;
-    if (this.op === 'move') return 0;
+    if (this.op === 'move' || this.op === 'workPlane') return 0;
     return this.options.mirrorCopy ? 1 : 0;
   }
 
@@ -111,7 +114,7 @@ export class TransformTool {
       return s ? { kind: 'mirror', a: xy(s[0]!), b: xy(s[1]!) } : null;
     }
     if (!this.anchor || !this.cursor || samePoint(this.anchor, this.cursor.p)) return null;
-    if (this.op === 'mirrorDraw') return { kind: 'mirror', a: this.anchor, b: this.cursor.p };
+    if (this.op === 'mirrorDraw' || this.op === 'workPlane') return { kind: 'mirror', a: this.anchor, b: this.cursor.p };
     return { kind: 'move', d: [this.cursor.p[0] - this.anchor[0], this.cursor.p[1] - this.anchor[1]] };
   }
 
@@ -246,7 +249,7 @@ export class TransformTool {
       return true;
     }
     if (/^[0-9.\-@]$/.test(e.key) && this.op !== 'mirrorPick') {
-      const ph = t(this.anchor ? (this.op === 'mirrorDraw' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
+      const ph = t(this.anchor ? (this.op === 'mirrorDraw' || this.op === 'workPlane' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, ph, (v) => this.applyNumeric(v));
       return true;
     }
@@ -315,7 +318,7 @@ export class TransformTool {
       this.group.add(pts);
     }
     if (a && c && !samePoint(a, c)) {
-      if (this.op === 'mirrorDraw') {
+      if (this.op === 'mirrorDraw' || this.op === 'workPlane') {
         const dx = c[0] - a[0];
         const dy = c[1] - a[1];
         const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);

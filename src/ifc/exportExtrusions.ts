@@ -3,9 +3,16 @@
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
 import type { Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
+import type { ExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
+import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
 import { stepLength, stepReal, stepString } from './step';
 
 export type { Point2 };
+
+export interface SolidMesh {
+  readonly positions: Float32Array;
+  readonly indices: Uint32Array;
+}
 
 export interface ExtrusionInput {
   globalId?: GlobalId;
@@ -25,7 +32,11 @@ export interface ExtrusionInput {
    * 모델 인플레이스: 있으면 profile·arcs·holes·height 대신 이 형상들로 쓴다 — 솔리드 합치기(UNION) 후
    * 보이드 빼기(DIFFERENCE)의 IfcBooleanResult 트리('CSG' 표현). 솔리드 하나뿐이면 지금처럼 SweptSolid
    */
-  forms?: readonly { void: boolean; profile: Profile; z0: number; z1: number }[];
+  forms?: readonly SolidForm[];
+  /** 스윕 형상의 커널 메시 (forms와 같은 순서, 스윕이 아닌 자리는 비움). 스윕이 있으면 반드시 있어야 한다 */
+  sweepMeshes?: readonly (SolidMesh | undefined)[];
+  /** 회전·스윕이 있는 인플레이스의 전체 아래·위 높이 (커널 결과). Height 물량용 */
+  zRange?: readonly [number, number];
   /** 체적 (mm³). 인플레이스는 형상 커널이 계산한 값을 넣는다. 없으면 Volume 물량을 쓰지 않음 */
   volume?: number;
 }
@@ -114,11 +125,57 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     return E(`IFCEXTRUDEDAREASOLID(${profileDef(p)},${position},${dirZ},${stepLength(z1 - z0)})`);
   };
 
+  // 방향·작도점은 유효숫자 12자리, 0에 가까운 값은 0으로
+  const real = (x: number) => stepReal(Math.abs(x) < 1e-12 ? 0 : x);
+  const dir3 = (d: Vec3) => E(`IFCDIRECTION((${d.map(real).join(',')}))`);
+  /** 회전: 시작 각도만큼 돌린 작업면에 단면을 놓고, 그 면의 축 둘레로 나머지 각도 회전 */
+  const revolved = (f: RevolveSolid): string => {
+    const fr = planeFrame(f.plane);
+    const a = toWorld(fr, f.axis[0]);
+    const b = toWorld(fr, f.axis[1]);
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const d: Vec3 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L, (b[2] - a[2]) / L];
+    const t0 = (f.angle0 * Math.PI) / 180;
+    const o = rotatePoint(fr.o, a, d, t0);
+    const position = E(`IFCAXIS2PLACEMENT3D(${E(`IFCCARTESIANPOINT((${o.map(real).join(',')}))`)},${dir3(rotateDir(fr.w, d, t0))},${dir3(rotateDir(fr.u, d, t0))})`);
+    const axis = E(
+      `IFCAXIS1PLACEMENT(${P3(f.axis[0][0], f.axis[0][1], 0)},${dir3([(f.axis[1][0] - f.axis[0][0]) / L, (f.axis[1][1] - f.axis[0][1]) / L, 0])})`,
+    );
+    return E(`IFCREVOLVEDAREASOLID(${profileDef(f.profile)},${position},${axis},${stepReal(((f.angle1 - f.angle0) * Math.PI) / 180)})`);
+  };
+  /** 스윕: 꺾인 곳의 마이터를 IFC 스윕 솔리드로는 정의할 수 없어서, 커널이 만든 닫힌 삼각형 면 집합으로 쓴다 */
+  const faceSet = (m: SolidMesh): string => {
+    const index = new Map<string, number>();
+    const coords: string[] = [];
+    const at = (i: number): number => {
+      const c = `(${[0, 1, 2].map((j) => real(Math.round(m.positions[i * 3 + j]! * 1000) / 1000)).join(',')})`;
+      let k = index.get(c);
+      if (k === undefined) {
+        coords.push(c);
+        index.set(c, (k = coords.length));
+      }
+      return k;
+    };
+    const faces: string[] = [];
+    for (let i = 0; i < m.indices.length; i += 3) {
+      const t = [at(m.indices[i]!), at(m.indices[i + 1]!), at(m.indices[i + 2]!)];
+      if (new Set(t).size === 3) faces.push(`(${t.join(',')})`);
+    }
+    return E(`IFCTRIANGULATEDFACESET(${E(`IFCCARTESIANPOINTLIST3D((${coords.join(',')}))`)},$,.T.,(${faces.join(',')}),$)`);
+  };
+
   for (const el of elements) {
     const st = storeyOf(el.levelId);
-    const forms = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
-    const solids = forms.filter((f) => !f.void).map((f) => extruded(f.profile, f.z0, f.z1));
-    const voids = forms.filter((f) => f.void).map((f) => extruded(f.profile, f.z0, f.z1));
+    const forms: readonly SolidForm[] = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
+    const items = forms.map((f, i) => {
+      if (f.kind === 'revolve') return revolved(f);
+      if (f.kind !== 'sweep') return extruded(f.profile, f.z0, f.z1);
+      const mesh = el.sweepMeshes?.[i];
+      if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${el.name}`);
+      return faceSet(mesh);
+    });
+    const solids = items.filter((_, i) => !forms[i]!.void);
+    const voids = items.filter((_, i) => forms[i]!.void);
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
     let item = solids[0]!;
     for (const s of solids.slice(1)) item = E(`IFCBOOLEANRESULT(.UNION.,${item},${s})`);
@@ -126,7 +183,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const csg = item !== solids[0];
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${style}),$)`);
-    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : "'SweptSolid'"},(${item}))`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : forms.find((f) => !f.void)!.kind === 'sweep' ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
     const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
     const proxy = E(
@@ -142,10 +199,14 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       );
     } else {
       // 인플레이스: 높이 = 형상들의 위·아래 범위, 체적 = 형상 커널의 불리언 결과
-      const z0 = Math.min(...forms.map((f) => f.z0));
-      const z1 = Math.max(...forms.map((f) => f.z1));
-      qs.push(E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(z1 - z0)},$)`));
+      const spans = forms.filter((f): f is ExtrusionSolid => f.kind === undefined);
+      const range = el.zRange ?? (spans.length === forms.length ? [Math.min(...spans.map((f) => f.z0)), Math.max(...spans.map((f) => f.z1))] : null);
+      if (range) qs.push(E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(range[1]! - range[0]!)},$)`));
       if (el.volume !== undefined) qs.push(E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`));
+    }
+    if (!qs.length) {
+      st.products.push(proxy);
+      continue;
     }
     const quantities = E(`IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${qs.join(',')}))`);
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${proxy}),${quantities})`);

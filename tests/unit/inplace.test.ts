@@ -5,7 +5,7 @@ import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
 import type { CommandResult } from '../../src/commands/types';
 import { createEmptyModel } from '../../src/model/factory';
-import { elementForms, needsKernel } from '../../src/model/forms';
+import { elementForms, needsKernel, isExtrusionForm, isExtrusionSolid } from '../../src/model/forms';
 import type { GlobalId } from '../../src/model/globalId';
 import schema from '../../src/model/model.schema.json';
 import { createDefaultRegistry } from '../../src/model/parameters';
@@ -23,7 +23,7 @@ function ok<R>(r: CommandResult<R>): R {
   return r.result;
 }
 const code = (r: CommandResult<unknown>) => (r.ok ? 'ok' : r.reason === 'rejected' ? r.code : r.reason);
-const forms = (el: Element) => (el.recipe as InPlaceRecipe).forms;
+const forms = (el: Element) => (el.recipe as InPlaceRecipe).forms.filter(isExtrusionForm);
 const sample = (levelId: GlobalId) => ({
   command: 'inPlace.create',
   args: {
@@ -49,7 +49,7 @@ describe('모델 인플레이스 명령', () => {
     expect(el.params).toEqual({ baseOffset: 100 });
     expect(q().derived(el, store.registry)).toBeNull(); // 체적은 커널이
     expect(needsKernel(el)).toBe(true);
-    expect(elementForms(el, store.registry).map((f) => [f.void, f.z0, f.z1])).toEqual([[false, 0, 1000], [true, -1, 1001]]);
+    expect(elementForms(el, store.registry).filter(isExtrusionSolid).map((f) => [f.void, f.z0, f.z1])).toEqual([[false, 0, 1000], [true, -1, 1001]]);
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate(store.doc)).toBe(true);
   });
@@ -108,7 +108,7 @@ describe('모델 인플레이스 명령', () => {
     );
     const el = q().get(elementId, 'element')!;
     expect(forms(el).map((f) => [f.start, f.end])).toEqual([[0, -1500], [-300, -100], [-2000, -1000]]); // 넣은 그대로 저장
-    expect(elementForms(el, store.registry).map((f) => [f.z0, f.z1])).toEqual([[-1500, 0], [-300, -100], [-2000, -1000]]);
+    expect(elementForms(el, store.registry).filter(isExtrusionSolid).map((f) => [f.z0, f.z1])).toEqual([[-1500, 0], [-300, -100], [-2000, -1000]]);
     expect(code(exec.execute({ command: 'inPlace.edit', args: { elementId, forms: [{ profile: rect(0, 0, 1, 1), start: -5, end: -5 }] } }))).toBe('invalidModel');
   });
 });

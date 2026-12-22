@@ -4,19 +4,20 @@ import { elementForms } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
 import type { ModelDoc } from '../model/types';
+import type { ElementSolids } from './kernelSolids';
 import type { ExportLevel, ExtrusionInput } from './exportExtrusions';
 
 /**
- * @param volumes 모델 인플레이스의 체적(mm³, 형상 커널 결과). 없으면 그 요소의 Volume 물량을 쓰지 않는다
+ * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
  */
-export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegistry, volumes?: ReadonlyMap<GlobalId, number>): ExtrusionInput[] {
+export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegistry, solids?: ReadonlyMap<GlobalId, ElementSolids>): ExtrusionInput[] {
   const q = new ModelQuery(doc);
   return q.levels().flatMap((level) =>
     q.elementsOn(level.id).map((el): ExtrusionInput => {
       const base = { globalId: el.id, name: el.name, baseElevation: q.baseZ(el, registry), levelId: level.id };
       const r = el.recipe;
       if (r.kind === 'inPlace') {
-        return { ...base, profile: [], height: 0, forms: elementForms(el, registry), volume: volumes?.get(el.id) };
+        return { ...base, profile: [], height: 0, forms: elementForms(el, registry), ...solids?.get(el.id) };
       }
       return { ...base, profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }),

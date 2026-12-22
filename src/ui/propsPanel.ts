@@ -10,9 +10,9 @@ import type { Element, ParamValue, View } from '../model/types';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
-import type { InPlaceEditor } from './inPlace/inPlaceEditor';
+import type { FormChange, InPlaceEditor } from './inPlace/inPlaceEditor';
 import type { SectionBox } from './sectionBox';
-import type { SketchController, SketchTool } from './sketch/sketchTool';
+import type { FormSketchInfo, SketchController, SketchTool } from './sketch/sketchTool';
 import type { TransformOptions, TransformTool } from './transformTool';
 
 export interface PropsActions {
@@ -20,7 +20,7 @@ export interface PropsActions {
   rename(id: GlobalId, name: string): void;
   sketchParam(key: SketchParamKey, value: number): void;
   /** 모델 인플레이스 편집: 고른 형상의 시작·끝·솔리드/보이드 */
-  formParam(change: { start?: number; end?: number; void?: boolean }): void;
+  formParam(change: FormChange): void;
   toast(msg: string): void;
   /** 레벨 (작업 4) */
   readonly activeLevelId: GlobalId | null;
@@ -33,9 +33,11 @@ export interface PropsActions {
   readonly activeView: View | undefined;
   editView(change: { name?: string; cutHeight?: number; viewDepth?: number }): void;
   toggleSectionBox(): void;
+  /** 지금 그리는 형상의 수평 작업면 높이 (수직면이면 null) */
+  readonly planeZ: number | null;
 }
 
-export type SketchParamKey = 'height' | 'baseOffset' | 'sides' | 'offset' | 'fillet' | 'formStart' | 'formEnd';
+export type SketchParamKey = 'height' | 'baseOffset' | 'sides' | 'offset' | 'fillet' | 'formStart' | 'formEnd' | 'angleStart' | 'angleEnd' | 'planeZ';
 
 /** 형상 커널 결과 요약 (불리언 요소) */
 export interface KernelInfo {
@@ -63,8 +65,19 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
       kind.blur();
     });
     out.push(row(t('props.formKind'), kind));
-    out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
-    out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
+    out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : 'form.extrusion')), 'prop-form-method'));
+    if (f.kind === undefined) {
+      out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
+      out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
+    } else {
+      if (f.kind === 'revolve') {
+        out.push(row(`${t('props.angleStart')} (°)`, numberInput(f.startAngle, (v) => act.formParam({ startAngle: v }), 'prop-form-angle0')));
+        out.push(row(`${t('props.angleEnd')} (°)`, numberInput(f.endAngle, (v) => act.formParam({ endAngle: v }), 'prop-form-angle1')));
+      }
+      if ('z' in f.plane) out.push(row(`${t('props.planeZ')} (mm)`, numberInput(f.plane.z, (v) => act.formParam({ planeZ: v }), 'prop-form-planeZ')));
+      else out.push(row(t('props.workPlane'), ro(t('props.workPlane.vertical'))));
+      if (ip.badForm()?.id === f.id) out.push(h('div', { class: 'help warn', 'data-testid': 'prop-form-bad', text: t('msg.formInvalid') }));
+    }
   }
   out.push(help(t('help.inPlace')));
   return out;
@@ -115,18 +128,34 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
   offset: 'tool.offset',
   fillet: 'tool.fillet',
   trim: 'tool.trim',
+  axis: 'tool.axis',
 };
+
+/** 인플레이스 형상 스케치의 제목 */
+export function formSketchTitle(form: FormSketchInfo, editing: boolean): TermKey {
+  if (form.kind === 'path') return form.void ? 'ribbon.tab.pathVoid' : 'ribbon.tab.pathSolid';
+  if (form.kind === 'profile') return form.void ? 'ribbon.tab.profileVoid' : 'ribbon.tab.profileSolid';
+  if (form.kind === 'revolve') return form.void ? 'ribbon.tab.revolveVoid' : 'ribbon.tab.revolveSolid';
+  return editing ? 'ribbon.tab.formEdit' : form.void ? 'ribbon.tab.formVoid' : 'ribbon.tab.formSolid';
+}
 
 export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActions): HTMLElement[] {
   const s = sk.session.state;
   const form = sk.setup.form;
-  const title = form ? t(sk.editingId ? 'ribbon.tab.formEdit' : form.void ? 'ribbon.tab.formVoid' : 'ribbon.tab.formSolid') : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
+  const title = form ? t(formSketchTitle(form, !!sk.editingId)) : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
   const out: HTMLElement[] = [h('h3', { text: title })];
   if (sk.setup.editing && !form) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
   out.push(sec(t('group.constraints')));
   if (form) {
     // 인플레이스 형상: 익스트루전 시작·끝 (새 형상만 — 고칠 때는 형상의 값을 그대로 둔다)
-    if (!sk.editingId) {
+    if (form.kind === 'revolve') {
+      out.push(row(`${t('props.angleStart')} (°)`, numberInput(sk.angles.start, (v) => act.sketchParam('angleStart', v), 'prop-sk-angle0')));
+      out.push(row(`${t('props.angleEnd')} (°)`, numberInput(sk.angles.end, (v) => act.sketchParam('angleEnd', v), 'prop-sk-angle1')));
+      out.push(row(t('tool.axis'), ro(t(s.axis ? 'props.axisSet' : 'props.axisNone')), 'prop-sk-axis'));
+    }
+    if ((form.kind === 'revolve' || form.kind === 'path') && act.planeZ !== null)
+      out.push(row(`${t('props.planeZ')} (mm)`, numberInput(act.planeZ, (v) => act.sketchParam('planeZ', v), 'prop-sk-planeZ')));
+    if (form.kind === 'extrude' && !sk.editingId) {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('formStart', v), 'prop-sk-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(sk.baseOffset + sk.height, (v) => act.sketchParam('formEnd', v), 'prop-sk-end')));
     }
@@ -138,7 +167,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   out.push(
     row(
       t('props.workPlane'),
-      sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
+      form?.vertical ? ro(t(form.kind === 'profile' ? 'props.workPlane.profile' : 'props.workPlane.vertical')) : sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
       'prop-workplane',
     ),
   );
@@ -304,10 +333,16 @@ function checkbox(label: string, value: boolean, onChange: (v: boolean) => void,
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool, opt: TransformOptions, changed: () => void): HTMLElement[] {
+export function opProps(op: TransformTool, opt: TransformOptions, changed: () => void, levelPlane: () => void): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
+  if (op.op === 'workPlane') {
+    const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
+    b.addEventListener('click', levelPlane);
+    out.push(row(t('props.workPlane'), b), help(t('help.workPlane')));
+    return out;
+  }
   out.push(help(t('help.op')));
   return out;
 }

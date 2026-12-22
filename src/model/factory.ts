@@ -9,6 +9,8 @@ import {
   type Building,
   type Element,
   type InPlaceForm,
+  type SweepPath,
+  type WorkPlane,
   type PlanView,
   type ElementType,
   type Entity,
@@ -153,16 +155,34 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
 }
 
 /** 모델 인플레이스 형상 입력 (명령 인자와 같은 모양) */
-export interface InPlaceFormInput {
+export type InPlaceFormInput = ExtrusionFormInput | RevolveFormInput | SweepFormInput;
+
+interface FormInputBase {
   /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
   id?: GlobalId;
   void?: boolean;
   profile: readonly Point2[];
   arcs?: readonly ProfileArc[];
   holes?: readonly HoleInput[];
+}
+export interface ExtrusionFormInput extends FormInputBase {
+  kind?: undefined;
   /** 익스트루전 시작·끝 (mm, 요소 기준면에서). 시작 기본 0 */
   start?: number;
   end: number;
+}
+export interface RevolveFormInput extends FormInputBase {
+  kind: 'revolve';
+  plane: WorkPlane;
+  axis: readonly [Point2, Point2];
+  /** 도. 기본 0 → 360 */
+  startAngle?: number;
+  endAngle?: number;
+}
+export interface SweepFormInput extends FormInputBase {
+  kind: 'sweep';
+  plane: WorkPlane;
+  path: SweepPath;
 }
 
 export interface NewInPlaceInput {
@@ -172,15 +192,21 @@ export interface NewInPlaceInput {
   name?: string;
 }
 
-/** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림) */
+const rp = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
+const normalizePlane = (p: WorkPlane): WorkPlane => ('z' in p ? { z: roundInput(p.z) } : { line: [rp(p.line[0]), rp(p.line[1])] });
+
+/** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
-  return forms.map((f) => ({
-    id: f.id ?? newId(),
-    ...(f.void ? { void: true as const } : {}),
-    profile: normalizeProfile(f.profile, f.arcs, f.holes),
-    start: roundInput(f.start ?? 0),
-    end: roundInput(f.end),
-  }));
+  return forms.map((f): InPlaceForm => {
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    if (f.kind === 'revolve')
+      return { ...base, kind: 'revolve', plane: normalizePlane(f.plane), axis: [rp(f.axis[0]), rp(f.axis[1])], startAngle: roundInput(f.startAngle ?? 0), endAngle: roundInput(f.endAngle ?? 360) };
+    if (f.kind === 'sweep') {
+      const { points, arcs, closed } = f.path;
+      return { ...base, kind: 'sweep', plane: normalizePlane(f.plane), path: { points: points.map(rp), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) } };
+    }
+    return { ...base, start: roundInput(f.start ?? 0), end: roundInput(f.end) };
+  });
 }
 
 /** 모델 인플레이스 요소(레빗 "모델 인플레이스", 일반 모델)와 레벨 포함 관계 */

@@ -1,42 +1,98 @@
 // OCCT(occt-wasm)로 SolidJob → SolidResult. Worker와 Node 테스트가 함께 쓴다(브라우저 API를 쓰지 않음).
-import type { OcctKernel, ShapeHandle } from 'occt-wasm';
-import { reverseRing } from '../../model/profile';
-import type { ProfileRing } from '../../model/types';
-import { MESH_DEFLECTION, type SolidJob, type SolidResult } from '../kernel';
+import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
+import { arcMid, bulgeOf, reverseRing, type LoopVertex } from '../../model/profile';
+import type { Point2, Profile, ProfileRing } from '../../model/types';
+import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type SweepSolid } from '../kernel';
+import { carryFrame, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
 
 const V = (x: number, y: number, z: number) => ({ x, y, z });
 
-/** 닫힌 선 → 와이어 (호 변은 시작·중간·끝 세 점 호) */
-function ringWire(k: OcctKernel, ring: ProfileRing, z: number): ShapeHandle {
+const vec = (p: Vec3) => V(p[0], p[1], p[2]);
+
+/** 닫힌 선 → 와이어 (호 변은 시작·중간·끝 세 점 호). f = 그 선이 놓인 면 */
+function ringWire(k: OcctKernel, ring: ProfileRing, f: Frame): ShapeHandle {
   const pts = ring.outer;
   const mids = new Map((ring.arcs ?? []).map((a) => [a.edge, a.mid] as const));
+  const at = (p: Point2) => vec(toWorld(f, p));
   const edges: ShapeHandle[] = [];
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i]!;
     const b = pts[(i + 1) % pts.length]!;
     const m = mids.get(i);
-    edges.push(m ? k.makeArcEdge(V(a[0], a[1], z), V(m[0], m[1], z), V(b[0], b[1], z)) : k.makeLineEdge(V(a[0], a[1], z), V(b[0], b[1], z)));
+    edges.push(m ? k.makeArcEdge(at(a), at(m), at(b)) : k.makeLineEdge(at(a), at(b)));
   }
   return k.makeWire(edges);
 }
 
+function profileFace(k: OcctKernel, p: Profile, f: Frame): ShapeHandle {
+  const face = k.makeFace(ringWire(k, p, f));
+  // 구멍은 OCCT 관례대로 바깥과 반대 방향(시계)으로
+  return p.holes?.length ? k.addHolesInFace(face, p.holes.map((h) => ringWire(k, reverseRing(h), f))) : face;
+}
+
+const RAD = Math.PI / 180;
+
+function revolve(k: OcctKernel, s: RevolveSolid): ShapeHandle {
+  const f = planeFrame(s.plane);
+  const a = toWorld(f, s.axis[0]);
+  const b = toWorld(f, s.axis[1]);
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const d: Vec3 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L, (b[2] - a[2]) / L];
+  // 시작 각도만큼 면을 먼저 돌린 뒤 나머지를 회전
+  const t0 = s.angle0 * RAD;
+  const start: Frame = t0 ? { o: rotatePoint(f.o, a, d, t0), u: rotateDir(f.u, d, t0), v: rotateDir(f.v, d, t0), w: rotateDir(f.w, d, t0) } : f;
+  const span = s.angle1 - s.angle0;
+  return k.revolve(profileFace(k, s.profile, start), { point: vec(a), direction: vec(d) }, span > 360 - 1e-9 ? 2 * Math.PI : span * RAD);
+}
+
+/** 스윕: 단면은 경로면에 대해 돌지 않고, 꺾인 곳은 마이터(RightCorner). 구멍은 따로 밀어서 뺀다 */
+function sweep(k: OcctKernel, s: SweepSolid): ShapeHandle {
+  const pf = planeFrame(s.plane);
+  const l = pathLoop(s.path);
+  const at = (p: readonly number[]) => vec(toWorld(pf, p));
+  const edge = (a: LoopVertex, b: LoopVertex, bu: number) => (bu ? k.makeArcEdge(at(a), at(arcMid(a, b, bu)), at(b)) : k.makeLineEdge(at(a), at(b)));
+  let section = sweepProfileFrame(s.plane, s.path);
+  const spine: ShapeHandle[] = [];
+  const n = l.length;
+  if (s.path.closed) {
+    // 닫힌 경로는 첫 변의 가운데에서 시작한다 — 첫 꼭짓점이 꺾여 있어도 마이터가 되게
+    const a = l[0]!;
+    const b = l[1]!;
+    const bu = bulgeOf(a);
+    const half = Math.tan(Math.atan(bu) / 2);
+    const m = bu ? arcMid(a, b, bu) : ([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const);
+    section = carryFrame(section, pf.w, toWorld(pf, m), dirToWorld(pf, startDir(m, b, half)));
+    spine.push(edge([m[0], m[1]], b, half));
+    for (let i = 1; i < n; i++) spine.push(edge(l[i]!, l[(i + 1) % n]!, bulgeOf(l[i]!)));
+    spine.push(edge(a, [m[0], m[1]], half));
+  } else for (let i = 0; i < n - 1; i++) spine.push(edge(l[i]!, l[i + 1]!, bulgeOf(l[i]!)));
+  const wire = k.makeWire(spine);
+  const run = (ring: ProfileRing) => k.sweepFull(ringWire(k, ring, section), wire, { mode: SweepMode.FixedUp, up: vec(pf.w), transitionMode: TransitionMode.RightCorner });
+  const outer = run(s.profile);
+  return s.profile.holes?.length ? k.cutAll(outer, s.profile.holes.map(run)) : outer;
+}
+
+function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
+  if (f.kind === 'revolve') return revolve(k, f);
+  if (f.kind === 'sweep') return sweep(k, f);
+  return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
+}
+
 export function buildSolid(k: OcctKernel, job: SolidJob): SolidResult {
   try {
-    const prisms = job.forms.map((f) => {
-      let face = k.makeFace(ringWire(k, f.profile, f.z0));
-      // 구멍은 OCCT 관례대로 바깥과 반대 방향(시계)으로
-      if (f.profile.holes?.length) face = k.addHolesInFace(face, f.profile.holes.map((h) => ringWire(k, reverseRing(h), f.z0)));
-      return { void: f.void, shape: k.extrude(face, 0, 0, f.z1 - f.z0) };
-    });
+    const prisms = job.forms.map((f) => ({ void: f.void, shape: formShape(k, f) }));
+    // 자기 교차한 스윕은 불리언 뒤엔 드러나지 않을 수 있어 형상마다 먼저 본다
+    const formsValid = job.forms.every((f, i) => f.kind === undefined || k.isValid(prisms[i]!.shape));
     const solids = prisms.filter((p) => !p.void).map((p) => p.shape);
     const voids = prisms.filter((p) => p.void).map((p) => p.shape);
     if (!solids.length) throw new Error('솔리드 형상이 없음');
     let shape = solids.length > 1 ? k.fuseAll(solids) : solids[0]!;
     if (voids.length) shape = k.cutAll(shape, voids);
     // 합치기·빼기로 쪼개진 같은 평면·같은 원통면을 하나로 (모서리가 실제 모서리만 남게)
-    if (solids.length > 1 || voids.length) shape = k.unifySameDomain(shape);
+    if (solids.length > 1 || voids.length || job.forms[0]!.kind) shape = k.unifySameDomain(shape);
     const n = k.getSubShapes(shape, 'solid').length;
     const volume = n ? k.getVolume(shape) : 0;
+    const bb = n ? k.getBoundingBox(shape) : null;
     const mesh = n ? k.meshShape(shape, { linearDeflection: MESH_DEFLECTION.linear, angularDeflection: MESH_DEFLECTION.angular }) : null;
     // 모서리선은 메시의 점을 그대로 따라가게(삼각분할에서) — 접선으로 이어지는 면 사이 모서리는 뺀다
     const wire = n && mesh ? k.wireframe(shape, { deflection: MESH_DEFLECTION.linear, source: 'triangulation' }) : null;
@@ -48,6 +104,8 @@ export function buildSolid(k: OcctKernel, job: SolidJob): SolidResult {
       edges: wire ? polylinesToSegments(wire.points, wire.edgeGroups, keep) : new Float32Array(),
       volume,
       solids: n,
+      zRange: bb ? [bb.zmin, bb.zmax] : null,
+      valid: formsValid,
     };
   } finally {
     k.releaseAll(); // 이 작업에서 만든 형상을 모두 회수 (결과는 복사해 둠)

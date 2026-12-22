@@ -57,12 +57,14 @@ import {
   tessellateLoop,
   transformPoint,
   withBulge,
+  loopToProfile,
   xy,
   type Loop,
   type LoopVertex,
   type PlaneTransform,
 } from '../../model/profile';
-import type { Point2, ProfileArc } from '../../model/types';
+import { checkPath } from '../../model/forms';
+import type { Point2, ProfileArc, SweepPath } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
@@ -95,7 +97,8 @@ export type SketchTool =
   | 'pick'
   | 'offset'
   | 'fillet'
-  | 'trim';
+  | 'trim'
+  | 'axis';
 
 /** 새 스케치를 열 때 기억해 둘 수 있는 그리기 도구 */
 export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'arcCenter', 'arcTangent', 'circle', 'polygon', 'pick'];
@@ -140,7 +143,18 @@ export interface SketchSetup {
   /** 스케치 편집이면 대상 요소와 그 프로파일 (인플레이스 형상 편집이면 id = 형상 id) */
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop; readonly holes?: readonly Loop[] };
   /** 모델 인플레이스의 형상 스케치: [완료]는 명령을 실행하지 않고 프로파일만 돌려준다(collectProfiles) */
-  readonly form?: { readonly void: boolean };
+  readonly form?: FormSketchInfo;
+  /** 처음부터 들어 있는 선 (스윕 경로 편집, 회전축) */
+  readonly initial?: Partial<SketchState>;
+}
+
+/** 인플레이스 형상 스케치의 종류: 익스트루전 단면, 회전 단면 + 축, 스윕 경로, 스윕 단면 */
+export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile';
+export interface FormSketchInfo {
+  readonly void: boolean;
+  readonly kind: FormSketchKind;
+  /** 수평 작업면이 아니면 true (속성창 표시용) */
+  readonly vertical?: boolean;
 }
 
 /** 스케치 [완료]로 얻은 프로파일 (명령 인자와 같은 모양) */
@@ -186,6 +200,7 @@ interface Preview {
 const SK_COLOR = 0xc800c8;
 const BLUE = 0x1f6fd1;
 const ORANGE = 0xf08c00;
+const AXIS_COLOR = 0x2f9e44;
 const ORTHO_TOL = (3 * Math.PI) / 180;
 const TAU = Math.PI * 2;
 const normPi = (a: number) => ((((a + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
@@ -208,7 +223,8 @@ type StepKey =
   | 'sketch.step.move'
   | 'sketch.step.copy'
   | 'sketch.step.mirror'
-  | 'sketch.step.push';
+  | 'sketch.step.push'
+  | 'sketch.step.axis';
 
 const ERROR_TERMS: Record<string, TermKey> = {
   'sketch.noLoop': 'sketch.error.noLoop',
@@ -262,6 +278,8 @@ export class SketchController {
   readonly options: SketchOptions;
   height: number;
   baseOffset: number;
+  /** 회전 형상의 시작·끝 각도 (도) */
+  angles = { start: 0, end: 360 };
   /** 수정 도구: 선택한 꼭짓점 (vi가 null이면 쓰지 않음 — 곡선 선택은 picked) */
   selection: (CurveRef & { vi: number | null }) | null = null;
   /** 수정 도구: 선택한 변들 (클릭, Ctrl+클릭 더하기/빼기, 박스, Tab = 이어진 선 모두). 밀기·이동·복사·대칭·삭제 대상 */
@@ -313,10 +331,10 @@ export class SketchController {
   ) {
     this._setup = setup;
     this.options = options;
-    this.tool = setup.editing ? 'modify' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
+    this.tool = setup.editing || setup.initial?.opens?.length || setup.initial?.loops?.length ? 'modify' : setup.tool === 'axis' ? 'axis' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
     this.height = setup.height;
     this.baseOffset = setup.baseOffset;
-    const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop, ...(setup.editing.holes ?? [])] } : EMPTY_SKETCH;
+    const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop, ...(setup.editing.holes ?? [])], ...setup.initial } : { ...EMPTY_SKETCH, ...setup.initial };
     this.session = new SketchSession(initial, {
       toCommand: (s) =>
         finishCommand(s, {
@@ -350,6 +368,11 @@ export class SketchController {
     this._setup = { ...this._setup, levelId: level.id, levelName: level.name, elevation: level.elevation };
     this.redraw();
     return true;
+  }
+  /** 인플레이스 형상: 수평 작업면의 높이만 바꾼다 */
+  setElevation(z: number): void {
+    this._setup = { ...this._setup, elevation: z };
+    this.redraw();
   }
   /** 화면에 보이는 상태 (드래그 중이면 임시 상태) */
   get state(): SketchState {
@@ -438,7 +461,7 @@ export class SketchController {
   rightClick(): void {
     this.host.numInput.close();
     const s = this.session.state;
-    if (s.rectStart || s.arcEnd || s.center || s.arcStart) {
+    if (s.rectStart || s.arcEnd || s.center || s.arcStart || s.axisStart) {
       // 진행 중인 직사각형·호·원 입력은 취소, 체인이 있으면 체인도 끝냄
       this.apply('sketch.step.cancelInput', s.chain.length ? endChain(s) : clearPending(s, true));
     } else if (s.chain.length) {
@@ -471,7 +494,7 @@ export class SketchController {
       const call = finishCommand(this.session.state, {
         levelId: this._setup.levelId,
         editingId: this._setup.editing?.id ?? null,
-        height: this.height,
+        height: 1, // 프로파일만 쓴다 (형상의 시작·끝은 아래로 압출이면 음수 높이일 수 있음)
         baseOffset: this.baseOffset,
       });
       const a = call.args as { profiles?: CollectedProfile[] } & CollectedProfile;
@@ -483,6 +506,24 @@ export class SketchController {
       }
       throw e;
     }
+  }
+
+  /** 스윕 경로 스케치의 [완료]: 이어진 선 하나(열린 선 또는 닫힌 루프) */
+  collectPath(): SweepPath | null {
+    const s = endChain(this.session.state);
+    const n = s.opens.length + s.loops.length;
+    if (n !== 1) {
+      this.host.toast(n ? tf('sketch.error.onePath', { n }) : t('sketch.error.noPath'));
+      return null;
+    }
+    const closed = s.loops.length === 1;
+    const { outer, arcs } = loopToProfile(closed ? s.loops[0]! : s.opens[0]!);
+    const path: SweepPath = { points: outer, ...(arcs ? { arcs } : {}), ...(closed ? { closed: true as const } : {}) };
+    if (checkPath(path)) {
+      this.host.toast(t('sketch.error.invalid'));
+      return null;
+    }
+    return path;
   }
 
   private reportError(code: string): void {
@@ -523,6 +564,8 @@ export class SketchController {
       case 'polygon':
       case 'arcCenter':
         return s.center;
+      case 'axis':
+        return s.axisStart;
       default:
         return null;
     }
@@ -530,7 +573,7 @@ export class SketchController {
 
   private lineLike(): boolean {
     const t0 = this.tool;
-    return t0 === 'line' || t0 === 'circle' || t0 === 'polygon' || t0 === 'arcCenter' || (t0 === 'arc' && !this.state.arcEnd);
+    return t0 === 'line' || t0 === 'axis' || t0 === 'circle' || t0 === 'polygon' || t0 === 'arcCenter' || (t0 === 'arc' && !this.state.arcEnd);
   }
 
   /** 끝점 스냅 후보. except = 끌고 있는 꼭짓점 (드래그 전 상태에서 그 점만 뺀다) */
@@ -546,9 +589,14 @@ export class SketchController {
     add('loops', s.loops);
     add('opens', s.opens);
     out.push(...s.chain.map(xy));
-    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart]) if (q) out.push(q);
+    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart, ...(s.axis ?? [])]) if (q) out.push(q);
     out.push(...this.host.elementSnapPoints());
     return out;
+  }
+
+  /** 스케치 밖의 스냅 점 (작업면 좌표) */
+  externalSnapPoints(): Point2[] {
+    return this.host.elementSnapPoints();
   }
 
   private sketchPoint(ev: PointerEvent | MouseEvent): Preview | null {
@@ -631,6 +679,14 @@ export class SketchController {
         if (canCloseLoop(s.chain) && samePoint(p, s.chain[0]!)) return this.apply('sketch.step.close', closeChain(s));
         if (last && samePoint(p, last)) return;
         return this.apply('sketch.step.point', { ...s, chain: [...s.chain, p] });
+      }
+      case 'axis': {
+        if (!s.axisStart) return this.apply('sketch.step.point', { ...s, axisStart: p });
+        if (samePoint(p, s.axisStart)) return;
+        this.apply('sketch.step.axis', { ...s, axis: [s.axisStart, p], axisStart: null });
+        // 축을 먼저 그린 경우 바로 단면으로
+        if (!s.loops.length && !s.opens.length) this.setTool('line');
+        return;
       }
       case 'arc': {
         if (!last) return this.apply('sketch.step.point', { ...s, chain: [p] });
@@ -1684,6 +1740,24 @@ export class SketchController {
       if (hv) snap = xy(hv);
     }
 
+    // 회전축: 화면 끝까지 초록 점선 + 정한 두 점 사이는 실선
+    const axis = s.axis ?? (this.tool === 'axis' && s.axisStart && pv && !samePoint(s.axisStart, pv.p) ? ([s.axisStart, pv.p] as const) : null);
+    if (axis && !(this.tool === 'axis' && s.axisStart && s.axis)) {
+      const [a, b] = axis;
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const F = (this.host.vp.view.halfHeight * 6) / L;
+      const d: Point2 = [(b[0] - a[0]) * F, (b[1] - a[1]) * F];
+      this.line([[a[0] - d[0], a[1] - d[1]], [b[0] + d[0], b[1] + d[1]]], { color: AXIS_COLOR, dashed: true, opacity: 0.7 });
+      this.line([a, b], { color: AXIS_COLOR });
+      this.points([a, b], AXIS_COLOR, 6);
+      label(t('tool.axis'), b, 'ang', 30, -14);
+    }
+    if (this.tool === 'axis' && s.axisStart && pv && !samePoint(s.axisStart, pv.p)) {
+      const a = s.axisStart;
+      this.line([a, pv.p], { color: AXIS_COLOR });
+      label(fmtS(Math.hypot(pv.p[0] - a[0], pv.p[1] - a[1])), [(a[0] + pv.p[0]) / 2, (a[1] + pv.p[1]) / 2]);
+    }
+
     const ch = tessellateChain(s.chain);
     const lastPt = s.chain.length ? xy(s.chain[s.chain.length - 1]!) : null;
     if (this.tool === 'arc') {
@@ -1774,7 +1848,7 @@ export class SketchController {
     if (pv?.align) this.line([pv.align, pv.p], { color: ORANGE, dashed: true, opacity: 0.8 });
 
     const verts: Point2[] = [...s.loops.flatMap((l) => l.map(xy)), ...s.opens.flatMap((l) => l.map(xy)), ...s.chain.map(xy)];
-    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart]) if (q) verts.push(q);
+    for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart]) if (q) verts.push(q);
     if (pv && this.tool !== 'modify') verts.push(pv.p);
     this.points(verts, SK_COLOR, 5);
     if (pv?.snap) snap = pv.p;
@@ -1786,7 +1860,7 @@ export class SketchController {
   /** 전체 보기 범위에 넣을 점 */
   boundsPoints(): THREE.Vector3[] {
     const s = this.state;
-    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.opens.flatMap((l) => tessellateChain(l)), ...s.chain.map(xy)];
+    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.opens.flatMap((l) => tessellateChain(l)), ...s.chain.map(xy), ...(s.axis ?? [])];
     return pts.map((p) => new THREE.Vector3(p[0], p[1], this.z));
   }
 
@@ -1817,6 +1891,8 @@ export class SketchController {
         return t(a ? 'hint.circle.next' : 'hint.circle.start');
       case 'polygon':
         return tf(a ? 'hint.polygon.next' : 'hint.polygon.start', { n: this.options.sides });
+      case 'axis':
+        return t(a ? 'hint.axis.end' : 'hint.axis.start');
       case 'pick':
         return t('hint.pick');
       case 'offset':
@@ -1876,7 +1952,7 @@ export class SketchController {
   /** 진행 중인 점 수 (속성창) */
   pendingCount(): number {
     const s = this.state;
-    return s.chain.length + [s.rectStart, s.arcEnd, s.center, s.arcStart].filter(Boolean).length;
+    return s.chain.length + [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart].filter(Boolean).length;
   }
 }
 

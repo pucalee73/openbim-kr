@@ -11,7 +11,6 @@ import { exportExtrusionsIfc } from '../../src/ifc/exportExtrusions';
 import { extrusionInputsFromModel, levelsFromModel } from '../../src/ifc/fromModel';
 import { addEntities, createEmptyModel, newExtrusion, newInPlace } from '../../src/model/factory';
 import { elementForms } from '../../src/model/forms';
-import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { loopToProfile } from '../../src/model/profile';
 import { ModelQuery } from '../../src/model/query';
@@ -46,7 +45,7 @@ describe('인플레이스 IFC', () => {
     const r = buildSolid(k, { forms: elementForms(el, registry) });
     const exact = 4000 * 2000 * 1000 + 2000 * 2000 * 2000 - 1000 * 1000 * 3000 - Math.PI * 500 ** 2 * 500;
     expect(r.volume / exact).toBeCloseTo(1, 9);
-    const volumes = new Map<GlobalId, number>([[el.id, r.volume]]);
+    const volumes = new Map([[el.id, { volume: r.volume }]]);
 
     const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry, volumes), {
       projectName: '인플레이스 샘플',
