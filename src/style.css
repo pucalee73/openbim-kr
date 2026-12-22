@@ -171,3 +171,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 .help.warn { color: #b3261e; }
 .pbtn.disabled { opacity: 0.45; pointer-events: none; }
+.file-name { margin: 0 auto 4px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.file-name + .badge { margin-left: 0; }
+.dlg .box.small { width: min(420px, 92vw); }
+.dlg .box.small p { margin: 14px 16px 18px; }
