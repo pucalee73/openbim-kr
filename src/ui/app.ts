@@ -127,7 +127,7 @@ export class App {
   private levelSel!: HTMLSelectElement;
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
-  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300 };
+  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300, pickHeight: false };
   private readonly files = new FileAccess();
   /** 열린 파일 이름 (저장한 적 없으면 null) */
   private fileName: string | null = null;
@@ -519,6 +519,7 @@ export class App {
       },
       sketchParam: (key, v) => this.setSketchParam(key, v),
       toast: (m) => this.toast(m),
+      refresh: () => this.refresh(),
       activeLevelId: this.activeLevel()?.id ?? null,
       setActiveLevel: (id) => this.setActiveLevel(id),
       addLevel: () => this.addLevel(),
@@ -577,6 +578,8 @@ export class App {
       else {
         sk.baseOffset = start;
         sk.height = end - start;
+        // 선 선택으로 작업면을 옮긴 스케치는 시작을 따라 작업면도 움직인다
+        if (sk.session.state.lift && this.inPlace) sk.setElevation(this.inPlace.setup.baseZ + start);
         this.formDefaults = { start, end };
       }
     } else if (key === 'angleStart' || key === 'angleEnd') {
@@ -1140,6 +1143,10 @@ export class App {
       snapIncrement: () => this.snapInc,
       elementSnapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(edit?.id ?? null)],
       elementEdges: () => [...this.elementEdges(ip.editingId), ...this.formEdges()],
+      visibleZ: () => (this.viewport.clipBox ? [this.viewport.clipBox.min.z, this.viewport.clipBox.max.z] : null),
+      planeMoved: (z) => {
+        if (this.formJob && this.formJob.kind !== 'extrude' && 'z' in this.formJob.plane) this.formJob.plane = { z: z - ip.setup.baseZ };
+      },
       changed: () => this.refresh(),
     };
     if (local) {

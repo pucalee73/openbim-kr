@@ -75,6 +75,7 @@ import {
   clearPending,
   closeChain,
   EMPTY_SKETCH,
+  type PlaneHeight,
   endChain,
   finishCommand,
   hasPending,
@@ -122,6 +123,10 @@ export interface SketchHost {
   elementSnapPoints(): Point2[];
   /** 다른 요소의 모서리 (선 선택) */
   elementEdges(): PickEdge[];
+  /** 선 선택: 지금 뷰에서 보이는 높이 범위 (평면도의 절단면, 단면 상자). 없으면 전부 */
+  visibleZ?(): readonly [number, number] | null;
+  /** 선 선택이 작업면 높이를 바꿨을 때 (절대 높이) */
+  planeMoved?(z: number): void;
   /** 리본·속성창·힌트 다시 그리기 */
   changed(): void;
 }
@@ -130,6 +135,8 @@ export interface SketchOptions {
   sides: number;
   offset: number;
   fillet: number;
+  /** 선 선택: 첫 선의 높이로 작업면을 옮긴다 (끄면 지금 작업면에 내려 그린다) */
+  pickHeight: boolean;
 }
 
 export interface SketchSetup {
@@ -188,6 +195,12 @@ interface TwoLineCorner {
   /** 자르기·늘이기로 이었나 (false = 원래 이웃한 두 변) */
   readonly joined: boolean;
   replace(pts: Loop): SketchState;
+}
+
+/** 선 선택으로 잡은 모서리와 그 실제 높이 (작업면에 내린 선을 잡았으면 null) */
+interface PickHit {
+  readonly seg: Loop;
+  readonly z: number | null;
 }
 
 interface Preview {
@@ -304,7 +317,7 @@ export class SketchController {
     d: number;
     label: { text: string; at: Point2 } | null;
   } | null = null;
-  private hoverPick: PickEdge | null = null;
+  private hoverPick: PickHit | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
   private toolPreview: { pts: Loop; closed: boolean; hl: CurveRef | null } | null = null;
@@ -321,6 +334,8 @@ export class SketchController {
   /** 꼭짓점 드래그 중의 임시 상태 (놓을 때 세션 1단계) */
   private drag: (VertexHit & { x: number; y: number; moved: boolean; state: SketchState }) | null = null;
   private _setup: SketchSetup;
+  /** 처음 작업면 높이 = 익스트루전 시작의 기준 */
+  private readonly baseZ: number;
   private lastMouse = { x: 200, y: 200 };
 
   constructor(
@@ -330,6 +345,7 @@ export class SketchController {
     options: SketchOptions,
   ) {
     this._setup = setup;
+    this.baseZ = setup.elevation;
     this.options = options;
     this.tool = setup.editing || setup.initial?.opens?.length || setup.initial?.loops?.length ? 'modify' : setup.tool === 'axis' ? 'axis' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
     this.height = setup.height;
@@ -374,6 +390,29 @@ export class SketchController {
     this._setup = { ...this._setup, elevation: z };
     this.redraw();
   }
+  /** 선 선택의 높이 옵션을 쓸 수 있는 스케치: 수평 작업면에 그리는 새 인플레이스 형상과 경로 */
+  get canPickHeight(): boolean {
+    const f = this._setup.form;
+    return !!f && !f.vertical && !this._setup.editing;
+  }
+  /** 다음에 고르는 선이 작업면을 옮기나: 옵션이 켜져 있고 아직 그린 선이 없을 때 (회전축은 작업면을 따라간다) */
+  get pickLifts(): boolean {
+    const s = this.session.state;
+    return this.canPickHeight && this.options.pickHeight && !s.loops.length && !s.opens.length && !hasPending(s);
+  }
+  private setPlane(h: PlaneHeight): void {
+    this._setup = { ...this._setup, elevation: h.z };
+    this.baseOffset = h.baseOffset;
+    this.host.planeMoved?.(h.z);
+  }
+  /** 실행 취소·다시 실행: 선 선택이 옮긴 작업면도 되돌린다 */
+  private followLift(before: SketchState): void {
+    const now = this.session.state;
+    if (now.lift === before.lift) return;
+    if (now.lift) this.setPlane(now.lift.to);
+    else if (before.lift) this.setPlane(before.lift.from);
+  }
+
   /** 화면에 보이는 상태 (드래그 중이면 임시 상태) */
   get state(): SketchState {
     return this.drag?.state ?? this.edgeDrag?.state ?? this.session.state;
@@ -407,10 +446,13 @@ export class SketchController {
 
   undo(): void {
     if (this.drag || this.edgeDrag) return;
+    const before = this.session.state;
     if (!this.session.undo()) {
       this.host.toast(t('sketch.msg.nothingToUndo'));
       return;
     }
+    this.followLift(before);
+    this.resetHover();
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
@@ -420,7 +462,10 @@ export class SketchController {
   }
 
   redo(): void {
+    const before = this.session.state;
     if (this.drag || this.edgeDrag || !this.session.redo()) return;
+    this.followLift(before);
+    this.resetHover();
     this.selection = null;
     this.picked = [];
     this.filletFirst = null;
@@ -434,7 +479,7 @@ export class SketchController {
     this.picked = [];
     this.filletFirst = null;
     this.filletPair = null;
-    this.apply('sketch.step.clear', EMPTY_SKETCH);
+    this.apply('sketch.step.clear', { ...EMPTY_SKETCH, lift: this.session.state.lift });
   }
 
   setTool(tool: SketchTool): void {
@@ -1256,19 +1301,26 @@ export class SketchController {
   }
 
   // ───────── 선 선택 · 간격띄우기 · 모깎기 호 ─────────
-  private pickAt(ev: PointerEvent): PickEdge | null {
+  private pickAt(ev: PointerEvent): PickHit | null {
     const m = this.host.vp.local(ev);
+    const lifts = this.pickLifts;
+    const range = lifts ? this.host.visibleZ?.() : null;
+    const seen = (z: number) => !range || (z >= range[0] - 0.5 && z <= range[1] + 0.5);
+    const down = lifts && this.host.vp.camera.getWorldDirection(new THREE.Vector3()).z <= 0;
     let best = 7;
-    let res: PickEdge | null = null;
+    let res: PickHit | null = null;
     for (const e of this.host.elementEdges()) {
       const [a, b] = [e.seg[0]!, e.seg[1]!];
       const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
-      for (const z of [...e.zs, this.z]) {
+      // 작업면을 옮길 때는 실제 높이의 모서리만 (내린 선은 높이를 알 수 없다)
+      for (const z of lifts ? e.zs.filter(seen) : [...e.zs, this.z]) {
         // 화면에서 겹치면 스케치 면에 내린 선보다 실제 높이의 (보이는) 모서리를 먼저
         const d = this.screenDist(m, pts, z) + (e.zs.includes(z) ? 0 : 3);
-        if (d < best) {
+        // 위아래 모서리가 화면에서 겹치면(평면도) 보는 쪽에 가까운 높이
+        const front = lifts && res?.z != null && Math.abs(d - best) < 0.5 && (down ? z > res.z : z < res.z);
+        if (d < 7 && (front || (d < best && !(lifts && res?.z != null && best - d < 0.5 && (down ? z < res.z : z > res.z))))) {
           best = d;
-          res = e;
+          res = { seg: e.seg, z: e.zs.includes(z) ? z : null };
         }
       }
     }
@@ -1342,7 +1394,7 @@ export class SketchController {
   private toolHover(ev: PointerEvent): void {
     let prev: SketchController['toolPreview'] = null;
     let he: EdgeHit | null = null;
-    let pick: PickEdge | null = null;
+    let pick: PickHit | null = null;
     let label: { text: string; at: Point2 } | null = null;
     if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
@@ -1371,7 +1423,7 @@ export class SketchController {
         if (!('error' in r) && r.joined) prev = { pts: r.chain, closed: r.closed, hl: null };
       }
     }
-    const key = JSON.stringify([prev, he, pick?.seg, label?.text]);
+    const key = JSON.stringify([prev, he, pick, label?.text]);
     if (key === this.toolKey) return;
     this.toolKey = key;
     this.toolPreview = prev;
@@ -1392,7 +1444,20 @@ export class SketchController {
       const e = this.pickAt(ev);
       if (!e) return this.host.toast(t('sketch.msg.pickNone'));
       const before = s.loops.length;
-      const next = withOpens(s, [e.seg]);
+      let next = withOpens(s, [e.seg]);
+      if (this.pickLifts && e.z !== null) {
+        const from: PlaneHeight = { z: this.z, baseOffset: this.baseOffset };
+        const z = roundTo(e.z, 0);
+        // 익스트루전은 시작이 작업면을 따라가고 두께는 그대로, 회전·경로는 작업면만
+        const to: PlaneHeight = { z, baseOffset: this._setup.form?.kind === 'extrude' ? z - this.baseZ : this.baseOffset };
+        if (to.z !== from.z || to.baseOffset !== from.baseOffset) {
+          next = { ...next, lift: { from, to } };
+          this.setPlane(to);
+          this.host.toast(tf('sketch.msg.planeLifted', { z: fmtS(z) }));
+        }
+      } else if (this.canPickHeight && this.options.pickHeight && e.z !== null && Math.abs(e.z - this.z) > 0.01) {
+        this.host.toast(tf('sketch.msg.planeKept', { z: fmtS(this.z) }));
+      }
       this.apply('sketch.step.pick', next);
       if (next.loops.length > before) this.host.toast(t('sketch.msg.loopClosed'));
     } else if (this.tool === 'offset') {
@@ -1724,7 +1789,15 @@ export class SketchController {
     if (this.filletLabel && this.filletPair) label(this.filletLabel.text, this.filletLabel.at, 'grip');
     if (this.hoverPick) {
       const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
-      addHighlight(this.group, [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], this.z, 'hover', this.host.vp);
+      // 선이 실제로 그려질 높이에 보여 준다
+      const z = this.pickLifts && this.hoverPick.z !== null ? this.hoverPick.z : this.z;
+      const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
+      addHighlight(this.group, pts, z, 'hover', this.host.vp);
+      if (this.pickLifts) {
+        const [p, q] = [pts[Math.floor((pts.length - 1) / 2)]!, pts[Math.ceil((pts.length - 1) / 2)]!];
+        const k = pts.length % 2 ? p : ([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2] as const);
+        labels.push({ text: `Z = ${fmtS(z)}`, x: k[0], y: k[1], z, kind: 'grip' });
+      }
     }
 
     if (sel && sel.vi !== null) {
@@ -1901,7 +1974,7 @@ export class SketchController {
       case 'axis':
         return t(a ? 'hint.axis.end' : 'hint.axis.start');
       case 'pick':
-        return t('hint.pick');
+        return t(this.pickLifts ? 'hint.pick.height' : 'hint.pick');
       case 'offset':
         return tf('hint.offset', { d: fmtS(this.options.offset) });
       case 'fillet':
