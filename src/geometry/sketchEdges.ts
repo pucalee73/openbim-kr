@@ -233,6 +233,69 @@ export function copyEdges(c: Curves, edges: readonly EdgeRef[], Ts: readonly Pla
   return rejoin(c.loops, [...c.opens, ...extra]);
 }
 
+/** 변 위의 점 p까지의 비율 (0 = 시작, 1 = 끝)과 변 길이 */
+function along(seg: Loop, p: Point2): { k: number; length: number } {
+  const [a, b] = [seg[0]!, seg[1]!];
+  const bu = bulgeOf(a);
+  if (bu) {
+    const c = arcInfo(a, b, bu);
+    const s = Math.sign(c.sweep);
+    let d = (Math.atan2(p[1] - c.center[1], p[0] - c.center[0]) - c.startAngle) * s;
+    const TAU = Math.PI * 2;
+    d = ((d % TAU) + TAU) % TAU;
+    const sweep = Math.abs(c.sweep);
+    if (d > sweep) d = d - sweep < TAU - d ? sweep : 0; // 호 밖이면 가까운 끝
+    return { k: d / sweep, length: c.radius * sweep };
+  }
+  const d = sub(b, a);
+  const L = len(d);
+  return { k: dot(sub(p, a), d) / (L * L), length: L };
+}
+
+/** 변 e를 그 위의 점 p에서 둘로 나눈다. 곡선은 이어진 채로 꼭짓점만 하나 는다(e → e, e+1). 끝점이면 null */
+export function splitEdge(c: Curves, e: EdgeRef, p: Point2): Curves | null {
+  const seg = edgeSeg(c, e);
+  if (!seg) return null;
+  const { k, length } = along(seg, p);
+  if (k * length < 0.01 || (1 - k) * length < 0.01) return null;
+  const q = rp(p);
+  const quarter = Math.atan(bulgeOf(seg[0]!)); // 중심각 / 4
+  const cut = (pts: Loop): LoopVertex[] => [
+    ...pts.slice(0, e.ei),
+    withBulge(xy(pts[e.ei]!), quarter ? Math.tan(quarter * k) : 0),
+    withBulge(q, quarter ? Math.tan(quarter * (1 - k)) : 0),
+    ...pts.slice(e.ei + 1),
+  ];
+  const put = (list: readonly Loop[], on: boolean) => list.map((l, i) => (on && i === e.i ? cut(l) : l));
+  return { loops: put(c.loops, e.set === 'loops'), opens: put(c.opens, e.set === 'opens') };
+}
+
+/** 한 곡선 위의 두 점 사이를 끊어 없앤다 (레빗 "내부 세그먼트 삭제"). 닫힌 루프면 짧은 쪽. 같은 곡선이 아니거나 두 점이 같으면 null */
+export function cutBetween(c: Curves, first: EdgeRef & { p: Point2 }, second: EdgeRef & { p: Point2 }): { curves: Curves; removed: Loop[] } | null {
+  if (first.set !== second.set || first.i !== second.i) return null;
+  // 같은 변이면 시작에서 먼 점부터 나눈다 (앞의 변 번호가 바뀌지 않게)
+  const seg = edgeSeg(c, first);
+  if (!seg) return null;
+  const order = second.ei !== first.ei ? second.ei > first.ei : along(seg, second.p).k > along(seg, first.p).k;
+  const [lo, hi] = order ? [first, second] : [second, first];
+  let cur = splitEdge(c, hi, hi.p) ?? c;
+  cur = splitEdge(cur, lo, lo.p) ?? cur;
+  const pts = curveOf(cur, first)!;
+  const at = (p: Point2) => pts.findIndex((v) => Math.hypot(v[0] - p[0], v[1] - p[1]) < 0.02);
+  const [i0, i1] = [at(lo.p), at(hi.p)].sort((x, y) => x - y) as [number, number];
+  if (i0 < 0 || i0 === i1) return null;
+  const closed = first.set === 'loops';
+  const n = edgeCount(pts, closed);
+  let gone = Array.from({ length: i1 - i0 }, (_, k) => i0 + k);
+  if (closed) {
+    const rest = Array.from({ length: n }, (_, k) => k).filter((k) => !gone.includes(k));
+    const size = (list: number[]) => list.reduce((s, ei) => s + along(edgeSeg(cur, { set: first.set, i: first.i, ei })!, xy(pts[ei]!)).length, 0);
+    if (size(rest) < size(gone)) gone = rest;
+  }
+  const edges = gone.map((ei): EdgeRef => ({ set: first.set, i: first.i, ei }));
+  return { curves: deleteEdges(cur, edges), removed: edges.map((x) => edgeSeg(cur, x)!) };
+}
+
 export type CornerError = 'notLines' | 'parallel' | 'flipped' | 'already';
 
 /**

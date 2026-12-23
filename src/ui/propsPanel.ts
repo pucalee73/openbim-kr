@@ -140,6 +140,7 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
   offset: 'tool.offset',
   fillet: 'tool.fillet',
   trim: 'tool.trim',
+  split: 'tool.split',
   axis: 'tool.axis',
 };
 
@@ -189,6 +190,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
     out.push(checkbox(t('props.pickHeight'), sk.options.pickHeight, (v) => ((sk.options.pickHeight = v), sk.redraw(), act.refresh()), 'opt-pick-height'));
     out.push(help(t('help.pickHeight')));
   }
+  if (sk.tool === 'split') out.push(checkbox(t('props.splitInner'), sk.options.splitInner, (v) => ((sk.options.splitInner = v), sk.cancelSplit(), act.refresh()), 'opt-split-inner'), help(t('help.split')));
   if (sk.tool === 'polygon') out.push(row(t('props.sides'), numberInput(sk.options.sides, (v) => act.sketchParam('sides', v), 'prop-sides', { step: '1', min: '3', max: '64' })));
   if (sk.tool === 'offset') out.push(row(`${t('props.offsetDistance')} (mm)`, numberInput(sk.options.offset, (v) => act.sketchParam('offset', v), 'prop-offset')));
   if (sk.tool === 'fillet') out.push(row(`${t('props.filletRadius')} (mm)`, numberInput(sk.options.fillet, (v) => act.sketchParam('fillet', v), 'prop-fillet')));

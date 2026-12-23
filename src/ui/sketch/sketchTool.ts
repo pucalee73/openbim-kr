@@ -8,7 +8,7 @@
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
-import { snapToLines, type LineSnap, type SnapLine } from '../../geometry/lineSnap';
+import { lineMeets, nearestOnLine, onLine, snapToLines, type LineSnap, type SnapLine } from '../../geometry/lineSnap';
 import { CommandError, type CommandResult } from '../../commands/types';
 import { t, tf, type TermKey } from '../../i18n';
 import {
@@ -45,6 +45,8 @@ import {
   pushEdgeBy,
   transformEdges,
   type CornerError,
+  cutBetween,
+  splitEdge,
 } from '../../geometry/sketchEdges';
 import type { GlobalId } from '../../model/globalId';
 import {
@@ -100,6 +102,7 @@ export type SketchTool =
   | 'offset'
   | 'fillet'
   | 'trim'
+  | 'split'
   | 'axis';
 
 /** 새 스케치를 열 때 기억해 둘 수 있는 그리기 도구 */
@@ -140,6 +143,8 @@ export interface SketchOptions {
   fillet: number;
   /** 선 선택: 첫 선의 높이로 작업면을 옮긴다 (끄면 지금 작업면에 내려 그린다) */
   pickHeight: boolean;
+  /** 선 분할: 두 점 사이를 없앤다 (레빗 "내부 세그먼트 삭제") */
+  splitInner: boolean;
 }
 
 export interface SketchSetup {
@@ -208,6 +213,12 @@ interface PickHit {
 
 type ScreenXY = { x: number; y: number };
 
+/** 선 분할에서 끊을 자리: 변과 그 위의 점, 붙은 스냅 */
+interface SplitPoint extends EdgeHit {
+  readonly p: Point2;
+  readonly snap: 'snap.end' | 'snap.cross' | 'snap.mid' | 'snap.near';
+}
+
 interface Preview {
   p: Point2;
   snap: boolean;
@@ -238,6 +249,8 @@ type StepKey =
   | 'sketch.step.offset'
   | 'sketch.step.fillet'
   | 'sketch.step.trim'
+  | 'sketch.step.split'
+  | 'sketch.step.cut'
   | 'sketch.step.arc'
   | 'sketch.step.pick'
   | 'sketch.step.move'
@@ -329,6 +342,10 @@ export class SketchController {
   private hoverPick: PickHit | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
+  /** 선 분할: 마우스가 가리키는 끊을 자리 */
+  private splitHover: SplitPoint | null = null;
+  /** 선 분할(내부 세그먼트 삭제): 먼저 고른 자리 */
+  private splitFirst: SplitPoint | null = null;
   private toolPreview: { pts: Loop; closed: boolean; hl: CurveRef | null } | null = null;
   private toolKey = '';
   /** 모깎기 호·코너 자르기: 첫 번째로 고른 선 */
@@ -451,6 +468,7 @@ export class SketchController {
     this.hoverPick = null;
     this.toolPreview = null;
     this.toolKey = '';
+    this.splitHover = null;
   }
 
   undo(): void {
@@ -466,6 +484,7 @@ export class SketchController {
     this.picked = [];
     this.filletFirst = null;
     this.filletPair = null;
+    this.splitFirst = null;
     this.redraw();
     this.host.changed();
   }
@@ -479,6 +498,7 @@ export class SketchController {
     this.picked = [];
     this.filletFirst = null;
     this.filletPair = null;
+    this.splitFirst = null;
     this.redraw();
     this.host.changed();
   }
@@ -488,6 +508,7 @@ export class SketchController {
     this.picked = [];
     this.filletFirst = null;
     this.filletPair = null;
+    this.splitFirst = null;
     this.apply('sketch.step.clear', { ...EMPTY_SKETCH, lift: this.session.state.lift });
   }
 
@@ -499,6 +520,7 @@ export class SketchController {
     this.picked = [];
     this.filletFirst = null;
     this.filletPair = null;
+    this.splitFirst = null;
     this.preview = null;
     this.resetHover();
     const s = this.session.state;
@@ -527,6 +549,8 @@ export class SketchController {
       this.toolPreview = null;
     } else if (this.filletFirst) {
       this.filletFirst = null;
+    } else if (this.splitFirst) {
+      this.splitFirst = null;
     }
     this.preview = null;
     this.redraw();
@@ -979,6 +1003,7 @@ export class SketchController {
     this.host.numInput.close();
     if (this.tool === 'modify') return this.modifyDown(ev);
     if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'pick') return this.toolClick(ev);
+    if (this.tool === 'split') return this.splitClick(ev);
     const res = this.sketchPoint(ev);
     if (!res) return this.host.toast(t('sketch.msg.planeParallel'));
     this.addPoint(res.p);
@@ -988,6 +1013,10 @@ export class SketchController {
     this.lastMouse = this.host.vp.local(ev);
     if (this.tool === 'modify') return this.modifyMove(ev);
     if (this.tool === 'offset' || this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'pick') return this.toolHover(ev);
+    if (this.tool === 'split') {
+      this.splitHover = this.splitAt(ev);
+      return this.redraw();
+    }
     this.preview = this.sketchPoint(ev);
     if (this.preview && this.tool === 'arcCenter') this.trackSweep(this.preview.p);
     this.arcSnap = this.tool === 'arc' ? this.arcTangentSnap(ev) : null;
@@ -1523,6 +1552,65 @@ export class SketchController {
     return hp ? [hp.x, hp.y] : null;
   }
 
+  // ───────── 선 분할 (레빗 요소 분할 SL) ─────────
+  /** 마우스가 가리키는 변 위의 끊을 자리. 다른 선의 끝점·교차점·가운데에 붙고, 아니면 시작점에서 스냅 증분 간격 */
+  private splitAt(ev: PointerEvent): SplitPoint | null {
+    const e = this.hitEdge(ev);
+    const at = this.planeXY(ev);
+    const s = this.session.state;
+    const seg = e && edgeSeg(s, e);
+    if (!e || !at || !seg) return null;
+    const line: SnapLine = { seg };
+    const m = this.host.vp.local(ev);
+    let best = 11;
+    let res: SplitPoint | null = null;
+    const ends = [xy(seg[0]!), xy(seg[1]!)];
+    const consider = (p: Point2, snap: SplitPoint['snap']) => {
+      const q = this.host.vp.toScreen(p[0], p[1], this.z);
+      const d = Math.hypot(q.x - m.x, q.y - m.y);
+      if (d < best && !ends.some((x) => samePoint(x, p))) {
+        best = d;
+        res = { ...e, p: roundPt(p), snap };
+      }
+    };
+    for (const p of this.snapPoints()) if (onLine(line, p)) consider(p, 'snap.end');
+    const same = (l: SnapLine) => samePoint(l.seg[0]!, seg[0]!) && samePoint(l.seg[1]!, seg[1]!);
+    if (!res) for (const l of this.snapLines(m)) if (!same(l)) for (const p of lineMeets(line, l)) consider(p, 'snap.cross');
+    if (!res) consider(bulgeOf(seg[0]!) ? arcMid(seg[0]!, seg[1]!, bulgeOf(seg[0]!)) : [(ends[0]![0] + ends[1]![0]) / 2, (ends[0]![1] + ends[1]![1]) / 2], 'snap.mid');
+    return res ?? { ...e, p: roundPt(nearestOnLine(line, at, this.host.snapIncrement())), snap: 'snap.near' };
+  }
+
+  /** 먼저 고른 자리를 버린다 (옵션을 바꿨을 때) */
+  cancelSplit(): void {
+    this.splitFirst = null;
+    this.redraw();
+  }
+
+  private splitClick(ev: PointerEvent): void {
+    const h = this.splitAt(ev);
+    if (!h) return this.host.toast(t('sketch.msg.splitPick'));
+    const s = this.session.state;
+    if (!this.options.splitInner) {
+      const r = splitEdge(s, h, h.p);
+      if (!r) return this.host.toast(t('sketch.msg.splitEnd'));
+      this.splitHover = null;
+      this.apply('sketch.step.split', { ...s, loops: r.loops, opens: r.opens });
+      return this.host.toast(t('sketch.msg.splitDone'));
+    }
+    const first = this.splitFirst;
+    if (!first) {
+      this.splitFirst = h;
+      this.redraw();
+      return this.host.changed();
+    }
+    const r = cutBetween(s, first, h);
+    if (!r) return this.host.toast(t(sameRef(first, h) ? 'sketch.msg.splitSame' : 'sketch.msg.splitOther'));
+    this.splitFirst = null;
+    this.splitHover = null;
+    this.apply('sketch.step.cut', { ...s, loops: r.curves.loops, opens: r.curves.opens });
+    this.host.toast(t('sketch.msg.cutDone'));
+  }
+
   private toolClick(ev: PointerEvent): void {
     const s = this.session.state;
     if (this.tool === 'pick') {
@@ -1654,7 +1742,7 @@ export class SketchController {
     const s = this.session.state;
     if (e.key === 'Escape') {
       // 진행 중인 입력 취소·체인 끝내기(그린 선은 남음) → 모깎기 첫 선 해제 → 수정 도구 → 선택 해제
-      if (hasPending(s) || this.filletPair || this.filletFirst) this.rightClick();
+      if (hasPending(s) || this.filletPair || this.filletFirst || this.splitFirst) this.rightClick();
       else if (this.tool !== 'modify') return this.setTool('modify'), true;
       else {
         this.selection = null;
@@ -1690,7 +1778,7 @@ export class SketchController {
       const ph = t(this.tool === 'offset' ? 'sketch.input.offset' : 'sketch.input.fillet');
       return this.host.numInput.open(at, size, first, ph, (v) => this.applyOption(v));
     }
-    if (this.tool === 'pick' || this.tool === 'trim') return;
+    if (this.tool === 'pick' || this.tool === 'trim' || this.tool === 'split') return;
     if (this.tool === 'modify') {
       // 선 하나를 골랐으면 숫자 = 커서 쪽으로 그만큼 밀기
       if (this.selection?.vi == null && this.picked.length === 1)
@@ -1871,6 +1959,20 @@ export class SketchController {
     if (this.filletFirst) addHighlight(this.group, this.edgePts(this.filletFirst), this.z, 'picked', this.host.vp);
     if ((this.tool === 'fillet' || this.tool === 'trim') && this.hoverE && !this.filletPair && !(this.filletFirst && sameEdge(this.filletFirst, this.hoverE)))
       addHighlight(this.group, this.edgePts(this.hoverE), this.z, 'hover', this.host.vp);
+    if (this.tool === 'split') {
+      const [h, f] = [this.splitHover, this.splitFirst];
+      if (f) this.points([f.p], BLUE, 10);
+      if (h) {
+        snap = h.p;
+        labels.push({ text: t(h.snap), x: h.p[0], y: h.p[1], z: this.z, kind: 'ang', dx: 34, dy: 18 });
+        const cut = f && cutBetween(s, f, h);
+        if (cut) for (const g of cut.removed) addHighlight(this.group, [xy(g[0]!), ...(bulgeOf(g[0]!) ? arcPoints(g[0]!, g[1]!, bulgeOf(g[0]!)) : []), xy(g[1]!)], this.z, 'picked', this.host.vp);
+        else addHighlight(this.group, this.edgePts(h), this.z, 'hover', this.host.vp);
+        // 나뉠 두 조각의 길이
+        const seg = edgeSeg(s, h)!;
+        if (!bulgeOf(seg[0]!) && !f) for (const q of seg) label(fmtS(Math.hypot(q[0] - h.p[0], q[1] - h.p[1])), [(q[0] + h.p[0]) / 2, (q[1] + h.p[1]) / 2]);
+      }
+    }
     if (this.filletLabel && this.filletPair) label(this.filletLabel.text, this.filletLabel.at, 'grip');
     if (this.hoverPick) {
       const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
@@ -2072,6 +2174,8 @@ export class SketchController {
         return tf(this.filletFirst ? 'hint.fillet.second' : 'hint.fillet', { r: fmtS(this.options.fillet) });
       case 'trim':
         return t(this.filletFirst ? 'hint.trim.second' : 'hint.trim');
+      case 'split':
+        return t(!this.options.splitInner ? 'hint.split' : this.splitFirst ? 'hint.split.second' : 'hint.split.first');
     }
   }
 

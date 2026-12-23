@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   copyEdges,
   cornerTrim,
+  cutBetween,
   deleteEdges,
   edgeJoined,
   findCorner,
   findEdge,
   pushEdgeBy,
+  splitEdge,
   arcTangentCandidates,
   transformEdges,
   type Curves,
@@ -178,5 +180,46 @@ describe('시작-끝-반지름 호의 접선 후보', () => {
     // 윗변을 이어받는 방향(왼쪽 → 오른쪽 아님: 윗변은 (4000,3000)에서 (0,3000)으로 감)과 오른쪽 변 방향
     expect(r.length).toBeGreaterThanOrEqual(1);
     expect(r.every((o) => o.b !== 0)).toBe(true);
+  });
+});
+
+describe('선 분할', () => {
+  const E = (set: 'loops' | 'opens', ei: number) => ({ set, i: 0, ei });
+  it('한 자리에서 나누면 꼭짓점만 하나 늘고 루프는 닫힌 채. 끝점은 안 됨', () => {
+    const c = C([rect(0, 0, 4000, 3000)]);
+    const r = splitEdge(c, E('loops', 1), [4000, 1000])!;
+    expect(r.loops[0]).toEqual([[0, 0], [4000, 0], [4000, 1000], [4000, 3000], [0, 3000]]);
+    expect(splitEdge(c, E('loops', 1), [4000, 0])).toBeNull();
+    // 나눈 뒤 한쪽만 지울 수 있다
+    expect(deleteEdges(r, [E('loops', 1)]).opens[0]).toHaveLength(5);
+  });
+
+  it('호를 나눠도 같은 원 위의 두 호', () => {
+    const c = C([], [[[1000, 0, 1], [-1000, 0]]]);
+    const r = splitEdge(c, E('opens', 0), [Math.SQRT1_2 * 1000, Math.SQRT1_2 * 1000])!.opens[0]!;
+    expect(r).toHaveLength(3);
+    for (const [a, b, sweep] of [[r[0]!, r[1]!, 45], [r[1]!, r[2]!, 135]] as const) {
+      const i = arcInfo(a, b, a[2]!);
+      expect(i.radius).toBeCloseTo(1000, 1);
+      expect((i.sweep * 180) / Math.PI).toBeCloseTo(sweep, 2);
+      expect(i.center[0]).toBeCloseTo(0, 1);
+    }
+  });
+
+  it('두 점 사이 끊기: 같은 변, 다른 변, 닫힌 루프는 짧은 쪽, 순서 무관', () => {
+    const line = C([], [[[0, 0], [5000, 0]]]);
+    for (const [a, b] of [[1000, 3000], [3000, 1000]] as const) {
+      const r = cutBetween(line, { ...E('opens', 0), p: [a, 0] }, { ...E('opens', 0), p: [b, 0] })!;
+      expect(r.curves.opens.map(sorted).sort()).toEqual([['0,0', '1000,0'], ['3000,0', '5000,0']].map((x) => x.sort()).sort());
+    }
+    const c = C([rect(0, 0, 4000, 3000)]);
+    const r = cutBetween(c, { ...E('loops', 1), p: [4000, 500] }, { ...E('loops', 0), p: [3000, 0] })!; // 모서리를 돌아 짧은 쪽
+    expect(r.curves.loops).toHaveLength(0);
+    expect(r.curves.opens).toHaveLength(1);
+    expect(sorted(r.curves.opens[0]!)).toEqual(['0,0', '0,3000', '3000,0', '4000,3000', '4000,500'].sort());
+    // 첫 변과 마지막 변: 0번 꼭짓점을 돌아가는 쪽이 짧다
+    const w = cutBetween(c, { ...E('loops', 0), p: [500, 0] }, { ...E('loops', 3), p: [0, 500] })!;
+    expect(sorted(w.curves.opens[0]!)).toEqual(['500,0', '4000,0', '4000,3000', '0,3000', '0,500'].sort());
+    expect(cutBetween(c, { ...E('loops', 0), p: [500, 0] }, { ...E('loops', 0), p: [500, 0] })).toBeNull();
   });
 });
