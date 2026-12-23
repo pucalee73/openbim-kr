@@ -171,8 +171,13 @@ export class ModelStore {
     return this.currentIssues;
   }
 
+  /** 지금 문서의 조회 색인 */
+  private index: ModelQuery | null = null;
+
   query(): ModelQuery {
-    return new ModelQuery(this.current);
+    // 문서는 바뀌지 않는 값이라 같은 문서면 색인을 다시 쓴다
+    if (this.index?.doc !== this.current) this.index = new ModelQuery(this.current);
+    return this.index;
   }
 
   get canUndo(): boolean {

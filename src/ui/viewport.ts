@@ -53,7 +53,7 @@ export class Viewport {
 
   constructor(private readonly host: HTMLElement) {
     // stencil: 단면 상자의 잘린 면 채움, localClipping: 요소 재질마다 자르기
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.localClippingEnabled = true;
     this.renderer.setPixelRatio(window.devicePixelRatio);
     host.appendChild(this.renderer.domElement);
