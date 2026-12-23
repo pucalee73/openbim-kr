@@ -1,6 +1,6 @@
 // 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치 / 모델 인플레이스)에 따라 다른 그룹을 보인다.
 import type { LinkState } from './link/claudeLink';
-import { t, type TermKey } from '../i18n';
+import { t, tf, type TermKey } from '../i18n';
 import { h, icon } from './dom';
 import { ICONS as I } from './icons';
 
@@ -183,6 +183,7 @@ export class Ribbon {
   private readonly buttons = new Map<string, HTMLButtonElement>();
   private readonly groups: { mode: RibbonMode; el: HTMLElement }[] = [];
   private readonly contextTab: HTMLElement;
+  private readonly autosaveEl = h('span', { class: 'autosave', title: t('recover.status.title'), 'data-testid': 'autosave' });
   private readonly fileEl = h('span', { class: 'file-name', 'data-testid': 'file-name' });
 
   /** 클로드 연결 창 열기 + 상태 표시 */
@@ -197,6 +198,7 @@ export class Ribbon {
       h('div', { class: 'tab on', text: t('ribbon.tab.architecture') }),
       this.contextTab,
       this.fileEl,
+      this.autosaveEl,
       this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
@@ -220,6 +222,12 @@ export class Ribbon {
   setLink(state: LinkState): void {
     this.linkButton.textContent = t(`link.button.${state}`);
     this.linkButton.dataset.state = state;
+  }
+
+  /** 자동 저장한 시각. 저장 안 한 것이 없으면 null */
+  setAutosave(at: number | null): void {
+    const d = at === null ? null : new Date(at);
+    this.autosaveEl.textContent = d ? tf('recover.status', { time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }) : '';
   }
 
   setFile(text: string): void {

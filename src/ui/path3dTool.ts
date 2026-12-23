@@ -90,6 +90,11 @@ export class Path3DTool {
   get closed(): boolean {
     return this.s.closed;
   }
+  /** 지금까지 그린 경로 (자동 저장용) */
+  get draft(): { path: Path3D; drawing: boolean } {
+    const { points, arcs, closed } = this.s;
+    return { path: { points, ...(arcs.length ? { arcs } : {}), ...(closed ? { closed: true as const } : {}) }, drawing: this.drawing };
+  }
 
   hint(): string {
     if (!this.drawing) return t(this.s.closed ? 'hint.path3d.closed' : 'hint.path3d.stopped');

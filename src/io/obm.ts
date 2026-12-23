@@ -81,7 +81,12 @@ export async function unpackObm(bytes: Uint8Array | ArrayBuffer): Promise<ModelD
   if (manifest.format !== OBM_FORMAT) throw new ObmError('notObm', `형식 이름이 다름: ${String(manifest.format)}`);
   if (typeof manifest.version !== 'number') throw new ObmError('damaged', '형식 버전이 없음');
   if (manifest.version > OBM_VERSION) throw new ObmError('tooNew', `더 새 버전의 파일: ${manifest.version} > ${OBM_VERSION}`);
-  const doc = migrateModel(await json('model.json', 'damaged'));
+  return readModel(await json('model.json', 'damaged'));
+}
+
+/** 저장된 모델 문서를 지금 버전으로 올리고 구조를 확인한다 (.obm, 자동 저장) */
+export function readModel(raw: unknown): ModelDoc {
+  const doc = migrateModel(raw as RawDoc);
   checkStructure ??= new Ajv2020({ strict: false }).compile(schema);
   if (!checkStructure(doc)) {
     const e = checkStructure.errors?.[0];

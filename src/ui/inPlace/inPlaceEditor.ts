@@ -124,6 +124,12 @@ export class InPlaceEditor {
     return id ? this.forms.find((f) => f.id === id) : undefined;
   }
 
+  /** 자동 저장에서 되살린 형상들. 실행 취소하면 편집을 시작했을 때로 */
+  restore(forms: readonly DraftForm[]): void {
+    this.session.apply(t('recover.step'), forms);
+    this.redraw();
+  }
+
   // ── 편집 (세션 1단계씩) ──
   addForms(forms: readonly NewForm[]): GlobalId[] {
     const made = forms.map((f) => ({ ...f, id: newGlobalId() }) as DraftForm);
