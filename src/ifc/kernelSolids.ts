@@ -8,6 +8,8 @@ export interface ElementSolids {
   /** 요소 기준면에서 아래·위 높이 (mm) */
   readonly zRange?: readonly [number, number];
   readonly sweepMeshes?: readonly (SolidMesh | undefined)[];
+  /** 스윕이 다른 형상과 섞인 요소: 합치고 뺀 전체 결과의 메시 */
+  readonly mesh?: SolidMesh;
 }
 
 const isSweep = (f: SolidForm) => f.kind === 'sweep' || f.kind === 'sweep3d';
@@ -22,5 +24,6 @@ export async function elementSolids(kernel: GeometryKernel, forms: readonly Soli
     ...forms.map((f): Promise<SolidResult | undefined> => (isSweep(f) ? kernel.build({ forms: [{ ...f, void: false }] }) : Promise.resolve(undefined))),
   ]);
   const curved = forms.some((f) => f.kind !== undefined);
-  return { volume: whole.volume, ...(curved ? { zRange: whole.zRange ?? undefined, sweepMeshes: parts } : {}) };
+  const mesh = forms.length > 1 && needsMesh(forms) && whole.indices.length ? { mesh: whole } : {};
+  return { volume: whole.volume, ...(curved ? { zRange: whole.zRange ?? undefined, sweepMeshes: parts } : {}), ...mesh };
 }

@@ -1,0 +1,29 @@
+"""IFC 형상의 체적을 ifcopenshell(OpenCASCADE)로 다시 재서 Volume 물량과 비교한다.
+스키마 검증만으로는 뷰어에서 형상 일부가 사라지는 것을 잡지 못한다 (결정사항 2026-12-23)."""
+import sys
+
+import ifcopenshell
+import ifcopenshell.geom
+import ifcopenshell.util.shape as shape
+
+TOLERANCE = 0.01  # 곡면을 삼각형으로 나눈 오차
+
+
+def check(path: str) -> int:
+    model = ifcopenshell.open(path)
+    settings = ifcopenshell.geom.settings()
+    bad = 0
+    for el in model.by_type("IfcBuildingElementProxy"):
+        want = [q.VolumeValue for r in el.IsDefinedBy for q in getattr(r.RelatingPropertyDefinition, "Quantities", ()) if q.is_a("IfcQuantityVolume")]
+        if not want:
+            continue
+        got = shape.get_volume(ifcopenshell.geom.create_shape(settings, el).geometry)
+        if abs(got - want[0]) > max(want[0] * TOLERANCE, 1e-6):
+            bad += 1
+            print(f"  {el.Name}: 형상 {got:.5f} m³ ≠ 물량 {want[0]:.5f} m³")
+    print(f"{path}: 체적이 어긋난 요소 {bad}개")
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(1 if sum(check(p) for p in sys.argv[1:]) else 0)

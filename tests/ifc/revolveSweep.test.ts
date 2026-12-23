@@ -19,7 +19,7 @@ import { validateModel } from '../../src/model/validate';
 const outDir = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
 const rect = (x0: number, y0: number, x1: number, y1: number): Point2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 
-it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 CSG', async () => {
+it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 전체를 면 집합 하나로', async () => {
   const registry = createDefaultRegistry();
   let doc = createEmptyModel({ projectName: '회전·스윕 샘플' });
   const levelId = new ModelQuery(doc).levels()[0]!.id;
@@ -41,6 +41,13 @@ it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 CSG
   ]);
   // 난간: 경사 → 참 → 경사진 채로 꺾임
   add('난간', [{ kind: 'sweep3d', path: { points: [[0, 12000, 900], [3000, 12000, 2700], [4000, 12000, 2700], [4000, 15000, 4500], [6000, 15000, 5700]] }, profile: rect(-30, -20, 30, 20) }]);
+  // 계단참처럼 스윕과 면이 겹쳐 닿는 솔리드 합치기 (12-23 계단 모델에서 계단참이 사라지던 경우)
+  const slab = (x: number): Point2[] => [[x, 0], [x + 1000, 600], [x + 1300, 600], [x + 1300, 400], [x, -200]];
+  add('경사판과 참', [
+    { kind: 'sweep', plane: { z: 0 }, path: { points: [[0, 18000], [0, 19200]] }, profile: slab(0) },
+    { profile: rect(1000, 18000, 2200, 20500), start: 400, end: 600 },
+    { kind: 'sweep', plane: { z: 0 }, path: { points: [[0, 19300], [0, 20500]] }, profile: slab(0) },
+  ]);
   expect(validateModel(doc, registry)).toEqual([]);
 
   const k = await OcctKernel.init();
@@ -52,7 +59,8 @@ it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 CSG
   expect(() => exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), opts)).toThrow('메시가 없음');
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry, solids), opts);
   expect(ifc.match(/=IFCREVOLVEDAREASOLID/g)).toHaveLength(2);
-  expect(ifc.match(/=IFCTRIANGULATEDFACESET/g)).toHaveLength(3);
+  expect(ifc.match(/=IFCTRIANGULATEDFACESET/g)).toHaveLength(4);
+  expect(ifc).not.toContain('IFCBOOLEANRESULT'); // 스윕이 섞이면 전체를 면 집합 하나로
   expect(ifc).toContain("'Body','Tessellation'");
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, 'revolve-sweep.ifc'), ifc);
