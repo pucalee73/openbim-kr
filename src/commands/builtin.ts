@@ -405,6 +405,36 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
   },
 });
 
+export interface ElementsRotateArgs {
+  ids: GlobalId[];
+  /** 회전 중심: 레벨 평면의 점 */
+  center: Point2;
+  /** 도, 위에서 볼 때 반시계가 + */
+  angle: number;
+  /** true면 원본은 두고 돌린 복사본을 만든다 (기본 false) */
+  copy?: boolean;
+}
+
+export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.rotate',
+  termKey: 'command.elements.rotate',
+  description: '요소를 레벨 평면의 center를 지나는 수직축 둘레로 angle(도, 위에서 볼 때 반시계가 +)만큼 돌린다. copy가 true면 원본을 두고 돌린 복사본을 만든다(기본 false).',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, center: point2, angle: { type: 'number' }, copy: { type: 'boolean' } },
+    required: ['ids', 'center', 'angle'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (Math.abs(args.angle % 360) < 1e-6) throw new CommandError('rotate.angle', '회전 각도가 0');
+    const T: PlaneTransform = { kind: 'rotate', c: args.center, angle: args.angle };
+    const els = elementsOf(tx, args.ids);
+    if (args.copy) return { elementIds: els.map((el) => copyElement(tx, el, transformed(el, T), newId)) };
+    for (const el of els) tx.put(transformed(el, T));
+    return { elementIds: args.ids };
+  },
+});
+
 // ── 모델 인플레이스 (레빗 "모델 인플레이스": 솔리드·보이드 익스트루전 + 불리언) ──
 const num: JsonSchema = { type: 'number' };
 const twoPoints: JsonSchema = { type: 'array', prefixItems: [point2, point2], items: false, minItems: 2 };
@@ -700,6 +730,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   elementsMove,
   elementsCopy,
   elementsMirror,
+  elementsRotate,
   paramsSet,
   entityRename,
   elementsDelete,

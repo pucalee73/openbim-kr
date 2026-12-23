@@ -130,3 +130,23 @@ describe('높이까지 이동·복사', () => {
     expect(exec.execute({ command: 'elements.move', args: { ids: [rect], delta: [1, 2, 3, 4] } }).ok).toBe(false);
   });
 });
+
+describe('회전 명령', () => {
+  it('제자리: ID·면적 유지, 실행 취소 1단계. 복사: 새 요소. 0°는 거부', () => {
+    const { store, exec, d, rect } = setup();
+    const get = (id: string) => store.query().get(id, 'element')!;
+    const area = profileArea(profileOf(get(d)));
+    expect(exec.execute({ command: 'elements.rotate', args: { ids: [d], center: [0, 0], angle: 30 } }).ok).toBe(true);
+    expect(profileOf(get(d)).outer).toContainEqual([3464.1, 2000]);
+    close(profileArea(profileOf(get(d))), area, 60); // 꼭짓점을 0.01로 반올림
+    expect(store.undoLabel).toBe('회전');
+    store.undo();
+    expect(profileOf(get(d)).outer).toContainEqual([4000, 0]);
+    const r = exec.execute<{ elementIds: string[] }>({ command: 'elements.rotate', args: { ids: [rect], center: [6000, 0], angle: 90, copy: true } });
+    if (!r.ok) throw new Error(r.message);
+    expect(r.result.elementIds[0]).not.toBe(rect);
+    expect(profileOf(get(r.result.elementIds[0]!)).outer).toContainEqual([5000, 2000]);
+    expect(profileOf(get(rect)).outer).toContainEqual([8000, 1000]);
+    expect(exec.execute({ command: 'elements.rotate', args: { ids: [rect], center: [0, 0], angle: 360 } })).toMatchObject({ ok: false, code: 'rotate.angle' });
+  });
+});

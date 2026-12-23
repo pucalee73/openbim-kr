@@ -68,7 +68,7 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
   };
   if (f.kind === 'sweep3d') return transform3d(f, T);
   const horizontal = 'z' in f.plane;
-  const plane: WorkPlane = 'z' in f.plane ? f.plane : { line: [rp(f.plane.line[0]), rp(f.plane.line[1])] };
+  const plane: WorkPlane = 'z' in f.plane ? f.plane : { line: T.kind === 'rotate' ? turnedLine(f.plane.line, T, rp) : [rp(f.plane.line[0]), rp(f.plane.line[1])] };
   if (f.kind === 'revolve') {
     const [a, b]: readonly [Point2, Point2] = horizontal ? [rp(f.axis[0]), rp(f.axis[1])] : f.axis;
     // 대칭이면 도는 방향이 뒤집힌다 — 축의 두 끝을 바꾸면 각도는 그대로 둘 수 있다
@@ -80,6 +80,14 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
     : f.path;
   // 단면의 x는 "진행 방향의 오른쪽"이라 대칭이면 좌우가 바뀐다
   return { ...f, plane, path, profile: flip ? transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : f.profile };
+}
+
+/** 돌린 작업면의 선. 둘째 점은 방향만 뜻하므로 멀리 잡아 0.01 반올림으로 각도가 틀어지지 않게 한다 */
+function turnedLine(line: readonly [Point2, Point2], T: PlaneTransform, rp: (p: Point2) => Point2): readonly [Point2, Point2] {
+  const [a, b] = line;
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const k = Math.max(L, 10_000) / L;
+  return [rp(a), rp([a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k])];
 }
 
 /** 형상 하나를 높이로 옮김 (id 유지). 수직 작업면은 세로가 높이라 면 안의 좌표를 올린다. 스윕 단면은 경로 기준이라 그대로 */
@@ -110,7 +118,12 @@ function transform3d(f: Sweep3DForm, T: PlaneTransform): Sweep3DForm {
   const o = raw([0, 0, 0]);
   const ux = raw(from.u as Point3);
   const m: Vec3 = [ux[0] - o[0], ux[1] - o[1], ux[2]];
-  const half = Math.atan2(dot3(m, to.v), dot3(m, to.u)) / 2;
+  const turn = Math.atan2(dot3(m, to.v), dot3(m, to.u));
+  if (T.kind === 'rotate') {
+    // 수직으로 시작하는 경로는 시작 면의 방향이 경로를 따라 돌지 않으므로 단면을 그만큼 돌린다
+    return { ...f, path, profile: Math.abs(turn) < 1e-4 ? f.profile : transformProfile(f.profile, { kind: 'rotate', c: [0, 0], angle: (turn * 180) / Math.PI }) };
+  }
+  const half = turn / 2;
   return { ...f, path, profile: transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [Math.cos(half), Math.sin(half)] }) };
 }
 

@@ -115,6 +115,7 @@ export const ICONS = {
   split: svg(p('M4 23l8-4.600M20 13.700l8-4.600', SK, 'stroke-width="2.200"') + pt(4, 23) + pt(28, 9) + p('M12.700 13.200l3 5.200M16.300 13.700l3 5.200', BLUE, 'stroke-width="2.200"') + p('M10.500 8.500L9 5.900M14.300 7.500l-.3-3M21.500 23.600l1.500 2.600M17.700 24.600l.3 3', GRAY)),
   move: svg(p('M16 5v22M5 16h22', BLUE, 'stroke-width="2.400"') + head(16, 3.500, -90, BLUE) + head(16, 28.500, 90, BLUE) + head(3.500, 16, 180, BLUE) + head(28.500, 16, 0, BLUE)),
   copy: svg(p('M4 12h14v15H4z', '', fill('#e6ebf0')) + p('M13 5h14v15H13z', BLUE, fill(SKY)) + p('M16.500 12.500h7M20 9v7', BLUE, 'stroke-width="2"')),
+  rotate: svg(p('M11 14.500l9-3.500 3.500 9-9 3.500z', '', fill('#cdd6df')) + p('M26.500 21.500A12 12 0 1 1 27.600 12.500', BLUE, 'stroke-width="2.200"') + head(27.900, 13.400, 75, BLUE, 4.500) + `<circle cx="17.200" cy="17.200" r="1.500" fill="${GREEN}" stroke="none"/>`),
   mirrorPick: svg(mirror + p('M16 3v26', GREEN, 'stroke-width="2.600"')),
   mirrorDraw: svg(mirror + p('M16 3v26', GREEN, `stroke-width="2.200" ${dash('3 2.600')}`) + pencil(16.500, 30)),
   // 완료 · 취소

@@ -52,7 +52,13 @@ body {
 .btn:disabled { cursor: default; background: none; border-color: transparent; color: #a5aeb7; }
 .btn:disabled svg { opacity: .32; filter: grayscale(1); }
 /* 넓은 화면에서는 더 크게 */
-@media (min-width: 1600px) {
+/* 스케치 리본은 버튼이 많다: 노트북 폭에서는 촘촘하게 */
+@media (max-width: 1400px) {
+  .grp { padding: 0 4px; }
+  .grp .btns { gap: 0; }
+  .btn { min-width: 46px; padding: 5px 2px 3px; }
+}
+@media (min-width: 1700px) {
   .grp { padding: 0 11px; }
   .grp .btns { gap: 4px; }
   .btn { width: auto; min-width: 62px; max-width: 86px; }
