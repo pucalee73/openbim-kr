@@ -5,7 +5,7 @@ import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc } from '../model/types';
+import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -620,6 +620,8 @@ export const levelDelete = defineCommand<LevelDeleteArgs, null>({
     if (q.levels().length <= 1) throw new CommandError('level.last', '마지막 레벨은 지울 수 없음');
     const n = q.elementsOn(args.levelId).length;
     if (n) throw new CommandError('level.notEmpty', `레벨에 요소가 ${n}개 있음`);
+    const links = q.underlays().filter((u) => u.levelId === args.levelId);
+    if (links.length) throw new CommandError('level.notEmpty', `레벨에 링크가 있음: ${links.map((u) => u.name).join(', ')}`);
     // 그 레벨의 평면도도 함께
     for (const v of q.all('view')) if (v.viewType === 'plan' && v.levelId === args.levelId) tx.remove(v.id);
     tx.remove(args.levelId, { withRelations: true });
@@ -864,6 +866,91 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   },
 });
 
+// ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
+export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg'];
+const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' } };
+
+export interface UnderlayPlace {
+  unit?: number;
+  base?: Point3;
+  origin?: Point3;
+  angle?: number;
+  levelId?: GlobalId;
+  upright?: boolean;
+  hiddenLayers?: string[];
+  hidden?: boolean;
+  colored?: boolean;
+}
+export interface UnderlayFile {
+  format: UnderlayFormat;
+  fileName: string;
+  fileId: string;
+}
+
+const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolean): string => {
+  const taken = tx.query().underlays().some((u) => u.id !== id && u.name === want);
+  if (taken && given) throw new CommandError('underlay.nameTaken', `같은 이름의 링크가 있음: ${want}`);
+  return taken ? `${want} · ${id.slice(0, 4)}` : want;
+};
+const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
+  const { upright, hidden, colored, hiddenLayers, ...rest } = u;
+  const flag = (k: 'upright' | 'hidden' | 'colored', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
+  const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
+  return {
+    ...rest,
+    unit: a.unit ?? u.unit,
+    base: a.base ?? u.base,
+    origin: a.origin ? (a.origin.map((v) => roundInput(v)) as unknown as Point3) : u.origin,
+    angle: a.angle === undefined ? u.angle : Math.round((((a.angle % 360) + 360) % 360) * 1e6) / 1e6,
+    levelId: a.levelId ?? u.levelId,
+    ...flag('upright', upright),
+    ...flag('hidden', hidden),
+    ...flag('colored', colored),
+    ...(layers?.length ? { hiddenLayers: layers } : {}),
+  };
+};
+
+export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { levelId: GlobalId; name?: string }, { underlayId: GlobalId }>({
+  name: 'underlay.create',
+  termKey: 'command.underlay.create',
+  description: '링크 파일(밑그림)을 놓는다. 파일 내용은 사용자가 화면의 [파일 링크]로 고른 것만 쓸 수 있고 fileId로 가리키므로, 보통은 이 명령을 직접 부르지 않는다. 파일의 base 점(파일 단위)을 origin(mm, z는 레벨에서)에 놓고 unit(1 단위 = 몇 mm)을 곱한다.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, ...fileProps, ...placeProps }, required: ['format', 'fileName', 'fileId', 'levelId'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    const id = newId();
+    const name = underlayName(tx, args.name?.trim() ?? args.fileName, id, args.name !== undefined);
+    tx.add(placed({ kind: 'underlay', id, name, format: args.format, fileName: args.fileName, fileId: args.fileId, unit: 1, base: [0, 0, 0], origin: [0, 0, 0], levelId: args.levelId, angle: 0 }, args));
+    return { underlayId: id };
+  },
+});
+
+export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
+  name: 'underlay.edit',
+  termKey: 'command.underlay.edit',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 숨기기(hidden), 원래 색(colored)을 바꾼다. 넣지 않은 값은 그대로.',
+  argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
+  run(args, { tx }) {
+    const u = tx.get(args.underlayId, 'underlay');
+    if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
+    const name = args.name ? underlayName(tx, args.name.trim(), u.id, true) : u.name;
+    const file = { format: args.format ?? u.format, fileName: args.fileName ?? u.fileName, fileId: args.fileId ?? u.fileId };
+    tx.put(placed({ ...u, ...file, name }, args));
+    return null;
+  },
+});
+
+export const underlayDelete = defineCommand<{ underlayId: GlobalId }, null>({
+  name: 'underlay.delete',
+  termKey: 'command.underlay.delete',
+  description: '링크 파일을 지운다. 따라 그린 형상은 그대로 남는다.',
+  argsSchema: { type: 'object', properties: { underlayId: globalId }, required: ['underlayId'], additionalProperties: false },
+  run(args, { tx }) {
+    if (!tx.get(args.underlayId, 'underlay')) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
+    tx.remove(args.underlayId);
+    return null;
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -887,6 +974,9 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   refPlaneCreate,
   refPlaneEdit,
   refPlaneDelete,
+  underlayCreate,
+  underlayEdit,
+  underlayDelete,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

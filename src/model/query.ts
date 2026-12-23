@@ -17,6 +17,7 @@ import type {
   Site,
   View,
   RefPlane,
+  Underlay,
 } from './types';
 
 type ByKind = {
@@ -29,6 +30,7 @@ type ByKind = {
   relation: Relation;
   view: View;
   refPlane: RefPlane;
+  underlay: Underlay;
 };
 
 export class ModelQuery {
@@ -67,6 +69,11 @@ export class ModelQuery {
   }
 
   /** 참조 평면 (이름순) */
+  /** 링크 파일, 이름순 */
+  underlays(): Underlay[] {
+    return this.all('underlay').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
   refPlanes(): RefPlane[] {
     return this.all('refPlane').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }

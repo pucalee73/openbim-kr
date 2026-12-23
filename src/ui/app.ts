@@ -40,13 +40,19 @@ import { Path3DTool } from './path3dTool';
 import { path3dStartFrame } from '../geometry/path3d';
 import { FileAccess, type Handle } from './fileAccess';
 import { askUnsaved } from './unsavedDialog';
-import { OBM_EXT, ObmError, packObm, unpackObm, readModel } from '../io/obm';
+import { OBM_EXT, ObmError, linkedFiles, packObm, unpackObmAll, readModel } from '../io/obm';
 import { DRAFT_EDIT_VERSION, DraftBox, type Draft } from '../io/drafts';
 import { Autosave, type DraftContent } from './recovery/autosave';
 import { askRecover } from './recovery/recoverDialog';
 import { middle, RotateTool } from './rotateTool';
 import { ViewNotes } from './viewNotes';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
+import { UnderlayFiles } from './underlay/files';
+import { pickUnderlayFile, underlayFormat } from './underlay/formats';
+import { underlayProps, type UnderlayActions } from './underlay/underlayProps';
+import { UnderlayView, type UnderlayStatus } from './underlay/underlayView';
+import { defaultBase } from '../underlay/place';
+import { UnderlayError, type UnderlayGeometry } from '../underlay/types';
 import { FacePicker } from './facePicker';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
@@ -60,7 +66,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -123,6 +129,12 @@ export class App {
   private sectionSel: GlobalId | null = null;
   /** 고른 참조 평면 */
   private refSel: GlobalId | null = null;
+  /** 링크 파일: 내용, 그림, 고른 것 (프로젝트 탐색기에서 고른다) */
+  readonly underFiles = new UnderlayFiles();
+  private under!: UnderlayView;
+  private underSel: GlobalId | null = null;
+  /** 마우스의 화면 자리 (링크 파일의 선은 근처만 찾는다) */
+  private mouse = { x: -1e4, y: -1e4 };
   /** 인플레이스에 정해 둔 작업면 (없으면 레벨 면). z는 요소 기준면에서 */
   private ipPlane: { readonly plane: WorkPlane; readonly name: string; readonly focus: readonly Vec3[]; readonly into?: 1 | -1 } | null = null;
   /** 작업면 고르는 방법: 마지막에 쓴 것 */
@@ -201,7 +213,7 @@ export class App {
 
     this.ribbon = new Ribbon(t('app.title'), (id) => this.onRibbon(id));
     this.props = h('div', { class: 'props', 'data-testid': 'props' });
-    this.browser = new ProjectBrowser((id) => this.openView(id));
+    this.browser = new ProjectBrowser((id) => this.openView(id), (id) => this.selectUnderlay(id));
     this.dock = new Dock(this.props, this.browser.el);
     const vpHost = h('main', { class: 'viewport', 'data-testid': 'viewport' });
     this.vpHost = vpHost;
@@ -247,6 +259,15 @@ export class App {
     this.numInput = new NumberInput(vpHost);
     new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
+    this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
+    this.under.onChange = (id) => {
+      if (this.under.status(id) === 'failed') this.toast(tf('underlay.msg.failed', { name: this.store.query().get(id, 'underlay')?.name ?? '' }));
+      if (this.fitUnder === id) {
+        this.fitUnder = null;
+        if (this.under.status(id) === 'ready') this.fitUnderlay(id);
+      }
+      this.refresh();
+    };
     // 커널 결과가 오면 속성창(체적)을 새로
     this.modelView.onKernelResult = (id) => {
       if (this.selection.includes(id)) this.renderProps();
@@ -257,8 +278,8 @@ export class App {
     };
     this.viewport.boundsProvider = () => {
       const side = this.sideBounds();
-      if (side) return side;
-      const box = this.modelView.bounds();
+      if (side) return side.union(this.under.bounds());
+      const box = this.modelView.bounds().union(this.under.bounds());
       const ipMesh = this.inPlace?.resultMesh(); // 편집 중인 인플레이스도
       if (ipMesh) box.expandByObject(ipMesh);
       if (this.op instanceof Path3DTool) for (const p of this.op.bounds()) box.expandByPoint(p);
@@ -351,6 +372,7 @@ export class App {
       const q = this.store.query();
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
       if (this.refSel && !q.get(this.refSel, 'refPlane')) this.refSel = null;
+      if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
       if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
         this.activeViewId = null;
@@ -375,6 +397,7 @@ export class App {
         return [this.store.doc.entities, sp, this.fileName, this.inPlace?.session.state, sk?.session.state, sk?.height, sk?.baseOffset, sk?.angles.start, sk?.angles.end, sk?.z, op?.points, op?.closed];
       },
       content: () => this.draftContent(),
+      files: (c) => linkedFiles(c.doc).flatMap((id) => (this.underFiles.bytes.has(id) ? [[id, this.underFiles.bytes.get(id)!] as const] : [])),
       saved: (at) => this.ribbon.setAutosave(at),
       failed: (e) => {
         console.warn('자동 저장 실패', e);
@@ -388,6 +411,7 @@ export class App {
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       const f = e.dataTransfer?.files[0];
+      if (f && underlayFormat(f.name)) return void this.linkFile(async () => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }));
       if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
     });
     this.refresh();
@@ -425,6 +449,10 @@ export class App {
       const d = list.find((x) => x.id === id);
       if (!d) return;
       if (!(await this.drafts.own(d.id))) return this.toast(t('recover.taken'));
+      for (const id of linkedFilesSafe(d.doc)) {
+        const b = await this.drafts.getFile(id);
+        if (b) this.underFiles.bytes.set(id, b);
+      }
       this.restoreDraft(d);
     } catch (e) {
       console.warn('자동 저장 보관함을 쓸 수 없음', e);
@@ -519,7 +547,7 @@ export class App {
   /** 형상 커널 계산이 끝날 때까지 기다린다. 시간 안에 끝나면 true */
   async whenDrawn(timeout: number): Promise<boolean> {
     const end = performance.now() + timeout;
-    while (this.modelView.busy) {
+    while (this.modelView.busy || this.under.busy) {
       if (performance.now() > end) return false;
       await new Promise((r) => setTimeout(r, 50));
     }
@@ -577,7 +605,7 @@ export class App {
     const doc = this.store.doc;
     try {
       const base = this.fileName ?? `${safeName(this.store.query().project().name)}${OBM_EXT}`;
-      const name = await this.files.save(base, as, () => packObm(doc, t('app.title')));
+      const name = await this.files.save(base, as, () => packObm(doc, t('app.title'), new Date(), this.underFiles.bytes));
       if (name === null) return false;
       this.savedDoc = doc;
       this.fileName = name;
@@ -606,7 +634,8 @@ export class App {
     try {
       const f = await pick();
       if (!f) return;
-      const doc = await unpackObm(f.bytes);
+      const { doc, files } = await unpackObmAll(f.bytes);
+      for (const [id, b] of files) this.underFiles.bytes.set(id, b);
       this.loadDoc(doc, f.name);
       this.files.adopt(f.handle);
       const bad = this.store.issues.filter((i) => i.severity === 'error').length;
@@ -665,7 +694,7 @@ export class App {
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
-    if (noTargets && !this.op) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) disabled.push(`op-${o}`, `sk-op-${o}`);
+    if (noTargets && (!this.op || this.underSel)) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) if (!(this.underSel && !sk && (o === 'move' || o === 'rotate'))) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
@@ -711,7 +740,7 @@ export class App {
     document.title = `${title} — ${t('app.title')}`;
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
     this.refreshLevels();
-    this.browser.render(this.store.query(), this.activeView()?.id ?? null);
+    this.browser.render(this.store.query(), this.underSel ?? this.activeView()?.id ?? null, (id) => this.under.status(id));
     this.renderProps();
     this.updateGrips();
   }
@@ -817,6 +846,8 @@ export class App {
         ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
         ? inPlaceEditorProps(this.inPlace, act)
+        : this.underSel
+        ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.underlayActions(this.underSel))
         : this.refSel
         ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : el
@@ -893,7 +924,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
-    this.sectionSel = this.refSel = null;
+    this.sectionSel = this.refSel = this.underSel = null;
     this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
@@ -1019,6 +1050,7 @@ export class App {
         snapIncrement: () => this.snapInc,
         elementSnapPoints: () => this.elementSnapPoints(editId),
         elementEdges: () => this.elementEdges(editId),
+        nearEdges: (px) => this.underlayEdges(px, null),
         opActive: () => !!this.op,
         changed: () => this.refresh(),
       },
@@ -1276,7 +1308,7 @@ export class App {
       {
         ...this.commonOpHost(),
         planeZ: () => ip.setup.baseZ,
-        snapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(null)].map((p) => [p[0], p[1], ip.setup.baseZ] as const),
+        snapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(null), ...this.underlayPoints()].map((p) => [p[0]!, p[1]!, ip.setup.baseZ] as const),
         axisEdges: () => [],
         preview: () => {},
         commit: (T) => {
@@ -1365,6 +1397,137 @@ export class App {
     this.openFormSketch({ ...job, plane: { z: 0 }, planeName: undefined, focus: undefined, into: undefined });
   }
 
+  // ───────── 링크 파일 (밑그림) ─────────
+  /** 마우스 근처의 링크 선을 작업면에 내린 것 (frame이 없으면 수평 작업면) */
+  private underlayEdges(px: number, frame: Frame | null): PickEdge[] {
+    const seg = (e: ModelEdge) => edgeOnPlane(e, frame ?? LEVEL_FRAME);
+    return this.under.near(this.mouse, px).flatMap(({ edge, whole }) => {
+      const s = seg(edge);
+      if (!s) return [];
+      const z = edge.pts[0]![2];
+      const flat = edge.pts.every((p) => Math.abs(p[2] - z) < 0.02);
+      const all = whole?.map(seg).filter((x): x is Loop => !!x);
+      return [{ seg: s, zs: frame ? [0] : flat ? [z] : [], ...(all ? { whole: all } : {}) }];
+    });
+  }
+
+  /** 마우스 근처의 링크 끝점·호 중심 (절대 좌표) */
+  private underlayPoints(except: GlobalId | null = null): Vec3[] {
+    return this.under.near(this.mouse, 12, 40, except).flatMap(({ edge }) => {
+      const ends = [edge.pts[0]!, edge.pts.at(-1)!].map((p): Vec3 => [roundTo(p[0], 0), roundTo(p[1], 0), roundTo(p[2], 0)]);
+      const f = edge.pts.length === 3 && edge.pts.every((p) => Math.abs(p[2] - edge.pts[0]![2]) < 0.02) ? edgeOnPlane(edge, LEVEL_FRAME) : null;
+      return [...ends, ...(f ? arcCenters([f[0]!, [f[1]![0], f[1]![1]]]).map((c): Vec3 => [c[0], c[1], edge.pts[0]![2]]) : [])];
+    });
+  }
+
+  private fitUnder: GlobalId | null = null;
+  private fitUnderlay(id: GlobalId): void {
+    const box = this.under.bounds(id);
+    if (box.isEmpty()) return;
+    const before = this.viewport.boundsProvider;
+    this.viewport.boundsProvider = () => box;
+    this.viewport.fit();
+    this.viewport.boundsProvider = before;
+  }
+
+  /** 파일을 골라 링크로 건다. replace면 그 링크의 파일을 바꾼다(자리·설정은 그대로) */
+  async linkFile(pick: () => Promise<{ name: string; bytes: Uint8Array } | null> = pickUnderlayFile, replace: GlobalId | null = null): Promise<void> {
+    if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
+    this.endOp();
+    const f = await pick();
+    if (!f) return;
+    const format = underlayFormat(f.name);
+    if (!format) return this.toast(tf('underlay.msg.unsupported', { name: f.name }));
+    this.toast(tf('underlay.msg.reading', { name: f.name }));
+    let g: UnderlayGeometry;
+    const fileId = await this.underFiles.add(f.bytes);
+    try {
+      g = await this.underFiles.read(fileId, format)!;
+    } catch (e) {
+      console.warn('링크 파일을 읽지 못함', e);
+      const code = e instanceof UnderlayError ? e.code : 'damaged';
+      return this.toast(tf(code === 'empty' ? 'underlay.msg.empty' : 'underlay.msg.failed', { name: f.name }));
+    }
+    const file = { format, fileName: f.name, fileId };
+    if (replace) {
+      const u = this.store.query().get(replace, 'underlay');
+      if (!u) return;
+      if (u.fileId === fileId) return this.toast(t('underlay.msg.same'));
+      if (this.run({ command: 'underlay.edit', args: { underlayId: replace, ...file } }).ok) this.toast(tf('underlay.msg.reloaded', { name: f.name }));
+      return;
+    }
+    const level = this.activeLevel();
+    if (!level) return;
+    const unit = g.unitMm ?? 1;
+    const base = defaultBase(g, unit);
+    const hiddenLayers = g.layers.filter((l) => l.off).map((l) => l.name);
+    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
+    if (!r.ok) return;
+    this.selectUnderlay(r.result.underlayId);
+    this.fitUnder = r.result.underlayId;
+    if (this.under.status(this.fitUnder) === 'ready') this.fitUnderlay(this.fitUnder), (this.fitUnder = null);
+    const far = base.some((v) => v);
+    this.toast(tf(far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name }));
+  }
+
+  underlayStatus(id: GlobalId): UnderlayStatus {
+    return this.under.status(id);
+  }
+
+  private selectUnderlay(id: GlobalId): void {
+    if (this.sketch || this.inPlace) return;
+    this.endOp();
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = this.refSel = null;
+    this.underSel = id;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  private deleteUnderlay(): void {
+    const id = this.underSel;
+    if (!id) return;
+    const name = this.store.query().get(id, 'underlay')?.name ?? '';
+    if (this.run({ command: 'underlay.delete', args: { underlayId: id } }).ok) this.toast(tf('msg.viewDeleted', { name }));
+  }
+
+  private underlayActions(id: GlobalId): UnderlayActions {
+    return {
+      edit: (c) => void (this.run({ command: 'underlay.edit', args: { underlayId: id, ...c } }).ok || this.renderPropsForce()),
+      op: (op) => this.startOp(op),
+      reload: () => void this.linkFile(pickUnderlayFile, id),
+      fit: () => this.fitUnderlay(id),
+      remove: () => this.deleteUnderlay(),
+      toast: (m) => this.toast(m),
+    };
+  }
+
+  /** 링크 하나의 이동·회전: 미리보기는 그림만, 적용은 명령 1회 */
+  private underlayOpHost(id: GlobalId, frame: Frame | null): TransformHost {
+    const u = this.store.query().get(id, 'underlay')!;
+    return {
+      ...this.viewOpHost(),
+      snapPoints: () => inFrame(frame, [[0, 0, 0], ...this.keyPoints(null, null), ...this.underlayPoints(this.op instanceof TransformTool && this.op.anchorPoint ? id : null)]),
+      axisEdges: () => [],
+      preview: (local) => {
+        const m = local && toModel(frame, local);
+        const M = m && new THREE.Matrix4();
+        if (m?.T.kind === 'move') M!.makeTranslation(m.T.d[0], m.T.d[1], m.dz);
+        else if (m?.T.kind === 'rotate') M!.makeTranslation(m.T.c[0], m.T.c[1], 0).multiply(new THREE.Matrix4().makeRotationZ((m.T.angle * Math.PI) / 180)).multiply(new THREE.Matrix4().makeTranslation(-m.T.c[0], -m.T.c[1], 0));
+        this.under.preview(id, M);
+      },
+      commit: (local, _copies, op) => {
+        const { T, dz } = toModel(frame, local);
+        this.under.preview(id, null);
+        const [x, y] = transformPoint([u.origin[0], u.origin[1]], T);
+        const r = this.run({ command: 'underlay.edit', args: { underlayId: id, origin: [x, y, u.origin[2] + dz], ...(T.kind === 'rotate' ? { angle: u.angle + T.angle } : {}) } });
+        if (r.ok) this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: 1 }));
+        return r.ok;
+      },
+    };
+  }
+
   // ───────── 참조 평면 ─────────
   /** 참조 평면을 dir 방향으로 보여 줄 범위: 모델과 레벨을 덮고 1 m 여유 */
   private refExtent(r: RefPlane): readonly [number, number] {
@@ -1383,7 +1546,7 @@ export class App {
   private selectRef(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = null;
+    this.sectionSel = this.underSel = null;
     this.refSel = id;
     this.dock.show('props');
     this.refresh();
@@ -1418,7 +1581,7 @@ export class App {
       {
         ...this.viewOpHost(),
         ...(frame ? {} : { planeZ: () => z }),
-        snapPoints: () => (frame ? inFrame(frame, [[0, 0, 0], ...this.keyPoints(null, null)]) : [...this.elementSnapPoints(null), ...this.formSnapPoints(null)].map((p) => [p[0], p[1], z] as const)),
+        snapPoints: () => (frame ? inFrame(frame, [[0, 0, 0], ...this.keyPoints(null, null), ...this.underlayPoints()]) : [...this.elementSnapPoints(null), ...this.formSnapPoints(null), ...this.underlayPoints()].map((p) => [p[0]!, p[1]!, z] as const)),
         axisEdges: () => [],
         preview: () => {},
         commit: (T) => {
@@ -1614,6 +1777,7 @@ export class App {
       snapIncrement: () => this.snapInc,
       elementSnapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(edit?.id ?? null)],
       elementEdges: () => [...this.elementEdges(ip.editingId), ...this.formEdges()],
+      nearEdges: (px) => this.underlayEdges(px, null),
       opActive: () => !!this.op,
       visibleZ: () => (this.viewport.clipBox ? [this.viewport.clipBox.min.z, this.viewport.clipBox.max.z] : null),
       planeMoved: (z) => {
@@ -1637,7 +1801,7 @@ export class App {
       }
       const snaps = [...(kind === 'profile' ? [[0, 0] as Point2] : []), ...this.keyPoints(ip.editingId, edit?.id ?? null).map((p) => toLocal(frame, p))];
       const edges = this.projectedEdges(frame, ip.editingId);
-      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges, ...(kind === 'profile' ? {} : { levelLines: () => this.levelLines(frame) }) };
+      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges, nearEdges: (px) => this.underlayEdges(px, frame), ...(kind === 'profile' ? {} : { levelLines: () => this.levelLines(frame) }) };
     }
     // 수평 작업면이 높이를 가지면(윗면·다른 레벨) 익스트루전은 그 높이에서 시작한다
     const pz = !edit && 'z' in plane ? plane.z : 0;
@@ -1860,7 +2024,9 @@ export class App {
       // 인플레이스 형상은 이동·복사·회전만. 경로 그리기·모서리 선택 중이면 그대로 둔다
       if ((op !== 'move' && op !== 'copy' && op !== 'rotate') || (this.op && !(this.op instanceof TransformTool))) return;
     }
-    if (sk ? !sk.picked.length : ip ? !ip.selected : !this.selection.length) {
+    const under = !sk && !ip && this.underSel;
+    if (under && op !== 'move' && op !== 'rotate') return this.toast(t('underlay.msg.moveOnly'));
+    if (sk ? !sk.picked.length : ip ? !ip.selected : !under && !this.selection.length) {
       this.toast(t(sk ? 'op.msg.selectCurves' : ip ? 'msg.selectForm' : 'op.msg.selectElements'));
       return;
     }
@@ -1889,7 +2055,7 @@ export class App {
       const [x, y] = toLocal(frame, anchor);
       start = [x, y, dot3(anchor, frame.w) - dot3(frame.o, frame.w)];
     }
-    const host = this.inPlace ? this.formOpHost(this.inPlace, frame) : this.elementOpHost(frame);
+    const host = this.inPlace ? this.formOpHost(this.inPlace, frame) : this.underSel ? this.underlayOpHost(this.underSel, frame) : this.elementOpHost(frame);
     this.op = op === 'rotate' ? new RotateTool(host, this.opOptions, middle(this.selectedPoints())) : new TransformTool(host, op, this.opOptions, start);
   }
 
@@ -1925,6 +2091,8 @@ export class App {
   /** 고른 요소·형상의 평면 점들 (호는 잘게 나눠서) */
   private selectedPoints(): (readonly number[])[] {
     const ip = this.inPlace;
+    const u = !ip && this.underSel ? this.store.query().get(this.underSel, 'underlay') : undefined;
+    if (u) return [u.origin];
     const form = ip?.selected ? ip.outline(ip.selected) : null;
     const flat = this.selection.filter((id) => !this.modelView.isCurved(id));
     const shapes = form ? form.shapes : flat.flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
@@ -1976,7 +2144,7 @@ export class App {
             for (const v of [s.loop, ...s.holes].flat()) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
           }
         }
-        return inFrame(frame, out);
+        return inFrame(frame, [...out, ...this.underlayPoints()]);
       },
       axisEdges: () => this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0)),
       preview: (local, copies) => {
@@ -2009,7 +2177,7 @@ export class App {
     const id = ip.selected!;
     return {
       ...this.viewOpHost(),
-      snapPoints: () => inFrame(frame, [[0, 0, 0], ...this.keyPoints(ip.editingId, null)]),
+      snapPoints: () => inFrame(frame, [[0, 0, 0], ...this.keyPoints(ip.editingId, null), ...this.underlayPoints()]),
       axisEdges: () => [],
       preview: (local) => {
         const m = local && toModel(frame, local);
@@ -2135,6 +2303,8 @@ export class App {
         return this.viewport.fit();
       case 'ip-plane':
         return this.pickPlane(null);
+      case 'link':
+        return void this.linkFile();
       case 'refPlane':
       case 'ip-refPlane':
         return this.startRefPlane();
@@ -2234,7 +2404,7 @@ export class App {
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'refPlane') this.endOp();
-    this.sectionSel = this.refSel = null;
+    this.sectionSel = this.refSel = this.underSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -2300,6 +2470,7 @@ export class App {
     this.viewport.setAxesVisible(!side);
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
+    this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null);
   }
 
   /** 단면도·입면도가 열려 있으면 그 면 */
@@ -2347,7 +2518,7 @@ export class App {
   private selectSection(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.refSel = null;
+    this.refSel = this.underSel = null;
     this.sectionSel = id;
     this.dock.show('props');
     this.refresh();
@@ -2371,7 +2542,7 @@ export class App {
       {
         ...this.commonOpHost(),
         planeZ: () => z,
-        snapPoints: () => this.elementSnapPoints(null).map((p) => [p[0], p[1], z] as const),
+        snapPoints: () => [...this.elementSnapPoints(null), ...this.underlayPoints()].map((p) => [p[0]!, p[1]!, z] as const),
         axisEdges: () => [],
         preview: () => {},
         commit: (T) => {
@@ -2447,6 +2618,8 @@ export class App {
 
   private bindCanvas(): void {
     const c = this.viewport.canvas;
+    // 도구들이 받기 전에 먼저 마우스 자리를 적어 둔다
+    for (const ev of ['pointermove', 'pointerdown'] as const) this.vpHost.addEventListener(ev, (e) => (this.mouse = this.viewport.local(e)), { capture: true });
     c.addEventListener('pointerdown', (e) => {
       if (e.button === 2) {
         // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
@@ -2468,7 +2641,7 @@ export class App {
         return;
       }
       this.sectionBox.select(false);
-      this.sectionSel = this.refSel = null;
+      this.sectionSel = this.refSel = this.underSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         this.grips.noteCanvasDown(e);
@@ -2601,6 +2774,7 @@ export class App {
         e.preventDefault();
         return this.redo();
       }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.underSel) return this.deleteUnderlay();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
@@ -2622,6 +2796,7 @@ export class App {
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();
+      else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
       else if (cmd.startsWith('tool-') && this.sketch) {
         this.endOp();
         this.sketch.setTool(cmd.slice(5) as SketchTool);
@@ -2633,6 +2808,9 @@ export class App {
 }
 
 const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane'> = { refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+
+/** 망가진 초안이면 빈 목록 */
+const linkedFilesSafe = (doc: ModelDoc): string[] => (doc?.entities ? linkedFiles(doc) : []);
 
 const LEVEL_FRAME: Frame = { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] };
 /** 수평 모서리 → 평면의 선 선택 후보 */

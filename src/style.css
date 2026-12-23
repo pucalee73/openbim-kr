@@ -190,6 +190,12 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .viewport.plan-view .viewcube { display: none; }
 .planerow { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
 .planerow .ro { flex: 1; min-width: 0; }
+.underlay-text { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.tree-item.dim { opacity: .5; }
+.layers { max-height: 260px; overflow: auto; padding: 2px 10px 6px; }
+.layers label { display: flex; align-items: center; gap: 6px; padding: 1px 0; font-size: 12px; cursor: pointer; }
+.layers i { width: 10px; height: 10px; border: 1px solid #0002; flex: none; }
+.layers span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-notes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .view-notes text { font: 11px system-ui, sans-serif; user-select: none; }
 .view-notes .nm { font-weight: 600; paint-order: stroke; stroke: #fff; stroke-width: 3px; }

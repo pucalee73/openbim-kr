@@ -125,7 +125,7 @@ export function refPlaneProps(r: RefPlane, act: { edit(change: { name: string })
 }
 
 /** 레벨 고르기: "이름 (높이)" */
-function levelSelect(q: ModelQuery, value: GlobalId | null, onChange: (id: GlobalId) => void, testid: string, disabled = false): HTMLSelectElement {
+export function levelSelect(q: ModelQuery, value: GlobalId | null, onChange: (id: GlobalId) => void, testid: string, disabled = false): HTMLSelectElement {
   const el = h('select', { 'data-testid': testid, class: 'lsel' });
   for (const l of q.levels()) el.append(h('option', { value: l.id, text: tf('props.levelOption', { name: l.name, z: fmtS(l.elevation) }), selected: l.id === value }));
   el.disabled = disabled;
@@ -136,11 +136,11 @@ function levelSelect(q: ModelQuery, value: GlobalId | null, onChange: (id: Globa
   return el;
 }
 
-const row = (label: string, value: Child, testid?: string) =>
+export const row = (label: string, value: Child, testid?: string) =>
   h('div', { class: 'prow', 'data-testid': testid }, h('label', { text: label }), h('div', { class: 'v' }, value));
-const ro = (text: string) => h('div', { class: 'ro', text });
-const sec = (label: string) => h('div', { class: 'sec', text: label });
-const help = (...lines: string[]) => h('div', { class: 'help' }, ...lines.flatMap((l, i) => (i ? [h('br'), rich(l)] : [rich(l)])));
+export const ro = (text: string) => h('div', { class: 'ro', text });
+export const sec = (label: string) => h('div', { class: 'sec', text: label });
+export const help = (...lines: string[]) => h('div', { class: 'help' }, ...lines.flatMap((l, i) => (i ? [h('br'), rich(l)] : [rich(l)])));
 
 /** 입력칸의 Enter는 값만 넣는다. 창까지 올라가면 그리던 도구가 같이 끝난다. */
 function commitOnEnter(e: KeyboardEvent, el: HTMLInputElement): void {
@@ -149,14 +149,14 @@ function commitOnEnter(e: KeyboardEvent, el: HTMLInputElement): void {
   el.blur();
 }
 
-function numberInput(value: number, onCommit: (v: number) => void, testid: string, attrs: Record<string, string> = {}): HTMLInputElement {
+export function numberInput(value: number, onCommit: (v: number) => void, testid: string, attrs: Record<string, string> = {}): HTMLInputElement {
   const el = h('input', { type: 'number', step: '0.01', value: fmt(value), 'data-testid': testid, ...attrs });
   el.addEventListener('change', () => onCommit(parseFloat(el.value)));
   el.addEventListener('keydown', (e) => commitOnEnter(e, el));
   return el;
 }
 
-function textInput(value: string, onCommit: (v: string) => void, testid: string): HTMLInputElement {
+export function textInput(value: string, onCommit: (v: string) => void, testid: string): HTMLInputElement {
   const el = h('input', { class: 'l', value, 'data-testid': testid });
   el.addEventListener('change', () => onCommit(el.value));
   el.addEventListener('keydown', (e) => commitOnEnter(e, el));
@@ -393,7 +393,7 @@ export function multiProps(els: readonly Element[]): HTMLElement[] {
   return out;
 }
 
-function checkbox(label: string, value: boolean, onChange: (v: boolean) => void, testid: string): HTMLElement {
+export function checkbox(label: string, value: boolean, onChange: (v: boolean) => void, testid: string): HTMLElement {
   const box = h('input', { type: 'checkbox', 'data-testid': testid, class: 'chk' });
   box.checked = value;
   box.addEventListener('change', () => {

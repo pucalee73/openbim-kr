@@ -119,6 +119,8 @@ const CHAIN_TOOLS: readonly SketchTool[] = ['line', 'arc', 'arcTangent'];
 export interface PickEdge {
   readonly seg: Loop; // [시작(벌지), 끝]
   readonly zs: readonly number[];
+  /** 함께 골라지는 선들 (링크 파일의 원·스플라인: 조각 전체) */
+  readonly whole?: readonly Loop[];
 }
 
 export interface SketchHost {
@@ -132,6 +134,8 @@ export interface SketchHost {
   elementSnapPoints(): Point2[];
   /** 다른 요소의 모서리 (선 선택) */
   elementEdges(): PickEdge[];
+  /** 링크 파일의 선 가운데 마우스에서 px 안에 있는 것 (개수가 많아 매번 근처만 찾는다) */
+  nearEdges?(px: number): PickEdge[];
   /** 옆에서 보이는 레벨 면 (수직 작업면) */
   levelLines?(): readonly SnapLine[];
   /** 선 선택: 지금 뷰에서 보이는 높이 범위 (평면도의 절단면, 단면 상자). 없으면 전부 */
@@ -219,6 +223,7 @@ interface TwoLineCorner {
 /** 선 선택으로 잡은 모서리와 그 실제 높이 (작업면에 내린 선을 잡았으면 null) */
 interface PickHit {
   readonly seg: Loop;
+  readonly whole?: readonly Loop[];
   readonly z: number | null;
 }
 
@@ -715,13 +720,14 @@ export class SketchController {
     add('opens', s.opens);
     out.push(...s.chain.map(xy));
     for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart, ...(s.axis ?? [])]) if (q) out.push(q);
-    out.push(...this.host.elementSnapPoints());
+    out.push(...this.externalSnapPoints());
     return out;
   }
 
   /** 스케치 밖의 스냅 점 (작업면 좌표) */
   externalSnapPoints(): Point2[] {
-    return this.host.elementSnapPoints();
+    const near = (this.host.nearEdges?.(12) ?? []).flatMap((e) => [xy(e.seg[0]!), xy(e.seg[1]!), ...arcCenters([e.seg[0]!, xy(e.seg[1]!)])]);
+    return [...this.host.elementSnapPoints(), ...near];
   }
 
   /** 스냅이 걸린 선을 연하게 강조 (레벨 면은 점선으로 끝까지) */
@@ -797,6 +803,7 @@ export class SketchController {
       });
       if (seen) out.push({ seg: e.seg });
     }
+    for (const e of this.host.nearEdges?.(60) ?? []) out.push({ seg: e.seg });
     out.push(...(this.host.levelLines?.() ?? []));
     return out;
   }
@@ -1560,7 +1567,7 @@ export class SketchController {
     const down = lifts && this.host.vp.camera.getWorldDirection(new THREE.Vector3()).z <= 0;
     let best = 7;
     let res: PickHit | null = null;
-    for (const e of this.host.elementEdges()) {
+    for (const e of [...this.host.elementEdges(), ...(this.host.nearEdges?.(8) ?? [])]) {
       const [a, b] = [e.seg[0]!, e.seg[1]!];
       const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
       // 작업면을 옮길 때는 실제 높이의 모서리만 (내린 선은 높이를 알 수 없다)
@@ -1571,7 +1578,7 @@ export class SketchController {
         const front = lifts && res?.z != null && Math.abs(d - best) < 0.5 && (down ? z > res.z : z < res.z);
         if (d < 7 && (front || (d < best && !(lifts && res?.z != null && best - d < 0.5 && (down ? z < res.z : z > res.z))))) {
           best = d;
-          res = { seg: e.seg, z: e.zs.includes(z) ? z : null };
+          res = { seg: e.seg, z: e.zs.includes(z) ? z : null, ...(e.whole ? { whole: e.whole } : {}) };
         }
       }
     }
@@ -1787,7 +1794,7 @@ export class SketchController {
       const e = this.pickAt(ev);
       if (!e) return this.host.toast(t('sketch.msg.pickNone'));
       const before = s.loops.length;
-      let next = withOpens(s, [e.seg]);
+      let next = withOpens(s, e.whole ?? [e.seg]);
       if (this.pickLifts && e.z !== null) {
         const from: PlaneHeight = { z: this.z, baseOffset: this.baseOffset };
         const z = roundTo(e.z, 0);

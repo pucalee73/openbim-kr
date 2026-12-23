@@ -17,6 +17,7 @@
     "ifc:sample": "vitest run tests/ifc"
   },
   "dependencies": {
+    "@mlightcad/libredwg-web": "^0.10.0",
     "ajv": "^8.20.0",
     "jszip": "^3.10.2",
     "occt-wasm": "^5.28.0",

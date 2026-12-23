@@ -1,0 +1,420 @@
+// 링크 파일(밑그림) 그리기와 선 찾기. 링크 하나에 선 묶음 하나·면 묶음 하나만 써서 모서리가 수십만 개여도 그리기 명령은 두 번이다.
+import * as THREE from 'three';
+import { edgePolyline, type ModelEdge } from '../../geometry/modelEdges';
+import type { Vec3 } from '../../geometry/workPlane';
+import type { GlobalId } from '../../model/globalId';
+import type { ModelStore } from '../../model/store';
+import type { Underlay, View } from '../../model/types';
+import { placeMatrix } from '../../underlay/place';
+import type { UnderlayGeometry } from '../../underlay/types';
+import type { Viewport } from '../viewport';
+import type { UnderlayFiles } from './files';
+
+export type UnderlayStatus = 'loading' | 'ready' | 'missing' | 'failed';
+
+interface Item {
+  u: Underlay;
+  status: UnderlayStatus;
+  /** 지금 화면에 올린 파일 */
+  key: string;
+  g: UnderlayGeometry | null;
+  group: THREE.Group | null;
+  lines: THREE.LineSegments | null;
+  faces: THREE.Mesh | null;
+  /** 선 조각마다 모서리 번호 */
+  segEdge: Uint32Array;
+  /** 화면에 켜진 도면층 */
+  on: Uint8Array;
+  look: string;
+  matrix: THREE.Matrix4;
+  /** 옮기는 중의 임시 자리 */
+  preview: THREE.Matrix4 | null;
+}
+
+/** 근처 모서리 하나와 그 묶음(원·스플라인이면 전체) */
+export interface NearEdge {
+  readonly edge: ModelEdge;
+  readonly d: number;
+  readonly whole: readonly ModelEdge[] | null;
+}
+
+const GRAY = 0x8b95a1;
+const GRAY_FACE = 0xb9c1c9;
+const TEXT_MIN_PX = 5;
+const TEXT_MAX = 3000;
+
+/** 흰 바탕에서 보이게: 밝은 색(흰색·노란색)은 어둡게 */
+export function onWhite(c: number): number {
+  let [r, g, b] = [(c >> 16) & 255, (c >> 8) & 255, c & 255];
+  const L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  if (L > 0.9 && Math.max(r, g, b) - Math.min(r, g, b) < 30) return 0x3a4046;
+  if (L > 0.45) [r, g, b] = [r, g, b].map((v) => Math.round((v * 0.45) / L)) as [number, number, number];
+  return (r << 16) | (g << 8) | b;
+}
+
+export class UnderlayView {
+  private readonly items = new Map<GlobalId, Item>();
+  private readonly canvas = document.createElement('canvas');
+  private view: View | undefined;
+  private clip: THREE.Plane[] | null = null;
+  /** 읽기가 끝나거나 실패하면 */
+  onChange: ((id: GlobalId) => void) | null = null;
+
+  constructor(
+    private readonly vp: Viewport,
+    private readonly store: ModelStore,
+    private readonly files: UnderlayFiles,
+  ) {
+    this.canvas.className = 'underlay-text';
+    this.canvas.dataset.testid = 'underlay-text';
+    vp.onRender(() => this.drawTexts());
+  }
+
+  status(id: GlobalId): UnderlayStatus {
+    return this.items.get(id)?.status ?? 'loading';
+  }
+  geometry(id: GlobalId): UnderlayGeometry | null {
+    return this.items.get(id)?.g ?? null;
+  }
+  get busy(): boolean {
+    return [...this.items.values()].some((i) => i.status === 'loading');
+  }
+
+  /** 문서·뷰에 맞춘다. 바뀐 것만 새로 만든다 */
+  sync(view: View | undefined, clip: THREE.Plane[] | null): void {
+    this.view = view;
+    this.clip = clip;
+    const q = this.store.query();
+    const list = q.underlays();
+    const alive = new Set(list.map((u) => u.id));
+    for (const [id, it] of this.items)
+      if (!alive.has(id)) {
+        this.unload(it);
+        this.items.delete(id);
+        this.version++;
+        this.vp.requestRender();
+      }
+    for (const u of list) {
+      let it = this.items.get(u.id);
+      if (!it) {
+        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, segEdge: new Uint32Array(), on: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
+        this.items.set(u.id, it);
+      }
+      it.u = u;
+      this.load(it);
+      this.update(it);
+    }
+  }
+
+  private load(it: Item): void {
+    const { u } = it;
+    const key = `${u.format}:${u.fileId}`;
+    if (it.key === key && it.status !== 'missing') return;
+    const p = this.files.read(u.fileId, u.format);
+    if (!p) {
+      if (it.key !== key) this.unload(it);
+      it.key = key;
+      it.status = 'missing';
+      return;
+    }
+    it.key = key;
+    it.status = 'loading';
+    p.then(
+      (g) => {
+        if (it.key !== key || this.items.get(u.id) !== it) return;
+        this.unload(it);
+        it.status = 'ready';
+        it.g = g;
+        this.build(it, g);
+        this.update(it);
+        this.vp.requestRender();
+        this.onChange?.(u.id);
+      },
+      (e: unknown) => {
+        if (it.key !== key) return;
+        console.warn('링크 파일을 읽지 못함', e);
+        this.unload(it);
+        it.status = 'failed';
+        this.onChange?.(u.id);
+      },
+    );
+  }
+
+  private unload(it: Item): void {
+    if (it.group) this.vp.scene.remove(it.group);
+    for (const o of [it.lines, it.faces]) {
+      o?.geometry.dispose();
+      (o?.material as THREE.Material | undefined)?.dispose();
+    }
+    it.group = it.lines = it.faces = it.g = null;
+    it.look = '';
+  }
+
+  private build(it: Item, g: UnderlayGeometry): void {
+    const b = it.u.base;
+    const pos: number[] = [];
+    const seg: number[] = [];
+    for (let i = 0; i < g.arc.length; i++) {
+      const pts = edgePolyline(fileEdge(g, i));
+      for (let k = 1; k < pts.length; k++) {
+        const [p, q] = [pts[k - 1]!, pts[k]!];
+        pos.push(p[0] - b[0], p[1] - b[1], p[2] - b[2], q[0] - b[0], q[1] - b[1], q[2] - b[2]);
+        seg.push(i);
+      }
+    }
+    it.segEdge = Uint32Array.from(seg);
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    lg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(pos.length), 3));
+    it.lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ vertexColors: true }));
+    it.group = new THREE.Group();
+    it.group.matrixAutoUpdate = false;
+    it.group.userData.underlay = it.u.id;
+    it.group.add(it.lines);
+    if (g.triLayer.length) {
+      const fg = new THREE.BufferGeometry();
+      const fp = new Float32Array(g.tris.length);
+      for (let i = 0; i < fp.length; i++) fp[i] = g.tris[i]! - b[i % 3]!;
+      fg.setAttribute('position', new THREE.BufferAttribute(fp, 3));
+      fg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(fp.length), 3));
+      fg.computeVertexNormals();
+      const opt = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
+      it.faces = new THREE.Mesh(fg, g.solid ? new THREE.MeshLambertMaterial(opt) : new THREE.MeshBasicMaterial({ ...opt, transparent: true, opacity: 0.35, depthWrite: false }));
+      it.group.add(it.faces);
+    }
+    this.vp.scene.add(it.group);
+  }
+
+  /** 이 뷰에서 보이는가. 도면(평면)은 그 도면을 정면으로 보는 뷰와 3D 뷰에서만 */
+  private shown(it: Item): { on: boolean; clip: boolean } {
+    const { u, g } = it;
+    const v = this.view;
+    if (u.hidden || !g || !v) return { on: false, clip: false };
+    if (g.solid || v.viewType === '3d') return { on: true, clip: true };
+    if (v.viewType === 'plan') return { on: !u.upright && v.levelId === u.levelId, clip: false };
+    if (!u.upright) return { on: false, clip: false };
+    const n = new THREE.Vector3().setFromMatrixColumn(it.matrix, 2).normalize();
+    return { on: Math.abs(n.dot(this.vp.camera.getWorldDirection(new THREE.Vector3()))) > 0.999, clip: false };
+  }
+
+  private update(it: Item): void {
+    this.version++;
+    const { u, g } = it;
+    const z = this.store.query().get(u.levelId, 'level')?.elevation ?? 0;
+    it.matrix = placeMatrix(u, z);
+    if (!g || !it.group || !it.lines) return;
+    // 기준점이 바뀌면 버퍼를 다시 (다시 로드 뒤 등)
+    const at = u.base.join();
+    if (it.group.userData.base !== undefined && it.group.userData.base !== at) {
+      const [key, status] = [it.key, it.status];
+      this.unload(it);
+      Object.assign(it, { g, key, status });
+      this.build(it, g);
+    }
+    const group = it.group!;
+    group.userData.base = at;
+    group.matrix.copy(it.preview ?? placeMatrix(u, z, true));
+    group.matrixWorldNeedsUpdate = true;
+    const s = this.shown(it);
+    group.visible = s.on;
+    for (const o of [it.lines, it.faces]) {
+      const m = o?.material as THREE.Material | undefined;
+      const planes = s.clip ? this.clip : null;
+      if (m && m.clippingPlanes !== planes) {
+        m.clippingPlanes = planes;
+        m.needsUpdate = true;
+      }
+    }
+    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}`;
+    if (it.look !== look) {
+      it.look = look;
+      const off = new Set(u.hiddenLayers);
+      it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) ? 0 : 1));
+      this.paint(it, g);
+    }
+    this.vp.requestRender();
+  }
+
+  /** 도면층 켜고 끄기와 색 */
+  private paint(it: Item, g: UnderlayGeometry): void {
+    const c = new THREE.Color();
+    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number) => {
+      const col = geo.getAttribute('color') as THREE.BufferAttribute;
+      const idx = new Uint32Array(n * per);
+      let k = 0;
+      for (let i = 0; i < n; i++) {
+        if (!it.on[layer(i)]) continue;
+        c.set(it.u.colored ? onWhite(color(i)) : gray);
+        for (let j = i * per; j < (i + 1) * per; j++) {
+          idx[k++] = j;
+          col.setXYZ(j, c.r, c.g, c.b);
+        }
+      }
+      col.needsUpdate = true;
+      geo.setIndex(new THREE.BufferAttribute(idx.slice(0, k), 1));
+    };
+    const e = it.segEdge;
+    fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY);
+    if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => g.triColor[i]!, GRAY_FACE);
+  }
+
+  /** 옮기는 중: 모델 좌표에서의 변환을 얹어 보여 준다. null이면 원래 자리 */
+  preview(id: GlobalId, T: THREE.Matrix4 | null): void {
+    const it = this.items.get(id);
+    if (!it) return;
+    const z = this.store.query().get(it.u.levelId, 'level')?.elevation ?? 0;
+    it.preview = T && T.clone().multiply(placeMatrix(it.u, z, true));
+    this.update(it);
+  }
+
+  /** 커서 근처(px)의 보이는 모서리, 가까운 것부터. 좌표는 모델의 절대 좌표 */
+  near(m: { x: number; y: number }, px: number, max = 40, except: GlobalId | null = null): NearEdge[] {
+    const out: NearEdge[] = [];
+    for (const { it, i, d } of this.scan(m)) {
+      if (d >= px || out.length >= max) break;
+      if (it.u.id === except) continue;
+      const edge = this.placed(it, i);
+      if (this.shown(it).clip && !edge.pts.some((p) => this.vp.unclipped(new THREE.Vector3(...p), 1))) continue;
+      const grp = it.g!.edgeGroup[i]!;
+      out.push({ edge, d, whole: grp < 0 ? null : this.groupOf(it, grp) });
+    }
+    return out;
+  }
+
+  private scanned: { key: string; found: { it: Item; i: number; d: number }[] } | null = null;
+  /** 링크나 뷰가 바뀐 횟수 */
+  private version = 0;
+
+  /** 마우스에서 60 px 안의 모든 모서리. 마우스가 한 번 움직일 때 여러 도구가 부르므로 같은 자리면 다시 쓴다 */
+  private scan(m: { x: number; y: number }): { it: Item; i: number; d: number }[] {
+    const px = 60;
+    const cam = this.vp.camera;
+    const key = [m.x, m.y, this.version, this.vp.width, this.vp.height, ...cam.matrixWorld.elements, cam.top, cam.right].join();
+    if (this.scanned?.key === key) return this.scanned.found;
+    const found: { it: Item; i: number; d: number }[] = [];
+    const { camera } = this.vp;
+    const [W, H] = [this.vp.width, this.vp.height];
+    for (const it of this.items.values()) {
+      const g = it.g;
+      const s = this.shown(it);
+      if (!g || !s.on) continue;
+      // 직교 투영이라 화면 좌표 = 파일 좌표의 일차식
+      const M = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).multiply(it.matrix).elements;
+      const [ax, bx, cx, dx] = [(M[0]! * W) / 2, (M[4]! * W) / 2, (M[8]! * W) / 2, ((M[12]! + 1) * W) / 2];
+      const [ay, by, cy, dy] = [(-M[1]! * H) / 2, (-M[5]! * H) / 2, (-M[9]! * H) / 2, ((1 - M[13]!) * H) / 2];
+      const E = g.edges;
+      const { x: mx, y: my } = m;
+      for (let i = 0, o = 0; i < g.arc.length; i++, o += 9) {
+        if (!it.on[g.edgeLayer[i]!]) continue;
+        const X0 = ax * E[o]! + bx * E[o + 1]! + cx * E[o + 2]! + dx;
+        const Y0 = ay * E[o]! + by * E[o + 1]! + cy * E[o + 2]! + dy;
+        const X1 = ax * E[o + 3]! + bx * E[o + 4]! + cx * E[o + 5]! + dx;
+        const Y1 = ay * E[o + 3]! + by * E[o + 4]! + cy * E[o + 5]! + dy;
+        // 호는 현에서 볼록한 만큼 넓게 걸러 낸 뒤 정확히 잰다
+        const grow = px + (g.arc[i] ? 2.5 * Math.hypot(ax * E[o + 6]! + bx * E[o + 7]! + cx * E[o + 8]! + dx - (X0 + X1) / 2, ay * E[o + 6]! + by * E[o + 7]! + cy * E[o + 8]! + dy - (Y0 + Y1) / 2) : 0);
+        if (mx < Math.min(X0, X1) - grow || mx > Math.max(X0, X1) + grow || my < Math.min(Y0, Y1) - grow || my > Math.max(Y0, Y1) + grow) continue;
+        let d: number;
+        if (!g.arc[i]) d = segDist(mx, my, X0, Y0, X1, Y1);
+        else {
+          const p = edgePolyline(fileEdge(g, i)).map((v) => [ax * v[0] + bx * v[1] + cx * v[2] + dx, ay * v[0] + by * v[1] + cy * v[2] + dy] as const);
+          d = Infinity;
+          for (let k = 1; k < p.length; k++) d = Math.min(d, segDist(mx, my, p[k - 1]![0], p[k - 1]![1], p[k]![0], p[k]![1]));
+        }
+        if (d < px) found.push({ it, i, d });
+      }
+    }
+    found.sort((a, b) => a.d - b.d);
+    this.scanned = { key, found };
+    return found;
+  }
+
+  private groupOf(it: Item, grp: number): ModelEdge[] {
+    const g = it.g!;
+    const out: ModelEdge[] = [];
+    for (let i = 0; i < g.edgeGroup.length; i++) if (g.edgeGroup[i] === grp) out.push(this.placed(it, i));
+    return out;
+  }
+
+  private placed(it: Item, i: number): ModelEdge {
+    const pts = fileEdge(it.g!, i).pts.map((p): Vec3 => new THREE.Vector3(...p).applyMatrix4(it.matrix).toArray());
+    return { owner: it.u.id, pts };
+  }
+
+  /** 화면에 켜진 것의 범위. 멀리 튀어 나간 객체에 끌려가지 않게 양 끝 0.5%는 뺀다 */
+  bounds(id?: GlobalId): THREE.Box3 {
+    const box = new THREE.Box3();
+    for (const it of this.items.values()) {
+      const g = it.g;
+      if (!g || (id ? it.u.id !== id : !this.shown(it).on)) continue;
+      const pts: number[][] = [[], [], []];
+      const add = (a: Float64Array, o: number) => [0, 1, 2].forEach((k) => pts[k]!.push(a[o + k]!));
+      for (let i = 0; i < g.arc.length; i++) if (it.on[g.edgeLayer[i]!]) add(g.edges, i * 9), add(g.edges, i * 9 + 3), g.arc[i] && add(g.edges, i * 9 + 6);
+      for (let i = 0; i < g.triLayer.length; i++) if (it.on[g.triLayer[i]!]) for (let k = 0; k < 9; k += 3) add(g.tris, i * 9 + k);
+      const n = pts[0]!.length;
+      if (!n) continue;
+      const cut = n > 400 ? Math.floor(n * 0.005) : 0;
+      const r = pts.map((v) => Float64Array.from(v).sort()).map((v) => [v[cut]!, v[n - 1 - cut]!] as const);
+      box.union(new THREE.Box3(new THREE.Vector3(r[0]![0], r[1]![0], r[2]![0]), new THREE.Vector3(r[0]![1], r[1]![1], r[2]![1])).applyMatrix4(it.matrix));
+    }
+    return box;
+  }
+
+  /** 글자: 화면 위에 덮어 그린다. 너무 작으면 그리지 않는다 */
+  private drawTexts(): void {
+    const { vp, canvas } = this;
+    const list = [...this.items.values()].filter((it) => it.g?.texts.length && this.shown(it).on);
+    if (!list.length) return canvas.remove();
+    if (!canvas.isConnected) vp.canvas.after(canvas);
+    const dpr = window.devicePixelRatio;
+    const [W, H] = [Math.round(vp.width * dpr), Math.round(vp.height * dpr)];
+    if (canvas.width !== W || canvas.height !== H) (canvas.width = W), (canvas.height = H);
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = '100px "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif';
+    let n = 0;
+    const v3 = new THREE.Vector3();
+    for (const it of list) {
+      const M = new THREE.Matrix4().multiplyMatrices(vp.camera.projectionMatrix, vp.camera.matrixWorldInverse);
+      const place = it.preview ? it.preview.clone().multiply(new THREE.Matrix4().makeTranslation(-it.u.base[0], -it.u.base[1], -it.u.base[2])) : it.matrix;
+      M.multiply(place);
+      const scr = (p: Vec3, dir: Vec3 | null, k: number) => {
+        v3.set(p[0] + (dir ? dir[0] * k : 0), p[1] + (dir ? dir[1] * k : 0), p[2] + (dir ? dir[2] * k : 0)).applyMatrix4(M);
+        return [((v3.x + 1) / 2) * vp.width, ((1 - v3.y) / 2) * vp.height] as const;
+      };
+      for (const x of it.g!.texts) {
+        if (!it.on[x.layer]) continue;
+        const o = scr(x.p, null, 0);
+        const v = scr(x.p, x.v, x.h);
+        const hp = Math.hypot(v[0] - o[0], v[1] - o[1]);
+        if (hp < TEXT_MIN_PX || hp > 4 * vp.height) continue;
+        if (o[0] < -vp.width || o[0] > 2 * vp.width || o[1] < -vp.height || o[1] > 2 * vp.height) continue;
+        if (++n > TEXT_MAX) return;
+        const u = scr(x.p, x.u, x.h * x.w);
+        // 캐드 글자 높이 = 대문자 높이 (글꼴 크기의 약 0.72)
+        const f = dpr / 72;
+        ctx.setTransform((u[0] - o[0]) * f, (u[1] - o[1]) * f, -(v[0] - o[0]) * f, -(v[1] - o[1]) * f, o[0] * dpr, o[1] * dpr);
+        ctx.fillStyle = `#${(it.u.colored ? onWhite(x.color) : 0x737d88).toString(16).padStart(6, '0')}`;
+        const step = 120;
+        const total = 72 + (x.lines.length - 1) * step;
+        x.lines.forEach((line, i) => {
+          const w = x.ax ? ctx.measureText(line).width : 0;
+          ctx.fillText(line, -w * x.ax, 72 - total * (1 - x.ay) + i * step);
+        });
+      }
+    }
+  }
+}
+
+const fileEdge = (g: UnderlayGeometry, i: number): ModelEdge => {
+  const [e, o] = [g.edges, i * 9];
+  const at = (k: number): Vec3 => [e[o + k]!, e[o + k + 1]!, e[o + k + 2]!];
+  return { owner: '', pts: g.arc[i] ? [at(0), at(6), at(3)] : [at(0), at(3)] };
+};
+
+function segDist(x: number, y: number, x0: number, y0: number, x1: number, y1: number): number {
+  const [vx, vy] = [x1 - x0, y1 - y0];
+  const k = Math.min(1, Math.max(0, ((x - x0) * vx + (y - y0) * vy) / (vx * vx + vy * vy || 1)));
+  return Math.hypot(x0 + vx * k - x, y0 + vy * k - y);
+}

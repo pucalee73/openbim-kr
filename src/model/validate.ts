@@ -126,6 +126,15 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     else if (Math.abs(Math.hypot(...r.dir) - 1) > 1e-6 || Math.hypot(...cross3(d, r.dir)) / L < 1e-3) err('refPlane.dir', '참조 평면의 방향이 선과 나란하거나 단위 벡터가 아님', r.id);
   }
 
+  // 링크 파일: 있는 레벨, 유한한 자리, 이름은 하나씩
+  const linkNames = new Set<string>();
+  for (const u of q.all('underlay')) {
+    if (linkNames.has(u.name)) err('underlay.nameTaken', `같은 이름의 링크: ${u.name}`, u.id);
+    linkNames.add(u.name);
+    if (!q.get(u.levelId, 'level')) err('underlay.level', `링크의 레벨이 없음: ${u.levelId}`, u.id);
+    if (!(u.unit > 0) || ![u.unit, u.angle, ...u.base, ...u.origin].every(Number.isFinite)) err('underlay.place', '링크의 단위·자리가 유한한 숫자가 아님', u.id);
+  }
+
   // 3. 공간 구조: 프로젝트 외 공간 객체는 상위가 정확히 하나
   for (const kind of ['site', 'building', 'level'] as const) {
     for (const s of q.all(kind)) {
