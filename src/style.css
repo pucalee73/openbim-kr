@@ -174,7 +174,13 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .help.warn { color: #b3261e; }
 .pbtn.disabled { opacity: 0.45; pointer-events: none; }
 .file-name { margin: 0 auto 4px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.file-name + .badge { margin-left: 0; }
+.link-btn { font: inherit; font-size: 11px; margin: 0 8px 4px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.link-btn[data-state=waiting] { border-color: #d08b1d; color: #9a620a; }
+.link-btn[data-state=on] { border-color: #2f9e44; color: #217a33; background: #edf8ef; }
+.link-btn + .badge { margin-left: 0; }
+.link-state { font-weight: 600; }
+.link-state[data-state=on] { color: #217a33; }
+.link-steps { margin: 0 16px 18px; padding-left: 20px; line-height: 1.7; }
 .dlg .box.small { width: min(420px, 92vw); }
 .dlg .box.small p { margin: 14px 16px 18px; }
 .p3row { display: grid; grid-template-columns: 26px 1fr 1fr 1fr 22px; gap: 3px; align-items: center; padding: 3px 6px 0 10px; }

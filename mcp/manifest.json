@@ -1,0 +1,18 @@
+{
+  "manifest_version": "0.3",
+  "name": "openbim-kr",
+  "display_name": "OpenBIM-KR",
+  "version": "0.0.0",
+  "description": "브라우저에 열린 OpenBIM-KR 모델을 클로드가 직접 만들고 고칩니다.",
+  "long_description": "설치한 뒤 Chrome에서 https://pucalee73.github.io/openbim-kr/ 를 열고 오른쪽 위 [클로드 연결]을 누르세요. 이 컴퓨터 안에서만 통신합니다.",
+  "author": { "name": "OpenBIM-KR", "url": "https://github.com/pucalee73/openbim-kr" },
+  "homepage": "https://pucalee73.github.io/openbim-kr/",
+  "license": "AGPL-3.0-only",
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": { "command": "node", "args": ["${__dirname}/server/index.mjs"], "env": {} }
+  },
+  "tools_generated": true,
+  "compatibility": { "platforms": ["darwin", "win32", "linux"], "runtimes": { "node": ">=18.0.0" } }
+}

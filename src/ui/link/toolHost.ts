@@ -1,0 +1,175 @@
+// 클로드가 부른 도구를 이 탭의 모델에서 실행한다. 모델을 바꾸는 것은 모두 등록된 명령으로만.
+import * as THREE from 'three';
+import { t, tf } from '../../i18n';
+import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
+import { elementForms } from '../../model/forms';
+import type { GlobalId } from '../../model/globalId';
+import type { Element } from '../../model/types';
+import type { App } from '../app';
+
+type Args = Readonly<Record<string, unknown>>;
+
+const text = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
+const fail = (value: unknown): ToolResult => ({ ...text(value), isError: true });
+const mm = (v: number) => Math.round(v * 100) / 100;
+
+export class ToolHost {
+  readonly tools: readonly ToolDef[];
+  private readonly commands: ReadonlyMap<string, string>;
+
+  constructor(private readonly app: App) {
+    const list = app.executor.commands.list();
+    this.tools = toolList(list);
+    this.commands = new Map(list.map((c) => [toolName(c.name), c.name]));
+  }
+
+  async call(name: string, args: Args): Promise<ToolResult> {
+    try {
+      const command = this.commands.get(name);
+      if (command) return await this.run(command, args);
+      switch (name) {
+        case 'model_overview':
+          return text(await this.overview(Number(args.offset ?? 0), Number(args.limit ?? 100)));
+        case 'element_get':
+          return await this.elements(args);
+        case 'view_capture':
+          return await this.capture(args);
+        case 'selection_set':
+          return this.select(args);
+        case 'history_undo':
+        case 'history_redo':
+          return this.history(name === 'history_undo');
+        default:
+          return fail(`없는 도구: ${name}`);
+      }
+    } catch (e) {
+      console.error('클로드 도구 실패', name, e);
+      return fail(`프로그램 오류: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  /** 사용자가 편집 중이면 모델을 바꾸지 않는다 (편집 세션이 옛 값을 덮어쓰게 됨) */
+  private busy(): ToolResult | null {
+    const a = this.app;
+    return a.sketch || a.inPlace || a.op ? fail('사용자가 편집 중이라 모델을 바꿀 수 없음. 편집을 완료하거나 취소해 달라고 할 것') : null;
+  }
+
+  private async run(command: string, args: Args): Promise<ToolResult> {
+    const busy = this.busy();
+    if (busy) return busy;
+    const r = this.app.executor.execute<{ elementId?: GlobalId; elementIds?: GlobalId[] } | null>({ command, args });
+    if (!r.ok) return fail(r);
+    this.app.toast(tf('link.toast.done', { name: this.app.store.undoLabel ?? command }));
+    const ids = r.result?.elementIds ?? (r.result?.elementId ? [r.result.elementId] : []);
+    // 만든·고친 요소의 크기를 함께 돌려줘 의도와 비교할 수 있게
+    const elements = await this.describeAll(ids.slice(0, 20));
+    return text({ ok: true, result: r.result, ...(elements.length ? { elements } : {}) });
+  }
+
+  private history(undo: boolean): ToolResult {
+    const busy = this.busy();
+    if (busy) return busy;
+    const label = undo ? this.app.store.undoLabel : null;
+    const ok = undo ? this.app.store.undo() : this.app.store.redo();
+    if (!ok) return fail(undo ? '실행 취소할 것이 없음' : '다시 실행할 것이 없음');
+    this.app.toast(t(undo ? 'link.toast.undo' : 'link.toast.redo'));
+    return text({ ok: true, ...(label ? { undone: label } : {}) });
+  }
+
+  private find(ids: unknown): { found: Element[]; missing: string[] } {
+    const q = this.app.store.query();
+    const found: Element[] = [];
+    const missing: string[] = [];
+    for (const id of Array.isArray(ids) ? ids.map(String) : []) {
+      const el = q.get(id, 'element');
+      if (el) found.push(el);
+      else missing.push(id);
+    }
+    return { found, missing };
+  }
+
+  private async describeAll(ids: readonly GlobalId[]) {
+    return Promise.all(this.find(ids).found.map((el) => this.describe(el)));
+  }
+
+  /** 요소 요약: 절대 좌표의 범위 상자와 체적은 형상 커널 결과 */
+  private async describe(el: Element) {
+    const q = this.app.store.query();
+    const registry = this.app.store.registry;
+    const baseZ = q.baseZ(el, registry);
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, levelId: q.levelOf(el.id)?.id };
+    try {
+      const r = await this.app.kernel.build({ forms: elementForms(el, registry) });
+      const lo = [Infinity, Infinity, Infinity];
+      const hi = [-Infinity, -Infinity, -Infinity];
+      r.positions.forEach((v, i) => {
+        const a = i % 3;
+        lo[a] = Math.min(lo[a]!, v);
+        hi[a] = Math.max(hi[a]!, v);
+      });
+      const at = (p: number[]) => [mm(p[0]!), mm(p[1]!), mm(p[2]! + baseZ)];
+      return {
+        ...base,
+        ...(r.positions.length ? { bbox: { min: at(lo), max: at(hi) } } : {}),
+        volumeM3: Math.round(r.volume / 1e3) / 1e6,
+        ...(r.solids !== 1 ? { separateSolids: r.solids } : {}),
+        ...(r.valid ? {} : { warning: '형상이 스스로 교차함. 단면을 줄이거나 경로를 고칠 것' }),
+      };
+    } catch {
+      return { ...base, warning: '형상을 만들 수 없음' };
+    }
+  }
+
+  private async overview(offset: number, limit: number) {
+    const { app } = this;
+    const q = app.store.query();
+    const all = q.all('element');
+    return {
+      project: q.project().name,
+      unit: 'mm',
+      levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
+      types: q.all('type').map((x) => ({ id: x.id, name: x.name })),
+      views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.id === app.activeView()?.id ? { open: true } : {}) })),
+      elementCount: all.length,
+      elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
+      selection: app.selection,
+      userIsEditing: !!(app.sketch || app.inPlace || app.op),
+    };
+  }
+
+  private async elements(args: Args): Promise<ToolResult> {
+    const { found, missing } = this.find(args.ids);
+    if (!found.length) return fail(`없는 요소: ${missing.join(', ')}`);
+    const q = this.app.store.query();
+    const list = await Promise.all(found.map(async (el) => ({ ...(await this.describe(el)), recipe: el.recipe, params: el.params, typeId: q.typeOf(el.id)?.id })));
+    return text({ elements: list, ...(missing.length ? { missing } : {}) });
+  }
+
+  private select(args: Args): ToolResult {
+    if (this.app.sketch || this.app.inPlace || this.app.op) return fail('사용자가 편집 중이라 선택을 바꿀 수 없음');
+    const { found, missing } = this.find(args.ids);
+    this.app.setSelection(found.map((e) => e.id));
+    return text({ selected: found.length, ...(missing.length ? { missing } : {}) });
+  }
+
+  private async capture(args: Args): Promise<ToolResult> {
+    const view = (args.view ?? 'iso') as CaptureView;
+    if (!CAPTURE_VIEWS.includes(view)) return fail(`view는 ${CAPTURE_VIEWS.join(', ')} 중 하나`);
+    let box: THREE.Box3 | null = null;
+    if (args.ids) {
+      box = new THREE.Box3();
+      for (const e of await this.describeAll(args.ids as GlobalId[])) {
+        if ('bbox' in e && e.bbox) box.expandByPoint(new THREE.Vector3(...(e.bbox.min as [number, number, number]))).expandByPoint(new THREE.Vector3(...(e.bbox.max as [number, number, number])));
+      }
+      if (box.isEmpty()) return fail('ids에 화면에 보일 요소가 없음');
+    }
+    const ready = await this.app.whenDrawn(20_000);
+    const data = this.app.capture(view, box);
+    return {
+      content: [
+        { type: 'image', data, mimeType: 'image/png' },
+        ...(ready ? [] : [{ type: 'text' as const, text: '일부 형상이 아직 계산 중이라 빠졌을 수 있음' }]),
+      ],
+    };
+  }
+}

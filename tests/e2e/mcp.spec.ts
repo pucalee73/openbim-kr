@@ -1,0 +1,127 @@
+import { writeFileSync } from 'node:fs';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { expect, test, type Page } from '@playwright/test';
+
+// 진짜 MCP 클라이언트 → 묶은 서버(dist-mcp) → 브라우저 탭. 클로드가 쓰는 길 그대로
+
+const clients: Client[] = [];
+const connect = async () => {
+  const c = new Client({ name: 'test', version: '1' });
+  await c.connect(new StdioClientTransport({ command: process.execPath, args: ['dist-mcp/server/index.mjs'], stderr: 'ignore' }));
+  clients.push(c);
+  return c;
+};
+interface Reply {
+  isError?: boolean;
+  content: { type: string; text?: string; data?: string; mimeType?: string }[];
+}
+const call = async (c: Client, name: string, args: Record<string, unknown> = {}) => (await c.callTool({ name, arguments: args })) as unknown as Reply;
+const json = async (c: Client, name: string, args: Record<string, unknown> = {}) => {
+  const r = await call(c, name, args);
+  expect(r.isError, r.content[0]?.text).toBeFalsy();
+  return JSON.parse(r.content[0]!.text!);
+};
+const link = async (page: Page) => {
+  await page.getByTestId('link-button').click();
+  await page.getByTestId('link-toggle').click();
+  await expect(page.getByTestId('link-button')).toHaveText('● 클로드 연결됨', { timeout: 10_000 });
+  await expect(page.getByTestId('link-dialog')).toBeHidden();
+};
+const rect = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+
+test.describe.configure({ mode: 'serial' });
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+});
+test.afterEach(async () => {
+  for (const c of clients.splice(0)) await c.close();
+});
+
+test('연결 → 만들기 → 읽기 → 화면 → 고치기 → 실행 취소', async ({ page }) => {
+  test.setTimeout(120_000);
+  const c = await connect();
+  expect(c.getInstructions()).toContain('model_overview');
+  // 연결 전에도 도구는 보이고, 부르면 방법을 알려 준다
+  expect((await c.listTools()).tools.map((t) => t.name)).toContain('inPlace_create');
+  const before = await call(c, 'model_overview');
+  expect(before.isError).toBe(true);
+  expect(before.content[0]!.text).toContain('클로드 연결');
+
+  await page.getByTestId('link-button').click();
+  await page.screenshot({ path: 'test-results/link-dialog.png' });
+  await page.getByTestId('link-close').click();
+  await link(page);
+  const o = await json(c, 'model_overview');
+  expect(o.elementCount).toBe(0);
+  const levelId = o.levels[0].id;
+
+  const slab = await json(c, 'inPlace_create', { levelId, name: '판', baseOffset: 100, forms: [{ profile: rect(0, 0, 4000, 3000), end: 200 }, { void: true, profile: rect(500, 500, 1500, 1500), start: -10, end: 210 }] });
+  expect(slab.elements[0]).toMatchObject({ name: '판', volumeM3: 2.2, bbox: { min: [0, 0, 100], max: [4000, 3000, 300] } });
+  await expect(page.getByTestId('toast')).toContainText('클로드: 모델 인플레이스 만들기');
+  const rail = await json(c, 'inPlace_create', { levelId, name: '난간', forms: [{ kind: 'sweep3d', path: { points: [[0, 0, 1200], [4000, 0, 1200], [4000, 3000, 2200]] }, profile: rect(-30, -20, 30, 20) }] });
+  expect(rail.elements[0].bbox.max[2]).toBeGreaterThan(2200);
+
+  // 화면: 사용자 카메라는 그대로
+  const cam = () => page.evaluate(() => { const v = (window as any).__openbim.viewport.view; return [v.theta, v.phi, v.halfHeight, ...v.target.toArray()]; });
+  const was = await cam();
+  const front = await call(c, 'view_capture', { view: 'front' });
+  expect(front.content[0]).toMatchObject({ type: 'image', mimeType: 'image/png' });
+  const iso = await call(c, 'view_capture', { ids: [rail.result.elementId] });
+  expect(iso.content[0]!.data).not.toBe(front.content[0]!.data);
+  expect(await cam()).toEqual(was);
+  writeFileSync('test-results/mcp-front.png', Buffer.from(front.content[0]!.data!, 'base64'));
+  writeFileSync('test-results/mcp-iso.png', Buffer.from(iso.content[0]!.data!, 'base64'));
+
+  // 고치기 · 선택 · 틀린 인자
+  const id = slab.result.elementId;
+  expect((await json(c, 'elements_move', { ids: [id], delta: [0, 0, 50] })).elements[0].bbox.min[2]).toBe(150);
+  expect((await json(c, 'element_get', { ids: [id] })).elements[0].recipe.forms).toHaveLength(2);
+  await json(c, 'selection_set', { ids: [id] });
+  await expect(page.getByTestId('props')).toContainText('2.2000 m³');
+  const bad = await call(c, 'inPlace_create', { levelId, forms: [{ profile: [[0, 0], [1, 1]], end: 5 }] });
+  expect(bad.isError).toBe(true);
+  expect(bad.content[0]!.text).toContain('프로파일 점이 3개 미만');
+  expect((await json(c, 'history_undo')).undone).toBe('이동');
+  expect((await json(c, 'model_overview')).elements.find((e: { id: string }) => e.id === id).bbox.min[2]).toBe(100);
+
+  // 사용자가 편집 중이면 바꾸지 않는다
+  await page.getByTestId('rb-inPlace').click();
+  const busy = await call(c, 'elements_delete', { ids: [id] });
+  expect(busy.isError).toBe(true);
+  expect(busy.content[0]!.text).toContain('편집 중');
+  expect((await json(c, 'model_overview')).userIsEditing).toBe(true);
+  await page.getByTestId('rb-ip-cancel').click();
+  // 사용자가 클로드의 작업을 실행 취소할 수 있다
+  await page.keyboard.press('Control+z');
+  expect((await json(c, 'model_overview')).elementCount).toBe(1);
+
+  // 끊으면 더 못 부른다
+  await page.getByTestId('link-button').click();
+  await page.getByTestId('link-toggle').click();
+  await expect(page.getByTestId('link-button')).toHaveText('클로드 연결');
+  expect((await call(c, 'model_overview')).isError).toBe(true);
+});
+
+test('평면도에서도 다른 방향 화면을 받고, 서버 둘이 같은 탭을 쓴다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.getByTestId('link-button').click();
+  await page.getByTestId('link-toggle').click();
+  await expect(page.getByTestId('link-button')).toHaveText('클로드 기다리는 중…'); // 서버가 나중에 떠도 됨
+  await page.keyboard.press('Escape');
+  const a = await connect();
+  await expect(page.getByTestId('link-button')).toHaveText('● 클로드 연결됨', { timeout: 10_000 });
+  const b = await connect();
+  await expect.poll(async () => (await call(b, 'model_overview')).isError ?? false, { timeout: 10_000 }).toBe(false);
+  const levelId = (await json(a, 'model_overview')).levels[0].id;
+  await json(b, 'extrusion_create', { levelId, profile: rect(0, 0, 1000, 1000), height: 3000 });
+  expect((await json(a, 'model_overview')).elementCount).toBe(1);
+  await page.getByTestId('browser-view-레벨 1').dblclick();
+  const cap = await call(a, 'view_capture', { view: 'iso' });
+  writeFileSync('test-results/mcp-plan-iso.png', Buffer.from(cap.content[0]!.data!, 'base64'));
+  expect(await page.evaluate(() => (window as any).__openbim.viewport.clipBox !== null)).toBe(true); // 평면도 절단은 그대로
+  // 먼저 뜬 서버가 끝나도 이어진다
+  await a.close();
+  await expect.poll(async () => (await call(b, 'model_overview')).isError ?? false, { timeout: 15_000 }).toBe(false);
+  await expect(page.getByTestId('link-button')).toHaveText('● 클로드 연결됨');
+});
