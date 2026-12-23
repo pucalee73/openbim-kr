@@ -52,7 +52,7 @@ const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
-  CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim',
+  CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
@@ -135,7 +135,7 @@ export class App {
   private levelSel!: HTMLSelectElement;
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
-  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300, pickHeight: false };
+  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300, pickHeight: false, splitInner: false };
   private readonly files = new FileAccess();
   /** 열린 파일 이름 (저장한 적 없으면 null) */
   private fileName: string | null = null;

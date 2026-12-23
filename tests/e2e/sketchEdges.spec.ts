@@ -160,3 +160,50 @@ test('변을 반대편 너머까지 끌면 줄었다가 다시 길어진다. 길
   await rb(page, 'finish');
   expect(await page.evaluate(() => (window as any).__openbim.store.query().all('element').length)).toBe(1);
 });
+
+test('선 분할(SL): 클릭한 자리에서 나누기 → 한쪽만 지우기, 교차점·중간점 스냅, 두 점 사이 끊기', async ({ page }) => {
+  await page.keyboard.type('SL');
+  await expect(page.getByTestId('rb-tool-split')).toHaveClass(/on/);
+  await clickAt(page, 2000, 0);
+  let s = await state(page);
+  expect(sorted(s.loops[0]!)).toEqual(sorted([[0, 0], [2000, 0], [6000, 0], [6000, 4000], [0, 4000]]));
+  // 중간점: 오른쪽 변 가운데에서 6 px 아래
+  const p = await screen(page, 6000, 2000);
+  await page.mouse.move(p.x, p.y + 6);
+  await expect(page.locator('.lbl', { hasText: '중간점' })).toBeVisible();
+  await page.screenshot({ path: 'test-results/split.png' });
+  await page.mouse.click(p.x, p.y + 6);
+  expect((await state(page)).loops[0]).toContainEqual([6000, 2000]);
+  await expect(page.getByTestId('toast')).toContainText('둘로 나눔');
+  await page.keyboard.press('Control+z');
+  // 나눈 조각 하나만 지우기
+  await page.keyboard.type('MD');
+  await clickAt(page, 4000, 0);
+  await page.keyboard.press('Delete');
+  s = await state(page);
+  expect(s.loops).toHaveLength(0);
+  expect(sorted(s.opens[0]!)).toEqual(sorted([[0, 0], [2000, 0], [6000, 0], [6000, 4000], [0, 4000]]));
+  // 가로지르는 선과의 교차점에 붙는다
+  await rb(page, 'tool-line');
+  await typeValue(page, '3111,3000');
+  await typeValue(page, '3111,5000');
+  await page.keyboard.press('Escape');
+  await page.keyboard.type('SL');
+  const x = await screen(page, 3111, 4000);
+  await page.mouse.move(x.x + 6, x.y + 1);
+  await expect(page.locator('.lbl', { hasText: '교차점' })).toBeVisible();
+  // 두 점 사이 끊기
+  await page.getByTestId('opt-split-inner').check();
+  await clickAt(page, 1000, 4000);
+  await expect(hint(page)).toContainText('둘째 점');
+  await page.keyboard.press('Escape'); // 첫 점만 해제
+  await expect(hint(page)).toContainText('첫 점을 클릭');
+  await clickAt(page, 1000, 4000);
+  await clickAt(page, 2000, 4000);
+  s = await state(page);
+  const has = (a: number[]) => s.opens.some((o: number[][]) => o.some((v) => v[0] === a[0] && v[1] === a[1]));
+  expect(has([1000, 4000]) && has([2000, 4000])).toBe(true);
+  expect(s.opens).toHaveLength(3);
+  await page.keyboard.press('Control+z');
+  expect((await state(page)).opens).toHaveLength(2);
+});

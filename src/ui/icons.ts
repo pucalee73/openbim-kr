@@ -1,0 +1,123 @@
+// 리본 아이콘. 모두 같은 규칙으로 그린다:
+// - 32×32 칸, 선 굵기 1.6, 둥근 끝과 모서리. 외곽선은 짙은 회청색
+// - 솔리드 = 회색 세 톤(위 밝게, 왼쪽 중간, 오른쪽 어둡게), 보이드 = 주황 세 톤 + 점선
+// - 스케치 = 자홍 선과 흰 점, 도움선 = 회색 점선, 동작(화살표·더하기) = 파랑, 회전축 = 초록
+const INK = '#3d4a57';
+const BLUE = '#1f6fd1';
+const SKY = '#dbe9fc';
+const SK = '#c318c3';
+const PINK = '#fbe6fb';
+const GRAY = '#98a4b0';
+const GREEN = '#2f9e44';
+const ORANGE = '#dd6a12';
+
+const svg = (body: string) => `<svg viewBox="0 0 32 32" fill="none" stroke="${INK}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const p = (d: string, stroke = '', attrs = '') => `<path d="${d}"${stroke ? ` stroke="${stroke}"` : ''}${attrs ? ` ${attrs}` : ''}/>`;
+const fill = (c: string) => `fill="${c}"`;
+const dash = (a = '2.6 2.4') => `stroke-dasharray="${a}"`;
+/** 스케치 점 */
+const pt = (x: number, y: number, c = SK) => `<circle cx="${x}" cy="${y}" r="2.1" fill="#fff" stroke="${c}"/>`;
+/** 화살촉 (x, y)에서 방향 deg로 끝남 */
+const head = (x: number, y: number, deg: number, c: string, s = 4) => `<path d="M${-s} ${-s * 0.85}L0 0L${-s} ${s * 0.85}" transform="translate(${x} ${y}) rotate(${deg})" stroke="${c}" stroke-width="2"/>`;
+/** 연필 (끝이 x, y) */
+const pencil = (x: number, y: number) =>
+  `<g transform="translate(${x} ${y})"><path d="M0 0l1.2-4.400 8.800-8.800a1.700 1.700 0 0 1 2.400 0l.8.8a1.700 1.700 0 0 1 0 2.400l-8.800 8.800z" fill="#ffd772"/><path d="M8.100-11.300l3.200 3.200M1.200-4.400l3.200 3.200"/></g>`;
+/** 마우스 화살표 (끝이 x, y) */
+const arrow = (x: number, y: number) => `<path d="M0 0l3.400 12.400 2.700-4.300 4.900-1.200z" transform="translate(${x} ${y})" fill="#fff"/>`;
+
+interface Tone {
+  readonly line: string;
+  readonly top: string;
+  readonly left: string;
+  readonly right: string;
+  readonly dash: string;
+}
+const SOLID: Tone = { line: INK, top: '#f1f4f7', left: '#cdd6df', right: '#a9b6c3', dash: '' };
+const VOID: Tone = { line: ORANGE, top: '#fff3e8', left: '#fddcbe', right: '#f8c090', dash: dash('2.4 2') };
+
+/** 아이소메트릭 상자: 윗면 꼭대기 (x, y), 반너비 w, 높이 h */
+const box = (x: number, y: number, w: number, h: number, o: Tone) => {
+  const q = w / 2;
+  return (
+    p(`M${x} ${y}l${w} ${q}l${-w} ${q}l${-w} ${-q}z`, o.line, `${fill(o.top)} ${o.dash}`) +
+    p(`M${x - w} ${y + q}l${w} ${q}v${h}l${-w} ${-q}z`, o.line, `${fill(o.left)} ${o.dash}`) +
+    p(`M${x + w} ${y + q}l${-w} ${q}v${h}l${w} ${-q}z`, o.line, `${fill(o.right)} ${o.dash}`)
+  );
+};
+const extrusion = (o: Tone) => box(16, 11, 11, 8, o) + p('M16 16.500V3.500', BLUE, 'stroke-width="2"') + head(16, 3, -90, BLUE);
+const revolution = (o: Tone) =>
+  p('M6 11v11c0 2.400 4.500 4.300 10 4.300S26 24.400 26 22V11', o.line, `${fill(o.left)} ${o.dash}`) +
+  `<path d="M16 15.300c5.500 0 10-1.900 10-4.300v11c0 2.400-4.500 4.300-10 4.300z" fill="${o.right}" stroke="none"/>` +
+  `<ellipse cx="16" cy="11" rx="10" ry="4.300" fill="${o.top}" stroke="${o.line}" ${o.dash}/>` +
+  p('M16 2v28', GREEN, `stroke-width="1.8" ${dash('4 2 1 2')}`) +
+  p('M11.500 5.200c1.300-.5 2.900-.7 4.500-.7 3 0 5.700.8 7.200 2', BLUE, 'stroke-width="2"') +
+  head(24, 7.500, 52, BLUE, 3.6);
+const sweeping = (o: Tone) => {
+  const path = 'M9 23.500C9 11 23 21 23 6';
+  return (
+    p(path, o.line, `stroke-width="11.600" stroke-linecap="butt" ${o.dash ? 'stroke-dasharray="2.4 1.6"' : ''}`) +
+    p(path, o.left, 'stroke-width="8.600" stroke-linecap="butt"') +
+    p('M7.400 21.500C8.500 12 19.500 18.500 21.300 6', o.top, 'stroke-width="2.600" stroke-linecap="butt"') +
+    `<ellipse cx="23" cy="6" rx="5.700" ry="2.300" fill="${o.top}" stroke="${o.line}"/>` +
+    `<ellipse cx="9" cy="24" rx="5.700" ry="2.900" fill="${SKY}" stroke="${BLUE}"/>`
+  );
+};
+const page = p('M7 3.500h12l6 6v19H7z', '', fill('#fff')) + p('M19 3.500v6h6', '', fill('#e6ebf0'));
+const floppy = p('M5 7a2 2 0 0 1 2-2h15.500L27 9.500V25a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z', '', fill(SKY)) + p('M10 5v7h11V5', '', fill('#fff')) + p('M17.800 7v2.800') + p('M9.500 27v-9h13v9', '', fill('#fff'));
+const badge = (x: number, y: number, c: string, d: string) => `<circle cx="${x}" cy="${y}" r="5.600" fill="${c}" stroke="#fff" stroke-width="1.4"/><path d="${d}" stroke="#fff" stroke-width="2"/>`;
+const turn = (flip: boolean) => `<g${flip ? ' transform="matrix(-1 0 0 1 32 0)"' : ''}><path d="M6 13h13.500a6.500 6.500 0 0 1 0 13H12" stroke="${BLUE}" stroke-width="2.600"/><path d="M12 6.500L5.500 13l6.500 6.500" stroke="${BLUE}" stroke-width="2.600"/></g>`;
+const round = (c: string, d: string) => `<circle cx="16" cy="16" r="12.500" fill="${c}" stroke="none"/><path d="${d}" stroke="#fff" stroke-width="3.200"/>`;
+const mirror = p('M12.500 7v18H3.500z', '', fill('#cdd6df')) + p('M19.500 7v18h9z', BLUE, `${fill(SKY)} ${dash()}`);
+
+export const ICONS = {
+  // 파일
+  fileNew: svg(page + p('M11 14.500h8M11 18.500h5', GRAY) + badge(23.500, 24, BLUE, 'M20.800 24h5.400M23.500 21.300v5.400')),
+  fileOpen: svg(p('M4 25V8a2 2 0 0 1 2-2h6.500l3 3.500H25a2 2 0 0 1 2 2V14', '', fill('#f3c75d')) + p('M4 25.500L8.200 14h21.300L25.500 25.500z', '', fill('#ffe4a0'))),
+  fileSave: svg(floppy),
+  fileSaveAs: svg(floppy + pencil(16.500, 29)),
+  // 형태
+  inPlace: svg(box(13, 9, 10, 9, SOLID) + box(22, 3, 7, 7, VOID)),
+  solid: svg(extrusion(SOLID)),
+  voidForm: svg(extrusion(VOID)),
+  revolve: svg(revolution(SOLID)),
+  revolveVoid: svg(revolution(VOID)),
+  sweep: svg(sweeping(SOLID)),
+  sweepVoid: svg(sweeping(VOID)),
+  // 편집
+  undo: svg(turn(false)),
+  redo: svg(turn(true)),
+  editSketch: svg(p('M5 9.500h17.500V27H5z', SK, `${fill(PINK)} ${dash()}`) + pt(5, 27) + pt(5, 9.500) + pt(22.500, 27) + pencil(14, 21)),
+  delete: svg(p('M8 10h16l-1.400 16.200a2 2 0 0 1-2 1.800h-9.200a2 2 0 0 1-2-1.800z', '', fill('#e6ebf0')) + p('M5.500 9.500h21', '', 'stroke-width="2"') + p('M12.500 9V5.500h7V9M13.500 14.500l.5 9M18.500 14.500l-.5 9')),
+  clear: svg(p('M6 27.500h21', GRAY) + p('M5.800 18.800L17.500 7.100a2.400 2.400 0 0 1 3.400 0l5 5a2.400 2.400 0 0 1 0 3.400L14.200 27.200H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#fff')) + p('M5.800 18.800L11.700 12.900l8.400 8.400-5.900 5.900H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#f7b9c4'))),
+  // 뷰 · 내보내기
+  fit: svg(p('M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6', BLUE, 'stroke-width="2.200"') + box(16, 9.500, 6.500, 6, SOLID)),
+  sectionBox: svg(box(16, 13, 7.500, 6, SOLID) + p('M16 2.500L28 8.500v14.500L16 29.500 4 23V8.500z', ORANGE, dash('3 2.200')) + p('M4 8.500l12 6 12-6M16 14.500v-1', ORANGE, dash('3 2.200')) + p('M8.500 16.750l7.500 3.750 7.500-3.750L16 13z', ORANGE, fill('#fbd0a8'))),
+  ifc: svg(page + `<rect x="3.500" y="13" width="17" height="8.500" rx="1.500" fill="${GREEN}" stroke="none"/><text x="12" y="19.700" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.200" font-weight="700" fill="#fff" stroke="none">IFC</text>` + p('M24.500 18.500v9', BLUE, 'stroke-width="2.200"') + head(24.500, 28.500, 90, BLUE)),
+  // 스케치 — 그리기
+  modify: svg(p('M8.500 3.500l16.500 13-7.600 1.200 4.300 8.300-3.900 2-4.200-8.300-5.100 5.300z', '', fill('#fff'))),
+  line: svg(p('M6 26L26 6', SK, 'stroke-width="2"') + pt(6, 26) + pt(26, 6)),
+  rect: svg(p('M5 8h22v16H5z', SK, `stroke-width="2" ${fill(PINK)}`) + pt(5, 24) + pt(27, 8)),
+  arc: svg(p('M5 24a11.700 11.700 0 0 1 22 0', SK, 'stroke-width="2"') + pt(5, 24) + pt(27, 24) + pt(16, 16.300)),
+  arcCenter: svg(p('M16 23L5.500 17M16 23l10.500-6', GRAY, dash()) + p('M5.500 17a12 12 0 0 1 21 0', SK, 'stroke-width="2"') + pt(16, 23, INK) + pt(5.500, 17) + pt(26.500, 17)),
+  arcTangent: svg(p('M3.500 25.500H13', INK, 'stroke-width="2"') + p('M13 25.500A12.500 12.500 0 0 0 25.500 13V5', SK, 'stroke-width="2"') + pt(13, 25.500) + pt(25.500, 5)),
+  circle: svg(`<circle cx="16" cy="16" r="11.500" stroke="${SK}" stroke-width="2" fill="${PINK}"/>` + p('M16 16l8.100-8.100', GRAY, dash()) + pt(16, 16, INK) + pt(24.100, 7.900)),
+  polygon: svg(p('M16 4l10.400 6v12L16 28 5.600 22V10z', SK, `stroke-width="2" ${fill(PINK)}`) + p('M16 16V4', GRAY, dash()) + pt(16, 16, INK) + pt(16, 4)),
+  pick: svg(p('M4 7h17v14H4z', GRAY, fill('#f1f4f7')) + p('M4 21h17', SK, 'stroke-width="3"') + arrow(17, 14.500)),
+  axis: svg(p('M16 3v26', GREEN, `stroke-width="2.200" ${dash('5 2.500 1 2.500')}`) + p('M8 19.500c0 2.300 3.600 4 8 4s8-1.700 8-4-2.200-3.400-5.200-3.900', BLUE, 'stroke-width="2"') + head(17.500, 15.400, 190, BLUE)),
+  plane: svg(p('M3.500 21.500L12 11h17l-8.500 10.500z', BLUE, fill(SKY)) + p('M10 21.500V5l12 4.500v12', '', `${fill('#fff')} fill-opacity=".75"`) + p('M10 21.500h12', INK, 'stroke-width="2.200"')),
+  pickEdges: svg(box(15, 4, 11, 11, SOLID) + p('M4 9.500L15 15l11-5.500', BLUE, 'stroke-width="3.200"') + arrow(18.500, 17)),
+  path3d: svg(p('M4 24.500v4M11 24.500v4M20.500 10v18.500M28 10v18.500', GRAY, dash('2 2')) + p('M2.500 28.500h27', GRAY) + p('M4 22h7L20.500 8H28', SK, 'stroke-width="2.200"') + pt(4, 22) + pt(11, 22) + pt(20.500, 8) + pt(28, 8)),
+  path: svg(p('M6 27V17a4 4 0 0 1 4-4h6A10 10 0 0 0 26 4', SK, 'stroke-width="2.200"') + pt(6, 27) + pt(26, 4) + `<rect x="2" y="24.500" width="8" height="5" fill="${SKY}" stroke="${BLUE}"/>`),
+  // 스케치 — 편집
+  offset: svg(p('M4 4h24v24H4z', GRAY, dash()) + p('M9.500 9.500h13v13h-13z', SK, `stroke-width="2" ${fill(PINK)}`) + p('M22.500 16H27', BLUE, 'stroke-width="2"') + head(28, 16, 0, BLUE, 3)),
+  fillet: svg(p('M5 5v22M5 5h22', GRAY, dash()) + p('M5 27v-8A14 14 0 0 1 19 5h8', SK, 'stroke-width="2.200"') + pt(5, 19) + pt(19, 5)),
+  trim: svg(p('M4 25h12.500M25 4v12.500', SK, 'stroke-width="2.200"') + p('M16.500 25H25v-8.500', BLUE, `stroke-width="2" ${dash()}`) + pt(25, 25, BLUE)),
+  split: svg(p('M4 23l8-4.600M20 13.700l8-4.600', SK, 'stroke-width="2.200"') + pt(4, 23) + pt(28, 9) + p('M12.700 13.200l3 5.200M16.300 13.700l3 5.200', BLUE, 'stroke-width="2.200"') + p('M10.500 8.500L9 5.900M14.300 7.500l-.3-3M21.500 23.600l1.500 2.600M17.700 24.600l.3 3', GRAY)),
+  move: svg(p('M16 5v22M5 16h22', BLUE, 'stroke-width="2.400"') + head(16, 3.500, -90, BLUE) + head(16, 28.500, 90, BLUE) + head(3.500, 16, 180, BLUE) + head(28.500, 16, 0, BLUE)),
+  copy: svg(p('M4 12h14v15H4z', '', fill('#e6ebf0')) + p('M13 5h14v15H13z', BLUE, fill(SKY)) + p('M16.500 12.500h7M20 9v7', BLUE, 'stroke-width="2"')),
+  mirrorPick: svg(mirror + p('M16 3v26', GREEN, 'stroke-width="2.600"')),
+  mirrorDraw: svg(mirror + p('M16 3v26', GREEN, `stroke-width="2.200" ${dash('3 2.600')}`) + pencil(16.500, 30)),
+  // 완료 · 취소
+  finish: svg(round(GREEN, 'M10 16.600l4.300 4.300L22.300 12')),
+  cancel: svg(round('#d64545', 'M11.300 11.300l9.400 9.400M20.700 11.300l-9.400 9.400')),
+} as const;

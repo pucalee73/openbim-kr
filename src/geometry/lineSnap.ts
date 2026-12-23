@@ -139,3 +139,17 @@ export function snapToLines(i: LineSnapInput): LineSnap | null {
   }
   return (perp ?? cross ?? close)?.s ?? null;
 }
+
+/** 두 선이 만나는 점들 (둘 다 원호면 구하지 않는다) */
+export function lineMeets(a: SnapLine, b: SnapLine): Point2[] {
+  const [straight, other] = bulgeOf(a.seg[0]!) ? [b, a] : [a, b];
+  if (bulgeOf(straight.seg[0]!)) return [];
+  const [p, q] = [xy(straight.seg[0]!), xy(straight.seg[1]!)];
+  return crossings(other, p, Math.atan2(q[1] - p[1], q[0] - p[0])).filter((x) => feet(straight, x).length > 0);
+}
+
+/** 점이 선 위에 있나 */
+export const onLine = (l: SnapLine, p: Point2, eps = 0.02): boolean => feet(l, p).some((q) => near(q, p, eps));
+
+/** 선 위의 가장 가까운 점 (직선은 시작점에서 inc 간격) */
+export const nearestOnLine = (l: SnapLine, at: Point2, inc = 0): Point2 => nearest(l, at, inc, null);
