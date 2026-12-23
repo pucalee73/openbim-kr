@@ -175,3 +175,12 @@ test('인플레이스 형상 그립: 윗면 = 끝, 아랫면 = 시작, 옆면 = 
   await rb(page, 'ip-finish');
   await expect(page.getByTestId('prop-volume')).toContainText(`${v.toFixed(4)} m³`, { timeout: 20_000 });
 });
+
+test('익스트루전 하나짜리 인플레이스도 체적이 나온다', async ({ page }) => {
+  await page.evaluate(() => {
+    const o = (window as any).__openbim;
+    const r = o.app.run({ command: 'inPlace.create', args: { levelId: o.store.query().levels()[0].id, forms: [{ profile: [[0, 0], [2000, 0], [2000, 1000], [0, 1000]], start: -100, end: 100 }] } });
+    o.app.select(r.result.elementId);
+  });
+  await expect(page.getByTestId('prop-volume')).toContainText('0.4000 m³');
+});

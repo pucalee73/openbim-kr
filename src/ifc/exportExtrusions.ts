@@ -35,6 +35,11 @@ export interface ExtrusionInput {
   forms?: readonly SolidForm[];
   /** 스윕 형상의 커널 메시 (forms와 같은 순서, 스윕이 아닌 자리는 비움). 스윕이 있으면 반드시 있어야 한다 */
   sweepMeshes?: readonly (SolidMesh | undefined)[];
+  /**
+   * 합치고 뺀 전체 결과의 메시. 있으면 불리언 트리 대신 이 면 집합 하나로 쓴다. 삼각형 면 집합이 낀 불리언은
+   * 뷰어의 형상 엔진에 따라 일부가 사라진다 (결정사항 2026-12-23)
+   */
+  mesh?: SolidMesh;
   /** 회전·스윕이 있는 인플레이스의 전체 아래·위 높이 (커널 결과). Height 물량용 */
   zRange?: readonly [number, number];
   /** 체적 (mm³). 인플레이스는 형상 커널이 계산한 값을 넣는다. 없으면 Volume 물량을 쓰지 않음 */
@@ -167,7 +172,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   for (const el of elements) {
     const st = storeyOf(el.levelId);
     const forms: readonly SolidForm[] = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
-    const items = forms.map((f, i) => {
+    const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
+    const items = whole ? [] : forms.map((f, i) => {
       if (f.kind === 'revolve') return revolved(f);
       if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
@@ -177,13 +183,13 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const solids = items.filter((_, i) => !forms[i]!.void);
     const voids = items.filter((_, i) => forms[i]!.void);
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
-    let item = solids[0]!;
+    let item = whole ?? solids[0]!;
     for (const s of solids.slice(1)) item = E(`IFCBOOLEANRESULT(.UNION.,${item},${s})`);
     for (const v of voids) item = E(`IFCBOOLEANRESULT(.DIFFERENCE.,${item},${v})`);
-    const csg = item !== solids[0];
+    const csg = item !== (whole ?? solids[0]);
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${style}),$)`);
-    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
     const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
     const proxy = E(

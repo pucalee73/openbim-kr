@@ -8,10 +8,10 @@ import { t, tf } from '../i18n';
 import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
-import { createDefaultRegistry } from '../model/parameters';
+import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
+import type { Element, Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { dirToWorld, dot3, pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
@@ -25,11 +25,11 @@ import { Dock } from './dock';
 import { ProjectBrowser } from './projectBrowser';
 import { InPlaceEditor, type DraftForm, type FormChange, type NewForm } from './inPlace/inPlaceEditor';
 import { OcctKernelClient } from '../geometry/kernelClient';
-import { checkRevolve, elementForms, formKeyPoints, isExtrusionForm, isExtrusionSolid, solidForm } from '../model/forms';
+import { checkRevolve, elementForms, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
-import { normalizeProfile } from '../model/profile';
+import { normalizeProfile, profileArea } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
-import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type PropsActions, type SketchParamKey } from './propsPanel';
+import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey } from './propsPanel';
 import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
@@ -547,7 +547,7 @@ export class App {
       : this.inPlace
         ? inPlaceEditorProps(this.inPlace, act)
         : el
-        ? elementProps(el, q, this.registry, act, kr ? { volume: kr.volume, solids: kr.solids } : null)
+        ? elementProps(el, q, this.registry, act, kr ? { volume: kr.volume, solids: kr.solids } : simpleSolid(el, this.registry))
         : this.selection.length > 1
           ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean))
           : projectProps(q, act);
@@ -1988,6 +1988,12 @@ const flatEdges = (edges: readonly ModelEdge[]): PickEdge[] =>
     const seg = e.pts.every((p) => Math.abs(p[2] - z) < 0.02) ? edgeOnPlane(e, LEVEL_FRAME) : null;
     return seg ? [{ seg, zs: [z] }] : [];
   });
+
+/** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
+function simpleSolid(el: Element, registry: ParameterRegistry): KernelInfo | null {
+  const f = needsKernel(el) ? undefined : elementForms(el, registry)[0];
+  return f && f.kind === undefined ? { volume: Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), solids: 1 } : null;
+}
 
 /** 모델에서의 이동: 수평 변환 + 높이 */
 interface ModelMove {
