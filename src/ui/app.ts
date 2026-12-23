@@ -5,6 +5,7 @@ import { createDefaultCommands } from '../commands/builtin';
 import { CommandExecutor } from '../commands/executor';
 import type { CommandCall, CommandResult } from '../commands/types';
 import { t, tf } from '../i18n';
+import type { SnapLine } from '../geometry/lineSnap';
 import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
@@ -1152,6 +1153,7 @@ export class App {
         ...this.commonOpHost(),
         baseZ: ip.setup.baseZ,
         edges: () => this.modelEdges(),
+        levels: () => this.store.query().levels(),
         done: (p) => {
           leave();
           if (edit) {
@@ -1228,7 +1230,7 @@ export class App {
       else this.space.guide([[-far, 0], [far, 0]], 0x8d969e, 150);
       const snaps = [...(kind === 'profile' ? [[0, 0] as Point2] : []), ...this.keyPoints(ip.editingId, edit?.id ?? null).map((p) => toLocal(frame, p))];
       const edges = this.projectedEdges(frame, ip.editingId);
-      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges };
+      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges, ...(kind === 'profile' ? {} : { levelLines: () => this.levelLines(frame) }) };
     }
     const span = edit && isExtrusionForm(edit) ? edit : this.formDefaults;
     this.sketch = new SketchController(
@@ -1363,6 +1365,15 @@ export class App {
     for (const el of q.all('element')) if (el.id !== exceptEl) for (const f of elementForms(el, this.registry)) add(f, q.baseZ(el, this.registry));
     for (const f of this.inPlace?.forms ?? []) if (f.id !== exceptForm) add(solidForm(f), this.inPlace!.setup.baseZ);
     return out;
+  }
+
+  /** 수직 작업면에서 가로선으로 보이는 레벨 면들 */
+  private levelLines(frame: Frame): SnapLine[] {
+    if (Math.abs(frame.v[2]) < 1 - 1e-6) return [];
+    return this.store.query().levels().map((l) => {
+      const y = (l.elevation - frame.o[2]) * Math.sign(frame.v[2]);
+      return { seg: [[0, y], [1000, y]], infinite: true, name: l.name };
+    });
   }
 
   /** 모델 모서리를 작업면에 내린 선 (수직면에서 선 선택용) */
@@ -1566,7 +1577,7 @@ export class App {
   /** 화면 기준(정면·측면)이면 그 작업면으로 */
   private viewOpHost(): Omit<TransformHost, 'snapPoints' | 'axisEdges' | 'preview' | 'commit'> {
     const sp = this.opSpace;
-    return { ...this.commonOpHost(), ...(sp ? { vp: sp.vp, overlays: sp.overlays, planeZ: () => 0, viewPlane: true } : {}) };
+    return { ...this.commonOpHost(), ...(sp ? { vp: sp.vp, overlays: sp.overlays, planeZ: () => 0, viewPlane: true, levelLines: () => this.levelLines(sp.frame) } : {}) };
   }
 
   /** 인플레이스 형상 하나: 미리보기는 모서리, 적용은 편집 세션 1단계 (모델은 [모델 완료] 때) */

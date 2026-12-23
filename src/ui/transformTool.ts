@@ -1,6 +1,7 @@
 // 이동(MV) · 복사(CO) · 대칭-축 선택(MM) · 대칭-축 그리기(DM) — 3D 요소와 스케치 곡선에 같이 쓰는 도구.
 // 레빗처럼 먼저 선택 → 도구 → 기준점 → 목표점 (또는 대칭축). 숫자 입력: 거리(커서 방향) · x,y · @dx,dy.
 // 도구는 변환만 정하고, 적용은 호스트가 한다(3D = 명령 1회, 스케치 = 세션 1단계).
+import { snapToLines, type LineSnap, type SnapLine } from '../geometry/lineSnap';
 import * as THREE from 'three';
 import { addHighlight } from './highlight';
 import { t, tf, type TermKey } from '../i18n';
@@ -8,7 +9,7 @@ import { samePoint } from '../geometry/sketch2d';
 import { arcPoints, bulgeOf, xy, type Loop, type PlaneTransform } from '../model/profile';
 import type { Point2 } from '../model/types';
 import { fmtS, roundTo } from './format';
-import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
+import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
 import type { Viewport } from './viewport';
 
 export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'workPlane';
@@ -37,6 +38,8 @@ export interface TransformHost {
   planeZ(): number;
   /** 끝점 스냅 후보 (x, y, 화면에 보일 z) */
   snapPoints(): readonly (readonly [number, number, number])[];
+  /** 옆에서 보이는 레벨 면 (화면 기준으로 움직일 때) */
+  levelLines?(): readonly SnapLine[];
   /** 대칭축으로 고를 수 있는 직선 변 */
   axisEdges(): readonly AxisEdge[];
   /** 미리보기 (null이면 지움) */
@@ -64,7 +67,7 @@ export class TransformTool {
   private anchor: Point2 | null = null;
   /** 기준점이 작업면에서 떨어진 높이 (다른 꼭짓점에 스냅했을 때). 뷰를 돌려 작업면이 바뀌면 필요하다 */
   private anchorW = 0;
-  private cursor: { p: Point2; snap: boolean; w: number } | null = null;
+  private cursor: { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null = null;
   private hoverAxis: AxisEdge | null = null;
   private readonly group = new THREE.Group();
   private lastMouse = { x: 200, y: 200 };
@@ -135,7 +138,7 @@ export class TransformTool {
   }
 
   // ───────── 점 찍기 (끝점 스냅 · Ortho · 스냅 증분) ─────────
-  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number } | null {
+  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null {
     const z = this.host.planeZ();
     const hit = this.host.vp.planePoint(ev, z);
     if (!hit) return null;
@@ -156,7 +159,9 @@ export class TransformTool {
     }
     const inc = this.host.snapIncrement();
     const a = this.anchor;
+    let line: LineSnap | null = null;
     if (!snap) {
+      let ortho: number | null = null;
       if (!a) p = [roundTo(p[0], inc), roundTo(p[1], inc)];
       else {
         const dx = p[0] - a[0];
@@ -165,15 +170,26 @@ export class TransformTool {
         let ang = raw;
         if (this.host.ortho() !== ev.shiftKey) {
           const nn = Math.round(raw / (Math.PI / 4)) * (Math.PI / 4);
-          if (Math.abs(raw - nn) < ORTHO_TOL) ang = nn;
+          if (Math.abs(raw - nn) < ORTHO_TOL) ortho = ang = nn;
         }
         const len = roundTo(Math.hypot(dx, dy) * Math.cos(raw - ang), inc);
         p = [roundTo(a[0] + len * Math.cos(ang), 0), roundTo(a[1] + len * Math.sin(ang), 0)];
         if (Math.abs(Math.sin(ang)) < 1e-9) p[1] = a[1];
         if (Math.abs(Math.cos(ang)) < 1e-9) p[0] = a[0];
       }
+      line = snapToLines({
+        lines: this.host.levelLines?.() ?? [],
+        mouse: m,
+        at: [hit.x, hit.y],
+        toScreen: (q) => this.host.vp.toScreen(q[0], q[1], z),
+        anchor: a,
+        ortho,
+        increment: inc,
+        skipAnchorLine: true,
+      });
+      if (line) p = [roundTo(line.p[0], 0), roundTo(line.p[1], 0)];
     }
-    return { p, snap, w };
+    return { p, snap, w, line };
   }
 
   private axisAt(ev: PointerEvent): AxisEdge | null {
@@ -361,7 +377,12 @@ export class TransformTool {
       const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);
       this.line([[a0[0] - dx * F, a0[1] - dy * F], [a0[0] + dx * F, a0[1] + dy * F]], z, true, 0.6);
     }
-    const snap = this.cursor?.snap ? this.cursor.p : null;
+    const ls = this.cursor?.line;
+    if (ls && c) {
+      if (ls.line.infinite) this.line([[c[0] - 1e5, c[1]], [c[0] + 1e5, c[1]]], z, true, 0.45);
+      labels.push(lineSnapLabel(ls, c, z));
+    }
+    const snap = this.cursor?.snap || ls ? this.cursor!.p : null;
     this.host.overlays.set(labels, snap ? [snap[0], snap[1], z] : null);
     this.host.vp.requestRender();
   }

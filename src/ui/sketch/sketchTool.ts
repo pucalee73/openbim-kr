@@ -8,6 +8,7 @@
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
+import { snapToLines, type LineSnap, type SnapLine } from '../../geometry/lineSnap';
 import { CommandError, type CommandResult } from '../../commands/types';
 import { t, tf, type TermKey } from '../../i18n';
 import {
@@ -68,7 +69,7 @@ import type { Point2, ProfileArc, SweepPath } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
-import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
+import { lineSnapLabel, parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
 import type { Viewport } from '../viewport';
 import { addHighlight } from '../highlight';
 import {
@@ -123,6 +124,8 @@ export interface SketchHost {
   elementSnapPoints(): Point2[];
   /** 다른 요소의 모서리 (선 선택) */
   elementEdges(): PickEdge[];
+  /** 옆에서 보이는 레벨 면 (수직 작업면) */
+  levelLines?(): readonly SnapLine[];
   /** 선 선택: 지금 뷰에서 보이는 높이 범위 (평면도의 절단면, 단면 상자). 없으면 전부 */
   visibleZ?(): readonly [number, number] | null;
   /** 선 선택이 작업면 높이를 바꿨을 때 (절대 높이) */
@@ -203,11 +206,15 @@ interface PickHit {
   readonly z: number | null;
 }
 
+type ScreenXY = { x: number; y: number };
+
 interface Preview {
   p: Point2;
   snap: boolean;
   guide: { a: Point2; ang: number } | null;
   align: Point2 | null;
+  /** 선에 붙은 스냅 (직각·근처점) */
+  line: LineSnap | null;
 }
 
 const SK_COLOR = 0xc800c8;
@@ -652,6 +659,52 @@ export class SketchController {
     return this.host.elementSnapPoints();
   }
 
+  /** 스냅이 걸린 선을 연하게 강조 (레벨 면은 점선으로 끝까지) */
+  private snapHighlight(s: LineSnap): void {
+    const [a, b] = [s.line.seg[0]!, s.line.seg[1]!];
+    if (s.line.infinite) return this.line([[-1e5, a[1]], [1e5, a[1]]], { color: BLUE, dashed: true, opacity: 0.45 });
+    addHighlight(this.group, [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], this.z, 'hover', this.host.vp);
+  }
+
+  private edgeCache: { t: number; edges: PickEdge[] } | null = null;
+
+  /** 선 스냅 대상: 그린 선, 그리는 중인 선(마지막 변 빼고), 회전축, 작업면에 놓여 보이는 모델 모서리, 레벨 면 */
+  private snapLines(m: { x: number; y: number }, except?: (a: Point2, b: Point2) => boolean): SnapLine[] {
+    const s = except ? this.session.state : this.state;
+    const out: SnapLine[] = [];
+    const add = (l: Loop, closed: boolean, upTo = l.length) => {
+      for (let i = 0; i < (closed ? l.length : upTo - 1); i++) {
+        const [a, b] = [l[i]!, xy(l[(i + 1) % l.length]!)];
+        if (!except?.(xy(a), b)) out.push({ seg: [a, b] });
+      }
+    };
+    for (const l of s.loops) add(l, true);
+    for (const l of s.opens) add(l, false);
+    add(s.chain, false, s.chain.length - 1);
+    if (s.axis) out.push({ seg: [...s.axis] });
+    // 모델 모서리는 움직일 때마다 모으지 않게 잠깐 담아 둔다
+    const now = performance.now();
+    if (!this.edgeCache || now - this.edgeCache.t > 500) this.edgeCache = { t: now, edges: this.host.elementEdges() };
+    const z = this.z;
+    for (const e of this.edgeCache.edges) {
+      // 높이가 다른 모서리는 이 뷰에서 작업면에 내린 선과 겹쳐 보일 때만 (평면도)
+      const seen = e.zs.some((ez) => {
+        if (Math.abs(ez - z) < 0.02) return true;
+        const p = e.seg[0]!;
+        const [q, r] = [this.host.vp.toScreen(p[0], p[1], ez), this.host.vp.toScreen(p[0], p[1], z)];
+        return Math.hypot(q.x - r.x, q.y - r.y) < 2;
+      });
+      if (seen) out.push({ seg: e.seg });
+    }
+    out.push(...(this.host.levelLines?.() ?? []));
+    // 화면에서 마우스와 멀리 떨어진 직선은 미리 뺀다
+    return out.filter((l) => {
+      if (l.infinite || bulgeOf(l.seg[0]!)) return true;
+      const [a, b] = [l.seg[0]!, l.seg[1]!].map((p) => this.host.vp.toScreen(p[0], p[1], z)) as [ScreenXY, ScreenXY];
+      return m.x > Math.min(a.x, b.x) - 9 && m.x < Math.max(a.x, b.x) + 9 && m.y > Math.min(a.y, b.y) - 9 && m.y < Math.max(a.y, b.y) + 9;
+    });
+  }
+
   private sketchPoint(ev: PointerEvent | MouseEvent): Preview | null {
     const hit = this.host.vp.planePoint(ev, this.z);
     if (!hit) return null;
@@ -671,11 +724,29 @@ export class SketchController {
     }
     let guide: Preview['guide'] = null;
     let align: Point2 | null = null;
+    let line: LineSnap | null = null;
     const a = this.anchor();
     const inc = this.host.snapIncrement();
+    /** 선 스냅. 호의 볼록한 정도·중심각을 정하는 마지막 점에는 쓰지 않는다 */
+    const toLine = (ortho: number | null): boolean => {
+      if (this.state.arcEnd || this.state.arcStart) return false;
+      line = snapToLines({
+        lines: this.snapLines(m),
+        mouse: m,
+        at: [hit.x, hit.y],
+        toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z),
+        anchor: this.lineLike() ? a : null,
+        ortho,
+        increment: inc,
+        skipAnchorLine: this.tool !== 'arc',
+      });
+      if (line) p = [roundTo(line.p[0], 0), roundTo(line.p[1], 0)];
+      return !!line;
+    };
     if (!snap) {
-      if (!a) p = [roundTo(p[0], inc), roundTo(p[1], inc)];
-      else if (this.lineLike()) {
+      if (!a) {
+        if (!toLine(null)) p = [roundTo(p[0], inc), roundTo(p[1], inc)];
+      } else if (this.lineLike()) {
         const dx = p[0] - a[0];
         const dy = p[1] - a[1];
         const L = Math.hypot(dx, dy);
@@ -716,11 +787,16 @@ export class SketchController {
         }
         p = [roundTo(p[0], 0), roundTo(p[1], 0)];
         if (snapped) guide = { a, ang };
-      } else {
+        if (toLine(snapped ? ang : null)) {
+          align = null;
+          // Ortho 방향을 벗어난 직각점이면 안내선은 지운다
+          if (Math.abs((p[0] - a[0]) * Math.sin(ang) - (p[1] - a[1]) * Math.cos(ang)) > 0.05) guide = null;
+        }
+      } else if (!toLine(null)) {
         p = [roundTo(a[0] + roundTo(p[0] - a[0], inc), 0), roundTo(a[1] + roundTo(p[1] - a[1], inc), 0)];
       }
     }
-    return { p, snap, guide, align };
+    return { p, snap, guide, align, line };
   }
 
   // ───────── 점 추가 ─────────
@@ -1276,7 +1352,12 @@ export class SketchController {
           }
         }
       }
-      p = [ax ? p[0] : roundTo(p[0], inc), ay ? p[1] : roundTo(p[1], inc)];
+      const old = xy(pts[d.vi]!);
+      const on =
+        ax || ay
+          ? null
+          : snapToLines({ lines: this.snapLines(m, (a, b) => samePoint(a, old) || samePoint(b, old)), mouse: m, at: p, toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z), increment: inc });
+      p = on ? on.p : [ax ? p[0] : roundTo(p[0], inc), ay ? p[1] : roundTo(p[1], inc)];
     }
     return [roundTo(p[0], 0), roundTo(p[1], 0)];
   }
@@ -1936,6 +2017,11 @@ export class SketchController {
     if (pv && this.tool !== 'modify') verts.push(pv.p);
     this.points(verts, SK_COLOR, 5);
     if (pv?.snap) snap = pv.p;
+    if (pv?.line) {
+      snap = pv.p;
+      labels.push(lineSnapLabel(pv.line, pv.p, this.z));
+      if (pv.line.kind === 'perp' || pv.line.kind === 'near') this.snapHighlight(pv.line);
+    }
 
     this.host.overlays.set(labels, snap ? [snap[0], snap[1], this.z] : null);
     this.host.vp.requestRender();

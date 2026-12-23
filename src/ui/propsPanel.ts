@@ -198,7 +198,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   out.push(
     help(
       t('help.sketch.number'),
-      t('help.sketch.ortho'),
+      t('help.sketch.ortho'), t('help.sketch.lineSnap'),
       t('help.sketch.close'),
       t('help.sketch.arc'),
       t('help.sketch.arcMore'),
