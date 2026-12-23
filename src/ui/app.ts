@@ -32,15 +32,18 @@ import { normalizeProfile, profileArea } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
 import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey } from './propsPanel';
 import { Ribbon } from './ribbon';
-import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool } from './sketch/sketchTool';
+import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool, type SketchDraft } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { EdgePicker } from './edgePicker';
 import { commonPlane, edgeOnPlane, edgesToCurves, edgesToPath3d, type ModelEdge } from '../geometry/modelEdges';
 import { Path3DTool } from './path3dTool';
 import { path3dStartFrame } from '../geometry/path3d';
-import { FileAccess } from './fileAccess';
+import { FileAccess, type Handle } from './fileAccess';
 import { askUnsaved } from './unsavedDialog';
-import { OBM_EXT, ObmError, packObm, unpackObm } from '../io/obm';
+import { OBM_EXT, ObmError, packObm, unpackObm, readModel } from '../io/obm';
+import { DRAFT_EDIT_VERSION, DraftBox, type Draft } from '../io/drafts';
+import { Autosave, type DraftContent } from './recovery/autosave';
+import { askRecover } from './recovery/recoverDialog';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -55,6 +58,18 @@ const KEY_COMMANDS: Record<string, string> = {
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
+
+/** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
+interface EditDraft {
+  readonly viewId: GlobalId | null;
+  readonly levelId: GlobalId | null;
+  readonly cam: { readonly theta: number; readonly phi: number; readonly target: Vec3; readonly halfHeight: number };
+  readonly inPlace?: { readonly editingId: GlobalId | null; readonly forms: readonly DraftForm[]; readonly selected: GlobalId | null };
+  /** 형상 스케치면 그 작업 (editingId는 쓰지 않음) */
+  readonly job?: FormJob;
+  readonly sketch?: SketchDraft & { readonly editingId: GlobalId | null };
+  readonly path3d?: { readonly path: Path3D; readonly drawing: boolean };
+}
 
 interface Cam {
   theta: number;
@@ -142,6 +157,10 @@ export class App {
   /** 마지막으로 저장했거나 연 상태 — 지금 모델과 다르면 "저장 안 됨" */
   private savedDoc!: ModelDoc;
   private fileBusy = false;
+  /** 자동 저장 (이 브라우저의 보관함) */
+  private readonly drafts = new DraftBox<EditDraft>();
+  private autosave!: Autosave<EditDraft>;
+  private autosaveWarned = false;
   private linkDialog!: LinkDialog;
   /** 클로드(MCP) 연결. 사용자가 켰을 때만 */
   private link!: ClaudeLink;
@@ -287,6 +306,22 @@ export class App {
     window.addEventListener('beforeunload', (e) => {
       if (this.dirty || this.sketch || this.inPlace) e.preventDefault();
     });
+    this.autosave = new Autosave(this.drafts, {
+      stamp: () => {
+        const sk = this.sketch;
+        const op = this.op instanceof Path3DTool ? this.op : null;
+        const sp = this.savedDoc.entities;
+        return [this.store.doc.entities, sp, this.fileName, this.inPlace?.session.state, sk?.session.state, sk?.height, sk?.baseOffset, sk?.angles.start, sk?.angles.end, sk?.z, op?.points, op?.closed];
+      },
+      content: () => this.draftContent(),
+      saved: (at) => this.ribbon.setAutosave(at),
+      failed: (e) => {
+        console.warn('자동 저장 실패', e);
+        this.ribbon.setAutosave(null);
+        if (!this.autosaveWarned) this.toast(t('recover.failed'));
+        this.autosaveWarned = true;
+      },
+    });
     // .obm 파일을 창에 끌어다 놓아 열기
     window.addEventListener('dragover', (e) => e.preventDefault());
     window.addEventListener('drop', (e) => {
@@ -295,6 +330,105 @@ export class App {
       if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
     });
     this.refresh();
+    void this.offerRecovery();
+  }
+
+  // ───────── 자동 저장 · 복구 ─────────
+  /** 저장 안 한 것이 없으면 null */
+  private draftContent(): DraftContent<EditDraft> | null {
+    const { sketch: sk, inPlace: ip } = this;
+    const path = this.op instanceof Path3DTool ? this.op.draft : null;
+    const editing = !!(ip?.session.canUndo || sk?.session.canUndo || path?.path.points.length);
+    if (!this.dirty && !editing) return null;
+    const cam = this.viewBefore?.cam ?? this.camNow();
+    const edit: EditDraft = {
+      viewId: this.viewBefore?.viewId ?? this.activeView()?.id ?? null,
+      levelId: this.activeLevelId,
+      cam: { theta: cam.theta, phi: cam.phi, target: cam.target.toArray(), halfHeight: cam.halfHeight },
+      ...(ip ? { inPlace: { editingId: ip.editingId, forms: ip.forms, selected: ip.selected } } : {}),
+      ...(this.formJob && (sk || path) ? { job: this.formJob } : {}),
+      ...(sk ? { sketch: { ...sk.draft, editingId: sk.editingId } } : {}),
+      ...(path ? { path3d: path } : {}),
+    };
+    return { fileName: this.fileName, dirty: this.dirty, doc: this.store.doc, ...(this.files.current ? { handle: this.files.current } : {}), edit };
+  }
+
+  /** 시작할 때: 주인을 잃은 초안(죽거나 닫힌 탭의 작업)이 있으면 묻는다 */
+  private async offerRecovery(): Promise<void> {
+    try {
+      await this.drafts.own();
+      const list = await this.drafts.orphans();
+      if (!list.length) return;
+      const items = list.map((d) => ({ id: d.id, name: d.fileName ?? t('file.untitled'), savedAt: d.savedAt, detail: draftDetail(d) }));
+      const id = await askRecover(this.vpHost.parentElement!, items, (x) => this.drafts.remove(x));
+      const d = list.find((x) => x.id === id);
+      if (!d) return;
+      if (!(await this.drafts.own(d.id))) return this.toast(t('recover.taken'));
+      this.restoreDraft(d);
+    } catch (e) {
+      console.warn('자동 저장 보관함을 쓸 수 없음', e);
+    } finally {
+      this.autosave.paused = false;
+      this.autosave.touch();
+    }
+  }
+
+  private restoreDraft(d: Draft<EditDraft>): void {
+    let doc: ModelDoc;
+    try {
+      doc = readModel(d.doc);
+    } catch (e) {
+      console.warn('복구 실패', e);
+      return this.toast(t('recover.broken'));
+    }
+    this.autosave.adopt();
+    this.loadDoc(doc, d.fileName);
+    // 파일에 저장한 상태가 아니다
+    if (d.dirty) this.savedDoc = { ...doc, entities: {} };
+    this.files.adopt((d.handle as Handle | undefined) ?? null);
+    let whole = d.editVersion === DRAFT_EDIT_VERSION;
+    if (whole && d.edit) {
+      try {
+        this.restoreEdit(d.edit);
+      } catch (e) {
+        // 편집 상태만 못 되살리면 모델이라도
+        console.warn('편집 상태 복구 실패', e);
+        whole = false;
+        this.endOp();
+        if (this.sketch) this.cancelSketch();
+        if (this.inPlace) this.cancelInPlace();
+      }
+    }
+    this.refresh();
+    this.toast(t(whole ? 'recover.done' : 'recover.modelOnly'));
+  }
+
+  private restoreEdit(e: EditDraft): void {
+    const q = this.store.query();
+    if (e.levelId && q.get(e.levelId, 'level')) this.activeLevelId = e.levelId;
+    if (e.viewId && e.viewId !== this.activeView()?.id && q.get(e.viewId, 'view')) this.openView(e.viewId);
+    const vw = this.viewport.view;
+    vw.theta = e.cam.theta;
+    vw.phi = e.cam.phi;
+    vw.target.set(...e.cam.target);
+    vw.halfHeight = e.cam.halfHeight;
+    this.viewport.updateCamera();
+    this.fitWhenReady = false;
+    if (e.inPlace) {
+      this.enterInPlace(e.inPlace.editingId);
+      const ip = this.inPlace;
+      if (!ip) throw new Error('인플레이스 편집을 열 수 없음');
+      ip.restore(e.inPlace.forms);
+      if (e.job && e.path3d) {
+        this.drawPath3d(e.job, e.path3d.path);
+        if (e.path3d.drawing && this.op instanceof Path3DTool) this.op.resume();
+      } else if (e.job && e.sketch) this.openFormSketch(e.job);
+      else ip.select(e.inPlace.selected);
+    } else if (e.sketch) this.enterSketch(e.sketch.editingId);
+    if (e.sketch) {
+      if (!this.sketch) throw new Error('스케치를 열 수 없음');
+      this.sketch.restore(e.sketch);
+    }
   }
 
   // ───────── 명령 ─────────
@@ -427,7 +561,6 @@ export class App {
   async newFile(): Promise<void> {
     if (this.fileBlocked() || !(await this.confirmLeave())) return;
     this.loadDoc(createEmptyModel(), null);
-    this.files.adopt(null);
     this.toast(t('msg.fileNew'));
   }
 
@@ -443,6 +576,7 @@ export class App {
     this.lastBox.clear();
     this.savedDoc = doc;
     this.fileName = name;
+    this.files.adopt(null);
     this.store.reset(doc);
     const vw = this.viewport.view;
     this.viewport.stopAnimation();
@@ -457,6 +591,7 @@ export class App {
 
   // ───────── 상태 표시 ─────────
   refresh(): void {
+    this.autosave.touch();
     this.applyView();
     const sk = this.sketch;
     const ip = this.inPlace;
@@ -2078,6 +2213,17 @@ const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly 
 function simpleSolid(el: Element, registry: ParameterRegistry): KernelInfo | null {
   const f = needsKernel(el) ? undefined : elementForms(el, registry)[0];
   return f && f.kind === undefined ? { volume: Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), solids: 1 } : null;
+}
+
+/** 복구 목록의 설명: "요소 12개 · 모델 인플레이스 편집 중(형상 5개)" */
+function draftDetail(d: Draft<EditDraft>): string {
+  // 확인하기 전의 데이터다. 깨진 초안 하나 때문에 목록이 안 뜨면 안 된다
+  const n = Object.values(d.doc?.entities ?? {}).filter((x) => x?.kind === 'element').length;
+  const out = [tf('recover.elements', { n })];
+  if (d.edit?.inPlace) out.push(tf('recover.inPlace', { n: d.edit.inPlace.forms?.length ?? 0 }));
+  if (d.edit?.path3d) out.push(t('recover.path3d'));
+  else if (d.edit?.sketch) out.push(t('recover.sketch'));
+  return out.join(' · ');
 }
 
 /** 모델에서의 이동: 수평 변환 + 높이 */

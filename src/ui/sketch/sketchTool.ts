@@ -211,6 +211,16 @@ interface PickHit {
   readonly z: number | null;
 }
 
+/** 자동 저장하는 스케치 상태 */
+export interface SketchDraft {
+  readonly state: SketchState;
+  readonly tool: SketchTool;
+  readonly height: number;
+  readonly baseOffset: number;
+  readonly elevation: number;
+  readonly angles: { readonly start: number; readonly end: number };
+}
+
 type ScreenXY = { x: number; y: number };
 
 /** 선 분할에서 끊을 자리: 변과 그 위의 점, 붙은 스냅 */
@@ -402,6 +412,20 @@ export class SketchController {
 
   get setup(): SketchSetup {
     return this._setup;
+  }
+
+  /** 자동 저장에서 되살린 그리던 상태. 실행 취소하면 스케치를 열었을 때로 */
+  restore(d: SketchDraft): void {
+    this._setup = { ...this._setup, elevation: d.elevation };
+    this.height = d.height;
+    this.baseOffset = d.baseOffset;
+    this.angles = { ...d.angles };
+    this.session.apply(t('recover.step'), d.state);
+    this.tool = d.tool;
+    this.redraw();
+  }
+  get draft(): SketchDraft {
+    return { state: this.session.state, tool: this.tool, height: this.height, baseOffset: this.baseOffset, elevation: this.z, angles: { ...this.angles } };
   }
 
   /** 작업 기준면(레벨) 바꾸기. 새 스케치에서만 — 편집 중엔 요소의 레벨을 따른다. 그린 선은 평면 좌표 그대로 옮겨 간다 */

@@ -6,7 +6,7 @@ interface Writable {
   write(data: Uint8Array): Promise<void>;
   close(): Promise<void>;
 }
-interface Handle {
+export interface Handle {
   readonly name: string;
   getFile(): Promise<File>;
   createWritable(): Promise<Writable>;
@@ -33,6 +33,10 @@ export class FileAccess {
 
   adopt(handle: Handle | null): void {
     this.handle = handle;
+  }
+  /** 지금 파일의 손잡이 (자동 저장이 함께 보관 — 되살린 뒤에도 같은 파일에 저장) */
+  get current(): Handle | null {
+    return this.handle;
   }
 
   /**
