@@ -106,6 +106,7 @@ export const ICONS = {
   polygon: svg(p('M16 4l10.400 6v12L16 28 5.600 22V10z', SK, `stroke-width="2" ${fill(PINK)}`) + p('M16 16V4', GRAY, dash()) + pt(16, 16, INK) + pt(16, 4)),
   pick: svg(p('M4 7h17v14H4z', GRAY, fill('#f1f4f7')) + p('M4 21h17', SK, 'stroke-width="3"') + arrow(17, 14.500)),
   axis: svg(p('M16 3v26', GREEN, `stroke-width="2.200" ${dash('5 2.500 1 2.500')}`) + p('M8 19.500c0 2.300 3.600 4 8 4s8-1.700 8-4-2.200-3.400-5.200-3.900', BLUE, 'stroke-width="2"') + head(17.500, 15.400, 190, BLUE)),
+  refPlane: svg(p('M5.500 24L26.500 8', '#2b8a3e', `stroke-width="2" ${dash('5 2.800')}`) + `<circle cx="5" cy="24.400" r="2.600" fill="#fff" stroke="#2b8a3e" stroke-width="1.600"/><circle cx="27" cy="7.600" r="2.600" fill="#fff" stroke="#2b8a3e" stroke-width="1.600"/>`),
   plane: svg(p('M3.500 21.500L12 11h17l-8.500 10.500z', BLUE, fill(SKY)) + p('M10 21.500V5l12 4.500v12', '', `${fill('#fff')} fill-opacity=".75"`) + p('M10 21.500h12', INK, 'stroke-width="2.200"')),
   pickEdges: svg(box(15, 4, 11, 11, SOLID) + p('M4 9.500L15 15l11-5.500', BLUE, 'stroke-width="3.200"') + arrow(18.500, 17)),
   path3d: svg(p('M4 24.500v4M11 24.500v4M20.500 10v18.500M28 10v18.500', GRAY, dash('2 2')) + p('M2.500 28.500h27', GRAY) + p('M4 22h7L20.500 8H28', SK, 'stroke-width="2.200"') + pt(4, 22) + pt(11, 22) + pt(20.500, 8) + pt(28, 8)),

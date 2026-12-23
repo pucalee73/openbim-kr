@@ -179,6 +179,8 @@ export interface FormSketchInfo {
   readonly kind: FormSketchKind;
   /** 수평 작업면이 아니면 true (속성창 표시용) */
   readonly vertical?: boolean;
+  /** 작업면 이름 (참조 평면·면 선택 등, 속성창 표시용) */
+  readonly planeName?: string;
 }
 
 /** 스케치 [완료]로 얻은 프로파일 (명령 인자와 같은 모양) */

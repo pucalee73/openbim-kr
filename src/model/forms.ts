@@ -15,7 +15,7 @@ import {
   type PlaneTransform,
   type ProfileProblem,
 } from './profile';
-import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, WorkPlane } from './types';
+import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import { roundInput } from './units';
 
 export function elementForms(el: Element, registry: ParameterRegistry): SolidForm[] {
@@ -30,6 +30,7 @@ export const isExtrusionSolid = (f: SolidForm): f is ExtrusionSolid => f.kind ==
 /** 저장한 형상 → 커널 형상 */
 export function solidForm(f: InPlaceForm): SolidForm {
   const base = { void: !!f.void, profile: f.profile };
+  if (f.kind === 'extrude') return { ...base, kind: 'extrude', plane: f.plane, ...formSpan(f) };
   if (f.kind === 'revolve') return { ...base, kind: 'revolve', plane: f.plane, axis: f.axis, angle0: Math.min(f.startAngle, f.endAngle), angle1: Math.max(f.startAngle, f.endAngle) };
   if (f.kind === 'sweep') return { ...base, kind: 'sweep', plane: f.plane, path: f.path };
   if (f.kind === 'sweep3d') return { ...base, kind: 'sweep3d', path: f.path };
@@ -52,13 +53,14 @@ export function formKeyPoints(f: SolidForm): Vec3[] {
     return [...f.path.points, ...profile.map((p) => toWorld(sf, p))];
   }
   const pf = planeFrame(f.plane);
+  if (f.kind === 'extrude') return [f.z0, f.z1].flatMap((z) => profile.map((p) => toWorld(pf, p, z)));
   if (f.kind === 'revolve') return [...f.axis, ...profile].map((p) => toWorld(pf, p));
   const sf = sweepProfileFrame(f.plane, f.path);
   return [...f.path.points.map((p) => toWorld(pf, p)), ...profile.map((p) => toWorld(sf, p))];
 }
 
 // ───────── 이동 · 대칭 ─────────
-/** 형상 하나를 평면 변환 (id 유지). 수직 작업면은 면의 선만 옮기면 안의 좌표는 그대로다 */
+/** 형상 하나를 평면 변환 (id 유지). 수직·경사 작업면은 면만 옮기면 안의 좌표는 그대로다 */
 export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
   if (isExtrusionForm(f)) return { ...f, profile: transformProfile(f.profile, T) };
   const flip = T.kind === 'mirror';
@@ -68,7 +70,8 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
   };
   if (f.kind === 'sweep3d') return transform3d(f, T);
   const horizontal = 'z' in f.plane;
-  const plane: WorkPlane = 'z' in f.plane ? f.plane : { line: T.kind === 'rotate' ? turnedLine(f.plane.line, T, rp) : [rp(f.plane.line[0]), rp(f.plane.line[1])] };
+  const plane: WorkPlane = 'z' in f.plane ? f.plane : 'origin' in f.plane ? movedTilted(f.plane, T) : { line: T.kind === 'rotate' ? turnedLine(f.plane.line, T, rp) : [rp(f.plane.line[0]), rp(f.plane.line[1])] };
+  if (f.kind === 'extrude') return { ...f, plane, profile: horizontal ? transformProfile(f.profile, T) : f.profile, ...(flip && !horizontal ? { start: -f.start || 0, end: -f.end || 0 } : {}) }; // 대칭한 수직·경사면은 법선이 뒤집힌다
   if (f.kind === 'revolve') {
     const [a, b]: readonly [Point2, Point2] = horizontal ? [rp(f.axis[0]), rp(f.axis[1])] : f.axis;
     // 대칭이면 도는 방향이 뒤집힌다 — 축의 두 끝을 바꾸면 각도는 그대로 둘 수 있다
@@ -80,6 +83,17 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
     : f.path;
   // 단면의 x는 "진행 방향의 오른쪽"이라 대칭이면 좌우가 바뀐다
   return { ...f, plane, path, profile: flip ? transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : f.profile };
+}
+
+/** 경사 작업면을 평면 변환. 대칭이면 면 안의 좌표가 그대로이도록 법선을 뒤집는다(수직면과 같은 규칙) */
+function movedTilted(p: TiltedPlane, T: PlaneTransform): TiltedPlane {
+  const o = transformPoint([0, 0], T);
+  const dir = (d: Point3, s = 1): Point3 => {
+    const q = transformPoint([d[0], d[1]], T);
+    return [s * (q[0] - o[0]) || 0, s * (q[1] - o[1]) || 0, s * d[2] || 0];
+  };
+  const [x, y] = transformPoint([p.origin[0], p.origin[1]], T);
+  return { origin: [x, y, p.origin[2]], normal: dir(p.normal, T.kind === 'mirror' ? -1 : 1), xDir: dir(p.xDir) };
 }
 
 /** 돌린 작업면의 선. 둘째 점은 방향만 뜻하므로 멀리 잡아 0.01 반올림으로 각도가 틀어지지 않게 한다 */
@@ -99,7 +113,9 @@ export function raiseForm(f: InPlaceForm, dz: number): InPlaceForm {
     return { ...f, path: { ...f.path, points: f.path.points.map(up), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1], a.mid[2] + dz] as const })) } : {}) } };
   }
   if ('z' in f.plane) return { ...f, plane: { z: roundInput(f.plane.z + dz) } };
+  if ('origin' in f.plane) return { ...f, plane: { ...f.plane, origin: [f.plane.origin[0], f.plane.origin[1], f.plane.origin[2] + dz] as const } };
   const up = (p: Point2): Point2 => [p[0], roundInput(p[1] + dz)];
+  if (f.kind === 'extrude') return { ...f, profile: transformProfile(f.profile, { kind: 'move', d: [0, dz] }) };
   if (f.kind === 'revolve') return { ...f, axis: [up(f.axis[0]), up(f.axis[1])] as const, profile: transformProfile(f.profile, { kind: 'move', d: [0, dz] }) };
   return { ...f, path: { ...f.path, points: f.path.points.map(up), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1] + dz] as const })) } : {}) } };
 }
@@ -130,6 +146,13 @@ function transform3d(f: Sweep3DForm, T: PlaneTransform): Sweep3DForm {
 // ───────── 검사 ─────────
 export function checkPlane(plane: WorkPlane): ProfileProblem | null {
   if (plane && 'z' in plane) return Number.isFinite(plane.z) ? null : ['inPlace.plane', '작업면 높이가 유한한 숫자가 아님'];
+  if (plane && 'origin' in plane) {
+    const { origin, normal, xDir } = plane;
+    const ok = [origin, normal, xDir].every((p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite));
+    if (!ok || Math.abs(Math.hypot(...normal) - 1) > 1e-6 || Math.abs(Math.hypot(...xDir) - 1) > 1e-6 || Math.abs(dot3(normal, xDir)) > 1e-6)
+      return ['inPlace.plane', '작업면의 법선과 X축은 서로 수직인 단위 벡터여야 함'];
+    return null;
+  }
   const l = plane?.line;
   if (!Array.isArray(l) || l.length !== 2 || !l.every((p) => Array.isArray(p) && p.length === 2 && p.every(Number.isFinite))) return ['inPlace.plane', '작업면이 잘못됨'];
   return Math.hypot(l[1]![0] - l[0]![0], l[1]![1] - l[0]![1]) < 0.01 ? ['inPlace.plane', '작업면 선의 두 점이 같음'] : null;

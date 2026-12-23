@@ -115,6 +115,11 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
   if (f.kind === 'revolve') return revolve(k, f);
   if (f.kind === 'sweep') return sweep(k, f);
   if (f.kind === 'sweep3d') return sweep3d(k, f);
+  if (f.kind === 'extrude') {
+    const pf = planeFrame(f.plane);
+    const h = f.z1 - f.z0;
+    return k.extrude(profileFace(k, f.profile, { ...pf, o: toWorld(pf, [0, 0], f.z0) }), pf.w[0] * h, pf.w[1] * h, pf.w[2] * h);
+  }
   return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
 }
 

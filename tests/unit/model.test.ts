@@ -161,7 +161,7 @@ describe('JSON 스키마', () => {
     const { doc, element } = sampleModel();
     expect(schemaValid(patch(doc, { ...element, color: 'red' } as unknown as Element))).toBe(false);
     expect(schemaValid({ ...doc, projectId: 'abc' })).toBe(false);
-    expect(schemaValid({ ...doc, version: 1 })).toBe(false);
+    expect(schemaValid({ ...doc, version: 2 })).toBe(false);
   });
 });
 

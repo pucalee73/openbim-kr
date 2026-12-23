@@ -129,6 +129,7 @@ export class ToolHost {
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
       types: q.all('type').map((x) => ({ id: x.id, name: x.name })),
+      refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
       views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.id === app.activeView()?.id ? { open: true } : {}) })),
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),

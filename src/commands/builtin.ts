@@ -1,11 +1,11 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { transformForm } from '../model/forms';
 import { tf } from '../i18n';
-import { defaultLevelName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import type { Element, Entity, ParamValue, Point2, Profile, ProfileArc } from '../model/types';
+import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -439,10 +439,12 @@ export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: Gl
 // ── 모델 인플레이스 (레빗 "모델 인플레이스": 솔리드·보이드 익스트루전 + 불리언) ──
 const num: JsonSchema = { type: 'number' };
 const twoPoints: JsonSchema = { type: 'array', prefixItems: [point2, point2], items: false, minItems: 2 };
+const xyz: JsonSchema = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const workPlane: JsonSchema = {
   oneOf: [
     { type: 'object', properties: { z: num }, required: ['z'], additionalProperties: false },
     { type: 'object', properties: { line: twoPoints }, required: ['line'], additionalProperties: false },
+    { type: 'object', properties: { origin: xyz, normal: xyz, xDir: xyz }, required: ['origin', 'normal'], additionalProperties: false },
   ],
 };
 const sweepPath: JsonSchema = {
@@ -451,7 +453,6 @@ const sweepPath: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
-const xyz: JsonSchema = { type: 'array', items: num, minItems: 3, maxItems: 3 };
 const path3d: JsonSchema = {
   type: 'object',
   properties: {
@@ -469,6 +470,7 @@ const inPlaceForms: JsonSchema = {
   items: {
     oneOf: [
       { type: 'object', properties: { ...formBase, start: num, end: num }, required: ['profile', 'end'], additionalProperties: false },
+      { type: 'object', properties: { ...formBase, kind: { const: 'extrude' }, plane: workPlane, start: num, end: num }, required: ['kind', 'profile', 'plane', 'end'], additionalProperties: false },
       {
         type: 'object',
         properties: { ...formBase, kind: { const: 'revolve' }, plane: workPlane, axis: twoPoints, startAngle: num, endAngle: num },
@@ -492,7 +494,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "revolve"는 작업면(plane: {z} 수평면 높이 또는 {line:[점,점]} 두 점을 지나는 수직면, 좌표 x = 첫 점에서 거리·y = 높이)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank },
@@ -671,6 +673,69 @@ const point3: JsonSchema = { type: 'array', items: { type: 'number' }, minItems:
 const roundLine = (l: readonly [Point2, Point2]): [Point2, Point2] => [[roundInput(l[0][0]), roundInput(l[0][1])], [roundInput(l[1][0]), roundInput(l[1][1])]];
 const normalAngle = (a: number) => roundInput(((a % 360) + 360) % 360) % 360;
 
+// ── 참조 평면 (레빗 "참조 평면") ──
+const line3: JsonSchema = { type: 'array', prefixItems: [xyz, xyz], items: false, minItems: 2 };
+type Line3 = [Point3, Point3];
+const roundLine3 = (l: Readonly<Line3>): Line3 => l.map((p) => p.map((v) => roundInput(v)) as unknown as Point3) as Line3;
+
+export interface RefPlaneCreateArgs {
+  /** 빼면 자리로 짓는다 */
+  name?: string;
+  /** 뷰에 그은 선의 두 끝 (절대 좌표) */
+  line: Line3;
+  /** 선을 미는 방향. 기본 [0,0,1] = 수직면 */
+  dir?: Point3;
+}
+
+export const refPlaneCreate = defineCommand<RefPlaneCreateArgs, { refPlaneId: GlobalId }>({
+  name: 'refPlane.create',
+  termKey: 'command.refPlane.create',
+  description:
+    '이름 붙은 참조 평면을 만든다. line([[x,y,z],[x,y,z]] 절대 좌표)을 dir 방향(기본 [0,0,1])으로 끝없이 민 면. 예: 평면에서 그은 수직면은 dir 생략, 높이 2400 수평면은 line [[0,0,2400],[5000,0,2400]]에 dir [0,1,0], 경사면은 두 끝의 z를 다르게. 화면에서 작업면을 이름으로 고를 때 쓴다.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, line: line3, dir: xyz }, required: ['line'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    const id = newId();
+    const line = roundLine3(args.line);
+    const d = args.dir ?? [0, 0, 1];
+    const L = Math.hypot(...d) || 1;
+    const dir: Point3 = Math.abs(L - 1) < 1e-12 ? [d[0], d[1], d[2]] : [d[0] / L, d[1] / L, d[2] / L];
+    const taken = (n: string) => tx.query().refPlanes().some((r) => r.name === n);
+    const given = args.name?.trim();
+    if (given && taken(given)) throw new CommandError('refPlane.nameTaken', `같은 이름의 참조 평면이 있음: ${given}`);
+    const base = given ?? defaultRefPlaneName({ line, dir });
+    tx.add({ kind: 'refPlane', id, name: !given && taken(base) ? `${base} · ${id.slice(0, 4)}` : base, line, dir });
+    return { refPlaneId: id };
+  },
+});
+
+export const refPlaneEdit = defineCommand<{ refPlaneId: GlobalId; name?: string; line?: Line3 }, null>({
+  name: 'refPlane.edit',
+  termKey: 'command.refPlane.edit',
+  description: '참조 평면의 이름(name)이나 선(line)을 바꾼다. 이미 그 평면에 그린 형상은 따라 움직이지 않는다.',
+  argsSchema: { type: 'object', properties: { refPlaneId: globalId, name: nonBlank, line: line3 }, required: ['refPlaneId'], additionalProperties: false },
+  run(args, { tx }) {
+    const r = tx.get(args.refPlaneId, 'refPlane');
+    if (!r) throw new CommandError('refPlane.notFound', `없는 참조 평면: ${args.refPlaneId}`);
+    const name = args.name?.trim() ?? r.name;
+    if (tx.query().refPlanes().some((x) => x.id !== r.id && x.name === name)) throw new CommandError('refPlane.nameTaken', `같은 이름의 참조 평면이 있음: ${name}`);
+    tx.put({ ...r, name, line: args.line ? roundLine3(args.line) : r.line });
+    return null;
+  },
+});
+
+export const refPlaneDelete = defineCommand<{ refPlaneId: GlobalId }, null>({
+  name: 'refPlane.delete',
+  termKey: 'command.refPlane.delete',
+  description: '참조 평면을 지운다. 그 평면에 그린 형상은 그대로 남는다.',
+  argsSchema: { type: 'object', properties: { refPlaneId: globalId }, required: ['refPlaneId'], additionalProperties: false },
+  run(args, { tx }) {
+    const r = tx.get(args.refPlaneId, 'refPlane');
+    if (!r) throw new CommandError('refPlane.notFound', `없는 참조 평면: ${args.refPlaneId}`);
+    tx.remove(r.id);
+    return null;
+  },
+});
+
 export interface ViewCreateArgs {
   viewType: 'section' | 'elevation';
   /** 빼면 자리(단면도)나 방향(입면도)으로 짓는다 */
@@ -819,6 +884,9 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   viewCreate,
   viewEdit,
   viewDelete,
+  refPlaneCreate,
+  refPlaneEdit,
+  refPlaneDelete,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

@@ -17,7 +17,7 @@ import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/ke
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
-import type { ExtrusionForm, InPlaceForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
+import type { ExtrusionForm, InPlaceForm, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { formShape, kernelGeometry, kernelMesh, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
@@ -51,7 +51,9 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
   ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
-  ...(f.kind === 'revolve'
+  ...(f.kind === 'extrude'
+    ? { kind: 'extrude', plane: f.plane, start: f.start, end: f.end }
+    : f.kind === 'revolve'
     ? { kind: 'revolve', plane: f.plane, axis: f.axis, startAngle: f.startAngle, endAngle: f.endAngle }
     : f.kind === 'sweep'
       ? { kind: 'sweep', plane: f.plane, path: f.path }
@@ -61,7 +63,7 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
 });
 
 /** 새 형상 (id 없이) */
-export type NewForm = Omit<ExtrusionForm, 'id'> | Omit<RevolveForm, 'id'> | Omit<SweepForm, 'id'> | Omit<Sweep3DForm, 'id'>;
+export type NewForm = Omit<ExtrusionForm, 'id'> | Omit<PlaneExtrusionForm, 'id'> | Omit<RevolveForm, 'id'> | Omit<SweepForm, 'id'> | Omit<Sweep3DForm, 'id'>;
 /** 속성창에서 바꾸는 값 */
 export interface FormChange {
   start?: number;
@@ -242,6 +244,11 @@ export class InPlaceEditor {
       const end = change.end ?? f.end;
       if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
       next = { ...rest, start, end, ...kind } as ExtrusionForm;
+    } else if (f.kind === 'extrude') {
+      const start = change.start ?? f.start;
+      const end = change.end ?? f.end;
+      if (end === start) return false;
+      next = { ...rest, start, end, ...kind } as PlaneExtrusionForm;
     } else if (f.kind === 'sweep3d') next = { ...rest, ...kind } as Sweep3DForm;
     else {
       const plane = change.planeZ !== undefined && 'z' in f.plane ? { z: change.planeZ } : f.plane;
@@ -352,7 +359,7 @@ export class InPlaceEditor {
         edges = new THREE.EdgesGeometry(geo, 15);
         z = s.baseZ;
       } else {
-        if (sel) this.drawGuide(f);
+        if (sel && f.kind !== 'extrude') this.drawGuide(f);
         const r = this.formSolid(f);
         if (!r) continue;
         geo = kernelGeometry(r);

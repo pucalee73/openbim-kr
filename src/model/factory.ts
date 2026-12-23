@@ -1,5 +1,6 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
 // 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
+import { refPlaneNormal } from '../geometry/workPlane';
 import { t, tf } from '../i18n';
 import { normalizeProfile, type HoleInput } from './profile';
 import { newGlobalId, type GlobalId } from './globalId';
@@ -13,6 +14,7 @@ import {
   type Path3D,
   type Point3,
   type WorkPlane,
+  type RefPlane,
   type PlanView,
   type ElevationView,
   type ElementType,
@@ -115,6 +117,18 @@ export function defaultSectionName([a, b]: readonly [Point2, Point2]): string {
   return tf('view.sectionName', { at: `${Math.round(deg * 10) / 10}° (${Math.round((a[0] + b[0]) / 2)}, ${Math.round((a[1] + b[1]) / 2)})` });
 }
 
+/** 참조 평면 이름: 순번 대신 자리로 — "참조 평면 X 3000", "참조 평면 Z 2400", 비스듬하면 각도 */
+export function defaultRefPlaneName(r: Pick<RefPlane, 'line' | 'dir'>): string {
+  const [a, b] = r.line;
+  const n = refPlaneNormal(r);
+  const axis = (['X', 'Y', 'Z'] as const).find((_, i) => Math.abs(n[i]!) > 1 - 1e-9);
+  if (axis) return tf('refPlane.name', { at: `${axis} ${roundInput(a['XYZ'.indexOf(axis)]!)}` });
+  const tilt = Math.round((Math.acos(Math.min(1, Math.abs(n[2]))) * 1800) / Math.PI) / 10;
+  if (tilt < 89.95) return tf('refPlane.nameTilted', { a: tilt });
+  const deg = ((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + 180) % 180;
+  return tf('refPlane.name', { at: `${Math.round(deg * 10) / 10}°` });
+}
+
 export interface NewLevelInput {
   buildingId: GlobalId;
   name: string;
@@ -174,7 +188,7 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
 }
 
 /** 모델 인플레이스 형상 입력 (명령 인자와 같은 모양) */
-export type InPlaceFormInput = ExtrusionFormInput | RevolveFormInput | SweepFormInput | Sweep3DFormInput;
+export type InPlaceFormInput = ExtrusionFormInput | PlaneExtrusionFormInput | RevolveFormInput | SweepFormInput | Sweep3DFormInput;
 
 interface FormInputBase {
   /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
@@ -190,9 +204,18 @@ export interface ExtrusionFormInput extends FormInputBase {
   start?: number;
   end: number;
 }
+/** 작업면 입력: 경사면의 normal은 단위 벡터가 아니어도 되고, xDir을 빼면 면 안의 수평 방향 */
+export type WorkPlaneInput = { readonly z: number } | { readonly line: readonly [Point2, Point2] } | { readonly origin: Point3; readonly normal: Point3; readonly xDir?: Point3 };
+export interface PlaneExtrusionFormInput extends FormInputBase {
+  kind: 'extrude';
+  plane: WorkPlaneInput;
+  /** 작업면에서 법선 방향으로. 시작 기본 0 */
+  start?: number;
+  end: number;
+}
 export interface RevolveFormInput extends FormInputBase {
   kind: 'revolve';
-  plane: WorkPlane;
+  plane: WorkPlaneInput;
   axis: readonly [Point2, Point2];
   /** 도. 기본 0 → 360 */
   startAngle?: number;
@@ -200,7 +223,7 @@ export interface RevolveFormInput extends FormInputBase {
 }
 export interface SweepFormInput extends FormInputBase {
   kind: 'sweep';
-  plane: WorkPlane;
+  plane: WorkPlaneInput;
   path: SweepPath;
 }
 
@@ -217,12 +240,32 @@ export interface Sweep3DFormInput extends FormInputBase {
 }
 
 const rp = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
-const normalizePlane = (p: WorkPlane): WorkPlane => ('z' in p ? { z: roundInput(p.z) } : { line: [rp(p.line[0]), rp(p.line[1])] });
+function normalizePlane(p: WorkPlaneInput): WorkPlane {
+  if ('z' in p) return { z: roundInput(p.z) };
+  if ('line' in p) return { line: [rp(p.line[0]), rp(p.line[1])] };
+  const unit = (v: Point3): Point3 => {
+    const l = Math.hypot(...v);
+    return Math.abs(l - 1) < 1e-12 || !l ? v : [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const normal = unit(p.normal);
+  const [nx, ny, nz] = normal;
+  const across: Point3 = Math.hypot(nx, ny) < 1e-9 ? [1, 0, 0] : [-ny, nx, 0];
+  let x = p.xDir ?? across;
+  const d = x[0] * nx + x[1] * ny + x[2] * nz;
+  if (Math.abs(d) > 1e-12) x = [x[0] - d * nx, x[1] - d * ny, x[2] - d * nz];
+  return { origin: [p.origin[0], p.origin[1], p.origin[2]], normal, xDir: unit(x) };
+}
 
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
     const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    if (f.kind === 'extrude') {
+      const plane = normalizePlane(f.plane);
+      const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];
+      // 수평면이면 보통 익스트루전과 같다
+      return 'z' in plane ? { ...base, start: roundInput(start + plane.z), end: roundInput(end + plane.z) } : { ...base, kind: 'extrude', plane, start, end };
+    }
     if (f.kind === 'revolve')
       return { ...base, kind: 'revolve', plane: normalizePlane(f.plane), axis: [rp(f.axis[0]), rp(f.axis[1])], startAngle: roundInput(f.startAngle ?? 0), endAngle: roundInput(f.endAngle ?? 360) };
     if (f.kind === 'sweep') {
