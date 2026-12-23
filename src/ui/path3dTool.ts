@@ -3,6 +3,7 @@
 // - 숫자: "길이"(커서 방향) · "x,y,z" · "@dx,dy,dz". 속성창 표에서 점마다 좌표를 고친다.
 // - Enter = 완료(단면으로), Esc·우클릭 = 그리기 멈춤 → 한 번 더 = 그만두기. 자체 실행 취소.
 import * as THREE from 'three';
+import { snapToLines, type LineSnap } from '../geometry/lineSnap';
 import { edgePolyline, type ModelEdge } from '../geometry/modelEdges';
 import { path3dPolyline, pathEdges } from '../geometry/path3d';
 import type { Vec3 } from '../geometry/workPlane';
@@ -11,7 +12,7 @@ import { checkPath3d } from '../model/forms';
 import type { Path3D, Point3 } from '../model/types';
 import { roundInput } from '../model/units';
 import { fmtS, roundTo } from './format';
-import { parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
+import { lineSnapLabel, parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
 import type { Viewport } from './viewport';
 
 export interface Path3DHost {
@@ -23,6 +24,8 @@ export interface Path3DHost {
   snapIncrement(): number;
   /** 스냅할 모델 모서리 (절대 좌표) */
   edges(): ModelEdge[];
+  /** 레벨 (절대 높이). 옆에서 보거나 위아래로 그을 때 그 높이에 붙는다 */
+  levels(): readonly { readonly name: string; readonly elevation: number }[];
   /** 요소 기준면 높이. 경로의 z는 여기서 잰다 */
   readonly baseZ: number;
   done(path: Path3D): void;
@@ -35,7 +38,15 @@ interface State {
   readonly arcs: NonNullable<Path3D['arcs']>;
   readonly closed: boolean;
 }
-type SnapKind = 'vertex' | 'edge' | 'axis' | 'plane';
+type SnapKind = 'vertex' | 'edge' | 'axis' | 'plane' | 'level';
+
+interface Cursor {
+  p: Point3;
+  kind: SnapKind;
+  axis?: number;
+  /** 붙은 레벨 면 */
+  level?: LineSnap;
+}
 
 const COLOR = 0xc800c8;
 const AXIS_COLORS = [0xe03131, 0x2f9e44, 0x1c7ed6];
@@ -50,7 +61,7 @@ export class Path3DTool {
   private readonly redoStack: State[] = [];
   /** 끝에 이어 그리는 중 */
   drawing: boolean;
-  private cursor: { p: Point3; kind: SnapKind; axis?: number } | null = null;
+  private cursor: Cursor | null = null;
   private lastMouse = { x: 200, y: 200 };
   private readonly group = new THREE.Group();
   private readonly lines: Vec3[][];
@@ -175,7 +186,7 @@ export class Path3DTool {
     return this.host.vp.toScreen(p[0], p[1], p[2] + this.host.baseZ);
   }
 
-  private pointAt(ev: PointerEvent): { p: Point3; kind: SnapKind; axis?: number } | null {
+  private pointAt(ev: PointerEvent): Cursor | null {
     const { vp } = this.host;
     const m = vp.local(ev);
     const inc = this.host.snapIncrement();
@@ -205,6 +216,8 @@ export class Path3DTool {
       }
     }
     if (best) return { p: r3((best as { p: Vec3 }).p), kind: 'edge' };
+    const side = last && Math.abs(fwd.z) < 0.02 ? this.sidePoint(ev, last) : null;
+    if (side?.level) return side;
     if (last && this.host.ortho() !== ev.shiftKey) {
       // 앞 점에서 X·Y·Z 방향 (화면에서 9 px 안)
       let hit: { d: number; axis: number; len: number } | null = null;
@@ -224,12 +237,52 @@ export class Path3DTool {
       if (hit) {
         const p: [number, number, number] = [last[0], last[1], last[2]];
         p[hit.axis]! += hit.len;
+        if (hit.axis === 2) {
+          // 위아래로 긋다가 레벨 높이 가까이면 그 레벨에
+          for (const l of this.host.levels()) {
+            const z = l.elevation - this.host.baseZ;
+            const s = this.screen([last[0], last[1], z]);
+            if (Math.abs(z - last[2]) < 0.01 || Math.hypot(s.x - m.x, s.y - m.y) > SNAP_PX) continue;
+            return { p: r3([last[0], last[1], z]), kind: 'axis', axis: 2, level: { p: [0, z], kind: 'perp', line: { seg: [], name: l.name } } };
+          }
+        }
         return { p: r3(p), kind: 'axis', axis: hit.axis };
       }
     }
+    if (side) return side;
     const z = last?.[2] ?? 0;
     const g = vp.planePoint(ev, z + this.host.baseZ);
     return g ? { p: r3([roundTo(g.x, inc), roundTo(g.y, inc), z]), kind: 'plane' } : null;
+  }
+
+  /**
+   * 옆에서 볼 때(카메라가 수평): 앞 점을 지나 화면과 나란한 수직면 위의 점. 깊이는 앞 점 그대로다.
+   * 레벨 면은 가로선으로 보이므로 거기에 직각·근처점으로 붙는다.
+   */
+  private sidePoint(ev: PointerEvent, last: Point3): Cursor | null {
+    const { vp } = this.host;
+    const { right } = vp.axes();
+    const L = Math.hypot(right.x, right.y);
+    const u = [right.x / L, right.y / L] as const;
+    const ray = vp.ray(ev);
+    const n = new THREE.Vector3(u[1], -u[0], 0);
+    const hit = ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(last[0], last[1], 0)), new THREE.Vector3());
+    if (!hit) return null;
+    const inc = this.host.snapIncrement();
+    // 면 좌표: x = 앞 점에서 화면 오른쪽으로, y = 높이
+    const at = [(hit.x - last[0]) * u[0] + (hit.y - last[1]) * u[1], hit.z - this.host.baseZ] as const;
+    const world = (x: number, y: number): Point3 => r3([last[0] + u[0] * x, last[1] + u[1] * x, y]);
+    const level = snapToLines({
+      lines: this.host.levels().map((l) => ({ seg: [[0, l.elevation - this.host.baseZ], [1000, l.elevation - this.host.baseZ]], infinite: true, name: l.name })),
+      mouse: vp.local(ev),
+      at,
+      toScreen: (p) => this.screen(world(p[0], p[1])),
+      anchor: [0, last[2]],
+      increment: inc,
+      skipAnchorLine: true,
+    });
+    if (level) return { p: world(level.p[0], level.p[1]), kind: 'level', level };
+    return { p: world(roundTo(at[0], inc), roundTo(at[1], inc)), kind: 'plane' };
   }
 
   pointerMove(ev: PointerEvent): void {
@@ -334,13 +387,14 @@ export class Path3DTool {
         labels.push({ text: `${fmtS(dist(last, c.p))}${slope}`, ...at, kind: 'grip' });
       }
     }
+    if (this.drawing && c?.level) labels.push(lineSnapLabel(c.level, [c.p[0], c.p[1]], c.p[2] + this.host.baseZ));
     if (dots.length) {
       const g = new THREE.BufferGeometry().setFromPoints(dots.map((p) => new THREE.Vector3(p[0], p[1], p[2] + this.host.baseZ)));
       const o = new THREE.Points(g, new THREE.PointsMaterial({ color: COLOR, size: 7, sizeAttenuation: false, depthTest: false }));
       o.renderOrder = 13;
       this.group.add(o);
     }
-    this.host.overlays.set(labels, this.drawing && (c?.kind === 'vertex' || c?.kind === 'edge') ? [c.p[0], c.p[1], c.p[2] + this.host.baseZ] : null);
+    this.host.overlays.set(labels, this.drawing && (c?.kind === 'vertex' || c?.kind === 'edge' || c?.level) ? [c.p[0], c.p[1], c.p[2] + this.host.baseZ] : null);
     this.host.vp.requestRender();
   }
 

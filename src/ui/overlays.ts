@@ -1,4 +1,7 @@
 // 뷰포트 오버레이: 임시 치수 라벨, 스냅 표시, 숫자 입력창, 알림.
+import type { LineSnap } from '../geometry/lineSnap';
+import { t } from '../i18n';
+import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
 
 export interface LabelSpec {
@@ -11,6 +14,12 @@ export interface LabelSpec {
   /** 화면에서 더 띄울 픽셀 */
   readonly dx?: number;
   readonly dy?: number;
+}
+
+/** 선 스냅 이름표: "직각", "근처점", 레벨 면이면 "레벨 1 · 직각" */
+export function lineSnapLabel(s: LineSnap, p: Point2, z: number): LabelSpec {
+  const kind = t(s.kind === 'near' ? 'snap.near' : s.kind === 'perp' ? 'snap.perp' : 'snap.cross');
+  return { text: s.line.name ? `${s.line.name} · ${kind}` : kind, x: p[0], y: p[1], z, kind: 'ang', dx: 34, dy: 18 };
 }
 
 export class Overlays {
