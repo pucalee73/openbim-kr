@@ -85,6 +85,8 @@ kbd {
   position: absolute; transform: translate(-50%, -50%); background: #fff; border: 1px solid #8aa9d6; color: #1b4d99;
   padding: 0 6px; border-radius: 3px; font-size: 11px; line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.lbl.lbl-edit { pointer-events: auto; cursor: text; }
+.lbl.lbl-edit:hover { background: #e4effc; border-color: var(--accent); }
 .lbl.lbl-ang { border-color: #cfcfcf; color: #777; }
 .lbl.lbl-grip { border-color: var(--accent); color: #fff; background: var(--accent); }
 .grips { position: absolute; inset: 0; pointer-events: none; }

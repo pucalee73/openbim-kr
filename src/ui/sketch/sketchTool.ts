@@ -24,7 +24,9 @@ import {
   filletRadiusAt,
   type FilletCorner,
   moveVertex,
+  offsetCurve,
   offsetLoop,
+  circleInfo,
   polygonLoop,
   prepareTwoLineFillet,
   reverseChain,
@@ -48,6 +50,7 @@ import {
   cutBetween,
   splitEdge,
 } from '../../geometry/sketchEdges';
+import { tempDims, type DimLine, type TempDim } from '../../geometry/tempDims';
 import type { GlobalId } from '../../model/globalId';
 import {
   arcInfo,
@@ -58,6 +61,7 @@ import {
   canCloseLoop,
   tessellateChain,
   tessellateLoop,
+  loopArea,
   transformPoint,
   withBulge,
   loopToProfile,
@@ -133,6 +137,8 @@ export interface SketchHost {
   visibleZ?(): readonly [number, number] | null;
   /** 선 선택이 작업면 높이를 바꿨을 때 (절대 높이) */
   planeMoved?(z: number): void;
+  /** 이동·복사·대칭 도구가 도는 중인가 (임시 치수를 숨긴다) */
+  opActive?(): boolean;
   /** 리본·속성창·힌트 다시 그리기 */
   changed(): void;
 }
@@ -140,6 +146,8 @@ export interface SketchHost {
 export interface SketchOptions {
   sides: number;
   offset: number;
+  /** 간격띄우기: 원래 선을 두고 복사 (끄면 그 선을 옮긴다) */
+  offsetCopy: boolean;
   fillet: number;
   /** 선 선택: 첫 선의 높이로 작업면을 옮긴다 (끄면 지금 작업면에 내려 그린다) */
   pickHeight: boolean;
@@ -257,6 +265,7 @@ type StepKey =
   | 'sketch.step.delete'
   | 'sketch.step.clear'
   | 'sketch.step.offset'
+  | 'sketch.step.dim'
   | 'sketch.step.fillet'
   | 'sketch.step.trim'
   | 'sketch.step.split'
@@ -349,6 +358,8 @@ export class SketchController {
     /** 지금 자리에서는 이어진 선의 길이가 0이 된다. 놓으면 취소 */
     bad: boolean;
   } | null = null;
+  /** 간격띄우기: Tab으로 이어진 선 전체 (같은 곡선 위에 있는 동안) */
+  private offsetChain: CurveRef | null = null;
   private hoverPick: PickHit | null = null;
   private preview: Preview | null = null;
   /** 간격띄우기·모깎기 미리보기 */
@@ -730,6 +741,19 @@ export class SketchController {
     for (const l of s.opens) add(l, false);
     add(s.chain, false, s.chain.length - 1);
     if (s.axis) out.push({ seg: [...s.axis] });
+    out.push(...this.outerLines());
+    const z = this.z;
+    // 화면에서 마우스와 멀리 떨어진 직선은 미리 뺀다
+    return out.filter((l) => {
+      if (l.infinite || bulgeOf(l.seg[0]!)) return true;
+      const [a, b] = [l.seg[0]!, l.seg[1]!].map((p) => this.host.vp.toScreen(p[0], p[1], z)) as [ScreenXY, ScreenXY];
+      return m.x > Math.min(a.x, b.x) - 9 && m.x < Math.max(a.x, b.x) + 9 && m.y > Math.min(a.y, b.y) - 9 && m.y < Math.max(a.y, b.y) + 9;
+    });
+  }
+
+  /** 스케치 밖의 선: 작업면에 놓여 보이는 모델 모서리, 옆에서 본 레벨 면 */
+  private outerLines(): SnapLine[] {
+    const out: SnapLine[] = [];
     // 모델 모서리는 움직일 때마다 모으지 않게 잠깐 담아 둔다
     const now = performance.now();
     if (!this.edgeCache || now - this.edgeCache.t > 500) this.edgeCache = { t: now, edges: this.host.elementEdges() };
@@ -745,11 +769,60 @@ export class SketchController {
       if (seen) out.push({ seg: e.seg });
     }
     out.push(...(this.host.levelLines?.() ?? []));
-    // 화면에서 마우스와 멀리 떨어진 직선은 미리 뺀다
-    return out.filter((l) => {
-      if (l.infinite || bulgeOf(l.seg[0]!)) return true;
-      const [a, b] = [l.seg[0]!, l.seg[1]!].map((p) => this.host.vp.toScreen(p[0], p[1], z)) as [ScreenXY, ScreenXY];
-      return m.x > Math.min(a.x, b.x) - 9 && m.x < Math.max(a.x, b.x) + 9 && m.y > Math.min(a.y, b.y) - 9 && m.y < Math.max(a.y, b.y) + 9;
+    return out;
+  }
+
+  // ───────── 임시 치수 ─────────
+  /** 고른 선 하나의 치수: 길이·반지름, 이어진 선, 옆 선까지의 간격 */
+  private dims(): TempDim[] {
+    if (this.tool !== 'modify' || this.selection || this.picked.length !== 1 || this.drag || this.edgeDrag?.moved || this.ghost || this.host.opActive?.()) return [];
+    const s = this.session.state;
+    const others: DimLine[] = [...this.outerLines(), ...(s.axis ? [{ seg: [...s.axis], infinite: true }] : [])];
+    return tempDims(s, this.picked[0]!, others);
+  }
+
+  private drawDims(labels: LabelSpec[]): void {
+    const wpp = this.host.vp.worldPerPixel();
+    for (const d of this.dims()) {
+      const text = d.kind === 'radius' ? tf('sketch.label.radius', { r: fmtS(d.value) }) : fmtS(d.value);
+      // 이름표가 선을 덮으면 그 선을 끌 수 없다: 화면에서 이름표 크기만큼 더 띄운다 (세로선이면 글자 폭만큼)
+      let gap = 22;
+      if (d.side) {
+        const [p, q] = [this.host.vp.toScreen(d.a[0], d.a[1], this.z), this.host.vp.toScreen(d.a[0] + d.side[0] * 50 * wpp, d.a[1] + d.side[1] * 50 * wpp, this.z)];
+        const l = Math.hypot(q.x - p.x, q.y - p.y) || 1;
+        gap = Math.max(gap, 11 + (Math.abs(q.x - p.x) / l) * (8 + text.length * 3.6) + (Math.abs(q.y - p.y) / l) * 10);
+      }
+      const off = (px: number): Point2 => (d.side ? [d.side[0] * px * wpp, d.side[1] * px * wpp] : [0, 0]);
+      const [o, end] = [off(gap), off(gap + 5)];
+      const [a, b]: [Point2, Point2] = [[d.a[0] + o[0], d.a[1] + o[1]], [d.b[0] + o[0], d.b[1] + o[1]]];
+      const style = { color: BLUE, opacity: 0.55 };
+      if (d.kind !== 'radius') {
+        this.line([a, b], style);
+        if (d.side) for (const p of [d.a, d.b]) this.line([p, [p[0] + end[0], p[1] + end[1]]], style);
+        else this.points([a, b], BLUE, 5);
+      }
+      labels.push({
+        text, x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, z: this.z,
+        edit: { id: `dim-${d.role}`, title: t(`sketch.dim.${d.role}`), run: (at) => this.editDim(d, at) },
+      });
+    }
+  }
+
+  private editDim(d: TempDim, at: { x: number; y: number }): void {
+    const size = { width: this.host.vp.width, height: this.host.vp.height };
+    const from = this.session.state;
+    this.host.numInput.edit(at, size, fmtS(d.value), t(d.kind === 'radius' ? 'sketch.input.radius' : 'sketch.input.dim'), (str) => {
+      const v = roundTo(Number(str.trim()), 0);
+      const e = this.picked[0];
+      if (!str.trim() || !e || this.session.state !== from) return;
+      if (!Number.isFinite(v)) return this.host.toast(t('sketch.msg.badNumber'));
+      if (!(v > 0)) return this.host.toast(t('sketch.msg.positive'));
+      if (Math.abs(v - d.value) < 0.005) return;
+      const r = d.set(v);
+      if (!r) return this.host.toast(t('sketch.msg.dimFail'));
+      const next = { ...from, loops: r.loops, opens: r.opens };
+      const seg = this.pushedSeg(next, e);
+      this.apply('sketch.step.dim', next, seg ? [seg] : []);
     });
   }
 
@@ -1116,7 +1189,7 @@ export class SketchController {
     return best;
   }
 
-  private hitEdge(ev: PointerEvent, sets?: readonly ('loops' | 'opens')[]): EdgeHit | null {
+  private hitEdge(ev: MouseEvent, sets?: readonly ('loops' | 'opens')[]): EdgeHit | null {
     const m = this.host.vp.local(ev);
     let best = 7;
     let res: EdgeHit | null = null;
@@ -1439,7 +1512,7 @@ export class SketchController {
   }
 
   // ───────── 선 선택 · 간격띄우기 · 모깎기 호 ─────────
-  private pickAt(ev: PointerEvent): PickHit | null {
+  private pickAt(ev: MouseEvent): PickHit | null {
     const m = this.host.vp.local(ev);
     const lifts = this.pickLifts;
     const range = lifts ? this.host.visibleZ?.() : null;
@@ -1465,13 +1538,43 @@ export class SketchController {
     return res;
   }
 
-  private offsetAt(ev: PointerEvent): { i: number; inside: boolean; loop: LoopVertex[] | null } | null {
-    const he = this.hitEdge(ev, ['loops']);
-    if (!he) return null;
-    const L = this.state.loops[he.i]!;
-    const hp = this.host.vp.planePoint(ev, this.z);
-    const inside = !!hp && insidePolygon([hp.x, hp.y], tessellateLoop(L));
-    return { i: he.i, inside, loop: offsetLoop(L, inside ? -this.options.offset : this.options.offset) };
+  /** 마우스를 올린 선 하나(Tab이면 이어진 선 전체)를 커서가 있는 쪽으로 띄운 결과 */
+  private offsetAt(ev: MouseEvent): { e: EdgeHit; whole: boolean; pts: LoopVertex[] | null; next: SketchState | null } | null {
+    const e = this.hitEdge(ev);
+    const at = this.planeXY(ev);
+    if (!e || !at) return null;
+    const s = this.session.state;
+    const curve = curvePts(s, e);
+    const closed = e.set === 'loops';
+    if (this.offsetChain && !sameRef(this.offsetChain, e)) this.offsetChain = null;
+    // 원은 두 호로 되어 있지만 하나로 본다
+    const circle = closed && !!circleInfo(curve);
+    const whole = !!this.offsetChain || circle;
+    const seg = edgeSeg(s, e)!;
+    const bu = bulgeOf(seg[0]!);
+    const D = this.options.offset;
+    // 커서가 진행 방향의 오른쪽이면 +
+    let k: number;
+    let out = 1; // 호: 바깥쪽이 +
+    if (bu) {
+      const ai = arcInfo(seg[0]!, seg[1]!, bu);
+      out = Math.hypot(at[0] - ai.center[0], at[1] - ai.center[1]) >= ai.radius ? 1 : -1;
+      k = D * out * Math.sign(ai.sweep);
+    } else {
+      const n = edgeNormal(seg);
+      k = (at[0] - seg[0]![0]) * n[0] + (at[1] - seg[0]![1]) * n[1] >= 0 ? D : -D;
+    }
+    const pts = whole ? (closed ? offsetLoop(curve, k * (Math.sign(loopArea(curve)) || 1)) : offsetCurve(curve, k, false)) : offsetCurve(seg, k, false);
+    let next: SketchState | null = null;
+    if (pts) {
+      if (this.options.offsetCopy) next = whole && closed ? { ...s, loops: [...s.loops, pts] } : withOpens(s, [pts]);
+      else if (whole) next = setCurve(s, e, pts);
+      else {
+        const r = pushEdgeBy(s, e, bu ? D * out : k);
+        if (r) next = { ...s, loops: r.loops, opens: r.opens };
+      }
+    }
+    return { e, whole, pts, next };
   }
 
   /**
@@ -1523,20 +1626,23 @@ export class SketchController {
   }
 
   /** 커서 위치 → 반지름 (스냅 증분으로 반올림) */
-  private filletRadiusFrom(ev: PointerEvent): number | null {
+  private filletRadiusFrom(ev: MouseEvent): number | null {
     const hp = this.host.vp.planePoint(ev, this.z);
     if (!hp || !this.filletPair) return null;
     return roundTo(filletRadiusAt(this.filletPair.corner, [hp.x, hp.y]), this.host.snapIncrement());
   }
 
-  private toolHover(ev: PointerEvent): void {
+  private toolHover(ev: MouseEvent): void {
     let prev: SketchController['toolPreview'] = null;
     let he: EdgeHit | null = null;
     let pick: PickHit | null = null;
     let label: { text: string; at: Point2 } | null = null;
     if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
-      if (r) prev = { pts: r.loop ?? [], closed: true, hl: { set: 'loops', i: r.i } };
+      if (r) {
+        prev = { pts: r.pts ?? [], closed: r.whole && r.e.set === 'loops', hl: r.whole ? { set: r.e.set, i: r.e.i } : null };
+        if (!r.whole) he = r.e;
+      }
     } else if (this.tool === 'pick') {
       pick = this.pickAt(ev);
     } else if (this.filletPair) {
@@ -1571,7 +1677,7 @@ export class SketchController {
     this.redraw();
   }
 
-  private planeXY(ev: PointerEvent): Point2 | null {
+  private planeXY(ev: MouseEvent): Point2 | null {
     const hp = this.host.vp.planePoint(ev, this.z);
     return hp ? [hp.x, hp.y] : null;
   }
@@ -1661,9 +1767,12 @@ export class SketchController {
       const r = this.offsetAt(ev);
       if (!r) return this.host.toast(t('sketch.msg.offsetPick'));
       const d = fmtS(this.options.offset);
-      if (!r.loop) return this.host.toast(tf(r.inside ? 'sketch.msg.offsetFailIn' : 'sketch.msg.offsetFailOut', { d }));
-      this.apply('sketch.step.offset', { ...s, loops: [...s.loops, r.loop] });
-      this.host.toast(tf(r.inside ? 'sketch.msg.offsetDoneIn' : 'sketch.msg.offsetDoneOut', { d }));
+      if (!r.pts || !r.next) return this.host.toast(tf('sketch.msg.offsetFail', { d }));
+      // 같은 자리에 선이 이미 있으면 겹쳐 그리지 않는다
+      if (this.options.offsetCopy && !r.whole && findEdge(s, xy(r.pts[0]!), xy(r.pts[1]!))) return this.host.toast(t('sketch.msg.offsetSame'));
+      this.offsetChain = null;
+      this.apply('sketch.step.offset', r.next);
+      this.host.toast(tf('sketch.msg.offsetDone', { d }));
     } else if (this.filletPair) {
       // 반지름 조정 중 클릭 = 지금 반지름으로 확정
       const R = this.filletRadiusFrom(ev) ?? this.filletPair.R;
@@ -1756,6 +1865,13 @@ export class SketchController {
       // Tab: 마우스를 올린 선 ↔ 이어진 선 전체 (레빗처럼)
       this.hoverEdge = { ...this.hoverEdge, chain: !this.hoverEdge.chain };
       this.redraw();
+      this.host.changed();
+      return true;
+    }
+    if (e.key === 'Tab' && this.tool === 'offset') {
+      const he = this.hitEdge(this.lastMouseEvent());
+      this.offsetChain = he && !this.offsetChain ? { set: he.set, i: he.i } : null;
+      this.toolHover(this.lastMouseEvent());
       this.host.changed();
       return true;
     }
@@ -1974,6 +2090,7 @@ export class SketchController {
       }
       if (this.edgeDrag?.moved && this.edgeDrag.label) label(this.edgeDrag.label.text, this.edgeDrag.label.at, 'grip');
     }
+    this.drawDims(labels);
     for (const g of this.ghost ?? []) this.line(g.closed ? tessellateLoop(g.pts) : tessellateChain(g.pts), { loop: g.closed, color: BLUE, dashed: true, opacity: 0.9 });
     if (this.toolPreview?.pts.length) {
       const tp = this.toolPreview;
@@ -1981,7 +2098,7 @@ export class SketchController {
     }
     // 선 강조: 고른 선은 진하게, 마우스를 올린 선은 연하게 (레빗의 사전 강조처럼)
     if (this.filletFirst) addHighlight(this.group, this.edgePts(this.filletFirst), this.z, 'picked', this.host.vp);
-    if ((this.tool === 'fillet' || this.tool === 'trim') && this.hoverE && !this.filletPair && !(this.filletFirst && sameEdge(this.filletFirst, this.hoverE)))
+    if ((this.tool === 'fillet' || this.tool === 'trim' || this.tool === 'offset') && this.hoverE && !this.filletPair && !(this.filletFirst && sameEdge(this.filletFirst, this.hoverE)))
       addHighlight(this.group, this.edgePts(this.hoverE), this.z, 'hover', this.host.vp);
     if (this.tool === 'split') {
       const [h, f] = [this.splitHover, this.splitFirst];
@@ -2192,7 +2309,7 @@ export class SketchController {
       case 'pick':
         return t(this.pickLifts ? 'hint.pick.height' : 'hint.pick');
       case 'offset':
-        return tf('hint.offset', { d: fmtS(this.options.offset) });
+        return tf(this.offsetChain ? 'hint.offset.chain' : 'hint.offset', { d: fmtS(this.options.offset) });
       case 'fillet':
         if (this.filletPair) return t('hint.fillet.radius');
         return tf(this.filletFirst ? 'hint.fillet.second' : 'hint.fillet', { r: fmtS(this.options.fillet) });

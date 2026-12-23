@@ -150,7 +150,7 @@ export class App {
   private levelSel!: HTMLSelectElement;
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
-  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, fillet: 300, pickHeight: false, splitInner: false };
+  private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, offsetCopy: true, fillet: 300, pickHeight: false, splitInner: false };
   private readonly files = new FileAccess();
   /** 열린 파일 이름 (저장한 적 없으면 null) */
   private fileName: string | null = null;
@@ -943,6 +943,7 @@ export class App {
         snapIncrement: () => this.snapInc,
         elementSnapPoints: () => this.elementSnapPoints(editId),
         elementEdges: () => this.elementEdges(editId),
+        opActive: () => !!this.op,
         changed: () => this.refresh(),
       },
       this.executor,
@@ -1347,6 +1348,7 @@ export class App {
       snapIncrement: () => this.snapInc,
       elementSnapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(edit?.id ?? null)],
       elementEdges: () => [...this.elementEdges(ip.editingId), ...this.formEdges()],
+      opActive: () => !!this.op,
       visibleZ: () => (this.viewport.clipBox ? [this.viewport.clipBox.min.z, this.viewport.clipBox.max.z] : null),
       planeMoved: (z) => {
         if (this.formJob && this.formJob.kind !== 'extrude' && 'z' in this.formJob.plane) this.formJob.plane = { z: z - ip.setup.baseZ };
@@ -1596,8 +1598,10 @@ export class App {
       sk.picked = picked;
     }
     this.grips.show(null);
-    if (sk) this.op = new TransformTool(this.sketchOpHost(sk), op, this.opOptions);
-    else this.startElementOp(op);
+    if (sk) {
+      this.op = new TransformTool(this.sketchOpHost(sk), op, this.opOptions);
+      sk.redraw(); // 임시 치수 숨기기
+    } else this.startElementOp(op);
     this.refresh();
   }
 

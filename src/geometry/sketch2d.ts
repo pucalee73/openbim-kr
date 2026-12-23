@@ -100,13 +100,21 @@ type OffsetEdge =
  * 직선 모서리는 연장해 교차, 호는 동심원으로 반지름만 바뀐다. 형상이 깨지면 null.
  */
 export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
-  const n = loop.length;
   const o = Math.sign(loopArea(loop)) || 1;
-  const k = s * o; // 진행 방향 오른쪽으로 k
+  const out = offsetCurve(loop, s * o, true);
+  if (!out) return null;
+  const A = loopArea(out);
+  if (Math.sign(A) !== o || Math.abs(A) < 1 || !isSimplePolygon(tessellateLoop(out))) return null;
+  return out;
+}
+
+/** 이어진 선(변 하나도 됨)을 진행 방향 오른쪽으로 k만큼. 열린 선의 양 끝은 직각으로 옮긴 자리 */
+export function offsetCurve(loop: Loop, k: number, closed: boolean): LoopVertex[] | null {
+  const n = closed ? loop.length : loop.length - 1; // 변 개수
   const E: OffsetEdge[] = [];
   for (let i = 0; i < n; i++) {
     const a = loop[i]!;
-    const b = loop[(i + 1) % n]!;
+    const b = loop[(i + 1) % loop.length]!;
     const bu = bulgeOf(a);
     if (!bu) {
       const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -129,7 +137,8 @@ export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
     }
   }
   const V: Point2[] = [];
-  for (let i = 0; i < n; i++) {
+  if (!closed) V.push(E[0]!.s);
+  for (let i = closed ? 0 : 1; i < n; i++) {
     const P = E[(i - 1 + n) % n]!;
     const C = E[i]!;
     const m: Point2 = [(P.e[0] + C.s[0]) / 2, (P.e[1] + C.s[1]) / 2];
@@ -149,11 +158,12 @@ export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
     cands.sort((u, v) => dist(u, m) - dist(v, m));
     V.push(cands[0]!);
   }
+  if (!closed) V.push(E[n - 1]!.e);
   const pts = V.map(rp);
   const out: LoopVertex[] = [];
   for (let i = 0; i < n; i++) {
     const a = pts[i]!;
-    const b = pts[(i + 1) % n]!;
+    const b = pts[(i + 1) % pts.length]!;
     const edge = E[i]!;
     if (samePoint(a, b)) return null;
     if (edge.line) {
@@ -166,8 +176,7 @@ export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
     if (Math.abs(sw) < 1e-6 || Math.abs(Math.abs(sw) - TAU) < 1e-6 || Math.abs(sw - edge.sweep) > Math.PI) return null;
     out.push(withBulge(a, Math.tan(sw / 4)));
   }
-  const A = loopArea(out);
-  if (Math.sign(A) !== o || Math.abs(A) < 1 || !isSimplePolygon(tessellateLoop(out))) return null;
+  if (!closed) out.push(pts[pts.length - 1]!);
   return out;
 }
 

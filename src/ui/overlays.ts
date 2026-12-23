@@ -14,6 +14,8 @@ export interface LabelSpec {
   /** 화면에서 더 띄울 픽셀 */
   readonly dx?: number;
   readonly dy?: number;
+  /** 클릭해서 고칠 수 있는 치수 */
+  readonly edit?: { readonly id: string; readonly title: string; run(at: { x: number; y: number }): void };
 }
 
 /** 선 스냅 이름표: "직각", "근처점", 레벨 면이면 "레벨 1 · 직각" */
@@ -34,6 +36,16 @@ export class Overlays {
     this.snapEl.className = 'snap-mark';
     this.snapEl.dataset.testid = 'snap-mark';
     vp.overlay.append(this.labelsEl, this.snapEl);
+    // 누르는 순간에 연다: 다시 그리면 이름표가 바뀌어 click이 오지 않을 수 있다
+    this.labelsEl.addEventListener('pointerdown', (e) => {
+      const L = this.labels[Array.prototype.indexOf.call(this.labelsEl.children, e.target)];
+      if (!L?.edit || e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const s = this.vp.toScreen(L.x, L.y, L.z ?? 0);
+      L.edit.run({ x: s.x + (L.dx ?? 0), y: s.y + (L.dy ?? 0) });
+    });
+    this.labelsEl.addEventListener('mousedown', (e) => e.preventDefault());
     vp.onRender(() => this.place());
   }
 
@@ -53,17 +65,24 @@ export class Overlays {
   }
 
   private place(): void {
-    this.labelsEl.replaceChildren(
-      ...this.labels.map((L) => {
-        const s = this.vp.toScreen(L.x, L.y, L.z ?? 0);
-        const d = document.createElement('div');
-        d.className = 'lbl' + (L.kind ? ` lbl-${L.kind}` : '');
-        d.textContent = L.text;
-        d.style.left = `${s.x + (L.dx ?? 0)}px`;
-        d.style.top = `${s.y + (L.dy ?? 0)}px`;
-        return d;
-      }),
-    );
+    // 이름표 요소를 다시 써서 마우스를 올린 상태가 깜박이지 않게 한다
+    const els = this.labelsEl.children;
+    while (els.length > this.labels.length) els[els.length - 1]!.remove();
+    this.labels.forEach((L, i) => {
+      const s = this.vp.toScreen(L.x, L.y, L.z ?? 0);
+      const d = (els[i] ?? this.labelsEl.appendChild(document.createElement('div'))) as HTMLDivElement;
+      d.className = 'lbl' + (L.kind ? ` lbl-${L.kind}` : '') + (L.edit ? ' lbl-edit' : '');
+      if (d.textContent !== L.text) d.textContent = L.text;
+      if (L.edit) {
+        d.dataset.testid = L.edit.id;
+        d.title = L.edit.title;
+      } else {
+        delete d.dataset.testid;
+        d.removeAttribute('title');
+      }
+      d.style.left = `${s.x + (L.dx ?? 0)}px`;
+      d.style.top = `${s.y + (L.dy ?? 0)}px`;
+    });
     if (this.snap) {
       const s = this.vp.toScreen(this.snap[0], this.snap[1], this.snap[2]);
       this.snapEl.style.display = 'block';
@@ -109,6 +128,12 @@ export class NumberInput {
     this.el.style.left = `${Math.min(at.x + 18, bounds.width - 190)}px`;
     this.el.style.top = `${Math.min(at.y + 18, bounds.height - 30)}px`;
     this.el.focus();
+  }
+
+  /** 이름표 자리에서 지금 값을 고친다 (전체 선택된 채로) */
+  edit(at: { x: number; y: number }, bounds: { width: number; height: number }, value: string, placeholder: string, onEnter: (v: string) => void): void {
+    this.open({ x: Math.max(0, at.x - 90) - 18, y: Math.max(0, at.y - 12) - 18 }, bounds, value, placeholder, onEnter);
+    this.el.select();
   }
 
   close(): void {
