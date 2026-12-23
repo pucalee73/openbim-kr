@@ -259,12 +259,28 @@ function checkStructure(profile: ProfileRing): ProfileProblem | null {
 
 // ───────── 이동 · 대칭 (작업: 기본 편집 명령) ─────────
 
-/** 평면 변환: 이동(d) 또는 대칭(축 a→b) */
-export type PlaneTransform = { readonly kind: 'move'; readonly d: Point2 } | { readonly kind: 'mirror'; readonly a: Point2; readonly b: Point2 };
+/** 평면 변환: 이동(d), 대칭(축 a→b), 회전(중심 c, 반시계 각도) */
+export type PlaneTransform =
+  | { readonly kind: 'move'; readonly d: Point2 }
+  | { readonly kind: 'mirror'; readonly a: Point2; readonly b: Point2 }
+  /** angle은 도 */
+  | { readonly kind: 'rotate'; readonly c: Point2; readonly angle: number };
+
+/** 각도(도)의 cos·sin. 90° 배수는 딱 떨어지게 */
+function cosSin(deg: number): Point2 {
+  const q = deg / 90;
+  if (Number.isInteger(q)) return ([[1, 0], [0, 1], [-1, 0], [0, -1]] as const)[((q % 4) + 4) % 4]!;
+  return [Math.cos((deg * Math.PI) / 180), Math.sin((deg * Math.PI) / 180)];
+}
 
 /** 점 하나에 변환 적용 (반올림 없음) */
 export function transformPoint(p: Point2 | LoopVertex, T: PlaneTransform): Point2 {
   if (T.kind === 'move') return [p[0] + T.d[0], p[1] + T.d[1]];
+  if (T.kind === 'rotate') {
+    const [c, s] = cosSin(T.angle);
+    const [x, y] = [p[0] - T.c[0], p[1] - T.c[1]];
+    return [T.c[0] + x * c - y * s, T.c[1] + x * s + y * c];
+  }
   const ux = T.b[0] - T.a[0];
   const uy = T.b[1] - T.a[1];
   const L2 = ux * ux + uy * uy;

@@ -8,6 +8,7 @@
 // 상태는 SketchSession(모델 밖, 자체 실행 취소)에 두고, [완료] 때 명령 1회 (결정사항 2026-12-17).
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
+import { snapDirection, type DirectionSnap } from '../../geometry/directionSnap';
 import { lineMeets, nearestOnLine, onLine, snapToLines, type LineSnap, type SnapLine } from '../../geometry/lineSnap';
 import { CommandError, type CommandResult } from '../../commands/types';
 import { t, tf, type TermKey } from '../../i18n';
@@ -244,6 +245,8 @@ interface Preview {
   align: Point2 | null;
   /** 선에 붙은 스냅 (직각·근처점) */
   line: LineSnap | null;
+  /** 주변 선과 평행·직각으로 맞춘 방향 */
+  dir: DirectionSnap | null;
 }
 
 const SK_COLOR = 0xc800c8;
@@ -275,6 +278,7 @@ type StepKey =
   | 'sketch.step.move'
   | 'sketch.step.copy'
   | 'sketch.step.mirror'
+  | 'sketch.step.rotate'
   | 'sketch.step.push'
   | 'sketch.step.axis';
 
@@ -719,9 +723,9 @@ export class SketchController {
   }
 
   /** 스냅이 걸린 선을 연하게 강조 (레벨 면은 점선으로 끝까지) */
-  private snapHighlight(s: LineSnap): void {
-    const [a, b] = [s.line.seg[0]!, s.line.seg[1]!];
-    if (s.line.infinite) return this.line([[-1e5, a[1]], [1e5, a[1]]], { color: BLUE, dashed: true, opacity: 0.45 });
+  private snapHighlight(l: SnapLine): void {
+    const [a, b] = [l.seg[0]!, l.seg[1]!];
+    if (l.infinite) return this.line([[-1e5, a[1]], [1e5, a[1]]], { color: BLUE, dashed: true, opacity: 0.45 });
     addHighlight(this.group, [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)], this.z, 'hover', this.host.vp);
   }
 
@@ -749,6 +753,29 @@ export class SketchController {
       const [a, b] = [l.seg[0]!, l.seg[1]!].map((p) => this.host.vp.toScreen(p[0], p[1], z)) as [ScreenXY, ScreenXY];
       return m.x > Math.min(a.x, b.x) - 9 && m.x < Math.max(a.x, b.x) + 9 && m.y > Math.min(a.y, b.y) - 9 && m.y < Math.max(a.y, b.y) + 9;
     });
+  }
+
+  /** 방향 스냅의 기준: 마우스나 앞 점에서 화면으로 250 px 안의 직선, 가까운 것부터 열 개 */
+  private directionLines(m: ScreenXY, a: Point2): SnapLine[] {
+    const s = this.state;
+    const segs: SnapLine[] = [];
+    const add = (l: Loop, closed: boolean) => {
+      for (let i = 0; i < (closed ? l.length : l.length - 1); i++) if (!bulgeOf(l[i]!)) segs.push({ seg: [l[i]!, xy(l[(i + 1) % l.length]!)] });
+    };
+    for (const l of s.loops) add(l, true);
+    for (const l of [...s.opens, s.chain]) add(l, false);
+    if (s.axis) segs.push({ seg: [...s.axis] });
+    segs.push(...this.outerLines().filter((l) => !l.infinite && !bulgeOf(l.seg[0]!)));
+    const from = this.host.vp.toScreen(a[0], a[1], this.z);
+    return segs
+      .map((l) => {
+        const pts = [xy(l.seg[0]!), xy(l.seg[1]!)];
+        return { l, d: Math.min(this.screenDist(m, pts, this.z), this.screenDist(from, pts, this.z)) };
+      })
+      .filter((x) => x.d < 250)
+      .sort((x, y) => x.d - y.d)
+      .slice(0, 10)
+      .map((x) => x.l);
   }
 
   /** 스케치 밖의 선: 작업면에 놓여 보이는 모델 모서리, 옆에서 본 레벨 면 */
@@ -846,6 +873,7 @@ export class SketchController {
     let guide: Preview['guide'] = null;
     let align: Point2 | null = null;
     let line: LineSnap | null = null;
+    let dir: DirectionSnap | null = null;
     const a = this.anchor();
     const inc = this.host.snapIncrement();
     /** 선 스냅. 호의 볼록한 정도·중심각을 정하는 마지막 점에는 쓰지 않는다 */
@@ -882,6 +910,16 @@ export class SketchController {
             ang = nn;
             snapped = true;
           }
+          // 주변 선과의 평행·직각이 더 가까우면 그쪽으로
+          if (this.tool === 'line' || this.tool === 'axis' || this.tool === 'polygon') {
+            const last = this.tool === 'line' && this.state.chain.length > 1 ? this.state.chain[this.state.chain.length - 2]! : null;
+            const near = snapDirection({ anchor: a, raw, lines: this.directionLines(m, a), tangent: last && bulgeOf(last) ? endTangent(this.state.chain) : null, tol: ORTHO_TOL });
+            if (near && (!snapped || near.diff < Math.abs(raw - nn) - 1e-6)) {
+              dir = near;
+              ang = near.ang;
+              snapped = true;
+            }
+          }
         }
         const len = roundTo(L * Math.cos(raw - ang), inc);
         const isH = snapped && Math.abs(Math.sin(ang)) < 1e-9;
@@ -911,13 +949,13 @@ export class SketchController {
         if (toLine(snapped ? ang : null)) {
           align = null;
           // Ortho 방향을 벗어난 직각점이면 안내선은 지운다
-          if (Math.abs((p[0] - a[0]) * Math.sin(ang) - (p[1] - a[1]) * Math.cos(ang)) > 0.05) guide = null;
+          if (Math.abs((p[0] - a[0]) * Math.sin(ang) - (p[1] - a[1]) * Math.cos(ang)) > 0.05) guide = dir = null;
         }
       } else if (!toLine(null)) {
         p = [roundTo(a[0] + roundTo(p[0] - a[0], inc), 0), roundTo(a[1] + roundTo(p[1] - a[1], inc), 0)];
       }
     }
-    return { p, snap, guide, align, line };
+    return { p, snap, guide, align, line, dir };
   }
 
   // ───────── 점 추가 ─────────
@@ -2253,6 +2291,11 @@ export class SketchController {
       const F = this.host.vp.view.halfHeight * 6;
       this.line([[a[0] - Math.cos(ang) * F, a[1] - Math.sin(ang) * F], [a[0] + Math.cos(ang) * F, a[1] + Math.sin(ang) * F]], { color: BLUE, dashed: true, opacity: 0.55 });
     }
+    if (pv?.dir) {
+      const { kind, line } = pv.dir;
+      if (line) this.snapHighlight(line);
+      labels.push({ text: t(`snap.dir.${kind}`), x: pv.p[0], y: pv.p[1], z: this.z, kind: 'ang', dx: 34, dy: pv.line ? 38 : 18 });
+    }
     if (pv?.align) this.line([pv.align, pv.p], { color: ORANGE, dashed: true, opacity: 0.8 });
 
     const verts: Point2[] = [...s.loops.flatMap((l) => l.map(xy)), ...s.opens.flatMap((l) => l.map(xy)), ...s.chain.map(xy)];
@@ -2263,7 +2306,7 @@ export class SketchController {
     if (pv?.line) {
       snap = pv.p;
       labels.push(lineSnapLabel(pv.line, pv.p, this.z));
-      if (pv.line.kind === 'perp' || pv.line.kind === 'near') this.snapHighlight(pv.line);
+      if (pv.line.kind === 'perp' || pv.line.kind === 'near') this.snapHighlight(pv.line.line);
     }
 
     this.host.overlays.set(labels, snap ? [snap[0], snap[1], this.z] : null);
@@ -2336,7 +2379,7 @@ export class SketchController {
   }
 
   /** 고른 곡선에 변환 적용. copies = 0이면 제자리 변환, n이면 원본을 두고 n개 복사(이동은 1·d, 2·d …) */
-  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror'): void {
+  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror' | 'sketch.step.rotate'): void {
     const s = this.session.state;
     const targets = this.transformTargets();
     if (!targets.length) return;

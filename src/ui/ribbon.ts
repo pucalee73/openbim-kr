@@ -56,6 +56,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
       { id: 'op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+      { id: 'op-rotate', label: 'op.rotate', title: 'op.rotate.title', icon: I.rotate },
       { id: 'op-mirrorPick', label: 'op.mirrorPick', title: 'op.mirrorPick.title', icon: I.mirrorPick },
       { id: 'op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
@@ -104,6 +105,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'sk-op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
       { id: 'sk-op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+      { id: 'sk-op-rotate', label: 'op.rotate', title: 'op.rotate.title', icon: I.rotate },
       { id: 'sk-op-mirrorPick', label: 'op.mirrorPick', title: 'op.mirrorPick.title', icon: I.mirrorPick },
       { id: 'sk-op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
@@ -161,6 +163,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'ip-op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
       { id: 'ip-op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
+      { id: 'ip-op-rotate', label: 'op.rotate', title: 'op.rotate.title', icon: I.rotate },
     ],
   },
   {

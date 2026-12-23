@@ -263,7 +263,7 @@ export class InPlaceEditor {
     const f = this.form(id);
     if (!f) return null;
     const next: DraftForm = { ...raiseForm(transformForm(f, T), dz), id: copy ? newGlobalId() : id };
-    this.session.apply(t(copy ? 'inPlace.step.copy' : 'inPlace.step.move'), copy ? [...this.forms, next] : this.forms.map((x) => (x.id === id ? next : x)));
+    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms, next] : this.forms.map((x) => (x.id === id ? next : x)));
     this.redraw();
     return next.id;
   }

@@ -512,3 +512,14 @@ test('3D 모서리선: 접선으로 이어진 면 사이엔 선 없음, 곡면�
   const top = await look(-Math.PI / 2, Math.PI / 2 - 1e-4);
   expect(top[0]!.sil).toBe(0);
 });
+
+test('스케치 리본: 1280~1920 폭에서 버튼이 하나도 잘리지 않는다', async ({ page }) => {
+  await rb(page, 'inPlace');
+  await rb(page, 'ip-solid');
+  for (const width of [1280, 1440, 1600, 1728, 1920]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect(await page.evaluate(() => { const b = document.querySelector('.ribbon .bar')!; return b.scrollWidth - b.clientWidth; }), `${width}px`).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.screenshot({ path: 'test-results/ribbon-1280.png' });
+});

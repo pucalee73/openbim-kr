@@ -201,6 +201,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
     help(
       t('help.sketch.number'),
       t('help.sketch.ortho'), t('help.sketch.lineSnap'),
+      t('help.sketch.dirSnap'),
       t('help.sketch.close'),
       t('help.sketch.arc'),
       t('help.sketch.arcMore'),
@@ -358,6 +359,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool, opt: Transf
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
+  if (op.op === 'rotate') out.push(checkbox(t('op.opt.copy'), opt.rotateCopy, (v) => ((opt.rotateCopy = v), changed()), 'opt-rotate-copy'), help(t('help.rotate')));
   if (op.op === 'workPlane') {
     const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
     b.addEventListener('click', confirm);

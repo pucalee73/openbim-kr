@@ -12,12 +12,14 @@ import { fmtS, roundTo } from './format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'workPlane';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane';
 
 /** 도구 옵션 (레빗: 대칭의 "복사" 기본 켬, 복사의 "다중") */
 export interface TransformOptions {
   mirrorCopy: boolean;
   multiple: boolean;
+  /** 회전: 원본을 두고 복사 (레빗 기본 끔) */
+  rotateCopy: boolean;
 }
 
 export interface AxisEdge {
@@ -59,6 +61,7 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   copy: 'op.copy',
   mirrorPick: 'op.mirrorPick',
   mirrorDraw: 'op.mirrorDraw',
+  rotate: 'op.rotate',
   workPlane: 'op.workPlane',
 };
 
@@ -69,11 +72,11 @@ export class TransformTool {
   private anchorW = 0;
   private cursor: { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null = null;
   private hoverAxis: AxisEdge | null = null;
-  private readonly group = new THREE.Group();
-  private lastMouse = { x: 200, y: 200 };
+  protected readonly group = new THREE.Group();
+  protected lastMouse = { x: 200, y: 200 };
 
   constructor(
-    private readonly host: TransformHost,
+    protected readonly host: TransformHost,
     readonly op: TransformOp,
     readonly options: TransformOptions,
     /** 작업면이 바뀌어 도구를 다시 만들 때 이어받는 기준점 (새 작업면 좌표) */
@@ -115,19 +118,22 @@ export class TransformTool {
         return t('hint.op.mirrorPick');
       case 'mirrorDraw':
         return t(this.anchor ? 'hint.op.mirrorDraw2' : 'hint.op.mirrorDraw1');
+      case 'rotate':
+        return ''; // RotateTool
       case 'workPlane':
         return t(this.anchor ? 'hint.op.workPlane2' : 'hint.op.workPlane1');
     }
   }
 
-  private copies(): number {
+  protected copies(): number {
     if (this.op === 'copy') return 1;
     if (this.op === 'move' || this.op === 'workPlane') return 0;
+    if (this.op === 'rotate') return this.options.rotateCopy ? 1 : 0;
     return this.options.mirrorCopy ? 1 : 0;
   }
 
   /** 지금 커서 위치로 정해질 변환 */
-  private currentTransform(): PlaneTransform | null {
+  protected currentTransform(): PlaneTransform | null {
     if (this.op === 'mirrorPick') {
       const s = this.hoverAxis?.seg;
       return s ? { kind: 'mirror', a: xy(s[0]!), b: xy(s[1]!) } : null;
@@ -138,7 +144,7 @@ export class TransformTool {
   }
 
   // ───────── 점 찍기 (끝점 스냅 · Ortho · 스냅 증분) ─────────
-  private pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null {
+  protected pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null {
     const z = this.host.planeZ();
     const hit = this.host.vp.planePoint(ev, z);
     if (!hit) return null;
@@ -252,7 +258,7 @@ export class TransformTool {
     this.finish();
   }
 
-  private finish(): void {
+  protected finish(): void {
     const T = this.currentTransform();
     if (!T) return;
     const ok = this.host.commit(T, this.copies(), this.op);
@@ -320,7 +326,7 @@ export class TransformTool {
   }
 
   // ───────── 그리기 ─────────
-  private clearGroup(): void {
+  protected clearGroup(): void {
     for (const c of this.group.children.slice()) {
       this.group.remove(c);
       const o = c as THREE.Line;
@@ -329,7 +335,7 @@ export class TransformTool {
     }
   }
 
-  private line(pts: readonly Point2[], z: number, dashed = false, opacity = 1): void {
+  protected line(pts: readonly Point2[], z: number, dashed = false, opacity = 1): void {
     const g = new THREE.BufferGeometry().setFromPoints(pts.map((p) => new THREE.Vector3(p[0], p[1], z)));
     const wpp = this.host.vp.worldPerPixel();
     const common = { color: BLUE, depthTest: false, transparent: true, opacity };

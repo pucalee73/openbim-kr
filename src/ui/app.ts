@@ -10,7 +10,7 @@ import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
-import { loopToProfile, profileHoleLoops, profileToLoop, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
+import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
 import type { Element, Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
@@ -44,6 +44,7 @@ import { OBM_EXT, ObmError, packObm, unpackObm, readModel } from '../io/obm';
 import { DRAFT_EDIT_VERSION, DraftBox, type Draft } from '../io/drafts';
 import { Autosave, type DraftContent } from './recovery/autosave';
 import { askRecover } from './recovery/recoverDialog';
+import { middle, RotateTool } from './rotateTool';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -56,7 +57,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -141,7 +142,7 @@ export class App {
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
   op: TransformTool | EdgePicker | Path3DTool | null = null;
-  readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false };
+  readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false, rotateCopy: false };
   private box!: BoxSelect;
   ortho = true;
   snapInc = 10;
@@ -601,7 +602,7 @@ export class App {
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
-    if (noTargets && !this.op) for (const o of ['move', 'copy', 'mirrorPick', 'mirrorDraw']) disabled.push(`op-${o}`, `sk-op-${o}`);
+    if (noTargets && !this.op) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
@@ -610,7 +611,7 @@ export class App {
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
     if (ip && !ip.session.canUndo) disabled.push('ip-undo');
     if (ip && !ip.session.canRedo) disabled.push('ip-redo');
-    if (ip && !ip.selected) disabled.push('ip-editForm', 'ip-delete', 'ip-op-move', 'ip-op-copy');
+    if (ip && !ip.selected) disabled.push('ip-editForm', 'ip-delete', 'ip-op-move', 'ip-op-copy', 'ip-op-rotate');
     if (!ip?.form(ip.selected)?.kind?.startsWith('sweep')) disabled.push('ip-editPath');
     const job = this.formJob;
     if (!sk || !this.canChangePlane(sk)) disabled.push('sk-plane', 'sk-pickEdges');
@@ -1583,8 +1584,8 @@ export class App {
     const sk = this.sketch;
     const ip = sk ? null : this.inPlace;
     if (ip) {
-      // 인플레이스 형상은 이동·복사만. 경로 그리기·모서리 선택 중이면 그대로 둔다
-      if ((op !== 'move' && op !== 'copy') || (this.op && !(this.op instanceof TransformTool))) return;
+      // 인플레이스 형상은 이동·복사·회전만. 경로 그리기·모서리 선택 중이면 그대로 둔다
+      if ((op !== 'move' && op !== 'copy' && op !== 'rotate') || (this.op && !(this.op instanceof TransformTool))) return;
     }
     if (sk ? !sk.picked.length : ip ? !ip.selected : !this.selection.length) {
       this.toast(t(sk ? 'op.msg.selectCurves' : ip ? 'msg.selectForm' : 'op.msg.selectElements'));
@@ -1599,7 +1600,8 @@ export class App {
     }
     this.grips.show(null);
     if (sk) {
-      this.op = new TransformTool(this.sketchOpHost(sk), op, this.opOptions);
+      const host = this.sketchOpHost(sk);
+      this.op = op === 'rotate' ? new RotateTool(host, this.opOptions, middle(sk.transformTargets().flatMap((x) => tessellateChain(x.pts)))) : new TransformTool(host, op, this.opOptions);
       sk.redraw(); // 임시 치수 숨기기
     } else this.startElementOp(op);
     this.refresh();
@@ -1614,7 +1616,8 @@ export class App {
       const [x, y] = toLocal(frame, anchor);
       start = [x, y, dot3(anchor, frame.w) - dot3(frame.o, frame.w)];
     }
-    this.op = new TransformTool(this.inPlace ? this.formOpHost(this.inPlace, frame) : this.elementOpHost(frame), op, this.opOptions, start);
+    const host = this.inPlace ? this.formOpHost(this.inPlace, frame) : this.elementOpHost(frame);
+    this.op = op === 'rotate' ? new RotateTool(host, this.opOptions, middle(this.selectedPoints())) : new TransformTool(host, op, this.opOptions, start);
   }
 
   /** 이동·복사 중에 뷰를 돌리면 작업면도 따라 바꾼다. 찍어 둔 기준점은 그대로 */
@@ -1641,12 +1644,21 @@ export class App {
     const tidy = (v: number) => (Math.abs(v) < 1e-6 ? 0 : Math.abs(v) > 1 - 1e-9 ? Math.sign(v) : v);
     const u: Vec3 = [tidy(right.x / l), tidy(right.y / l), 0];
     const w: Vec3 = [u[1], -u[0], 0];
-    const ip = this.inPlace;
-    const form = ip?.selected ? ip.outline(ip.selected) : null;
-    const pts: (readonly number[])[] = form ? form.shapes.flatMap((s) => [...s.loop]) : this.selection.flatMap((id) => this.modelView.shapesOf(id).flatMap((s) => s.loop));
-    for (const s of form?.segments ?? []) for (let i = 0; i < s.length; i += 3) pts.push([s[i]!, s[i + 1]!]);
+    const pts = this.selectedPoints();
     const depth = pts.length ? pts.reduce((s, p) => s + p[0]! * w[0] + p[1]! * w[1], 0) / pts.length : 0;
     return { o: [w[0] * depth, w[1] * depth, 0], u, v: [0, 0, 1], w };
+  }
+
+  /** 고른 요소·형상의 평면 점들 (호는 잘게 나눠서) */
+  private selectedPoints(): (readonly number[])[] {
+    const ip = this.inPlace;
+    const form = ip?.selected ? ip.outline(ip.selected) : null;
+    const flat = this.selection.filter((id) => !this.modelView.isCurved(id));
+    const shapes = form ? form.shapes : flat.flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
+    const pts: (readonly number[])[] = shapes.flatMap((s) => tessellateLoop(s.loop));
+    const segments = form ? form.segments : this.selection.filter((id) => !flat.includes(id)).map((id) => this.modelView.segments(id));
+    for (const s of segments) for (let i = 0; i < s.length; i += 3) pts.push([s[i]!, s[i + 1]!]);
+    return pts;
   }
 
   endOp(): void {
@@ -1765,7 +1777,7 @@ export class App {
       axisEdges: () => sk.axisCandidates(),
       preview: (T) => sk.setGhost(T ? targets.map((tg) => ({ pts: transformLoop(tg.pts, T), closed: tg.closed })) : null),
       commit: (T, copies, op) => {
-        sk.applyTransform(T, copies, op === 'move' ? 'sketch.step.move' : op === 'copy' ? 'sketch.step.copy' : 'sketch.step.mirror');
+        sk.applyTransform(T, copies, op === 'move' ? 'sketch.step.move' : op === 'copy' ? 'sketch.step.copy' : op === 'rotate' ? 'sketch.step.rotate' : 'sketch.step.mirror');
         this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: targets.length * Math.max(1, copies) }));
         return true;
       },
@@ -2192,7 +2204,7 @@ export class App {
   }
 }
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.workPlane'> = { workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane'> = { rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 const LEVEL_FRAME: Frame = { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] };
 /** 수평 모서리 → 평면의 선 선택 후보 */
@@ -2257,5 +2269,6 @@ function movedSegments(p: Float32Array, m: ModelMove): Float32Array {
 /** 3D 요소 변환 명령 */
 function elementCommand(ids: GlobalId[], T: PlaneTransform, dz: number, copies: number, op: TransformOp): CommandCall {
   if (T.kind === 'mirror') return { command: 'elements.mirror', args: { ids, axis: [T.a, T.b], copy: copies > 0 } };
+  if (T.kind === 'rotate') return { command: 'elements.rotate', args: { ids, center: T.c, angle: T.angle, copy: copies > 0 } };
   return { command: op === 'copy' ? 'elements.copy' : 'elements.move', args: { ids, delta: dz ? [T.d[0], T.d[1], dz] : T.d } };
 }
