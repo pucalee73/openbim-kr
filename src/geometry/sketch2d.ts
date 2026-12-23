@@ -220,7 +220,8 @@ const sameXY = (a: Point2 | LoopVertex, b: Point2 | LoopVertex) => samePoint(a, 
 
 /**
  * 면 그립(옆면 밀고 당기기): i번 직선 변을 바깥 법선 방향으로 s만큼 평행 이동하고, 이웃 직선 변은 방향을 유지한 채
- * 교점으로 다시 맞춘다(오목 다각형 포함). 이웃 변이 뒤집히거나 자기 교차하면 null.
+ * 교점으로 다시 맞춘다(오목 다각형 포함). 마주 보는 쪽을 지나치면 반대편으로 뒤집힌 형상이 된다. 그때도 반시계 방향이고
+ * 민 변은 그대로 i번이다(이웃 번호는 서로 바뀜). 변 길이가 0이 되거나 자기 교차하면 null.
  * 반시계 루프 기준. 호에 닿은 변에는 쓰지 않는다.
  */
 export function pushEdge(loop: Loop, i: number, s: number): LoopVertex[] | null {
@@ -241,21 +242,21 @@ export function pushEdge(loop: Loop, i: number, s: number): LoopVertex[] | null 
   out[i] = withBulge(rp(pa), bulgeOf(a));
   out[(i + 1) % m] = withBulge(rp(pb), bulgeOf(b));
   for (let k = 0; k < m; k++) if (sameXY(out[k]!, out[(k + 1) % m]!)) return null;
-  for (const k of [(i - 1 + m) % m, (i + 1) % m]) {
-    const o0 = loop[k]!;
-    const o1 = loop[(k + 1) % m]!;
-    const n0 = out[k]!;
-    const n1 = out[(k + 1) % m]!;
-    if ((o1[0] - o0[0]) * (n1[0] - n0[0]) + (o1[1] - o0[1]) * (n1[1] - n0[1]) <= 0) return null;
-  }
-  if (loopArea(out) < 1 || !isSimplePolygon(tessellateLoop(out))) return null;
-  return out;
+  if (Math.abs(loopArea(out)) < 1 || !isSimplePolygon(tessellateLoop(out))) return null;
+  return loopArea(out) > 0 ? out : reverseAround(out, i);
 }
 
-/** 원을 반지름 R로 (중심 유지) */
+/** 루프 방향을 뒤집되 i번 변은 i번으로 남긴다 */
+function reverseAround(loop: Loop, i: number): LoopVertex[] {
+  const m = loop.length;
+  const at = (k: number) => loop[(((k % m) + m) % m)]!;
+  return loop.map((_, k) => withBulge(xy(at(2 * i + 1 - k)), -bulgeOf(at(2 * i - k))));
+}
+
+/** 원을 반지름 R로 (중심 유지). R이 음수면 중심을 지나 반대편으로 |R| */
 export function scaleCircle(loop: Loop, R: number): LoopVertex[] | null {
   const c = circleInfo(loop);
-  if (!c || !(R >= 0.5)) return null;
+  if (!c || !(Math.abs(R) >= 0.5)) return null;
   const k = R / c.radius;
   return loop.map((v) => withBulge(rp([c.center[0] + (v[0] - c.center[0]) * k, c.center[1] + (v[1] - c.center[1]) * k]), bulgeOf(v)));
 }

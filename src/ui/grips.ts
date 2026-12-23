@@ -22,8 +22,10 @@ export interface Face {
 /** 그립 결과: 바뀐 형상 + 기준 간격띄우기 변화량 */
 export interface GripEdit {
   readonly shape: ExtrusionShape;
-  /** 아랫면 그립: 기준 간격띄우기에 더할 값 */
+  /** 바닥이 옮겨졌을 때 기준 간격띄우기에 더할 값 */
   readonly baseDelta: number;
+  /** 잡은 면이 결과 형상에서 어느 면인가 (윗면을 바닥 아래로 끌면 아랫면이 된다) */
+  readonly key: FaceKey;
 }
 
 const GRIP_SVG =
@@ -102,23 +104,25 @@ export function faceList(shape: ExtrusionShape): Face[] {
   return faces;
 }
 
-/** 면을 s만큼 민 결과. 형상이 깨지면 null */
+/** 면을 s만큼 민 결과. 마주 보는 면을 지나치면 반대편으로 뒤집힌다. 두께가 0이 되거나 형상이 깨지면 null */
 export function applyGrip(orig: ExtrusionShape, key: FaceKey, s: number): GripEdit | null {
-  if (key === 'top') {
-    const h = roundTo(orig.height + s, 0);
-    return h >= 0.01 ? { shape: { ...orig, height: h }, baseDelta: 0 } : null;
-  }
-  if (key === 'bottom') {
-    const h = roundTo(orig.height + s, 0);
-    return h >= 0.01 ? { shape: { ...orig, height: h, baseZ: orig.baseZ - s }, baseDelta: -s } : null;
+  if (key === 'top' || key === 'bottom') {
+    const top = key === 'top';
+    const fixed = top ? orig.baseZ : orig.baseZ + orig.height;
+    const h = roundTo(orig.height + s, 0); // 음수 = 고정된 면을 지나침
+    const height = Math.abs(h);
+    if (height < 0.01) return null;
+    const above = top === h > 0; // 잡은 면이 고정된 면보다 위인가
+    const baseZ = above ? fixed : top ? fixed - height : orig.baseZ - s;
+    return { shape: { ...orig, height, baseZ }, baseDelta: baseZ - orig.baseZ, key: above ? 'top' : 'bottom' };
   }
   if (key === 'radius') {
     const c = circleInfo(orig.loop);
     const loop = c && scaleCircle(orig.loop, roundTo(c.radius + s, 0));
-    return loop ? { shape: { ...orig, loop }, baseDelta: 0 } : null;
+    return loop ? { shape: { ...orig, loop }, baseDelta: 0, key } : null;
   }
   const loop = pushEdge(orig.loop, key, s);
-  return loop ? { shape: { ...orig, loop }, baseDelta: 0 } : null;
+  return loop ? { shape: { ...orig, loop }, baseDelta: 0, key } : null;
 }
 
 const TITLE: Record<'top' | 'bottom' | 'radius' | 'side', TermKey> = {
@@ -138,6 +142,8 @@ export interface GripHost {
   askDistance(id: GlobalId, key: FaceKey, at: { x: number; y: number }): void;
   /** 그립 위 두 번째 클릭 = 더블클릭 (스케치 편집) */
   doubleClick(id: GlobalId): void;
+  /** 형상이 깨지는 자리에서 놓아 취소됐을 때 */
+  rejected(): void;
   labels(specs: LabelSpec[]): void;
   /** 다른 요소 꼭짓점·원점 등 정렬 후보 (절대 좌표) */
   alignCandidates(exceptId: GlobalId): THREE.Vector3[];
@@ -160,6 +166,8 @@ export class Grips {
     x: number;
     y: number;
     edit: GripEdit | null;
+    /** 지금 자리에서는 형상이 깨진다 (두께 0, 자기 교차). 놓으면 취소 */
+    bad: boolean;
   } | null = null;
   private lastDown = { t: 0, x: 0, y: 0 };
 
@@ -212,7 +220,10 @@ export class Grips {
     const vd = viewDirection(theta, phi);
     const k = 20 * this.host.vp.worldPerPixel();
     for (const g of this.items) {
-      const f = faces.get(g.key);
+      // 잡은 면이 반대편으로 넘어갔으면 두 그립의 자리도 바꾼다
+      const d = this.drag;
+      const held = d?.edit?.key ?? d?.key;
+      const f = faces.get(!d || held === undefined ? g.key : g.key === d.key ? held : g.key === held ? d.key : g.key);
       if (!f) {
         g.el.style.display = 'none';
         continue;
@@ -258,7 +269,7 @@ export class Grips {
     if (!f) return;
     const t0 = this.axisParam(ev, f.p, f.n);
     if (t0 === null) return;
-    this.drag = { id: this.target.id, key, orig: this.target.shape, P0: f.p.clone(), n: f.n.clone(), t0, s: 0, moved: false, x: ev.clientX, y: ev.clientY, edit: null };
+    this.drag = { id: this.target.id, key, orig: this.target.shape, P0: f.p.clone(), n: f.n.clone(), t0, s: 0, moved: false, x: ev.clientX, y: ev.clientY, edit: null, bad: false };
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
   }
@@ -277,6 +288,7 @@ export class Grips {
     const aligned = this.align(raw);
     const s = aligned ?? roundTo(raw, this.host.snapIncrement());
     const edit = applyGrip(d.orig, d.key, s);
+    d.bad = !edit && s !== 0;
     if (edit) {
       d.s = s;
       d.edit = edit;
@@ -296,7 +308,10 @@ export class Grips {
       this.host.askDistance(d.id, d.key, this.host.vp.toScreen(d.P0.x, d.P0.y, d.P0.z));
       return;
     }
-    if (d.edit && d.s !== 0) this.host.commit(d.id, d.edit);
+    if (d.bad) {
+      this.host.preview(d.id, null);
+      this.host.rejected();
+    } else if (d.edit && d.s !== 0) this.host.commit(d.id, d.edit);
     else this.host.preview(d.id, null);
   };
 
@@ -340,25 +355,27 @@ export class Grips {
   private label(aligned: boolean): void {
     const d = this.drag!;
     const shape = d.edit?.shape ?? d.orig;
-    const f = faceList(shape).find((x) => x.key === d.key);
+    const key = d.edit?.key ?? d.key;
+    const f = faceList(shape).find((x) => x.key === key);
     if (!f) return;
     const sign = d.s > 0 ? '+' : d.s < 0 ? '−' : '±';
     const delta = `${sign}${fmtS(Math.abs(d.s))}`;
     let text: string;
-    if (d.key === 'top') text = tf('grip.label.height', { h: fmtS(shape.height), d: delta });
-    else if (d.key === 'bottom') text = tf('grip.label.base', { b: fmtS(shape.baseZ), h: fmtS(shape.height), d: delta });
-    else if (d.key === 'radius') text = tf('grip.label.radius', { r: fmtS(circleInfo(shape.loop)?.radius ?? 0), d: delta });
+    if (d.bad) text = t('grip.label.broken');
+    else if (key === 'top') text = tf('grip.label.height', { h: fmtS(shape.height), d: delta });
+    else if (key === 'bottom') text = tf('grip.label.base', { b: fmtS(shape.baseZ), h: fmtS(shape.height), d: delta });
+    else if (key === 'radius') text = tf('grip.label.radius', { r: fmtS(circleInfo(shape.loop)?.radius ?? 0), d: delta });
     else {
       text = delta;
-      const a: LoopVertex = shape.loop[d.key]!;
+      const a: LoopVertex = shape.loop[key]!;
       for (const g of faceList(shape)) {
-        if (typeof g.key !== 'number' || g.key === d.key || f.n.dot(g.n) >= -0.9999) continue;
+        if (typeof g.key !== 'number' || g.key === key || f.n.dot(g.n) >= -0.9999) continue;
         const q = shape.loop[g.key]!;
         text += ` · ${tf('grip.label.width', { w: fmtS(Math.abs(f.n.x * (q[0] - a[0]) + f.n.y * (q[1] - a[1]))) })}`;
         break;
       }
     }
-    if (aligned) text += ` · ${t('grip.label.aligned')}`;
+    if (aligned && !d.bad) text += ` · ${t('grip.label.aligned')}`;
     const k = 34 * this.host.vp.worldPerPixel();
     this.host.labels([{ text, x: f.p.x + f.n.x * k, y: f.p.y + f.n.y * k, z: f.p.z + f.n.z * k, kind: 'grip' }]);
   }

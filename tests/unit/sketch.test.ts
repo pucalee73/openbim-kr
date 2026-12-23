@@ -1,3 +1,4 @@
+import { applyGrip } from '../../src/ui/grips';
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
@@ -24,7 +25,37 @@ describe('면 그립 형상', () => {
   it('옆면 밀기: 이웃 변은 방향 유지, 뒤집히면 null', () => {
     const out = pushEdge(RECT, 1, 500)!; // 오른쪽 변을 바깥으로
     expect(out).toEqual([[0, 0], [4500, 0], [4500, 3000], [0, 3000]]);
-    expect(pushEdge(RECT, 1, -4000)).toBeNull();
+    expect(pushEdge(RECT, 1, -4000)).toBeNull(); // 폭 0
+  });
+
+  it('마주 보는 변을 지나치면 반대편으로 뒤집힌 형상. 반시계이고 민 변의 번호는 그대로', () => {
+    for (let i = 0; i < 4; i++) {
+      const out = pushEdge(RECT, i, i % 2 ? -5000 : -4500)!;
+      expect(loopArea(out)).toBeCloseTo(i % 2 ? 1000 * 3000 : 4000 * 1500);
+      // 민 변: 원래 자리에서 법선 방향으로만 옮겨짐
+      const seg = [out[i]!, out[(i + 1) % 4]!];
+      if (i === 1) expect(seg.map((p) => p[0])).toEqual([-1000, -1000]);
+      if (i === 2) expect(seg.map((p) => p[1])).toEqual([-1500, -1500]);
+    }
+    // 삼각형: 꼭대기를 지나면 점대칭 삼각형
+    const tri: LoopVertex[] = [[0, 0], [2000, 0], [1000, 1000]];
+    expect(pushEdge(tri, 0, -1000)).toBeNull();
+    expect(loopArea(pushEdge(tri, 0, -1500)!)).toBeCloseTo(500 * 500);
+    // ㄴ자의 안쪽 단이 다른 변을 넘어가 꼬이면 거부
+    const ell: LoopVertex[] = [[0, 0], [4000, 0], [4000, 1000], [1000, 1000], [1000, 3000], [0, 3000]];
+    expect(pushEdge(ell, 2, 2500)!.length).toBe(6); // 단이 반대 방향으로 (1000 → 3500)
+    expect(pushEdge(ell, 2, -1500)).toBeNull();
+  });
+
+  it('위·아래 그립: 고정된 면을 지나면 뒤집히고, 잡은 면을 따라간다', () => {
+    const s = { loop: RECT, holes: [], baseZ: 100, height: 3000 } as never;
+    expect(applyGrip(s, 'top', -3000)).toBeNull();
+    expect(applyGrip(s, 'top', -3500)).toMatchObject({ shape: { baseZ: -400, height: 500 }, baseDelta: -500, key: 'bottom' });
+    expect(applyGrip(s, 'bottom', 200)).toMatchObject({ shape: { baseZ: -100, height: 3200 }, baseDelta: -200, key: 'bottom' });
+    expect(applyGrip(s, 'bottom', -3500)).toMatchObject({ shape: { baseZ: 3100, height: 500 }, baseDelta: 3000, key: 'top' });
+    const c = applyGrip({ loop: circleLoop([0, 0], 500), holes: [], baseZ: 0, height: 1 } as never, 'radius', -1200)!;
+    expect(circleInfo(c.shape.loop)!.radius).toBeCloseTo(700);
+    expect(loopArea(c.shape.loop)).toBeGreaterThan(0);
   });
 
   it('원기둥 반지름: 중심 유지', () => {

@@ -89,9 +89,11 @@ test('직사각형의 변 하나를 골라 끌면 평행 이동, 이웃 변은 �
   await expect(page.getByTestId('toast')).toHaveText('2000 mm 밀기');
   s = await state(page);
   expect(sorted(s.loops[0]!)).toEqual(sorted([[0, 0], [5000, 0], [5000, 4000], [0, 4000]]));
-  // 너무 많이 밀면 거부
-  await typeValue(page, '6000');
-  await expect(page.getByTestId('toast')).toContainText('뒤집히거나');
+  // 길이가 딱 0이 되면 거부
+  const far = await screen(page, 2000, 2000);
+  await page.mouse.move(far.x, far.y);
+  await typeValue(page, '5000');
+  await expect(page.getByTestId('toast')).toContainText('길이가 0');
   await page.keyboard.press('Control+z');
   await page.keyboard.press('Control+z');
   s = await state(page);
@@ -142,4 +144,19 @@ test('변 하나 이동(MV)하면 이웃 변이 따라 늘어난다', async ({ p
   const s = await state(page);
   expect(s.loops).toHaveLength(1);
   expect(sorted(s.loops[0]!)).toEqual(sorted([[0, 0], [6000, 0], [6000, 5000], [0, 5000]]));
+});
+
+test('변을 반대편 너머까지 끌면 줄었다가 다시 길어진다. 길이 0인 자리에서 놓으면 취소', async ({ page }) => {
+  await clickAt(page, 6000, 2000);
+  await dragModel(page, [6000, 2000], [0, 2000]); // 왼쪽 변과 겹치는 자리
+  await expect(page.getByTestId('toast')).toContainText('취소했습니다');
+  expect(sorted((await state(page)).loops[0]!)).toEqual(sorted([[0, 0], [6000, 0], [6000, 4000], [0, 4000]]));
+  await dragModel(page, [6000, 2000], [-1500, 2000]);
+  expect(sorted((await state(page)).loops[0]!)).toEqual(sorted([[-1500, 0], [0, 0], [0, 4000], [-1500, 4000]]));
+  // 뒤집힌 뒤에도 계속 끌 수 있고, 완료하면 요소가 된다
+  await expect(hint(page)).toContainText('선 1개 선택됨');
+  await dragModel(page, [-1500, 2000], [2000, 2000]);
+  expect(sorted((await state(page)).loops[0]!)).toEqual(sorted([[0, 0], [2000, 0], [2000, 4000], [0, 4000]]));
+  await rb(page, 'finish');
+  expect(await page.evaluate(() => (window as any).__openbim.store.query().all('element').length)).toBe(1);
 });

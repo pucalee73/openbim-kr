@@ -233,6 +233,7 @@ export class App {
         if (f) this.editForm(f);
         else if (!this.inPlace) this.enterSketch(id);
       },
+      rejected: () => this.toast(t('grip.dropped')),
       labels: (specs) => this.overlays.set(specs, null),
       alignCandidates: (except) => this.alignCandidates(except),
       snapIncrement: () => this.snapInc,
@@ -265,6 +266,7 @@ export class App {
             this.saveSectionBox(this.sectionBox.box.clone());
           }),
         doubleClick: () => {},
+        rejected: () => this.toast(t('msg.sectionBoxTooSmall')),
         labels: (specs) => this.overlays.set(specs, null),
         alignCandidates: () => this.alignCandidates('' as GlobalId),
         snapIncrement: () => this.snapInc,
