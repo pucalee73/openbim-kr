@@ -51,10 +51,14 @@ describe('선분 단위 편집 — 밀고 당기기', () => {
     expect(sorted(r.loops[0]!)).toEqual(sorted(rect(0, 0, 4500, 3000)));
   });
 
-  it('안쪽으로(음수) 당기면 줄어든다, 넘치면 null', () => {
+  it('안쪽으로(음수) 당기면 줄어든다. 길이 0이면 null, 더 당기면 반대편으로 다시 길어진다', () => {
     const c = C([rect(0, 0, 4000, 3000)]);
     expect(Math.abs(loopArea(pushEdgeBy(c, { set: 'loops', i: 0, ei: 1 }, -1000)!.loops[0]!))).toBeCloseTo(3000 * 3000);
     expect(pushEdgeBy(c, { set: 'loops', i: 0, ei: 1 }, -4000)).toBeNull();
+    expect(sorted(pushEdgeBy(c, { set: 'loops', i: 0, ei: 1 }, -5500)!.loops[0]!)).toEqual(sorted(rect(-1500, 0, 0, 3000)));
+    // 열린 선: 가운데 선을 밀면 한쪽 이웃만 뒤집혀도 된다
+    const open = C([], [[[0, 0], [0, 1000], [2000, 1000], [2000, 3000]]]);
+    expect(pushEdgeBy(open, { set: 'opens', i: 0, ei: 1 }, 1500)!.opens[0]).toEqual([[0, 0], [0, -500], [2000, -500], [2000, 3000]]);
   });
 
   it('비스듬한 이웃 변도 방향을 유지한 채 교점까지 늘어난다', () => {

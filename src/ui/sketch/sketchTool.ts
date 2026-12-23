@@ -316,6 +316,8 @@ export class SketchController {
     state: SketchState;
     d: number;
     label: { text: string; at: Point2 } | null;
+    /** 지금 자리에서는 이어진 선의 길이가 0이 된다. 놓으면 취소 */
+    bad: boolean;
   } | null = null;
   private hoverPick: PickHit | null = null;
   private preview: Preview | null = null;
@@ -1028,7 +1030,7 @@ export class SketchController {
           if (set.length === 1) {
             const grab = this.planeXY(ev);
             if (grab) {
-              this.edgeDrag = { e: he, x: ev.clientX, y: ev.clientY, moved: false, grab, push: edgeJoined(this.session.state, he), state: this.session.state, d: 0, label: null };
+              this.edgeDrag = { e: he, x: ev.clientX, y: ev.clientY, moved: false, grab, push: edgeJoined(this.session.state, he), state: this.session.state, d: 0, label: null, bad: false };
               this.host.vp.canvas.setPointerCapture(ev.pointerId);
             }
           }
@@ -1138,8 +1140,9 @@ export class SketchController {
       g.d = Math.hypot(dx, dy);
       text = fmtS(g.d);
     }
+    g.bad = !next;
     if (next) g.state = next;
-    else text = t('sketch.msg.pushFlip');
+    else text = t('sketch.msg.pushZero');
     g.label = { text, at };
   }
 
@@ -1147,7 +1150,8 @@ export class SketchController {
     const g = this.edgeDrag!;
     if (g.moved) this.edgeDragState(ev);
     this.edgeDrag = null;
-    if (!g.moved || g.state === this.session.state) return this.redraw();
+    if (g.moved && g.bad) this.host.toast(t('sketch.msg.pushDropped'));
+    if (!g.moved || g.bad || g.state === this.session.state) return this.redraw();
     // 민 변을 다시 선택해 둔다 (계속 밀거나 숫자 입력)
     const seg = this.pushedSeg(g.state, g.e);
     this.apply('sketch.step.push', g.state, seg ? [seg] : []);
@@ -1183,7 +1187,7 @@ export class SketchController {
       side = (P[0] - a[0]) * n[0] + (P[1] - a[1]) * n[1] >= 0 ? 1 : -1;
     }
     const r = pushEdgeBy(s, e, roundTo(L, 0) * side);
-    if (!r) return this.host.toast(t('sketch.msg.pushFlip'));
+    if (!r) return this.host.toast(t('sketch.msg.pushZero'));
     const next = { ...s, loops: r.loops, opens: r.opens };
     const ns = this.pushedSeg(next, e);
     this.apply('sketch.step.push', next, ns ? [ns] : []);
@@ -2011,7 +2015,7 @@ export class SketchController {
     if (copies === 0) {
       // 제자리: 고른 변의 끝점을 옮기고, 이어진 다른 선은 늘어나 따라온다
       const r = transformEdges(s, edges, T);
-      if (!r) return this.host.toast(t('sketch.msg.pushFlip'));
+      if (!r) return this.host.toast(t('sketch.msg.pushZero'));
       const moved = targets.map((tg): [Point2, Point2] => [roundPt(transformPoint(tg.pts[0]!, T)), roundPt(transformPoint(tg.pts[1]!, T))]);
       return this.apply(label, { ...s, loops: r.loops, opens: r.opens }, moved);
     }

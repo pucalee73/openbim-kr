@@ -165,14 +165,14 @@ function followPoint(c: Curves, e: EdgeRef, P: Point2, P2: Point2, dir: Point2):
   const Q = xy(nb.end === 'a' ? nb.seg[1]! : nb.seg[0]!); // 이웃의 다른 끝
   const X = lineX(P2, dir, Q, sub(P, Q));
   if (!X) return P2; // 같은 방향(일직선)으로 이어진 이웃: 함께 평행 이동
-  // 이웃 선이 뒤집히면(교점이 다른 끝을 지나치면) 안 됨
-  if (dot(sub(P, Q), sub(X, Q)) <= 1e-9 || samePoint(X, Q)) return null;
-  return X;
+  // 교점이 이웃의 다른 끝을 지나치면 이웃은 반대편으로 다시 길어진다. 딱 그 끝이면 길이가 0이라 안 됨
+  return samePoint(X, Q) ? null : X;
 }
 
 /**
  * 변 밀고 당기기: 직선 변은 오른쪽 법선(반시계 루프의 바깥) 방향으로 d만큼 평행 이동하고, 끝에 이어진 직선은 방향을 유지한 채
- * 늘이거나 줄여(교점) 따라온다. 호 변은 같은 중심으로 반지름을 d만큼 키운다(바깥 +). 이웃이 뒤집히거나 겹치면 null.
+ * 늘이거나 줄여(교점) 따라온다. 이웃이 다 줄어들면 반대편으로 넘어가 다시 길어진다. 호 변은 같은 중심으로 반지름을 d만큼 키운다(바깥 +).
+ * 어느 변의 길이가 0이 되는 자리면 null.
  */
 export function pushEdgeBy(c: Curves, e: EdgeRef, d: number): Curves | null {
   const seg = edgeSeg(c, e);

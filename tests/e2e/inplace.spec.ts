@@ -165,9 +165,9 @@ test('인플레이스 형상 그립: 윗면 = 끝, 아랫면 = 시작, 옆면 = 
   await typeValue(page, '300');
   const xs = (await forms())[1].outer.map((p: number[]) => p[0]).sort((a: number, b: number) => a - b);
   expect(xs).toEqual([1200, 2800]);
-  // 형상이 깨지면 거부: 끝을 시작 아래로
+  // 두께가 0이 되면 거부
   await page.getByTestId('grip-top').click();
-  await typeValue(page, '-5000');
+  await typeValue(page, '-3000');
   await expect(page.getByTestId('toast')).toContainText('형상');
   // 체적 = 솔리드 5000×3000×3700(−200~3500) − 보이드 π·800²×3000(0~3000)
   const v = (5000 * 3000 * 3700 - Math.PI * 800 ** 2 * 3000) / 1e9;
@@ -183,4 +183,87 @@ test('익스트루전 하나짜리 인플레이스도 체적이 나온다', asyn
     o.app.select(r.result.elementId);
   });
   await expect(page.getByTestId('prop-volume')).toContainText('0.4000 m³');
+});
+
+test('그립을 반대편 너머까지 끌기: 윗면 → 바닥 아래, 옆면 → 마주 보는 면 너머', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.evaluate(() => {
+    const o = (window as any).__openbim;
+    const r = o.app.run({ command: 'inPlace.create', args: { levelId: o.store.query().levels()[0].id, forms: [{ profile: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], end: 2000 }] } });
+    o.app.enterInPlace(r.result.elementId);
+    o.app.inPlace.select(o.app.inPlace.forms[0].id);
+    const v = o.viewport;
+    v.view.theta = -Math.PI / 4;
+    v.view.phi = 0.4;
+    v.updateCamera();
+    v.fit();
+    v.view.halfHeight *= 1.8;
+    v.updateCamera();
+    o.app.refresh();
+  });
+  const form = () => page.evaluate(() => (({ start, end, profile }) => ({ start, end, xs: [...new Set(profile.outer.map((p: number[]) => p[0]))].sort((a: any, b: any) => a - b) }))((window as any).__openbim.app.inPlace.forms[0]));
+  /** 그립을 모델 방향 (dx, dy, dz) mm만큼 끈다. 놓기 직전 그립이 커서를 따라왔는지 본다 */
+  const drag = async (id: string, d: [number, number, number], shot?: string) => {
+    await expect(page.getByTestId(id)).toBeVisible();
+    await page.waitForTimeout(100);
+    const b = (await page.getByTestId(id).boundingBox())!;
+    const from = { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    const v = await page.evaluate(([x, y, z]) => {
+      const vp = (window as any).__openbim.viewport;
+      const [o, p] = [vp.toScreen(0, 0, 0), vp.toScreen(x, y, z)];
+      return { x: p.x - o.x, y: p.y - o.y };
+    }, d);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x + v.x, from.y + v.y, { steps: 12 });
+    await page.waitForTimeout(100);
+    if (shot) await page.screenshot({ path: `test-results/${shot}.png` });
+    const e = (await page.getByTestId(id).boundingBox())!;
+    expect(Math.hypot(e.x + e.width / 2 - from.x - v.x, e.y + e.height / 2 - from.y - v.y)).toBeLessThan(12);
+    await page.mouse.up();
+  };
+  await drag('grip-top', [0, 0, -3000], 'grip-through');
+  expect(await form()).toMatchObject({ start: 0, end: -1000 }); // 시작은 그대로, 아래로 압출
+  await page.keyboard.press('Control+z');
+  await page.evaluate(() => (window as any).__openbim.app.refresh());
+  await drag('grip-1', [-5000, 0, 0]);
+  expect((await form()).xs).toEqual([-1000, 0]);
+  expect(await form()).toMatchObject({ start: 0, end: 2000 });
+  // 두께 0인 자리에서 놓으면 취소
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('grip-top')).toBeVisible();
+  const b = (await page.getByTestId('grip-top').boundingBox())!;
+  const dy = await page.evaluate(() => { const vp = (window as any).__openbim.viewport; return vp.toScreen(0, 0, 0).y - vp.toScreen(0, 0, 2000).y; });
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2 + dy, { steps: 9 });
+  await page.mouse.up();
+  await expect(page.getByTestId('toast')).toContainText('취소했습니다');
+  expect(await form()).toMatchObject({ start: 0, end: 2000 });
+  await rb(page, 'ip-finish');
+});
+
+test('일반 익스트루전과 단면 상자도 반대편으로 넘어간다', async ({ page }) => {
+  await page.evaluate(() => {
+    const o = (window as any).__openbim;
+    const r = o.app.run({ command: 'extrusion.create', args: { levelId: o.store.query().levels()[0].id, profile: [[0, 0], [4000, 0], [4000, 3000], [0, 3000]], height: 2000, baseOffset: 100 } });
+    o.app.select(r.result.elementId);
+    o.viewport.fit();
+  });
+  await page.getByTestId('grip-top').click();
+  await typeValue(page, '-2500');
+  expect(await page.evaluate(() => (window as any).__openbim.store.query().all('element')[0].params)).toMatchObject({ height: 500, baseOffset: -400 });
+  await page.keyboard.press('Control+z');
+  await page.getByTestId('grip-bottom').click();
+  await typeValue(page, '-3000');
+  expect(await page.evaluate(() => (window as any).__openbim.store.query().all('element')[0].params)).toMatchObject({ height: 1000, baseOffset: 2100 });
+  await page.keyboard.press('Escape');
+  await rb(page, 'sectionBox');
+  const box = () => page.evaluate(() => { const b = (window as any).__openbim.app.sectionBox.box; return [b.min.z, b.max.z]; });
+  const [z0, z1] = await box();
+  await page.getByTestId('sbox-top').click();
+  await typeValue(page, String(z0! - z1! - 700));
+  const after = await box();
+  expect(after[0]).toBeCloseTo(z0! - 700, 1);
+  expect(after[1]).toBeCloseTo(z0!, 1);
 });

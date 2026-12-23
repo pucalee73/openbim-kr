@@ -139,12 +139,14 @@ export class InPlaceEditor {
   applyShape(id: GlobalId, shape: ExtrusionShape): boolean {
     const f = this.form(id);
     if (!f || !isExtrusionForm(f)) return false;
-    // 그립은 아래·위로 다루고, 형상의 방향(끝이 시작보다 아래인지)은 그대로 둔다
+    // 그립은 아래·위로 다룬다. 움직이지 않은 쪽(시작 또는 끝)은 그대로 두고 다른 쪽만 바꾼다
+    // — 끝을 시작 아래로 끌면 아래로 압출이 된다
     const lo = roundTo(shape.baseZ - this.setup.baseZ, 0);
     const hi = roundTo(lo + shape.height, 0);
-    const down = f.end < f.start;
-    const start = down ? hi : lo;
-    const end = down ? lo : hi;
+    const other = (v: number) => (v === lo ? hi : lo);
+    const has = (v: number) => v === lo || v === hi;
+    const start = has(f.start) ? f.start : other(f.end);
+    const end = has(f.start) ? other(f.start) : f.end;
     // 옆면·반지름 그립이면 바깥 경계만 바뀌고 구멍은 그대로
     const same = JSON.stringify(shape.loop) === JSON.stringify(profileToLoop(f.profile));
     const profile: Profile = same ? f.profile : { ...loopToProfile(shape.loop), ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
