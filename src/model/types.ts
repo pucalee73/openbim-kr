@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 2;
+export const MODEL_VERSION = 3;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -87,7 +87,7 @@ export interface ExtrusionRecipe {
  * 프로파일을 요소 기준면(레벨 + 기준 간격띄우기)에서 start → end 높이로 압출한다.
  * id는 레시피 안에서 형상을 가리키는 식별자(스케치 편집·선택용, GlobalId 형식). IFC 객체는 아님.
  */
-export type InPlaceForm = ExtrusionForm | RevolveForm | SweepForm | Sweep3DForm;
+export type InPlaceForm = ExtrusionForm | PlaneExtrusionForm | RevolveForm | SweepForm | Sweep3DForm;
 
 interface FormBase {
   readonly id: GlobalId;
@@ -106,10 +106,29 @@ export interface ExtrusionForm extends FormBase {
 }
 
 /**
- * 회전·스윕의 작업면. 수평면 = 요소 기준면에서 높이 z, 수직면 = 평면의 두 점을 지나는 면.
- * 면 좌표: 수평면은 모델 X·Y, 수직면은 x = 첫 점에서 선 방향 거리, y = 요소 기준면에서 높이 (src/geometry/workPlane.ts)
+ * 작업면. 수평면 = 요소 기준면에서 높이 z, 수직면 = 평면의 두 점을 지나는 면, 그 밖의 면(경사면) = 원점·법선·X축.
+ * 면 좌표: 수평면은 모델 X·Y, 수직면은 x = 첫 점에서 선 방향 거리, y = 요소 기준면에서 높이,
+ * 경사면은 origin에서 xDir 방향과 normal × xDir 방향 (src/geometry/workPlane.ts)
  */
-export type WorkPlane = { readonly z: number } | { readonly line: readonly [Point2, Point2] };
+export type WorkPlane = { readonly z: number } | { readonly line: readonly [Point2, Point2] } | TiltedPlane;
+
+/** 경사면. 반올림하면 면이 틀어져 맞붙은 형상 사이에 틈이 생기므로 origin과 방향은 반올림하지 않는다 */
+export interface TiltedPlane {
+  /** x·y는 모델 좌표, z는 요소 기준면에서 */
+  readonly origin: Point3;
+  /** 단위 벡터 */
+  readonly normal: Point3;
+  /** 단위 벡터, normal에 수직 (보통 수평) */
+  readonly xDir: Point3;
+}
+
+/** 작업면 익스트루전: 수평이 아닌 작업면의 프로파일을 면의 법선 방향으로 start → end만큼 압출 (수평면이면 ExtrusionForm) */
+export interface PlaneExtrusionForm extends FormBase {
+  readonly kind: 'extrude';
+  readonly plane: WorkPlane;
+  readonly start: number;
+  readonly end: number;
+}
 
 /** 회전: 작업면에 그린 단면을 같은 면의 회전축 둘레로 돌린다 (축 첫 점 → 둘째 점 방향의 오른손 방향, 도) */
 export interface RevolveForm extends FormBase {
@@ -206,7 +225,7 @@ export interface Relation {
 }
 
 /**
- * 뷰 (결정사항 2026-12-21 (5)): 프로젝트 문서에 함께 저장하지만 IFC로는 내보내지 않는다 — IFC 클래스가 없는 유일한 객체.
+ * 뷰 (결정사항 2026-12-21 (5)): 프로젝트 문서에 함께 저장하지만 IFC로는 내보내지 않는다 — 참조 평면과 함께 IFC 클래스가 없는 객체.
  * 명령으로만 바꾸고 실행 취소가 된다(카메라 위치는 뷰에 넣지 않음).
  */
 interface ViewBase {
@@ -254,8 +273,22 @@ export interface ElevationView extends ViewBase {
 
 export type View = PlanView | View3D | SectionView | ElevationView;
 
+/**
+ * 참조 평면 (레빗 "참조 평면"): 뷰에 그은 선 line을 dir 방향으로 끝없이 민 면. 이름으로 작업면을 고를 때 쓴다.
+ * 평면도에서 그으면 dir = [0,0,1](수직면), 입면도·단면도에서 그으면 바라보는 방향(수평·수직·경사면).
+ * 뷰처럼 문서에만 저장하고 IFC로는 내보내지 않는다. 좌표는 절대 좌표.
+ */
+export interface RefPlane {
+  readonly kind: 'refPlane';
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly line: readonly [Point3, Point3];
+  /** 단위 벡터 */
+  readonly dir: Point3;
+}
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

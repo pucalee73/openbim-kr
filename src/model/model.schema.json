@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 2 },
+    "version": { "const": 3 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view"] }
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane"] }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
@@ -79,6 +79,7 @@
         { "if": { "properties": { "kind": { "const": "level" } } }, "then": { "$ref": "#/$defs/level" } },
         { "if": { "properties": { "kind": { "const": "element" } } }, "then": { "$ref": "#/$defs/element" } },
         { "if": { "properties": { "kind": { "const": "type" } } }, "then": { "$ref": "#/$defs/type" } },
+        { "if": { "properties": { "kind": { "const": "refPlane" } } }, "then": { "$ref": "#/$defs/refPlane" } },
         { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } },
         { "if": { "properties": { "kind": { "const": "view" } } }, "then": { "$ref": "#/$defs/view" } }
       ]
@@ -188,7 +189,7 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "description": "kind 없음 = 익스트루전, revolve = 회전, sweep = 스윕, sweep3d = 3D 경로 스윕 (결정사항 2026-12-22)",
+            "description": "kind 없음 = 익스트루전, extrude = 작업면 익스트루전, revolve = 회전, sweep = 스윕, sweep3d = 3D 경로 스윕 (결정사항 2026-12-22)",
             "required": ["id", "profile"],
             "properties": {
               "id": { "$ref": "#/$defs/globalId" },
@@ -199,6 +200,10 @@
               {
                 "required": ["start", "end"],
                 "properties": { "kind": false, "start": { "type": "number" }, "end": { "type": "number" } }
+              },
+              {
+                "required": ["kind", "plane", "start", "end"],
+                "properties": { "kind": { "const": "extrude" }, "plane": { "$ref": "#/$defs/workPlane" }, "start": { "type": "number" }, "end": { "type": "number" } }
               },
               {
                 "required": ["kind", "plane", "axis", "startAngle", "endAngle"],
@@ -261,11 +266,25 @@
     "point3": { "type": "array", "minItems": 3, "maxItems": 3, "items": { "type": "number" } },
     "twoPoints": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/point2" } },
     "workPlane": {
-      "description": "수평면(요소 기준면에서 높이 z) 또는 수직면(평면의 두 점을 지남)",
+      "description": "수평면(요소 기준면에서 높이 z), 수직면(평면의 두 점을 지남), 경사면(원점·법선·X축)",
       "oneOf": [
         { "type": "object", "required": ["z"], "additionalProperties": false, "properties": { "z": { "type": "number" } } },
-        { "type": "object", "required": ["line"], "additionalProperties": false, "properties": { "line": { "$ref": "#/$defs/twoPoints" } } }
+        { "type": "object", "required": ["line"], "additionalProperties": false, "properties": { "line": { "$ref": "#/$defs/twoPoints" } } },
+        { "type": "object", "required": ["origin", "normal", "xDir"], "additionalProperties": false, "properties": { "origin": { "$ref": "#/$defs/point3" }, "normal": { "$ref": "#/$defs/point3" }, "xDir": { "$ref": "#/$defs/point3" } } }
       ]
+    },
+    "refPlane": {
+      "type": "object",
+      "description": "참조 평면: 뷰에 그은 선을 dir 방향으로 민 면. IFC로는 내보내지 않음",
+      "required": ["kind", "id", "name", "line", "dir"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": true,
+        "id": { "$ref": "#/$defs/globalId" },
+        "name": { "$ref": "#/$defs/name" },
+        "line": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/point3" } },
+        "dir": { "$ref": "#/$defs/point3" }
+      }
     },
     "profile": {
       "type": "object",

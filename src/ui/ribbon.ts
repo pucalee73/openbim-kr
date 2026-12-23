@@ -61,6 +61,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
   },
+  { mode: 'idle', caption: 'ribbon.group.datum', buttons: [{ id: 'refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.view',
@@ -166,6 +167,14 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'ip-op-move', label: 'op.move', title: 'op.move.title', icon: I.move },
       { id: 'ip-op-copy', label: 'op.copy', title: 'op.copy.title', icon: I.copy },
       { id: 'ip-op-rotate', label: 'op.rotate', title: 'op.rotate.title', icon: I.rotate },
+    ],
+  },
+  {
+    mode: 'inPlace',
+    caption: 'ribbon.group.workPlane',
+    buttons: [
+      { id: 'ip-plane', label: 'op.setPlane', title: 'op.setPlane.title', icon: I.plane },
+      { id: 'ip-refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane },
     ],
   },
   {

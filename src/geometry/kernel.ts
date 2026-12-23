@@ -17,6 +17,14 @@ export interface ExtrusionSolid extends SolidBase {
   readonly z1: number;
 }
 
+/** 작업면의 프로파일을 면의 법선 방향으로 z0 → z1 압출 */
+export interface PlaneExtrusionSolid extends SolidBase {
+  readonly kind: 'extrude';
+  readonly plane: WorkPlane;
+  readonly z0: number;
+  readonly z1: number;
+}
+
 /** 작업면의 프로파일을 축 둘레로 angle0 → angle1(도, angle0 < angle1) 회전 */
 export interface RevolveSolid extends SolidBase {
   readonly kind: 'revolve';
@@ -40,7 +48,7 @@ export interface Sweep3DSolid extends SolidBase {
 }
 
 /** 형상 하나 */
-export type SolidForm = ExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
+export type SolidForm = ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
 
 /** 솔리드 형상을 모두 합치고(union) 보이드를 모두 뺀다(difference) */
 export interface SolidJob {

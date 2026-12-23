@@ -44,6 +44,8 @@ type RawDoc = { version?: unknown } & Record<string, unknown>;
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   // 2: 단면도·입면도가 생김 → 기본 입면도 넷을 더한다
   1: (doc) => ({ ...doc, entities: { ...(doc.entities as object), ...Object.fromEntries(defaultElevations().map((v) => [v.id, v])) } }),
+  // 3: 경사 작업면, 작업면 익스트루전, 참조 평면이 생김 (예전 문서는 그대로 유효)
+  2: (doc) => doc,
 };
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {

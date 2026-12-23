@@ -1,7 +1,8 @@
 // 작업면(평면) 좌표 ↔ 3D 좌표. 회전·스윕처럼 레벨 면이 아닌 면에 그리는 형상이 쓴다 (결정사항 2026-12-22).
 // 3D 좌표는 "요소 기준면 좌표": x·y는 모델 그대로, z는 요소 기준면(레벨 + 기준 간격띄우기)에서 잰 높이.
 import { bulgeOf, profileToLoop, type Loop } from '../model/profile';
-import type { Point2, SweepPath, WorkPlane } from '../model/types';
+import type { Point2, RefPlane, SweepPath, WorkPlane } from '../model/types';
+import { roundInput } from '../model/units';
 
 export type Vec3 = readonly [number, number, number];
 
@@ -20,9 +21,10 @@ const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const unit = (a: Vec3): Vec3 => scale(a, 1 / Math.hypot(a[0], a[1], a[2]));
 const Z: Vec3 = [0, 0, 1];
 
-/** 작업면 → 좌표계. 수평면: x·y = 모델 X·Y. 수직면: x = 선 시작점에서 선 방향 거리, y = 높이 */
+/** 작업면 → 좌표계. 수평면: x·y = 모델 X·Y. 수직면: x = 선 시작점에서 선 방향 거리, y = 높이. 경사면: 원점에서 xDir·normal × xDir */
 export function planeFrame(plane: WorkPlane): Frame {
   if ('z' in plane) return { o: [0, 0, plane.z], u: [1, 0, 0], v: [0, 1, 0], w: Z };
+  if ('origin' in plane) return { o: plane.origin, u: plane.xDir, v: cross3(plane.normal, plane.xDir), w: plane.normal };
   const [a, b] = plane.line;
   const u = unit([b[0] - a[0], b[1] - a[1], 0]);
   return { o: [a[0], a[1], 0], u, v: Z, w: cross3(u, Z) };
@@ -81,3 +83,46 @@ export function rotateDir(p: Vec3, d: Vec3, ang: number): Vec3 {
   return add(add(scale(p, c), scale(cross3(d, p), s)), scale(d, dot3(d, p) * (1 - c)));
 }
 export const rotatePoint = (p: Vec3, a: Vec3, d: Vec3, ang: number): Vec3 => add(a, rotateDir([p[0] - a[0], p[1] - a[1], p[2] - a[2]], d, ang));
+
+// ───────── 면 → 작업면 ─────────
+const tidy = (v: Vec3): Vec3 => v.map((x) => (Math.abs(x) < 1e-12 ? 0 : x)) as unknown as Vec3;
+
+/**
+ * 점들이 놓인 면(법선 n)의 작업면. 수평면·수직면은 0.01 mm로 반올림해도 면이 그대로일 때만 {z}·{line}으로, 아니면 원점·법선으로.
+ * 원점은 점들을 감싸는 상자의 왼쪽 아래 — 면을 정면으로 보면 (0, 0)이 모서리에 온다.
+ */
+export function planeThrough(pts: readonly Vec3[], normal: Vec3): WorkPlane {
+  const n = tidy(unit(normal));
+  const exact = (v: number) => Math.abs(roundInput(v) - v) < 1e-6;
+  const p0 = pts[0]!;
+  if (Math.abs(n[2]) > 1 - 1e-12 && exact(p0[2])) return { z: roundInput(p0[2]) };
+  const flat = Math.abs(n[2]) > 1 - 1e-12;
+  const u = flat ? ([1, 0, 0] as const) : tidy(unit(cross3(Z, n)));
+  if (n[2] === 0) {
+    const by = [...pts].sort((a, b) => dot3(a, u) - dot3(b, u));
+    const [a, b] = [by[0]!, by.at(-1)!];
+    if ([a[0], a[1], b[0], b[1]].every(exact) && Math.hypot(b[0] - a[0], b[1] - a[1]) > 1)
+      return { line: [[roundInput(a[0]), roundInput(a[1])], [roundInput(b[0]), roundInput(b[1])]] };
+  }
+  const v = cross3(n, u);
+  const lo = (d: Vec3) => Math.min(...pts.map((p) => dot3(p, d) - dot3(p0, d)));
+  return { origin: add(p0, add(scale(u, lo(u)), scale(v, lo(v)))), normal: n, xDir: u };
+}
+
+/** 절대 좌표의 작업면 → 기준면이 baseZ인 요소의 작업면 */
+export const planeFromBase = (p: WorkPlane, baseZ: number): WorkPlane =>
+  'z' in p ? { z: roundInput(p.z - baseZ) } : 'line' in p ? p : { ...p, origin: [p.origin[0], p.origin[1], p.origin[2] - baseZ] };
+
+/** 참조 평면의 법선 (기울었으면 위쪽을 향하게) */
+export function refPlaneNormal(r: Pick<RefPlane, 'line' | 'dir'>): Vec3 {
+  const [a, b] = r.line;
+  const n = tidy(unit(cross3([b[0] - a[0], b[1] - a[1], b[2] - a[2]], r.dir)));
+  return n[2] < 0 ? tidy(scale(n, -1)) : n;
+}
+
+/** 참조 평면 → 작업면 (절대 좌표) */
+export function refPlaneToWork(r: Pick<RefPlane, 'line' | 'dir'>): WorkPlane {
+  const [a, b] = r.line;
+  const along = Math.abs(r.dir[2]) > 1 - 1e-12 ? [] : [add(a, scale(r.dir, 1000)), add(b, scale(r.dir, 1000))];
+  return planeThrough([a, b, ...along], refPlaneNormal(r));
+}

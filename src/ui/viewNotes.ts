@@ -1,11 +1,13 @@
 // 뷰 기호 (결정사항 2026-12-23 (9)). 모델이 아니라 화면 위에 그린다(SVG).
 // - 평면도: 단면선 — 클릭해 고르고, 끌어서 옮기고, 끝점·뷰 깊이 손잡이로 고치고, 더블클릭해 단면도를 연다
+// - 모든 뷰: 옆에서 보여 선이 되는 참조 평면 — 고르기, 옮기기, (그은 뷰와 같은 방향이면) 끝점 손잡이. 작업면을 고를 때는 3D 뷰에서도 네모로
 // - 단면도·입면도: 레벨선 — 높이 숫자를 클릭하면 레벨 높이를 고친다
 import * as THREE from 'three';
 import { sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
-import type { Level, Point2, SectionView } from '../model/types';
+import { refPlaneNormal, type Vec3 } from '../geometry/workPlane';
+import type { Level, Point2, Point3, RefPlane, SectionView } from '../model/types';
 import { fmtS, roundTo } from './format';
 import type { Viewport } from './viewport';
 
@@ -17,6 +19,13 @@ export interface ViewNotesHost {
   sections(): readonly SectionView[];
   /** 단면도·입면도면 레벨들과 그릴 가로 범위(화면 오른쪽 방향 u에서 [왼쪽, 오른쪽] 점) */
   levels(): { readonly list: readonly Level[]; readonly from: Point2; readonly to: Point2; readonly frame: SideFrame } | null;
+  refPlanes(): readonly RefPlane[];
+  /** 참조 평면을 dir 방향으로 보여 줄 범위 (line[0]에서) */
+  refExtent(r: RefPlane): readonly [number, number];
+  /** 3D 뷰에서도 참조 평면을 네모로 보여 줄까 (작업면을 고르는 중) */
+  showAllRefs(): boolean;
+  selectRef(id: GlobalId): void;
+  commitRef(id: GlobalId, line: [Point3, Point3]): void;
   selected(): GlobalId | null;
   /** 다른 도구를 쓰는 중이면 false (연하게 보이기만) */
   interactive(): boolean;
@@ -31,6 +40,7 @@ export interface ViewNotesHost {
 const INK = '#33404c';
 const BLUE = '#1f6fd1';
 const LEVEL = '#4b7a9b';
+const REF = '#2b8a3e';
 const MIN_DEPTH = 10;
 const ORTHO_TOL = (3 * Math.PI) / 180;
 
@@ -49,6 +59,11 @@ export class ViewNotes {
   private draft: { id: GlobalId; line: readonly [Point2, Point2]; depth: number } | null = null;
   private last = { id: '' as string, t: 0 };
   private html = '';
+  private refDrag: { r: RefPlane; part: 'rline' | 'ra' | 'rb'; grab: THREE.Vector3; x: number; y: number; moved: boolean } | null = null;
+  private refDraft: { id: GlobalId; line: readonly [Point3, Point3] } | null = null;
+  /** 화면에 그려진 참조 평면의 선분들 (작업면을 고를 때 맞히기용) */
+  private refSegs: { r: RefPlane; a: THREE.Vector2; b: THREE.Vector2 }[] = [];
+  private refHover: GlobalId | null = null;
 
   constructor(private readonly host: ViewNotesHost) {
     this.svg.classList.add('view-notes');
@@ -62,11 +77,30 @@ export class ViewNotes {
   }
 
   get dragging(): boolean {
-    return !!this.drag;
+    return !!this.drag || !!this.refDrag;
   }
 
   cancel(): void {
-    this.drag = this.draft = null;
+    this.drag = this.draft = this.refDrag = this.refDraft = null;
+    this.host.vp.requestRender();
+  }
+
+  /** 마우스 아래의 참조 평면 */
+  refAt(ev: { clientX: number; clientY: number }, px = 7): RefPlane | null {
+    const m = this.host.vp.local(ev);
+    let best: { r: RefPlane; d: number } | null = null;
+    for (const { r, a, b } of this.refSegs) {
+      const [vx, vy] = [b.x - a.x, b.y - a.y];
+      const k = Math.min(1, Math.max(0, ((m.x - a.x) * vx + (m.y - a.y) * vy) / (vx * vx + vy * vy || 1)));
+      const d = Math.hypot(a.x + vx * k - m.x, a.y + vy * k - m.y);
+      if (d < px && d < (best?.d ?? Infinity)) best = { r, d };
+    }
+    return best?.r ?? null;
+  }
+
+  hoverRef(id: GlobalId | null): void {
+    if (this.refHover === id) return;
+    this.refHover = id;
     this.host.vp.requestRender();
   }
 
@@ -86,6 +120,13 @@ export class ViewNotes {
       if (l) this.host.editLevel(id, l.elevation, { x: r.left - c.left + r.width / 2, y: r.top - c.top + r.height / 2 });
       return;
     }
+    if (part.startsWith('r')) {
+      const r = this.host.refPlanes().find((x) => x.id === id);
+      if (!r) return;
+      this.host.selectRef(id);
+      this.refDrag = { r, part: part as 'rline' | 'ra' | 'rb', grab: this.onRef(e, r), x: e.clientX, y: e.clientY, moved: false };
+      return;
+    }
     const v = this.host.sections().find((s) => s.id === id);
     if (!v) return;
     if (part === 'flip') return this.host.commit(id, { line: [v.line[1], v.line[0]] });
@@ -103,7 +144,51 @@ export class ViewNotes {
     this.drag = { id, part: part as Drag['part'], grab: [p.x, p.y], line: v.line, depth: v.depth, x: e.clientX, y: e.clientY, moved: false };
   }
 
+  /** 참조 평면의 첫 점을 지나고 화면과 나란한 면 위의 마우스 자리 */
+  private onRef(e: PointerEvent, r: RefPlane): THREE.Vector3 {
+    const ray = this.host.vp.ray(e);
+    const s = new THREE.Vector3(...r.line[0]).sub(ray.origin).dot(ray.direction);
+    return ray.origin.addScaledVector(ray.direction, s);
+  }
+
+  private moveRef(e: PointerEvent): void {
+    const d = this.refDrag!;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+    d.moved = true;
+    const p = this.onRef(e, d.r);
+    const inc = this.host.snapIncrement();
+    const [a, b] = d.r.line.map((q) => new THREE.Vector3(...q)) as [THREE.Vector3, THREE.Vector3];
+    const out = (v: THREE.Vector3): Point3 => [roundTo(v.x, 0), roundTo(v.y, 0), roundTo(v.z, 0)];
+    let line: readonly [Point3, Point3];
+    if (d.part === 'rline') {
+      // 면에 수직으로만 옮긴다 (면을 따라 미끄러지는 것은 같은 면)
+      const n = new THREE.Vector3(...refPlaneNormal(d.r));
+      const m = n.multiplyScalar(roundTo(p.clone().sub(d.grab).dot(n), inc));
+      line = [out(a.add(m)), out(b.add(m))];
+    } else {
+      const fixed = d.part === 'ra' ? b : a;
+      const moving = d.part === 'ra' ? a : b;
+      const { right, up } = this.host.vp.axes();
+      const v = p.sub(fixed);
+      const raw = Math.atan2(v.dot(up), v.dot(right));
+      let ang = raw;
+      if (this.host.ortho() !== e.shiftKey) {
+        const old = moving.clone().sub(fixed);
+        const now = Math.atan2(old.dot(up), old.dot(right));
+        const diff = (x: number) => Math.abs(Math.atan2(Math.sin(x - raw), Math.cos(x - raw)));
+        const near = [Math.round(raw / (Math.PI / 4)) * (Math.PI / 4), now].sort((x, y) => diff(x) - diff(y))[0]!;
+        if (diff(near) < ORTHO_TOL) ang = near;
+      }
+      const len = Math.max(MIN_DEPTH, roundTo(v.length() * Math.cos(raw - ang), inc));
+      const q = out(fixed.clone().addScaledVector(right, len * Math.cos(ang)).addScaledVector(up, len * Math.sin(ang)));
+      line = d.part === 'ra' ? [q, d.r.line[1]] : [d.r.line[0], q];
+    }
+    this.refDraft = { id: d.r.id, line };
+    this.host.vp.requestRender();
+  }
+
   private move(e: PointerEvent): void {
+    if (this.refDrag) return this.moveRef(e);
     const d = this.drag;
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
@@ -143,6 +228,13 @@ export class ViewNotes {
   }
 
   private up(): void {
+    if (this.refDrag) {
+      const { r, moved } = this.refDrag;
+      const line = this.refDraft?.line;
+      this.refDrag = this.refDraft = null;
+      if (moved && line) this.host.commitRef(r.id, [line[0], line[1]]);
+      return this.host.vp.requestRender();
+    }
     const { drag: d, draft } = this;
     this.drag = null;
     if (!d) return;
@@ -156,6 +248,8 @@ export class ViewNotes {
     const parts: string[] = [];
     const sel = this.host.selected();
     for (const v of this.host.sections()) parts.push(this.section(this.draft?.id === v.id ? { ...v, ...this.draft } : v, v.id === sel));
+    this.refSegs = [];
+    for (const r of this.host.refPlanes()) parts.push(this.refPlane(this.refDraft?.id === r.id ? { ...r, line: this.refDraft.line } : r, r.id === sel, r.id === this.refHover));
     const lv = this.host.levels();
     if (lv) parts.push(...this.levelLines(lv));
     const html = parts.join('');
@@ -204,6 +298,47 @@ export class ViewNotes {
       const m = at(a.clone().add(b).multiplyScalar(0.5), 0, -20);
       out += `<g class="h" ${tag('flip')}><title>${t('notes.flip')}</title><circle cx="${n1(m.x)}" cy="${n1(m.y)}" r="10" fill="#fff" stroke="${BLUE}" stroke-width="1.4"/><text x="${n1(m.x)}" y="${n1(m.y + 5)}" text-anchor="middle" fill="${BLUE}" class="fl">⇅</text></g>`;
     }
+    return `${out}</g>`;
+  }
+
+  private refPlane(r: RefPlane, on: boolean, hover: boolean): string {
+    const { vp } = this.host;
+    const f = vp.camera.getWorldDirection(new THREE.Vector3());
+    const n = refPlaneNormal(r);
+    const [t0, t1] = this.host.refExtent(r);
+    const at = (p: Vec3, t: number) => {
+      const q = vp.toScreen(p[0] + r.dir[0] * t, p[1] + r.dir[1] * t, p[2] + r.dir[2] * t);
+      return new THREE.Vector2(q.x, q.y);
+    };
+    const [a, b] = r.line;
+    const quad = [at(a, t0), at(b, t0), at(b, t1), at(a, t1)];
+    const c = on || hover ? BLUE : REF;
+    const pt = (p: THREE.Vector2) => `${n1(p.x)} ${n1(p.y)}`;
+    const tag = (part: string) => `data-id="${r.id}" data-part="${part}"`;
+    const w = on || hover ? 2 : 1.3;
+    let out = `<g data-testid="ref-${esc(r.name)}" class="${on ? 'on' : ''}">`;
+    if (Math.abs(f.x * n[0] + f.y * n[1] + f.z * n[2]) > 2e-3) {
+      // 옆에서 본 것이 아니면 네모 (고르는 중이거나 고른 것만)
+      if (!on && !hover && !this.host.showAllRefs()) return '';
+      quad.forEach((p, i) => this.refSegs.push({ r, a: p, b: quad[(i + 1) % 4]! }));
+      const top = quad.reduce((x, p) => (p.y < x.y ? p : x));
+      return `${out}<path d="M${quad.map(pt).join('L')}z" fill="${c}" fill-opacity=".07" stroke="${c}" stroke-width="${w}" stroke-dasharray="9 5"/><text x="${n1(top.x + 6)}" y="${n1(top.y - 5)}" fill="${c}" class="nm">${esc(r.name)}</text></g>`;
+    }
+    // 화면에서 가장 먼 두 점을 잇는 선. 그은 뷰와 같은 방향이면 그은 선 그대로
+    const same = Math.abs(f.x * r.dir[0] + f.y * r.dir[1] + f.z * r.dir[2]) > 1 - 1e-6;
+    let [p, q] = [quad[0]!, quad[1]!];
+    if (!same) for (const x of quad) for (const y of quad) if (x.distanceTo(y) > p.distanceTo(q)) [p, q] = [x, y];
+    if (p.distanceTo(q) < 1) return '';
+    this.refSegs.push({ r, a: p, b: q });
+    // 이름은 오른쪽(세로선이면 위쪽) 끝에
+    const [lo, hi] = q.x - p.x > 1 || (Math.abs(q.x - p.x) <= 1 && q.y < p.y) ? [p, q] : [q, p];
+    const u = hi.clone().sub(lo).normalize();
+    const vert = Math.abs(u.x) < 0.3;
+    const e0 = hi.clone().addScaledVector(u, 14);
+    out += `<path d="M${pt(lo.clone().addScaledVector(u, -14))}L${pt(e0)}" stroke="${c}" stroke-width="${w}" stroke-dasharray="9 5" fill="none"/>`;
+    out += `<text x="${n1(e0.x + (vert ? 0 : 6))}" y="${n1(e0.y + (vert ? -6 : 4))}" text-anchor="${vert ? 'middle' : 'start'}" fill="${c}" class="nm">${esc(r.name)}</text>`;
+    out += `<path d="M${pt(lo)}L${pt(e0)}" class="hit" ${tag('rline')}><title>${esc(r.name)} — ${t('notes.ref')}</title></path>`;
+    if (on && same) for (const [s, part] of [[quad[0]!, 'ra'], [quad[1]!, 'rb']] as const) out += `<rect x="${n1(s.x - 5)}" y="${n1(s.y - 5)}" width="10" height="10" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag(part)}><title>${t('notes.refEnd')}</title></rect>`;
     return `${out}</g>`;
   }
 

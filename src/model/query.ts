@@ -16,6 +16,7 @@ import type {
   RelationType,
   Site,
   View,
+  RefPlane,
 } from './types';
 
 type ByKind = {
@@ -27,6 +28,7 @@ type ByKind = {
   type: ElementType;
   relation: Relation;
   view: View;
+  refPlane: RefPlane;
 };
 
 export class ModelQuery {
@@ -62,6 +64,11 @@ export class ModelQuery {
       ...of('elevation'),
       ...of('section').sort(byName),
     ];
+  }
+
+  /** 참조 평면 (이름순) */
+  refPlanes(): RefPlane[] {
+    return this.all('refPlane').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
   project(): Project {

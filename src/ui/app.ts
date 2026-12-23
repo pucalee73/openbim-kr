@@ -12,9 +12,9 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Element, Level, ModelDoc, ParamValue, Path3D, Point3, Point2, SweepPath, View, WorkPlane } from '../model/types';
+import type { Element, Level, ModelDoc, ParamValue, Path3D, Point3, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
-import { dirToWorld, dot3, pathLoop, planeFrame, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
+import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
@@ -30,7 +30,7 @@ import { checkRevolve, elementForms, formKeyPoints, isExtrusionForm, isExtrusion
 import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
-import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey } from './propsPanel';
+import { elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey, planeText, refPlaneProps, type PlaneChoices } from './propsPanel';
 import { Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool, type SketchDraft } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
@@ -47,6 +47,7 @@ import { askRecover } from './recovery/recoverDialog';
 import { middle, RotateTool } from './rotateTool';
 import { ViewNotes } from './viewNotes';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
+import { FacePicker } from './facePicker';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -59,7 +60,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -92,6 +93,12 @@ interface FormJob {
   readonly path?: SweepPath;
   /** 스윕 단면 단계: 3D 경로 (plane·path 대신) */
   readonly path3d?: Path3D;
+  /** 작업면 이름 (면 선택·참조 평면·레벨 이름, 속성창 표시용) */
+  readonly planeName?: string;
+  /** 작업면을 정면으로 볼 때 화면에 담을 점들 (절대 좌표) */
+  readonly focus?: readonly Vec3[];
+  /** 고른 면에서 모델 안쪽이 작업면의 +쪽인가 −쪽인가 (면을 고른 경우만) */
+  readonly into?: 1 | -1;
   /** 경로 단계: 모서리에서 가져온 선 */
   readonly draft?: { readonly loops: readonly Loop[]; readonly opens: readonly Loop[] };
 }
@@ -114,6 +121,13 @@ export class App {
   private notes!: ViewNotes;
   /** 평면도에서 고른 단면선 */
   private sectionSel: GlobalId | null = null;
+  /** 고른 참조 평면 */
+  private refSel: GlobalId | null = null;
+  /** 인플레이스에 정해 둔 작업면 (없으면 레벨 면). z는 요소 기준면에서 */
+  private ipPlane: { readonly plane: WorkPlane; readonly name: string; readonly focus: readonly Vec3[]; readonly into?: 1 | -1 } | null = null;
+  /** 작업면 고르는 방법: 마지막에 쓴 것 */
+  private planeMode: 'face' | 'points' | null = null;
+  private refRange: THREE.Box3 | null = null;
   /** 단면도·입면도에서 레벨선을 그을 범위 */
   private sideRange: { from: Point2; to: Point2; frame: SideFrame } | null = null;
   /** 3D 뷰마다 끄기 직전 단면 상자 (다시 켜면 그대로) */
@@ -148,7 +162,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | null = null;
   readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false, rotateCopy: false };
   private box!: BoxSelect;
   ortho = true;
@@ -313,7 +327,12 @@ export class App {
         const r = this.sideRange;
         return r && this.sideFrame() ? { ...r, list: this.store.query().levels() } : null;
       },
-      selected: () => this.sectionSel,
+      refPlanes: () => this.store.query().refPlanes(),
+      refExtent: (r) => this.refExtent(r),
+      showAllRefs: () => this.op?.op === 'pickFace' || this.op?.op === 'workPlane',
+      selectRef: (id) => this.selectRef(id),
+      commitRef: (id, line) => this.run({ command: 'refPlane.edit', args: { refPlaneId: id, line } }),
+      selected: () => this.sectionSel ?? this.refSel,
       interactive: () => !this.op && !this.sketch && !this.inPlace,
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
@@ -331,6 +350,7 @@ export class App {
     this.store.subscribe(() => {
       const q = this.store.query();
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
+      if (this.refSel && !q.get(this.refSel, 'refPlane')) this.refSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
       if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
         this.activeViewId = null;
@@ -640,6 +660,8 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation') on.push(`view-${this.op.op}`);
+    if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
+    if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -665,7 +687,7 @@ export class App {
           ? t(ip.editingId ? 'ribbon.tab.inPlaceEdit' : 'ribbon.tab.inPlaceCreate')
           : '';
     // 회전축은 회전 스케치에서만, 작업면 지정은 회전·경로 스케치에서만 보인다
-    const hidden = [...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job?.kind === 'revolve' || job?.kind === 'path' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
+    const hidden = [...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job && job.kind !== 'profile' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
     this.ribbon.update(mode, context, { on, disabled, hidden });
     const undoBtn = document.querySelector<HTMLButtonElement>('[data-testid="rb-undo"]');
     if (undoBtn) undoBtn.title = this.store.undoLabel ? tf('ribbon.undo.titleWith', { name: this.store.undoLabel }) : t('ribbon.undo.title');
@@ -780,6 +802,11 @@ export class App {
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...change } });
       },
       toggleSectionBox: () => this.toggleSectionBox(),
+      planeLabel: this.ipPlane?.name ?? null,
+      resetPlane: () => {
+        this.ipPlane = null;
+        this.refresh();
+      },
       planeZ: this.formJob && 'z' in this.formJob.plane ? this.formJob.plane.z : null,
     };
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
@@ -790,12 +817,14 @@ export class App {
         ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
         ? inPlaceEditorProps(this.inPlace, act)
+        : this.refSel
+        ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : el
         ? elementProps(el, q, this.registry, act, kr ? { volume: kr.volume, solids: kr.solids } : simpleSolid(el, this.registry))
         : this.selection.length > 1
           ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean))
           : projectProps(q, act);
-    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane())));
+    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
   }
 
@@ -821,13 +850,15 @@ export class App {
       // 인플레이스 형상: 시작·끝 → 스케치의 간격띄우기·높이
       const start = key === 'formStart' ? roundTo(v, 0) : sk.baseOffset;
       const end = key === 'formEnd' ? roundTo(v, 0) : sk.baseOffset + sk.height;
+      const z = this.formJob && 'z' in this.formJob.plane ? this.formJob.plane.z : 0; // 작업면 높이만큼은 다음 스케치에 이어지지 않는다
       if (end === start) this.toast(t('msg.inPlaceRange')); // 끝이 시작보다 아래면 아래로 압출
       else {
         sk.baseOffset = start;
         sk.height = end - start;
         // 선 선택으로 작업면을 옮긴 스케치는 시작을 따라 작업면도 움직인다
         if (sk.session.state.lift && this.inPlace) sk.setElevation(this.inPlace.setup.baseZ + start);
-        this.formDefaults = { start, end };
+        const k = this.extrudeSign(this.formJob);
+        this.formDefaults = { start: k * (start - z) || 0, end: k * (end - z) || 0 };
       }
     } else if (key === 'angleStart' || key === 'angleEnd') {
       const next = { ...sk.angles, [key === 'angleStart' ? 'start' : 'end']: roundTo(v, 0) };
@@ -862,7 +893,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
-    this.sectionSel = null;
+    this.sectionSel = this.refSel = null;
     this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
@@ -1138,6 +1169,7 @@ export class App {
     if (ip.editingId) this.modelView.setVisible(ip.editingId, true);
     ip.dispose();
     this.inPlace = null;
+    this.ipPlane = null;
     this.updateSectionCaps();
   }
 
@@ -1177,9 +1209,11 @@ export class App {
   startForm(kind: 'extrude' | 'revolve' | 'path', isVoid: boolean): void {
     if (!this.inPlace || this.sketch) return;
     this.endOp();
-    const job: FormJob = { kind, void: isVoid, edit: null, plane: { z: 0 } };
+    const set = this.ipPlane;
+    const job: FormJob = { kind, void: isVoid, edit: null, plane: set?.plane ?? { z: 0 }, ...(set ? { planeName: set.name, focus: set.focus, into: set.into } : {}) };
+    if (set && !('z' in set.plane)) return this.openFormSketch(job);
     const v = this.activeView();
-    if (v?.viewType === 'section' && kind !== 'extrude') return this.openFormSketch({ ...job, plane: { line: v.line } }); // 단면도의 면에 바로 그린다
+    if (!set && v?.viewType === 'section' && kind !== 'extrude') return this.openFormSketch({ ...job, plane: { line: v.line } }); // 단면도의 면에 바로 그린다
     if (this.sideFrame()) {
       // 레벨 면을 옆에서 보고 있으면 그릴 수 없다 → 그 레벨의 평면도로
       const plan = this.store.query().views().find((w) => w.viewType === 'plan' && w.levelId === this.inPlace!.setup.levelId);
@@ -1188,7 +1222,7 @@ export class App {
         this.toast(tf('msg.toPlan', { name: plan.name }));
       }
     }
-    if (kind === 'revolve') this.pickPlane(job);
+    if (kind === 'revolve' && !set) this.pickPlane(job);
     else this.openFormSketch(job);
   }
 
@@ -1198,6 +1232,7 @@ export class App {
     this.endOp();
     const base = { void: !!f.void, edit: f };
     if (f.kind === 'revolve') this.openFormSketch({ ...base, kind: 'revolve', plane: f.plane });
+    else if (f.kind === 'extrude') this.openFormSketch({ ...base, kind: 'extrude', plane: f.plane });
     else if (f.kind === 'sweep3d') {
       const job: FormJob = { ...base, kind: path ? 'path' : 'profile', plane: { z: 0 }, path3d: f.path };
       if (path) this.drawPath3d(job, f.path);
@@ -1206,14 +1241,37 @@ export class App {
     else this.openFormSketch({ ...base, kind: 'extrude', plane: { z: 0 } });
   }
 
-  /** 작업면 지정: 두 점을 지나는 수직면, 또는 Enter·속성창 단추로 레벨 면 */
-  private pickPlane(job: FormJob): void {
+  /**
+   * 작업면 고르기: 모델의 면(또는 참조 평면) 클릭, 두 점을 지나는 수직면, 이름(레벨·참조 평면), Enter = 레벨 면.
+   * job이 있으면 그 형상의 스케치로 이어지고, 없으면([작업면 설정]) 다음 형상들의 작업면으로 정해 둔다.
+   */
+  private pickPlane(job: FormJob | null, mode = this.planeMode ?? (job ? 'points' : 'face')): void {
     const ip = this.inPlace;
     if (!ip) return;
+    this.endOp();
     this.formJob = job;
     this.grips.show(null);
     ip.select(null);
-    let picked: WorkPlane | null = null;
+    if (mode === 'face') {
+      this.op = new FacePicker({
+        vp: this.viewport,
+        toast: (m) => this.toast(m),
+        meshes: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m)],
+        exactPoints: (m) => (m === ip.resultMesh() ? ip.edges() : this.modelView.edgesOf(m.userData.id as GlobalId)).flatMap((e) => [...e.pts]),
+        onArc: (m, p, n) => m !== ip.resultMesh() && this.onArcSide(m.userData.id as GlobalId, p, n),
+        refPlaneAt: (ev) => this.notes.refAt(ev),
+        hoverRef: (r) => this.notes.hoverRef(r?.id ?? null),
+        face: (plane, pts, n) => this.usePlane(planeFromBase(plane, ip.setup.baseZ), t('props.workPlane.face'), pts, dot3(planeFrame(plane).w, n) > 0 ? -1 : 1),
+        ref: (r) => this.choosePlane(r.id),
+        cancel: () => {
+          this.endOp();
+          this.endFormJob();
+        },
+        changed: () => this.refresh(),
+      });
+      return this.refresh();
+    }
+    let picked: readonly [Point2, Point2] | null = null;
     this.op = new TransformTool(
       {
         ...this.commonOpHost(),
@@ -1222,12 +1280,12 @@ export class App {
         axisEdges: () => [],
         preview: () => {},
         commit: (T) => {
-          if (T.kind === 'mirror') picked = { line: [T.a, T.b] };
+          if (T.kind === 'mirror') picked = [T.a, T.b];
           return true;
         },
         done: () => {
           this.endOp();
-          if (picked) this.openFormSketch({ ...job, plane: picked });
+          if (picked) this.usePlane({ line: picked }, t('props.workPlane.vertical'), []);
           else this.endFormJob();
         },
       },
@@ -1237,18 +1295,171 @@ export class App {
     this.refresh();
   }
 
-  /** 작업면 지정 중 레벨 면(수평)을 고름 */
-  useLevelPlane(): void {
-    const job = this.formJob;
-    if (this.op?.op !== 'workPlane' || !job) return;
-    this.endOp();
-    this.openFormSketch({ ...job, plane: { z: 0 } });
+  /** 압출 요소의 호 옆면인가 (화면 메시는 짧은 평면들로 나뉘어 있다) */
+  private onArcSide(id: GlobalId, p: Vec3, n: Vec3): boolean {
+    if (Math.abs(n[2]) > 1e-3) return false;
+    return this.modelView.shapesOf(id).some((s) =>
+      [s.loop, ...s.holes].some((l) =>
+        l.some((v, i) => {
+          if (!v[2]) return false;
+          const c = tessellateChain([v, l[(i + 1) % l.length]!]);
+          return c.some((a, k) => {
+            const b = c[k + 1];
+            if (!b) return false;
+            const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+            const u = Math.min(1, Math.max(0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+            return Math.hypot(a[0] + dx * u - p[0], a[1] + dy * u - p[1]) < 0.1;
+          });
+        }),
+      ),
+    );
   }
 
-  /** 아직 아무것도 안 그린 새 회전·경로 스케치면 작업면을 바꿀 수 있다 */
+  /** 고른 면에 그리는 새 익스트루전의 방향: 솔리드는 바깥으로 돌출, 보이드는 안으로 파낸다 */
+  private extrudeSign(job: FormJob | null): 1 | -1 {
+    if (!job?.into || job.edit) return 1;
+    return job.void ? job.into : job.into === 1 ? -1 : 1;
+  }
+
+  /** 작업면을 골랐다 (z는 요소 기준면에서) */
+  private usePlane(plane: WorkPlane, name: string, focus: readonly Vec3[], into?: 1 | -1): void {
+    const job = this.formJob;
+    this.endOp();
+    const label = name === t('props.workPlane.face') ? `${name} · ${planeText(plane)}` : name;
+    if (job) return this.openFormSketch({ ...job, plane, planeName: label, focus, into });
+    this.ipPlane = 'z' in plane && !plane.z ? null : { plane, name: label, focus, into };
+    this.toast(tf('msg.planeSet', { name: this.ipPlane?.name ?? t('op.workPlane.level') }));
+    this.refresh();
+  }
+
+  /** 이름으로 고르기: 레벨 또는 참조 평면 */
+  private choosePlane(id: GlobalId): void {
+    const q = this.store.query();
+    const ip = this.inPlace;
+    if (!ip) return;
+    const level = q.get(id, 'level');
+    if (level) return this.usePlane({ z: roundTo(level.elevation - ip.setup.baseZ, 0) }, level.name, []);
+    const r = q.get(id, 'refPlane');
+    if (r) this.usePlane(planeFromBase(refPlaneToWork(r), ip.setup.baseZ), r.name, this.refCorners(r));
+  }
+
+  private planeChoices(): PlaneChoices {
+    const q = this.store.query();
+    return {
+      setMode: (mode) => {
+        this.planeMode = mode;
+        this.pickPlane(this.formJob, mode);
+      },
+      levels: q.levels().map((l) => ({ id: l.id, text: tf('props.levelOption', { name: l.name, z: fmtS(l.elevation) }) })),
+      refs: q.refPlanes().map((r) => ({ id: r.id, text: r.name })),
+      choose: (id) => this.choosePlane(id),
+    };
+  }
+
+  /** 작업면을 고르는 중 레벨 면(수평)을 고름 */
+  useLevelPlane(): void {
+    if (this.op?.op !== 'workPlane' && this.op?.op !== 'pickFace') return;
+    const job = this.formJob;
+    if (!job) return this.usePlane({ z: 0 }, '', []);
+    this.endOp();
+    this.openFormSketch({ ...job, plane: { z: 0 }, planeName: undefined, focus: undefined, into: undefined });
+  }
+
+  // ───────── 참조 평면 ─────────
+  /** 참조 평면을 dir 방향으로 보여 줄 범위: 모델과 레벨을 덮고 1 m 여유 */
+  private refExtent(r: RefPlane): readonly [number, number] {
+    const b = this.refRange;
+    if (!b) return [0, 3000];
+    const o = dot3(r.line[0], r.dir);
+    const ts = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => (i & 1 ? b.max.x : b.min.x) * r.dir[0] + (i & 2 ? b.max.y : b.min.y) * r.dir[1] + (i & 4 ? b.max.z : b.min.z) * r.dir[2] - o);
+    return [Math.min(...ts, 0) - 1000, Math.max(...ts, 0) + 1000];
+  }
+
+  private refCorners(r: RefPlane): Vec3[] {
+    const [t0, t1] = this.refExtent(r);
+    return r.line.flatMap((p) => [t0, t1].map((k): Vec3 => [p[0] + r.dir[0] * k, p[1] + r.dir[1] * k, p[2] + r.dir[2] * k]));
+  }
+
+  private selectRef(id: GlobalId): void {
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = null;
+    this.refSel = id;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  private deleteRef(): void {
+    const id = this.refSel;
+    if (!id) return;
+    const name = this.store.query().get(id, 'refPlane')?.name ?? '';
+    if (this.run({ command: 'refPlane.delete', args: { refPlaneId: id } }).ok) this.toast(tf('msg.viewDeleted', { name }));
+  }
+
+  /** 참조 평면 그리기: 평면도·3D에서는 레벨 면에 그어 수직면, 단면도·입면도에서는 바라보는 방향으로 민 면 */
+  startRefPlane(): void {
+    if (this.sketch || (this.op && !(this.op instanceof TransformTool) && !(this.op instanceof FacePicker))) return;
+    this.endOp();
+    if (this.formJob) this.endFormJob();
+    if (!this.inPlace) this.setSelection([]);
+    const v = this.activeView();
+    const side = this.sideFrame();
+    let frame: Frame | null = null;
+    if (side && v) {
+      // 단면도는 단면선 자리, 입면도는 모델 가운데 깊이의 화면과 나란한 면에 긋는다
+      const c = v.viewType === 'section' ? v.line[0] : this.modelBounds().getCenter(new THREE.Vector3()).toArray();
+      const d = roundTo(c[0]! * side.look[0] + c[1]! * side.look[1], 0);
+      frame = { o: [side.look[0] * d, side.look[1] * d, 0], u: [side.u[0], side.u[1], 0], v: [0, 0, 1], w: [-side.look[0] || 0, -side.look[1] || 0, 0] };
+    }
+    this.opSpace = frame ? new PlaneSpace(this.viewport, this.overlays, frame) : null;
+    const z = this.inPlace?.setup.baseZ ?? this.activeLevel()?.elevation ?? 0;
+    let made: GlobalId | null = null;
+    this.op = new TransformTool(
+      {
+        ...this.viewOpHost(),
+        ...(frame ? {} : { planeZ: () => z }),
+        snapPoints: () => (frame ? inFrame(frame, [[0, 0, 0], ...this.keyPoints(null, null)]) : [...this.elementSnapPoints(null), ...this.formSnapPoints(null)].map((p) => [p[0], p[1], z] as const)),
+        axisEdges: () => [],
+        preview: () => {},
+        commit: (T) => {
+          if (T.kind !== 'mirror') return false;
+          const at = (p: Point2): Point3 => (frame ? toWorld(frame, p) : [p[0], p[1], z]);
+          const r = this.run<{ refPlaneId: GlobalId }>({ command: 'refPlane.create', args: { line: [at(T.a), at(T.b)], ...(side ? { dir: [side.look[0], side.look[1], 0] } : {}) } });
+          if (r.ok) made = r.result.refPlaneId;
+          return r.ok;
+        },
+        done: () => {
+          this.endOp();
+          const id = made;
+          // 클릭의 기본 동작(캔버스로 포커스 이동)이 지나간 뒤에 입력창을 연다
+          if (id) setTimeout(() => this.nameRef(id));
+        },
+      },
+      'refPlane',
+      this.opOptions,
+    );
+    this.refresh();
+  }
+
+  /** 그리자마자 그 자리에서 이름을 묻는다. 그냥 Enter·Esc면 자리로 지은 이름 그대로 */
+  private nameRef(id: GlobalId): void {
+    const r = this.store.query().get(id, 'refPlane');
+    if (!r || this.op) return;
+    if (!this.inPlace) this.selectRef(id);
+    const at = this.viewport.toScreen(...r.line[1]);
+    const inside = { x: Math.min(Math.max(at.x, 100), this.viewport.width - 100), y: Math.min(Math.max(at.y - 18, 20), this.viewport.height - 20) };
+    this.numInput.edit(inside, { width: this.viewport.width, height: this.viewport.height }, r.name, t('op.refPlane.name'), (str) => {
+      const name = str.trim();
+      if (!name || name === r.name) return;
+      const res = this.run({ command: 'refPlane.edit', args: { refPlaneId: id, name } });
+      if (res.ok) this.toast(tf('msg.refPlaneNamed', { name }));
+    });
+  }
+
+  /** 아직 아무것도 안 그린 새 스케치면 작업면을 바꿀 수 있다 */
   private canChangePlane(sk: SketchController): boolean {
     const k = this.formJob?.kind;
-    return (k === 'revolve' || k === 'path') && !this.formJob!.edit && !sk.boundsPoints().length && !sk.pendingCount();
+    return !!k && k !== 'profile' && !this.formJob!.edit && !sk.boundsPoints().length && !sk.pendingCount();
   }
 
   private changePlane(): void {
@@ -1384,7 +1595,7 @@ export class App {
     ip.select(edit?.id ?? null);
 
     // 작업면: 수평이면 지금 화면 그대로, 아니면 면 좌표 어댑터를 끼우고 정면으로 본다
-    const local = kind === 'profile' ? (job.path3d ? path3dStartFrame(job.path3d) : sweepProfileFrame(plane, job.path!)) : 'line' in plane ? planeFrame(plane) : null;
+    const local = kind === 'profile' ? (job.path3d ? path3dStartFrame(job.path3d) : sweepProfileFrame(plane, job.path!)) : 'z' in plane ? null : planeFrame(plane);
     const initial =
       kind === 'path' && job.draft
         ? job.draft
@@ -1414,17 +1625,24 @@ export class App {
       const frame: Frame = { ...local, o: [local.o[0], local.o[1], local.o[2] + ip.setup.baseZ] };
       const axis = kind === 'revolve' && edit?.kind === 'revolve' ? edit.axis : [];
       const pts: (readonly number[])[] = [...old.flat(), ...axis, ...(kind !== 'path' ? [] : job.draft ? [...job.draft.loops, ...job.draft.opens].flat() : (job.path?.points ?? []))];
-      this.faceFrame(frame, pts, kind === 'profile' ? 600 : 3000, 'line' in plane && kind !== 'profile' ? plane : null);
+      const focus = kind !== 'profile' && !pts.length && job.focus?.length ? job.focus.map((p) => toLocal(frame, p)) : null;
+      this.faceFrame(frame, focus ?? pts, kind === 'profile' ? 600 : focus ? 800 : 3000, 'line' in plane && kind !== 'profile' ? plane : null);
       this.space = new PlaneSpace(this.viewport, this.overlays, frame);
       const far = 100_000;
       // 참고선: 단면이면 원점(경로) 십자, 수직면이면 요소 기준면 높이
       if (kind === 'profile') this.space.guide([[-150, 0], [150, 0], [0, -150], [0, 150]], 0xc800c8, 15);
-      else this.space.guide([[-far, 0], [far, 0]], 0x8d969e, 150);
+      else if (Math.abs(frame.v[2]) > 0.02) {
+        const y = (ip.setup.baseZ - frame.o[2]) / frame.v[2];
+        this.space.guide([[-far, y], [far, y]], 0x8d969e, 150);
+      }
       const snaps = [...(kind === 'profile' ? [[0, 0] as Point2] : []), ...this.keyPoints(ip.editingId, edit?.id ?? null).map((p) => toLocal(frame, p))];
       const edges = this.projectedEdges(frame, ip.editingId);
       host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges, ...(kind === 'profile' ? {} : { levelLines: () => this.levelLines(frame) }) };
     }
-    const span = edit && isExtrusionForm(edit) ? edit : this.formDefaults;
+    // 수평 작업면이 높이를 가지면(윗면·다른 레벨) 익스트루전은 그 높이에서 시작한다
+    const pz = !edit && 'z' in plane ? plane.z : 0;
+    const k = this.extrudeSign(job);
+    const span = edit && (isExtrusionForm(edit) || edit.kind === 'extrude') ? edit : { start: pz + k * this.formDefaults.start || 0, end: pz + k * this.formDefaults.end || 0 };
     this.sketch = new SketchController(
       host,
       this.executor,
@@ -1437,7 +1655,7 @@ export class App {
         baseOffset: span.start,
         editing: old.length ? { id: edit!.id, name: t('props.form'), loop: old[0]!, holes: old.slice(1) } : undefined,
         initial,
-        form: { void: job.void, kind, vertical: !!local },
+        form: { void: job.void, kind, vertical: !!local, ...(kind === 'profile' ? {} : job.planeName ? { planeName: job.planeName } : local && 'origin' in plane ? { planeName: planeText(plane) } : {}) },
       },
       this.sketchOptions,
     );
@@ -1482,6 +1700,7 @@ export class App {
       if (job.kind === 'revolve') return { kind: 'revolve', plane: job.plane, axis: axis!, startAngle: angles.start, endAngle: angles.end, profile, ...v };
       if (job.kind === 'profile' && job.path3d) return { kind: 'sweep3d', path: job.path3d, profile, ...v };
       if (job.kind === 'profile') return { kind: 'sweep', plane: job.plane, path: job.path!, profile, ...v };
+      if (!('z' in job.plane)) return { kind: 'extrude', plane: job.plane, profile, start: sk.baseOffset, end: sk.baseOffset + sk.height, ...v };
       return { profile, start: sk.baseOffset, end: sk.baseOffset + sk.height, ...v };
     });
     leave();
@@ -1561,9 +1780,9 @@ export class App {
 
   /** 수직 작업면에서 가로선으로 보이는 레벨 면들 */
   private levelLines(frame: Frame): SnapLine[] {
-    if (Math.abs(frame.v[2]) < 1 - 1e-6) return [];
+    if (Math.abs(frame.v[2]) < 0.02 || Math.abs(frame.u[2]) > 1e-9) return [];
     return this.store.query().levels().map((l) => {
-      const y = (l.elevation - frame.o[2]) * Math.sign(frame.v[2]);
+      const y = (l.elevation - frame.o[2]) / frame.v[2]; // 경사면이면 레벨 면과 만나는 선
       return { seg: [[0, y], [1000, y]], infinite: true, name: l.name };
     });
   }
@@ -1812,7 +2031,11 @@ export class App {
 
   /** 인플레이스 형상을 옮기던 중 다른 일을 하면 이동·복사를 끝낸다 */
   private endFormOp(): void {
-    if (this.inPlace && !this.sketch && this.op instanceof TransformTool) this.endOp();
+    if (this.inPlace && !this.sketch && (this.op instanceof TransformTool || this.op instanceof FacePicker)) {
+      const picking = this.op.op === 'pickFace' || this.op.op === 'workPlane';
+      this.endOp();
+      if (picking && this.formJob) this.endFormJob();
+    }
   }
 
   /** 스케치 곡선: 미리보기는 점선, 적용은 스케치 세션 1단계 */
@@ -1910,6 +2133,11 @@ export class App {
         return this.deleteSelected();
       case 'fit':
         return this.viewport.fit();
+      case 'ip-plane':
+        return this.pickPlane(null);
+      case 'refPlane':
+      case 'ip-refPlane':
+        return this.startRefPlane();
       case 'view-section':
       case 'view-elevation':
         return this.startViewTool(id === 'view-section' ? 'section' : 'elevation');
@@ -2005,8 +2233,8 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation') this.endOp();
-    this.sectionSel = null;
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'refPlane') this.endOp();
+    this.sectionSel = this.refSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -2060,6 +2288,13 @@ export class App {
       }
     }
     this.sideRange = this.measureSide(side);
+    // 참조 평면을 보여 줄 범위 (모델 + 레벨)
+    this.refRange = null;
+    if (q.refPlanes().length) {
+      const b = this.modelBounds();
+      for (const l of q.levels()) b.expandByPoint(new THREE.Vector3(b.min.x, b.min.y, l.elevation));
+      this.refRange = b;
+    }
     this.viewport.lockRotation = plan;
     this.viewport.setGridVisible(!plan);
     this.viewport.setAxesVisible(!side);
@@ -2112,6 +2347,7 @@ export class App {
   private selectSection(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
+    this.refSel = null;
     this.sectionSel = id;
     this.dock.show('props');
     this.refresh();
@@ -2232,7 +2468,7 @@ export class App {
         return;
       }
       this.sectionBox.select(false);
-      this.sectionSel = null;
+      this.sectionSel = this.refSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         this.grips.noteCanvasDown(e);
@@ -2325,7 +2561,7 @@ export class App {
       e.preventDefault();
       return this.toggleOrtho();
     }
-    if (this.op?.op === 'workPlane' && e.key === 'Enter') {
+    if ((this.op?.op === 'workPlane' || this.op?.op === 'pickFace') && e.key === 'Enter') {
       e.preventDefault();
       return this.useLevelPlane();
     }
@@ -2365,6 +2601,7 @@ export class App {
         e.preventDefault();
         return this.redo();
       }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
       if (e.key === 'Escape') {
@@ -2384,6 +2621,7 @@ export class App {
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
+      else if (cmd === 'refPlane') this.startRefPlane();
       else if (cmd.startsWith('tool-') && this.sketch) {
         this.endOp();
         this.sketch.setTool(cmd.slice(5) as SketchTool);
@@ -2394,7 +2632,7 @@ export class App {
   }
 }
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation'> = { section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane'> = { refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 const LEVEL_FRAME: Frame = { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] };
 /** 수평 모서리 → 평면의 선 선택 후보 */

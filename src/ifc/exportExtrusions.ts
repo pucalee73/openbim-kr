@@ -3,7 +3,7 @@
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
 import type { Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
-import type { ExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
+import type { ExtrusionSolid, PlaneExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
 import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
 import { stepLength, stepReal, stepString } from './step';
 
@@ -133,6 +133,13 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   // 방향·작도점은 유효숫자 12자리, 0에 가까운 값은 0으로
   const real = (x: number) => stepReal(Math.abs(x) < 1e-12 ? 0 : x);
   const dir3 = (d: Vec3) => E(`IFCDIRECTION((${d.map(real).join(',')}))`);
+  /** 작업면 익스트루전: 면의 좌표계에 놓고 법선 방향으로 */
+  const planeExtruded = (f: PlaneExtrusionSolid): string => {
+    const fr = planeFrame(f.plane);
+    const o = toWorld(fr, [0, 0], f.z0);
+    const position = E(`IFCAXIS2PLACEMENT3D(${E(`IFCCARTESIANPOINT((${o.map(real).join(',')}))`)},${dir3(fr.w)},${dir3(fr.u)})`);
+    return E(`IFCEXTRUDEDAREASOLID(${profileDef(f.profile)},${position},${dirZ},${stepLength(f.z1 - f.z0)})`);
+  };
   /** 회전: 시작 각도만큼 돌린 작업면에 단면을 놓고, 그 면의 축 둘레로 나머지 각도 회전 */
   const revolved = (f: RevolveSolid): string => {
     const fr = planeFrame(f.plane);
@@ -175,6 +182,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
     const items = whole ? [] : forms.map((f, i) => {
       if (f.kind === 'revolve') return revolved(f);
+      if (f.kind === 'extrude') return planeExtruded(f);
       if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
       if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${el.name}`);

@@ -1,5 +1,6 @@
 // 모델 검증. 트랜잭션은 확정 전에 이 검사를 통과해야 한다(작업 3).
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
+import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
 import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
@@ -113,6 +114,18 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     } else err('view.type', `알 수 없는 뷰 종류: ${String((v as { viewType?: unknown }).viewType)}`, (v as { id: string }).id);
   }
 
+  // 참조 평면: 선 길이, 방향은 선과 나란하지 않은 단위 벡터, 이름은 하나씩
+  const refNames = new Set<string>();
+  for (const r of q.all('refPlane')) {
+    if (refNames.has(r.name)) err('refPlane.nameTaken', `같은 이름의 참조 평면: ${r.name}`, r.id);
+    refNames.add(r.name);
+    const [a, b] = r.line;
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]] as const;
+    const L = Math.hypot(...d);
+    if (![...a, ...b, ...r.dir].every(Number.isFinite) || !(L >= 1)) err('refPlane.line', '참조 평면의 선이 너무 짧음', r.id);
+    else if (Math.abs(Math.hypot(...r.dir) - 1) > 1e-6 || Math.hypot(...cross3(d, r.dir)) / L < 1e-3) err('refPlane.dir', '참조 평면의 방향이 선과 나란하거나 단위 벡터가 아님', r.id);
+  }
+
   // 3. 공간 구조: 프로젝트 외 공간 객체는 상위가 정확히 하나
   for (const kind of ['site', 'building', 'level'] as const) {
     for (const s of q.all(kind)) {
@@ -184,6 +197,12 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {
+      if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || f.end === f.start) err('inPlace.formRange', `${p}익스트루전 시작과 끝이 같음`, id);
+      return;
+    }
+    if (f.kind === 'extrude') {
+      const bad = checkPlane(f.plane);
+      if (bad) return err(bad[0], p + bad[1], id);
       if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || f.end === f.start) err('inPlace.formRange', `${p}익스트루전 시작과 끝이 같음`, id);
       return;
     }

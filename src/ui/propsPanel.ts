@@ -6,13 +6,15 @@ import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
-import type { Element, ParamValue, View, Point3, Point2 } from '../model/types';
+import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { FormChange, InPlaceEditor } from './inPlace/inPlaceEditor';
 import type { EdgePicker } from './edgePicker';
+import type { FacePicker } from './facePicker';
+import { refPlaneToWork } from '../geometry/workPlane';
 import type { Path3DTool } from './path3dTool';
 import type { SectionBox } from './sectionBox';
 import type { FormSketchInfo, SketchController, SketchTool } from './sketch/sketchTool';
@@ -40,6 +42,9 @@ export interface PropsActions {
   openView: (() => void) | null;
   deleteView(): void;
   toggleSectionBox(): void;
+  /** 인플레이스에 정해 둔 작업면 이름. 레벨 면이면 null */
+  readonly planeLabel: string | null;
+  resetPlane(): void;
   /** 지금 그리는 형상의 수평 작업면 높이 (수직면이면 null) */
   readonly planeZ: number | null;
 }
@@ -61,7 +66,13 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
   const s = ip.forms.filter((f) => !f.void).length;
   out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: ip.forms.length - s })), 'prop-ip-forms'));
   out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'));
-  out.push(row(t('props.workPlane'), ro(tf('props.workPlane.value', { name: ip.setup.levelName, z: fmtS(ip.setup.baseZ) }))));
+  const planeRow: HTMLElement[] = [ro(act.planeLabel ?? tf('props.workPlane.value', { name: ip.setup.levelName, z: fmtS(ip.setup.baseZ) }))];
+  if (act.planeLabel) {
+    const b = h('button', { class: 'ibtn', text: '×', title: t('props.workPlane.reset'), 'data-testid': 'ip-plane-reset' });
+    b.addEventListener('click', () => act.resetPlane());
+    planeRow.push(b);
+  }
+  out.push(row(t('props.workPlane'), h('div', { class: 'planerow' }, ...planeRow), 'prop-ip-plane'));
   const f = ip.form(ip.selected);
   if (f) {
     out.push(sec(t('props.form')));
@@ -73,22 +84,44 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
     });
     out.push(row(t('props.formKind'), kind));
     out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
-    if (f.kind === undefined) {
+    if (f.kind === undefined || f.kind === 'extrude') {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
-    } else {
+    }
+    if (f.kind !== undefined) {
       if (f.kind === 'revolve') {
         out.push(row(`${t('props.angleStart')} (°)`, numberInput(f.startAngle, (v) => act.formParam({ startAngle: v }), 'prop-form-angle0')));
         out.push(row(`${t('props.angleEnd')} (°)`, numberInput(f.endAngle, (v) => act.formParam({ endAngle: v }), 'prop-form-angle1')));
       }
       if (f.kind === 'sweep3d') out.push(row(t('path3d.length'), ro(`${fmtS(pathLength(f.path))} mm`), 'prop-form-pathlen'));
       else if ('z' in f.plane) out.push(row(`${t('props.planeZ')} (mm)`, numberInput(f.plane.z, (v) => act.formParam({ planeZ: v }), 'prop-form-planeZ')));
-      else out.push(row(t('props.workPlane'), ro(t('props.workPlane.vertical'))));
+      else out.push(row(t('props.workPlane'), ro(planeText(f.plane)), 'prop-form-plane'));
       if (ip.badForm()?.id === f.id) out.push(h('div', { class: 'help warn', 'data-testid': 'prop-form-bad', text: t('msg.formInvalid') }));
     }
   }
   out.push(help(t('help.inPlace')));
   return out;
+}
+
+/** 작업면의 종류: 수평면 높이, 수직면, 경사면 각도 */
+export function planeText(p: WorkPlane): string {
+  if ('z' in p) return tf('props.workPlane.flat', { z: fmtS(p.z) });
+  if ('line' in p) return t('props.workPlane.vertical');
+  const tilt = (Math.acos(Math.min(1, Math.abs(p.normal[2]))) * 180) / Math.PI;
+  return tilt > 89.95 ? t('props.workPlane.upright') : tf('props.workPlane.tilted', { a: Math.round(tilt * 10) / 10 });
+}
+
+/** 참조 평면을 골랐을 때 */
+export function refPlaneProps(r: RefPlane, act: { edit(change: { name: string }): void; remove(): void }): HTMLElement[] {
+  const del = h('button', { class: 'lv-add', 'data-testid': 'prop-ref-delete', text: t('props.refPlane.delete') });
+  del.addEventListener('click', () => act.remove());
+  return [
+    h('h3', { text: `${t('props.title')} — ${t('op.refPlane')}` }),
+    row(t('props.name'), textInput(r.name, (v) => v.trim() && act.edit({ name: v }), 'prop-ref-name')),
+    row(t('props.refPlane.kind'), ro(planeText(refPlaneToWork(r))), 'prop-ref-kind'),
+    row('', del),
+    help(t('help.refPlane')),
+  ];
 }
 
 /** 레벨 고르기: "이름 (높이)" */
@@ -183,7 +216,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   out.push(
     row(
       t('props.workPlane'),
-      form?.vertical ? ro(t(form.kind === 'profile' ? 'props.workPlane.profile' : 'props.workPlane.vertical')) : sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
+      form?.vertical ? ro(form.planeName ?? t(form.kind === 'profile' ? 'props.workPlane.profile' : 'props.workPlane.vertical')) : form?.planeName ? ro(form.planeName) : sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
       'prop-workplane',
     ),
   );
@@ -372,18 +405,46 @@ function checkbox(label: string, value: boolean, onChange: (v: boolean) => void,
   return r;
 }
 
+/** 작업면을 고르는 중의 선택지 */
+export interface PlaneChoices {
+  setMode(mode: 'face' | 'points'): void;
+  /** 이름으로: 레벨과 참조 평면 */
+  readonly levels: readonly { readonly id: GlobalId; readonly text: string }[];
+  readonly refs: readonly { readonly id: GlobalId; readonly text: string }[];
+  choose(id: GlobalId): void;
+}
+
+function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () => void): HTMLElement[] {
+  const mode = (m: 'face' | 'points', on: boolean) => {
+    const b = h('button', { class: `pbtn${on ? ' primary' : ''}`, text: t(m === 'face' ? 'op.plane.face' : 'op.plane.points'), 'data-testid': `op-plane-${m}` });
+    b.addEventListener('click', () => !on && ch.setMode(m));
+    return b;
+  };
+  const sel = h('select', { class: 'lsel', 'data-testid': 'op-plane-name' });
+  sel.append(h('option', { value: '', text: t('op.plane.choose') }));
+  const group = (label: string, items: PlaneChoices['levels']) => {
+    if (items.length) sel.append(h('optgroup', { label }, ...items.map((x) => h('option', { value: x.id, text: x.text }))));
+  };
+  group(t('op.refPlane'), ch.refs);
+  group(t('op.plane.levels'), ch.levels);
+  sel.addEventListener('change', () => {
+    const id = sel.value as GlobalId;
+    sel.blur();
+    if (id) ch.choose(id);
+  });
+  const lv = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
+  lv.addEventListener('click', level);
+  return [row(t('op.plane.how'), h('div', { class: 'planerow' }, mode('face', op === 'pickFace'), mode('points', op === 'workPlane'))), row(t('op.plane.name'), sel), row('', lv), help(t(op === 'pickFace' ? 'help.pickFace' : 'help.workPlane'))];
+}
+
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool | EdgePicker | Path3DTool, opt: TransformOptions, changed: () => void, confirm: () => void): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   if (op.op === 'rotate') out.push(checkbox(t('op.opt.copy'), opt.rotateCopy, (v) => ((opt.rotateCopy = v), changed()), 'opt-rotate-copy'), help(t('help.rotate')));
-  if (op.op === 'workPlane') {
-    const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
-    b.addEventListener('click', confirm);
-    out.push(row(t('props.workPlane'), b), help(t('help.workPlane')));
-    return out;
-  }
+  if (op.op === 'workPlane' || op.op === 'pickFace') return [...out, ...planeChooser(op.op, planes, confirm)];
+  if (op.op === 'refPlane') return [...out, help(t('help.refPlane'))];
   if (op.op === 'section' || op.op === 'elevation') {
     out.push(help(t(op.op === 'section' ? 'help.section' : 'help.elevation')));
     return out;
