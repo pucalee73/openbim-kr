@@ -1,0 +1,93 @@
+// 클로드에게 보이는 도구 목록: 모델을 바꾸는 등록 명령 전부 + 읽기 도구.
+// 실행은 브라우저 탭(src/ui/link/toolHost.ts)이 한다. 이 파일은 탭과 MCP 서버가 함께 쓴다(DOM 없음).
+import type { CommandInfo } from '../commands/registry';
+import type { JsonSchema } from '../commands/types';
+
+export interface ToolDef {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: JsonSchema;
+  readonly annotations?: { readonly readOnlyHint?: boolean; readonly destructiveHint?: boolean };
+}
+
+export type ToolContent = { readonly type: 'text'; readonly text: string } | { readonly type: 'image'; readonly data: string; readonly mimeType: string };
+
+export interface ToolResult {
+  readonly content: readonly ToolContent[];
+  readonly isError?: boolean;
+}
+
+/** MCP 도구 이름에는 점을 쓸 수 없다: extrusion.create → extrusion_create */
+export const toolName = (command: string): string => command.replace(/\./g, '_');
+
+const ids: JsonSchema = { type: 'array', items: { type: 'string' }, minItems: 1 };
+const object = (properties: Record<string, unknown>, required: string[] = []): JsonSchema => ({ type: 'object', properties, required, additionalProperties: false });
+
+export const CAPTURE_VIEWS = ['current', 'iso', 'front', 'back', 'left', 'right', 'top'] as const;
+export type CaptureView = (typeof CAPTURE_VIEWS)[number];
+
+const READ: readonly ToolDef[] = [
+  {
+    name: 'model_overview',
+    description: '지금 열린 모델의 요약: 프로젝트, 레벨(id·높이), 유형, 뷰, 요소 목록(id·이름·레벨·범위 상자·체적), 사용자가 선택한 요소. 작업을 시작할 때 먼저 부른다.',
+    inputSchema: object({ offset: { type: 'integer', minimum: 0, description: '요소 목록의 시작 위치 (기본 0)' }, limit: { type: 'integer', minimum: 1, maximum: 200, description: '요소 수 (기본 100)' } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'element_get',
+    description: '요소의 전체 값: 만드는 방법(recipe — 프로파일·형상 목록), 파라미터, 레벨, 유형, 범위 상자, 체적. inPlace_edit·extrusion_edit로 고치기 전에 지금 값을 읽는다.',
+    inputSchema: object({ ids }, ['ids']),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'view_capture',
+    description:
+      '모델 화면을 그림으로 받는다. 만든 뒤 눈으로 확인할 때 쓴다. view: current = 사용자가 보는 화면 그대로, iso·front(−Y에서 봄)·back·left·right·top = 그 방향에서 모델 전체를 맞춰 봄. ids를 주면 그 요소에 맞춘다. 사용자 화면은 바뀌지 않는다.',
+    inputSchema: object({ view: { type: 'string', enum: CAPTURE_VIEWS, description: '기본 iso' }, ids }),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'selection_set',
+    description: '사용자 화면에서 요소를 선택해 보여 준다. 빈 목록이면 선택 해제.',
+    inputSchema: object({ ids: { type: 'array', items: { type: 'string' } } }, ['ids']),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'history_undo',
+    description: '마지막 변경 1단계를 실행 취소한다. 사용자가 한 변경도 되돌리므로, 방금 직접 한 명령을 되돌릴 때만 쓴다. 되돌린 변경의 이름을 돌려준다.',
+    inputSchema: object({}),
+  },
+  { name: 'history_redo', description: '실행 취소한 변경 1단계를 다시 실행한다.', inputSchema: object({}) },
+];
+
+export function toolList(commands: readonly CommandInfo[]): ToolDef[] {
+  return [
+    ...READ,
+    ...commands.map((c) => ({
+      name: toolName(c.name),
+      description: c.description,
+      inputSchema: c.argsSchema,
+      annotations: { destructiveHint: /\.delete$/.test(c.name) },
+    })),
+  ];
+}
+
+/** 서버가 클로드에게 주는 사용 안내 */
+export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 BIM 모델을 직접 만들고 고친다. 사용자는 같은 화면을 실시간으로 본다.
+
+좌표와 단위
+- 길이는 mm, Z가 위. 요소의 높이는 레벨 높이 + baseOffset 기준이다.
+- 프로파일은 [x, y] 목록이고 마지막 점은 첫 점과 다르게 쓴다(자동으로 닫힘).
+
+작업 순서
+1. model_overview로 레벨 id와 이미 있는 요소를 본다.
+2. 형상은 주로 inPlace_create로 만든다. 요소 하나에 솔리드·보이드 형상을 여러 개 넣을 수 있고, 모두 합친 뒤 보이드를 뺀다. 의미가 다른 것(계단, 난간, 바닥)은 요소를 나누고 name을 붙인다.
+   - 압출: { profile, start, end } (요소 기준면에서의 높이)
+   - 회전: kind "revolve", 스윕: kind "sweep"(평면 경로) · "sweep3d"(높이가 바뀌는 경로 — 난간)
+   - 옆에서 본 단면(계단, 경사판)은 그 단면을 수평 경로를 따라 스윕한다. 단면의 x = 진행 방향의 오른쪽, y = 위, 원점 = 경로 시작점.
+3. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
+
+알아둘 점
+- 명령 1회 = 실행 취소 1단계. 검증에 걸리면 모델은 그대로이고 이유를 돌려준다.
+- 사용자가 스케치·인플레이스 편집·이동 중이면 모델을 바꾸는 도구는 거부된다. 사용자에게 끝내 달라고 한다.
+- 파일 저장은 사용자가 직접 한다([저장] 또는 Ctrl+S).`;

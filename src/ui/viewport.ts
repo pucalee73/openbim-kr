@@ -95,6 +95,19 @@ export class Viewport {
     return this.host.clientHeight;
   }
 
+  /** 지금 카메라로 그려 PNG(base64)로. 너비가 크면 줄인다 */
+  snapshot(maxWidth = 1280): string {
+    this.renderer.render(this.scene, this.camera);
+    const src = this.renderer.domElement;
+    const k = Math.min(1, maxWidth / src.width);
+    const out = document.createElement('canvas');
+    out.width = Math.round(src.width * k);
+    out.height = Math.round(src.height * k);
+    out.getContext('2d')!.drawImage(src, 0, 0, out.width, out.height);
+    this.requestRender();
+    return out.toDataURL('image/png').split(',')[1]!;
+  }
+
   requestRender(): void {
     this.dirty = true;
   }

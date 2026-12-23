@@ -1,4 +1,5 @@
 // 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치 / 모델 인플레이스)에 따라 다른 그룹을 보인다.
+import type { LinkState } from './link/claudeLink';
 import { t, type TermKey } from '../i18n';
 import { h, icon } from './dom';
 
@@ -239,6 +240,9 @@ export class Ribbon {
   private readonly contextTab: HTMLElement;
   private readonly fileEl = h('span', { class: 'file-name', 'data-testid': 'file-name' });
 
+  /** 클로드 연결 창 열기 + 상태 표시 */
+  readonly linkButton = h('button', { class: 'link-btn', title: t('link.button.title'), 'data-testid': 'link-button' });
+
   constructor(appTitle: string, onClick: (id: string) => void) {
     this.contextTab = h('div', { class: 'tab ctx', 'data-testid': 'tab-context' });
     const tabs = h(
@@ -248,8 +252,10 @@ export class Ribbon {
       h('div', { class: 'tab on', text: t('ribbon.tab.architecture') }),
       this.contextTab,
       this.fileEl,
+      this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
+    this.setLink('off');
     const bar = h('div', { class: 'bar' });
     for (const g of RIBBON) {
       const btns = h('div', { class: 'btns' });
@@ -264,6 +270,11 @@ export class Ribbon {
       this.groups.push({ mode: g.mode, el: gel });
     }
     this.el = h('div', { class: 'ribbon' }, tabs, bar);
+  }
+
+  setLink(state: LinkState): void {
+    this.linkButton.textContent = t(`link.button.${state}`);
+    this.linkButton.dataset.state = state;
   }
 
   setFile(text: string): void {

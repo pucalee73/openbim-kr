@@ -41,6 +41,10 @@ import { FileAccess } from './fileAccess';
 import { askUnsaved } from './unsavedDialog';
 import { OBM_EXT, ObmError, packObm, unpackObm } from '../io/obm';
 import { ViewCube } from './viewCube';
+import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
+import { LinkDialog } from './link/linkDialog';
+import { ToolHost } from './link/toolHost';
+import type { CaptureView } from '../mcp/tools';
 import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
@@ -137,6 +141,9 @@ export class App {
   /** 마지막으로 저장했거나 연 상태 — 지금 모델과 다르면 "저장 안 됨" */
   private savedDoc!: ModelDoc;
   private fileBusy = false;
+  private linkDialog!: LinkDialog;
+  /** 클로드(MCP) 연결. 사용자가 켰을 때만 */
+  private link!: ClaudeLink;
   private keyBuf = '';
   private keyTime = 0;
 
@@ -184,6 +191,12 @@ export class App {
     );
     this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
     root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, status, this.ifcDialog.el);
+    const tools = new ToolHost(this);
+    this.link = new ClaudeLink({ tools: tools.tools, call: (name, args) => tools.call(name, args), title: () => document.title, changed: (s, end) => this.linkChanged(s, end) });
+    this.linkDialog = new LinkDialog(() => (this.link.state === 'off' ? this.link.start() : this.link.stop()));
+    root.append(this.linkDialog.el);
+    this.linkDialog.update('off');
+    this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
 
     this.viewport = new Viewport(vpHost);
     vpHost.append(toastEl);
@@ -291,6 +304,55 @@ export class App {
 
   toast(msg: string): void {
     this.toaster.show(msg);
+  }
+
+  // ───────── 클로드 연결 ─────────
+  private linkChanged(state: LinkState, end?: LinkEnd): void {
+    this.linkDialog.update(state, end === 'blocked');
+    this.ribbon.setLink(state);
+    if (end === 'blocked') return;
+    if (end) this.toast(t(end === 'replaced' ? 'link.toast.replaced' : 'link.toast.version'));
+    else if (state === 'on') {
+      this.linkDialog.show(false);
+      this.toast(t('link.toast.on'));
+    }
+  }
+
+  /** 형상 커널 계산이 끝날 때까지 기다린다. 시간 안에 끝나면 true */
+  async whenDrawn(timeout: number): Promise<boolean> {
+    const end = performance.now() + timeout;
+    while (this.modelView.busy) {
+      if (performance.now() > end) return false;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return true;
+  }
+
+  /** 화면을 PNG(base64)로. current가 아니면 그 방향에서 모델(또는 box)을 맞춰 그린 뒤 사용자 화면을 그대로 되돌린다 */
+  capture(view: CaptureView, box: THREE.Box3 | null): string {
+    const vp = this.viewport;
+    // 그리거나 옮기는 중에는 카메라를 돌리면 도구가 흔들리므로 지금 화면만
+    if (view === 'current' || this.sketch || this.op) return vp.snapshot();
+    const cam = this.camNow();
+    const bounds = vp.boundsProvider;
+    const plan = this.activeView()?.viewType === 'plan';
+    const [theta, phi] = CAPTURE_ANGLES[view];
+    try {
+      if (plan && this.sectionBox.apply({ kind: 'off' })) this.updateSectionCaps(); // 평면도의 절단면은 다른 방향에서 뜻이 없다
+      if (box) vp.boundsProvider = () => box;
+      vp.view.theta = theta;
+      vp.view.phi = phi;
+      vp.fit();
+      return vp.snapshot();
+    } finally {
+      vp.boundsProvider = bounds;
+      vp.view.theta = cam.theta;
+      vp.view.phi = cam.phi;
+      vp.view.target.copy(cam.target);
+      vp.view.halfHeight = cam.halfHeight;
+      vp.updateCamera();
+      this.applyView();
+    }
   }
 
   // ───────── 파일 (.obm) ─────────
@@ -1905,7 +1967,7 @@ export class App {
       return void this.saveFile(e.shiftKey);
     }
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.linkDialog.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'F8') {
       e.preventDefault();
@@ -1988,6 +2050,16 @@ const flatEdges = (edges: readonly ModelEdge[]): PickEdge[] =>
     const seg = e.pts.every((p) => Math.abs(p[2] - z) < 0.02) ? edgeOnPlane(e, LEVEL_FRAME) : null;
     return seg ? [{ seg, zs: [z] }] : [];
   });
+
+/** 화면 캡처 방향 [방위각, 올려본각]. front = −Y에서 본 정면 (뷰큐브의 앞) */
+const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly [number, number]>> = {
+  iso: [HOME_VIEW.theta, HOME_VIEW.phi],
+  front: [-Math.PI / 2, 0],
+  back: [Math.PI / 2, 0],
+  right: [0, 0],
+  left: [Math.PI, 0],
+  top: [-Math.PI / 2, Math.PI / 2 - 1e-4],
+};
 
 /** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
 function simpleSolid(el: Element, registry: ParameterRegistry): KernelInfo | null {

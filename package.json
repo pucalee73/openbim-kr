@@ -7,7 +7,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && npm run build:mcp",
+    "build:mcp": "vite build --config vite.mcp.config.ts && node scripts/pack_mcpb.mjs",
     "preview": "vite preview --port 4173 --strictPort",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -22,11 +23,14 @@
     "three": "0.160.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@playwright/test": "1.63.0",
     "@types/node": "^22.20.8",
     "@types/three": "0.160.0",
+    "@types/ws": "^8.18.2",
     "typescript": "5.6.3",
     "vite": "5.4.11",
-    "vitest": "2.1.8"
+    "vitest": "2.1.8",
+    "ws": "^8.23.4"
   }
 }
