@@ -169,6 +169,45 @@ function followPoint(c: Curves, e: EdgeRef, P: Point2, P2: Point2, dir: Point2):
   return samePoint(X, Q) ? null : X;
 }
 
+/** 끝 P에 이어진 것이 dir 방향 직선에 접하는 호 하나인가 */
+function tangentArcAt(c: Curves, e: EdgeRef, P: Point2, dir: Point2): boolean {
+  const nbs = incidentEdges(c, P, e);
+  if (nbs.length !== 1) return false;
+  const s = nbs[0]!.seg;
+  if (!bulgeOf(s[0]!)) return false;
+  const r = sub(P, arcInfo(s[0]!, s[1]!, bulgeOf(s[0]!)).center);
+  return Math.abs(dot(r, dir)) < 1e-3 * len(r) * len(dir);
+}
+
+/**
+ * 점들을 delta만큼 옮기고, 이어진 변도 모양 그대로 따라 옮긴다. delta와 나란한 직선을 만나면 그 직선이 늘거나 줄며 멈춘다.
+ * strict면 나란하지 않은 직선을 만났을 때, fixed면 그 점까지 옮겨야 할 때 null. 줄다가 길이가 0이 되어도 null.
+ */
+export function translateFrom(c: Curves, starts: readonly Point2[], delta: Point2, skip: EdgeRef, o: { strict?: boolean; fixed?: Point2 }): Curves | null {
+  const moved: Point2[] = [...starts];
+  const seen: EdgeRef[] = [skip];
+  for (let k = 0; k < moved.length; k++) {
+    const P = moved[k]!;
+    for (const nb of incidentEdges(c, P)) {
+      if (seen.some((x) => sameEdgeRef(x, nb.e))) continue;
+      seen.push(nb.e);
+      const far = xy(nb.end === 'a' ? nb.seg[1]! : nb.seg[0]!);
+      if (moved.some((q) => samePoint(q, far))) continue;
+      if (!bulgeOf(nb.seg[0]!)) {
+        const v = sub(far, P);
+        if (Math.abs(cross(v, delta)) < 1e-5 * len(v) * len(delta)) {
+          if (dot(sub(v, delta), v) <= 0.01 * len(v)) return null;
+          continue;
+        }
+        if (o.strict) return null;
+      }
+      if (o.fixed && samePoint(far, o.fixed)) return null;
+      moved.push(far);
+    }
+  }
+  return mapPoints(c, (p) => (moved.some((q) => samePoint(q, p)) ? rp([p[0] + delta[0], p[1] + delta[1]]) : null));
+}
+
 /**
  * 변 밀고 당기기: 직선 변은 오른쪽 법선(반시계 루프의 바깥) 방향으로 d만큼 평행 이동하고, 끝에 이어진 직선은 방향을 유지한 채
  * 늘이거나 줄여(교점) 따라온다. 이웃이 다 줄어들면 반대편으로 넘어가 다시 길어진다. 호 변은 같은 중심으로 반지름을 d만큼 키운다(바깥 +).
@@ -197,6 +236,11 @@ export function pushEdgeBy(c: Curves, e: EdgeRef, d: number): Curves | null {
     const dir = sub(b, a);
     a2 = [a[0] + n[0] * d, a[1] + n[1] * d];
     b2 = [b[0] + n[0] * d, b[1] + n[1] * d];
+    if (tangentArcAt(c, e, a, dir) || tangentArcAt(c, e, b, dir)) {
+      // 접하는 호(둥근 모서리)는 찌그러지지 않게 함께 옮기고 그다음 직선이 늘거나 준다
+      const r = translateFrom(c, [a, b], [n[0] * d, n[1] * d], e, { strict: true });
+      if (r) return r;
+    }
     a3 = followPoint(c, e, a, a2, dir);
     b3 = followPoint(c, e, b, b2, dir);
   }

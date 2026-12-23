@@ -78,12 +78,13 @@ test('호·원·다각형·모깎기·간격띄우기 → 바깥 경계마다 �
   }
   await typeValue(page, '300');
   await expect(page.getByTestId('toast')).toHaveText('R 300 모깎기');
-  // 바깥쪽 간격띄우기 (아래 변 바로 밖을 클릭)
+  // 바깥쪽 간격띄우기 (아래 변 바로 밖에서 Tab = 이어진 선 전체)
   await rb(page, 'tool-offset');
   const below = await screen(page, 2000, -15);
   await page.mouse.move(below.x, below.y);
+  await page.keyboard.press('Tab');
   await page.mouse.click(below.x, below.y);
-  await expect(page.getByTestId('toast')).toHaveText('바깥쪽으로 100 mm 간격띄우기');
+  await expect(page.getByTestId('toast')).toHaveText('100 mm 간격띄우기');
   // 원
   await rb(page, 'tool-circle');
   await typeValue(page, '8000,1500');

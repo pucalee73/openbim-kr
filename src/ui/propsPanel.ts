@@ -192,7 +192,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   }
   if (sk.tool === 'split') out.push(checkbox(t('props.splitInner'), sk.options.splitInner, (v) => ((sk.options.splitInner = v), sk.cancelSplit(), act.refresh()), 'opt-split-inner'), help(t('help.split')));
   if (sk.tool === 'polygon') out.push(row(t('props.sides'), numberInput(sk.options.sides, (v) => act.sketchParam('sides', v), 'prop-sides', { step: '1', min: '3', max: '64' })));
-  if (sk.tool === 'offset') out.push(row(`${t('props.offsetDistance')} (mm)`, numberInput(sk.options.offset, (v) => act.sketchParam('offset', v), 'prop-offset')));
+  if (sk.tool === 'offset') out.push(row(`${t('props.offsetDistance')} (mm)`, numberInput(sk.options.offset, (v) => act.sketchParam('offset', v), 'prop-offset')), checkbox(t('props.offsetCopy'), sk.options.offsetCopy, (v) => ((sk.options.offsetCopy = v), sk.redraw(), act.refresh()), 'opt-offset-copy'));
   if (sk.tool === 'fillet') out.push(row(`${t('props.filletRadius')} (mm)`, numberInput(sk.options.fillet, (v) => act.sketchParam('fillet', v), 'prop-fillet')));
   out.push(row(t('props.loops'), ro(tf('props.count', { n: s.loops.length })), 'prop-loops'));
   out.push(row(t('props.opens'), ro(tf('props.count', { n: s.opens.length })), 'prop-opens'));
@@ -209,6 +209,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
       t('help.sketch.circle'),
       t('help.sketch.offsetFillet'),
       t('help.sketch.modify'),
+      t('help.sketch.dims'),
       t(sk.editingId ? 'help.sketch.editOneLoop' : 'help.sketch.manyLoops'),
     ),
   );
