@@ -15,6 +15,8 @@ export class ProjectBrowser {
     const groups: { key: string; label: string; items: typeof views }[] = [
       { key: '3d', label: t('browser.views3d'), items: views.filter((v) => v.viewType === '3d') },
       { key: 'plan', label: t('browser.plans'), items: views.filter((v) => v.viewType === 'plan') },
+      { key: 'elevation', label: t('browser.elevations'), items: views.filter((v) => v.viewType === 'elevation') },
+      { key: 'section', label: t('browser.sections'), items: views.filter((v) => v.viewType === 'section') },
     ];
     const root = h('div', { class: 'tree' }, h('div', { class: 'tree-root', text: t('browser.views') }));
     for (const g of groups) {

@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 1 },
+    "version": { "const": 2 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -91,7 +91,7 @@
         "kind": { "const": "view" },
         "id": { "$ref": "#/$defs/globalId" },
         "name": { "$ref": "#/$defs/name" },
-        "viewType": { "enum": ["plan", "3d"] }
+        "viewType": { "enum": ["plan", "3d", "section", "elevation"] }
       },
       "allOf": [
         {
@@ -116,6 +116,20 @@
               }
             }
           }
+        },
+        {
+          "if": { "properties": { "viewType": { "const": "section" } } },
+          "then": {
+            "required": ["line", "depth"],
+            "properties": {
+              "line": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "array", "items": { "type": "number" }, "minItems": 2, "maxItems": 2 } },
+              "depth": { "type": "number" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "viewType": { "const": "elevation" } } },
+          "then": { "required": ["angle"], "properties": { "angle": { "type": "number" } } }
         }
       ],
       "unevaluatedProperties": false

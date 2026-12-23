@@ -66,6 +66,8 @@ export const RIBBON: readonly RibbonGroup[] = [
     caption: 'ribbon.group.view',
     buttons: [
       { id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit },
+      { id: 'view-section', label: 'op.section', title: 'op.section.title', icon: I.section },
+      { id: 'view-elevation', label: 'op.elevation', title: 'op.elevation.title', icon: I.elevation },
       { id: 'sectionBox', label: 'ribbon.sectionBox', title: 'ribbon.sectionBox.title', icon: I.sectionBox },
     ],
   },

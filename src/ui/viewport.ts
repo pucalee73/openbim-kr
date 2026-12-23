@@ -136,6 +136,15 @@ export class Viewport {
     this.requestRender();
   }
 
+  private readonly axisLines = new THREE.Group();
+
+  /** 원점의 X·Y·Z축 (단면도·입면도에서는 도면 선과 헷갈려서 숨김) */
+  setAxesVisible(on: boolean): void {
+    if (this.axisLines.visible === on) return;
+    this.axisLines.visible = on;
+    this.requestRender();
+  }
+
   get gridZ(): number {
     return this.grid?.position.z ?? 0;
   }
@@ -153,9 +162,10 @@ export class Viewport {
     this.grid = grid;
     this.scene.add(grid);
     const axis = (to: THREE.Vector3, color: number) =>
-      this.scene.add(
+      this.axisLines.add(
         new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), to]), new THREE.LineBasicMaterial({ color })),
       );
+    this.scene.add(this.axisLines);
     axis(new THREE.Vector3(3000, 0, 0), 0xe03131);
     axis(new THREE.Vector3(0, 3000, 0), 0x2f9e44);
     axis(new THREE.Vector3(0, 0, 3000), 0x1c7ed6);
@@ -218,11 +228,17 @@ export class Viewport {
 
   /** 단면 상자: 이 상자 밖의 교점은 무시한다 (잘려 안 보이는 부분을 클릭하지 않게) */
   clipBox: THREE.Box3 | null = null;
+  /** 지금 걸린 자르기 평면들 (단면 상자, 평면도 뷰 범위, 단면도) */
+  clipPlanes: readonly THREE.Plane[] | null = null;
+
+  /** 잘리지 않고 보이는 자리인가 */
+  unclipped(p: THREE.Vector3, tol = 0.5): boolean {
+    return !this.clipPlanes || this.clipPlanes.every((pl) => pl.distanceToPoint(p) >= -tol);
+  }
 
   intersect(ev: { clientX: number; clientY: number }, objects: THREE.Object3D[]): THREE.Intersection | undefined {
     this.raycaster.ray.copy(this.ray(ev));
-    const box = this.clipBox?.clone().expandByScalar(0.5);
-    if (!box) return this.raycaster.intersectObjects(objects, false)[0];
+    if (!this.clipPlanes) return this.raycaster.intersectObjects(objects, false)[0];
     // 단면 상자: 잘린 면(캡)을 클릭하면 광선이 상자 안에서 처음 만나는 면은 그 솔리드의 뒷면이다 — 뒷면도 맞힌다
     const sides = objects.map((o) => {
       const m = (o as THREE.Mesh).material as THREE.Material | undefined;
@@ -231,7 +247,7 @@ export class Viewport {
       return [m, side] as const;
     });
     try {
-      return this.raycaster.intersectObjects(objects, false).find((h) => box.containsPoint(h.point));
+      return this.raycaster.intersectObjects(objects, false).find((h) => this.unclipped(h.point));
     } finally {
       for (const [m, side] of sides) if (m && side !== undefined) m.side = side;
     }

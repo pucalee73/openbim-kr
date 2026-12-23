@@ -14,6 +14,7 @@ import {
   type Point3,
   type WorkPlane,
   type PlanView,
+  type ElevationView,
   type ElementType,
   type Entity,
   type Level,
@@ -87,6 +88,7 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     // 뷰: 3D 뷰 하나 + 레벨 평면도
     { kind: 'view', viewType: '3d', id: newGlobalId(), name: t('view.default3d') },
     newPlanView(level),
+    ...defaultElevations(),
   ]);
 }
 
@@ -96,6 +98,21 @@ export const PLAN_DEFAULTS = { cutHeight: 1200, viewDepth: 0 } as const;
 /** 레벨의 평면도 (이름 = 레벨 이름) */
 export function newPlanView(level: Pick<Level, 'id' | 'name'>, newId: IdSource = newGlobalId): PlanView {
   return { kind: 'view', viewType: 'plan', id: newId(), name: level.name, levelId: level.id, ...PLAN_DEFAULTS };
+}
+
+/** 기본 입면도 넷. 이름은 도북(+Y) 기준: 정면도는 −Y 쪽에서 바라본 것 (뷰큐브의 "앞") */
+export function defaultElevations(newId: IdSource = newGlobalId): ElevationView[] {
+  return ([['view.elevation.front', 90], ['view.elevation.back', 270], ['view.elevation.left', 0], ['view.elevation.right', 180]] as const).map(([key, angle]) => ({
+    kind: 'view', viewType: 'elevation', id: newId(), name: t(key), angle,
+  }));
+}
+
+/** 단면도 이름: 순번 대신 자리로 — "단면 Y 1500"(X 방향 선), "단면 X 2000", 비스듬하면 "단면 30° (1200, 800)" */
+export function defaultSectionName([a, b]: readonly [Point2, Point2]): string {
+  if (a[1] === b[1]) return tf('view.sectionName', { at: `Y ${roundInput(a[1])}` });
+  if (a[0] === b[0]) return tf('view.sectionName', { at: `X ${roundInput(a[0])}` });
+  const deg = ((Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + 180) % 180;
+  return tf('view.sectionName', { at: `${Math.round(deg * 10) / 10}° (${Math.round((a[0] + b[0]) / 2)}, ${Math.round((a[1] + b[1]) / 2)})` });
 }
 
 export interface NewLevelInput {
