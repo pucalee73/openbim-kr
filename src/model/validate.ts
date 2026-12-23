@@ -104,6 +104,12 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     } else if (v.viewType === '3d') {
       const b = v.sectionBox;
       if (b && ![0, 1, 2].every((i) => Number.isFinite(b.min[i]) && Number.isFinite(b.max[i]) && b.min[i]! < b.max[i]!)) err('view.sectionBox', '단면 상자 최소가 최대보다 작아야 함', v.id);
+    } else if (v.viewType === 'section') {
+      const [a, b] = v.line;
+      if (![...a, ...b].every(Number.isFinite) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) err('view.line', '단면선이 너무 짧음', v.id);
+      if (!Number.isFinite(v.depth) || v.depth < 1) err('view.depth', '단면도의 뷰 깊이는 1 mm 이상이어야 함', v.id);
+    } else if (v.viewType === 'elevation') {
+      if (!Number.isFinite(v.angle)) err('view.angle', '입면도의 방향이 유한한 숫자가 아님', v.id);
     } else err('view.type', `알 수 없는 뷰 종류: ${String((v as { viewType?: unknown }).viewType)}`, (v as { id: string }).id);
   }
 

@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 1;
+export const MODEL_VERSION = 2;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -237,7 +237,22 @@ export interface View3D extends ViewBase {
   readonly sectionBox?: ViewBox;
 }
 
-export type View = PlanView | View3D;
+/** 단면도: 단면선 a→b를 화면 오른쪽으로 놓고 그 왼쪽(위에서 볼 때)을 바라본다. 선의 길이만큼, 뷰 깊이까지만 보인다 */
+export interface SectionView extends ViewBase {
+  readonly viewType: 'section';
+  readonly line: readonly [Point2, Point2];
+  /** 단면선에서 바라보는 쪽으로 (mm) */
+  readonly depth: number;
+}
+
+/** 입면도: 바깥에서 angle 방향을 바라본다. 자르지 않고 모델 전체가 보인다 */
+export interface ElevationView extends ViewBase {
+  readonly viewType: 'elevation';
+  /** 바라보는 방향 (도, +X에서 반시계). 90 = 정면도 */
+  readonly angle: number;
+}
+
+export type View = PlanView | View3D | SectionView | ElevationView;
 
 export type SpatialEntity = Project | Site | Building | Level;
 export type Entity = SpatialEntity | Element | ElementType | Relation | View;

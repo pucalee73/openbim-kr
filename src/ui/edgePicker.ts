@@ -55,7 +55,6 @@ export class EdgePicker {
     const { vp } = this.host;
     const m = vp.local(ev);
     const fwd = vp.camera.getWorldDirection(new THREE.Vector3());
-    const box = vp.clipBox?.clone().expandByScalar(1);
     const found: { e: ModelEdge; d: number; p: THREE.Vector3; depth: number }[] = [];
     for (const { e, pts } of this.all) {
       let best: { d: number; p: THREE.Vector3 } | null = null;
@@ -68,7 +67,7 @@ export class EdgePicker {
         if (d < PICK_PX && d < (best?.d ?? Infinity)) best = { d, p: new THREE.Vector3(...pts[i - 1]!).lerp(new THREE.Vector3(...pts[i]!), k) };
         a = b;
       }
-      if (best && (!box || box.containsPoint(best.p))) found.push({ e, ...best, depth: best.p.dot(fwd) });
+      if (best && vp.unclipped(best.p, 1)) found.push({ e, ...best, depth: best.p.dot(fwd) });
     }
     // 커서에 가까운 것(3 px 안은 같게 봄) → 앞에 있는 것 차례로, 가려지지 않은 첫 모서리
     found.sort((x, y) => (Math.abs(x.d - y.d) > 3 ? x.d - y.d : x.depth - y.depth));

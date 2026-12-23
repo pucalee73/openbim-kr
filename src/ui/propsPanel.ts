@@ -6,7 +6,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
-import type { Element, ParamValue, View, Point3 } from '../model/types';
+import type { Element, ParamValue, View, Point3, Point2 } from '../model/types';
 import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
@@ -35,7 +35,10 @@ export interface PropsActions {
   setElementLevel(ids: GlobalId[], levelId: GlobalId): void;
   /** 뷰 */
   readonly activeView: View | undefined;
-  editView(change: { name?: string; cutHeight?: number; viewDepth?: number }): void;
+  editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number }): void;
+  /** 평면도에서 고른 단면선이면 여는 함수 (이미 열린 뷰면 null) */
+  openView: (() => void) | null;
+  deleteView(): void;
   toggleSectionBox(): void;
   /** 지금 그리는 형상의 수평 작업면 높이 (수직면이면 null) */
   readonly planeZ: number | null;
@@ -280,7 +283,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
 function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   const v = act.activeView;
   if (!v) return [];
-  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(v.viewType === 'plan' ? 'props.view.plan' : 'props.view.3d')}` })];
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(`props.view.${v.viewType}`)}` })];
   out.push(row(t('props.view.name'), textInput(v.name, (s) => act.editView({ name: s }), 'prop-view-name')));
   if (v.viewType === 'plan') {
     const level = q.get(v.levelId, 'level');
@@ -289,6 +292,21 @@ function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
     out.push(row(`${t('props.view.cutHeight')} (mm)`, numberInput(v.cutHeight, (n) => Number.isFinite(n) && act.editView({ cutHeight: n }), 'prop-view-cut')));
     out.push(row(`${t('props.view.viewDepth')} (mm)`, numberInput(v.viewDepth, (n) => Number.isFinite(n) && act.editView({ viewDepth: n }), 'prop-view-depth')));
     out.push(help(t('help.viewRange')));
+  } else if (v.viewType === 'section' || v.viewType === 'elevation') {
+    const button = (text: string, id: string, run: () => void) => {
+      const b = h('button', { class: 'lv-add', 'data-testid': id, text });
+      b.addEventListener('click', run);
+      return b;
+    };
+    if (v.viewType === 'section') {
+      const [a, b] = v.line;
+      out.push(row(`${t('props.view.sectionLength')} (mm)`, ro(fmtS(Math.hypot(b[0] - a[0], b[1] - a[1]))), 'prop-view-length'));
+      out.push(row(`${t('props.view.viewDepth')} (mm)`, numberInput(v.depth, (n) => (n >= 1 ? act.editView({ depth: n }) : act.toast(t('sketch.msg.positive'))), 'prop-view-section-depth')));
+      out.push(row(t('props.view.direction'), button(t('props.view.flip'), 'prop-view-flip', () => act.editView({ line: [b, a] }))));
+    } else out.push(row(`${t('props.view.angle')} (°)`, numberInput(v.angle, (n) => Number.isFinite(n) && act.editView({ angle: n }), 'prop-view-angle')));
+    if (act.openView) out.push(row('', button(t('props.view.open'), 'prop-view-open', act.openView)));
+    out.push(row('', button(t('props.view.delete'), 'prop-view-delete', () => act.deleteView())));
+    out.push(help(t(v.viewType === 'section' ? 'help.section' : 'help.elevation')));
   } else {
     const on = h('button', { class: 'lv-add', 'data-testid': 'prop-view-sbox', text: t(v.sectionBox ? 'props.view.sboxOff' : 'props.view.sboxOn') });
     on.addEventListener('click', () => act.toggleSectionBox());
@@ -364,6 +382,10 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool, opt: Transf
     const b = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
     b.addEventListener('click', confirm);
     out.push(row(t('props.workPlane'), b), help(t('help.workPlane')));
+    return out;
+  }
+  if (op.op === 'section' || op.op === 'elevation') {
+    out.push(help(t(op.op === 'section' ? 'help.section' : 'help.elevation')));
     return out;
   }
   if (op.op === 'path3d') {

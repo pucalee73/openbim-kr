@@ -57,3 +57,16 @@ export function addSegmentsHighlight(group: THREE.Object3D, positions: readonly 
     group.add(l);
   }
 }
+
+/** 굵기(px)가 일정한 선분들. planes로 자른다 (잘린 면 외곽선) */
+export function addFatSegments(group: THREE.Object3D, positions: number[], color: number, width: number, vp: Viewport, order: number, planes: THREE.Plane[]): void {
+  const g = new LineSegmentsGeometry();
+  g.setPositions(positions);
+  const m = new LineMaterial({ color, linewidth: width, depthTest: false, worldUnits: false });
+  m.clippingPlanes = planes;
+  m.resolution.set(vp.width, vp.height);
+  const l = new LineSegments2(g, m);
+  l.renderOrder = order;
+  l.onBeforeRender = () => m.resolution.set(vp.width, vp.height); // 창 크기가 바뀌어도 굵기 그대로
+  group.add(l);
+}

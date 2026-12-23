@@ -91,6 +91,8 @@ export const ICONS = {
   clear: svg(p('M6 27.500h21', GRAY) + p('M5.800 18.800L17.500 7.100a2.400 2.400 0 0 1 3.400 0l5 5a2.400 2.400 0 0 1 0 3.400L14.200 27.200H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#fff')) + p('M5.800 18.800L11.700 12.900l8.400 8.400-5.900 5.900H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#f7b9c4'))),
   // 뷰 · 내보내기
   fit: svg(p('M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6', BLUE, 'stroke-width="2.200"') + box(16, 9.500, 6.500, 6, SOLID)),
+  section: svg(p('M5 13V6.500h22V13', '', fill('#cdd6df')) + p('M5 20h22', BLUE, `stroke-width="2" ${dash('5 2.500')}`) + p('M5 20v-6M27 20v-6', BLUE, 'stroke-width="2"') + head(5, 13, -90, BLUE, 3.200) + head(27, 13, -90, BLUE, 3.200) + p('M9 25.500h14', GRAY)),
+  elevation: svg(p('M3 26.500h26', '', 'stroke-width="2"') + p('M6.500 26.500V13L16 5.500 25.500 13v13.500z', '', fill('#eef2f6')) + p('M10 17h4v4h-4zM18.500 17h4v9.500h-4z', '', fill(SKY))),
   sectionBox: svg(box(16, 13, 7.500, 6, SOLID) + p('M16 2.500L28 8.500v14.500L16 29.500 4 23V8.500z', ORANGE, dash('3 2.200')) + p('M4 8.500l12 6 12-6M16 14.500v-1', ORANGE, dash('3 2.200')) + p('M8.500 16.750l7.500 3.750 7.500-3.750L16 13z', ORANGE, fill('#fbd0a8'))),
   ifc: svg(page + `<rect x="3.500" y="13" width="17" height="8.500" rx="1.500" fill="${GREEN}" stroke="none"/><text x="12" y="19.700" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.200" font-weight="700" fill="#fff" stroke="none">IFC</text>` + p('M24.500 18.500v9', BLUE, 'stroke-width="2.200"') + head(24.500, 28.500, 90, BLUE)),
   // 스케치 — 그리기

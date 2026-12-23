@@ -24,7 +24,7 @@ test.afterEach(async ({ page }) => {
 });
 
 test('프로젝트 탐색기: 3D 뷰·레벨 평면도, 평면도 열면 위에서 보고 돌리기 잠금·뷰 범위로 자르기, 레벨 추가하면 평면도', async ({ page }) => {
-  expect(await views(page)).toEqual(['3D 뷰', '레벨 1']);
+  expect(await views(page)).toEqual(['3D 뷰', '레벨 1', '정면도', '배면도', '좌측면도', '우측면도']);
   await expect(page.getByTestId('browser-view-3D 뷰')).toHaveClass(/on/);
   expect(await clip(page)).toMatchObject({ on: false });
   // 평면도 열기
@@ -53,7 +53,7 @@ test('프로젝트 탐색기: 3D 뷰·레벨 평면도, 평면도 열면 위에�
   await expect(page.getByTestId('toast')).toContainText('뷰 범위');
   // 레벨 추가 → 평면도가 생기고, 평면도에서 작업 레벨을 바꾸면 그 레벨 평면도로
   await page.getByTestId('level-add').click();
-  expect(await views(page)).toEqual(['3D 뷰', '레벨 1', '레벨 +3000']);
+  expect(await views(page)).toEqual(['3D 뷰', '레벨 1', '레벨 +3000', '정면도', '배면도', '좌측면도', '우측면도']);
   const l2 = await page.evaluate(() => (window as any).__openbim.store.query().levels()[1].id);
   await page.getByTestId('status-level').selectOption(l2);
   expect(await activeView(page)).toBe('레벨 +3000');

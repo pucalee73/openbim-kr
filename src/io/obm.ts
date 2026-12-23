@@ -5,6 +5,7 @@
 import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
+import { defaultElevations } from '../model/factory';
 import { MODEL_VERSION, type ModelDoc } from '../model/types';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
@@ -40,7 +41,10 @@ export async function packObm(doc: ModelDoc, app: string, savedAt = new Date()):
 
 type RawDoc = { version?: unknown } & Record<string, unknown>;
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
-const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {};
+const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
+  // 2: 단면도·입면도가 생김 → 기본 입면도 넷을 더한다
+  1: (doc) => ({ ...doc, entities: { ...(doc.entities as object), ...Object.fromEntries(defaultElevations().map((v) => [v.id, v])) } }),
+};
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {
   const v = doc.version;

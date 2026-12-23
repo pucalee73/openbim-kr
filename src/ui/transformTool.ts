@@ -1,6 +1,7 @@
 // 이동(MV) · 복사(CO) · 대칭-축 선택(MM) · 대칭-축 그리기(DM) — 3D 요소와 스케치 곡선에 같이 쓰는 도구.
 // 레빗처럼 먼저 선택 → 도구 → 기준점 → 목표점 (또는 대칭축). 숫자 입력: 거리(커서 방향) · x,y · @dx,dy.
 // 도구는 변환만 정하고, 적용은 호스트가 한다(3D = 명령 1회, 스케치 = 세션 1단계).
+import { sectionFrame } from '../geometry/viewPlane';
 import { snapToLines, type LineSnap, type SnapLine } from '../geometry/lineSnap';
 import * as THREE from 'three';
 import { addHighlight } from './highlight';
@@ -12,7 +13,9 @@ import { fmtS, roundTo } from './format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation';
+/** 두 점으로 선 하나를 정하는 도구 (선 양쪽으로 a→b) */
+const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 'elevation'];
 
 /** 도구 옵션 (레빗: 대칭의 "복사" 기본 켬, 복사의 "다중") */
 export interface TransformOptions {
@@ -63,6 +66,8 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   mirrorDraw: 'op.mirrorDraw',
   rotate: 'op.rotate',
   workPlane: 'op.workPlane',
+  section: 'op.section',
+  elevation: 'op.elevation',
 };
 
 export class TransformTool {
@@ -122,12 +127,16 @@ export class TransformTool {
         return ''; // RotateTool
       case 'workPlane':
         return t(this.anchor ? 'hint.op.workPlane2' : 'hint.op.workPlane1');
+      case 'section':
+        return t(this.anchor ? 'hint.op.section2' : 'hint.op.section1');
+      case 'elevation':
+        return t(this.anchor ? 'hint.op.elevation2' : 'hint.op.elevation1');
     }
   }
 
   protected copies(): number {
     if (this.op === 'copy') return 1;
-    if (this.op === 'move' || this.op === 'workPlane') return 0;
+    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation') return 0;
     if (this.op === 'rotate') return this.options.rotateCopy ? 1 : 0;
     return this.options.mirrorCopy ? 1 : 0;
   }
@@ -139,7 +148,7 @@ export class TransformTool {
       return s ? { kind: 'mirror', a: xy(s[0]!), b: xy(s[1]!) } : null;
     }
     if (!this.anchor || !this.cursor || samePoint(this.anchor, this.cursor.p)) return null;
-    if (this.op === 'mirrorDraw' || this.op === 'workPlane') return { kind: 'mirror', a: this.anchor, b: this.cursor.p };
+    if (LINE_OPS.includes(this.op)) return { kind: 'mirror', a: this.anchor, b: this.cursor.p };
     return { kind: 'move', d: [this.cursor.p[0] - this.anchor[0], this.cursor.p[1] - this.anchor[1]] };
   }
 
@@ -290,7 +299,7 @@ export class TransformTool {
       return true;
     }
     if (/^[0-9.\-@]$/.test(e.key) && this.op !== 'mirrorPick') {
-      const ph = this.host.viewPlane ? t(this.anchor ? 'op.input.viewTarget' : 'op.input.viewBase') : t(this.anchor ? (this.op === 'mirrorDraw' || this.op === 'workPlane' ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
+      const ph = this.host.viewPlane ? t(this.anchor ? 'op.input.viewTarget' : 'op.input.viewBase') : t(this.anchor ? (LINE_OPS.includes(this.op) ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, ph, (v) => this.applyNumeric(v));
       return true;
     }
@@ -359,7 +368,18 @@ export class TransformTool {
       this.group.add(pts);
     }
     if (a && c && !samePoint(a, c)) {
-      if (this.op === 'mirrorDraw' || this.op === 'workPlane') {
+      if (this.op === 'section' || this.op === 'elevation') {
+        // 바라보는 쪽(진행 방향의 왼쪽)을 화살표로
+        const { u, look } = sectionFrame([a, c]);
+        const px = this.host.vp.worldPerPixel();
+        const at = (p: Point2, x: number, y: number): Point2 => [p[0] + (u[0] * x + look[0] * y) * px, p[1] + (u[1] * x + look[1] * y) * px];
+        this.line([a, c], z);
+        for (const p of [a, c]) {
+          this.line([p, at(p, 0, 34)], z);
+          this.line([at(p, -6, 24), at(p, 0, 34), at(p, 6, 24)], z);
+        }
+        labels.push({ text: fmtS(Math.hypot(c[0] - a[0], c[1] - a[1])), x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z });
+      } else if (LINE_OPS.includes(this.op)) {
         const dx = c[0] - a[0];
         const dy = c[1] - a[1];
         const F = (this.host.vp.view.halfHeight * 6) / Math.hypot(dx, dy);

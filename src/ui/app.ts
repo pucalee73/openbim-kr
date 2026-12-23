@@ -45,6 +45,8 @@ import { DRAFT_EDIT_VERSION, DraftBox, type Draft } from '../io/drafts';
 import { Autosave, type DraftContent } from './recovery/autosave';
 import { askRecover } from './recovery/recoverDialog';
 import { middle, RotateTool } from './rotateTool';
+import { ViewNotes } from './viewNotes';
+import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -109,6 +111,11 @@ export class App {
   private activeViewId: GlobalId | null = null;
   /** 뷰마다 마지막 카메라 (파일에는 저장하지 않음) */
   private readonly cams = new Map<GlobalId, Cam>();
+  private notes!: ViewNotes;
+  /** 평면도에서 고른 단면선 */
+  private sectionSel: GlobalId | null = null;
+  /** 단면도·입면도에서 레벨선을 그을 범위 */
+  private sideRange: { from: Point2; to: Point2; frame: SideFrame } | null = null;
   /** 3D 뷰마다 끄기 직전 단면 상자 (다시 켜면 그대로) */
   private readonly lastBox = new Map<GlobalId, THREE.Box3>();
   private readonly dock: Dock;
@@ -235,6 +242,8 @@ export class App {
       }
     };
     this.viewport.boundsProvider = () => {
+      const side = this.sideBounds();
+      if (side) return side;
       const box = this.modelView.bounds();
       const ipMesh = this.inPlace?.resultMesh(); // 편집 중인 인플레이스도
       if (ipMesh) box.expandByObject(ipMesh);
@@ -294,9 +303,40 @@ export class App {
       },
       'sbox',
     );
+    this.notes = new ViewNotes({
+      vp: this.viewport,
+      sections: () => {
+        const q = this.store.query();
+        return this.activeView()?.viewType === 'plan' ? q.views().filter((v) => v.viewType === 'section') : [];
+      },
+      levels: () => {
+        const r = this.sideRange;
+        return r && this.sideFrame() ? { ...r, list: this.store.query().levels() } : null;
+      },
+      selected: () => this.sectionSel,
+      interactive: () => !this.op && !this.sketch && !this.inPlace,
+      ortho: () => this.ortho,
+      snapIncrement: () => this.snapInc,
+      select: (id) => this.selectSection(id),
+      open: (id) => this.openView(id),
+      commit: (id, change) => this.run({ command: 'view.edit', args: { viewId: id, ...change } }),
+      editLevel: (id, z, at) =>
+        this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(z), t('props.level.elevation'), (str) => {
+          const v = Number(str.trim());
+          if (!str.trim() || !Number.isFinite(v)) return this.toast(t('msg.needNumber'));
+          if (v !== z) this.run({ command: 'level.edit', args: { levelId: id, elevation: roundTo(v, 0) } });
+        }),
+    });
     this.box = new BoxSelect(this.viewport);
     this.store.subscribe(() => {
       const q = this.store.query();
+      if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
+      // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
+      if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
+        this.activeViewId = null;
+        const first = q.views()[0];
+        if (first) this.openView(first.id);
+      }
       const alive = this.selection.filter((id) => q.get(id, 'element'));
       if (alive.length !== this.selection.length) this.setSelection(alive);
       this.refresh();
@@ -473,7 +513,7 @@ export class App {
     if (view === 'current' || this.sketch || this.op) return vp.snapshot();
     const cam = this.camNow();
     const bounds = vp.boundsProvider;
-    const plan = this.activeView()?.viewType === 'plan';
+    const plan = this.activeView()?.viewType !== '3d';
     const [theta, phi] = CAPTURE_ANGLES[view];
     try {
       if (plan && this.sectionBox.apply({ kind: 'off' })) this.updateSectionCaps(); // 평면도의 절단면은 다른 방향에서 뜻이 없다
@@ -599,6 +639,7 @@ export class App {
     const mode = sk ? 'sketch' : ip ? 'inPlace' : 'idle';
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
+    if (this.op?.op === 'section' || this.op?.op === 'elevation') on.push(`view-${this.op.op}`);
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -731,9 +772,11 @@ export class App {
       deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
       setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
       formParam: (change) => this.setFormParam(change),
-      activeView: this.activeView(),
+      activeView: this.shownView(),
+      openView: this.sectionSel ? () => this.openView(this.sectionSel!) : null,
+      deleteView: () => this.deleteView(this.shownView()?.id ?? null),
       editView: (change) => {
-        const v = this.activeView();
+        const v = this.shownView();
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...change } });
       },
       toggleSectionBox: () => this.toggleSectionBox(),
@@ -819,6 +862,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
+    this.sectionSel = null;
     this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
@@ -1134,6 +1178,16 @@ export class App {
     if (!this.inPlace || this.sketch) return;
     this.endOp();
     const job: FormJob = { kind, void: isVoid, edit: null, plane: { z: 0 } };
+    const v = this.activeView();
+    if (v?.viewType === 'section' && kind !== 'extrude') return this.openFormSketch({ ...job, plane: { line: v.line } }); // 단면도의 면에 바로 그린다
+    if (this.sideFrame()) {
+      // 레벨 면을 옆에서 보고 있으면 그릴 수 없다 → 그 레벨의 평면도로
+      const plan = this.store.query().views().find((w) => w.viewType === 'plan' && w.levelId === this.inPlace!.setup.levelId);
+      if (plan) {
+        this.openView(plan.id);
+        this.toast(tf('msg.toPlan', { name: plan.name }));
+      }
+    }
     if (kind === 'revolve') this.pickPlane(job);
     else this.openFormSketch(job);
   }
@@ -1856,6 +1910,9 @@ export class App {
         return this.deleteSelected();
       case 'fit':
         return this.viewport.fit();
+      case 'view-section':
+      case 'view-elevation':
+        return this.startViewTool(id === 'view-section' ? 'section' : 'elevation');
       case 'ifc':
         return this.ifcDialog.open();
       case 'sk-undo':
@@ -1882,7 +1939,7 @@ export class App {
   /** 단면 상자 켜기·끄기 — 3D 뷰의 속성이라 명령(view.edit)으로, 실행 취소가 된다 */
   toggleSectionBox(): void {
     const v = this.activeView();
-    if (!v || v.viewType !== '3d') return this.toast(t('msg.sectionBoxPlan'));
+    if (!v || v.viewType !== '3d') return this.toast(t(v?.viewType === 'plan' ? 'msg.sectionBoxPlan' : 'msg.sectionBoxSide'));
     const sb = this.sectionBox;
     if (v.sectionBox) {
       this.lastBox.set(v.id, sb.box.clone());
@@ -1948,6 +2005,8 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
+    if (this.op?.op === 'section' || this.op?.op === 'elevation') this.endOp();
+    this.sectionSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -1966,6 +2025,9 @@ export class App {
       vw.phi = Math.PI / 2 - 1e-4;
       this.viewport.updateCamera();
       this.viewport.fit();
+    } else if (this.sideFrame()) {
+      this.applyView();
+      this.viewport.fit();
     }
     this.sectionBox.select(false);
     this.dock.show('props');
@@ -1980,14 +2042,137 @@ export class App {
     if (v?.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
       if (level) state = { kind: 'plan', z0: level.elevation + v.viewDepth, z1: level.elevation + v.cutHeight };
-    } else if (v?.sectionBox && !this.boxGrips?.dragging) {
+    } else if (v?.viewType === 'section') {
+      state = { kind: 'section', line: v.line, depth: v.depth };
+    } else if (v?.viewType === '3d' && v.sectionBox && !this.boxGrips?.dragging) {
       state = { kind: 'box', box: new THREE.Box3(new THREE.Vector3(...v.sectionBox.min), new THREE.Vector3(...v.sectionBox.max)) };
     } else if (this.boxGrips?.dragging) return;
-    const plan = v?.viewType === 'plan';
+    const side = this.sideFrame();
+    const plan = v?.viewType === 'plan' || !!side;
+    if (side) {
+      // 단면선이나 방향을 바꾸면 카메라도 따라 돈다
+      const vw = this.viewport.view;
+      const theta = cameraTheta(side);
+      if (Math.abs(vw.theta - theta) > 1e-9 || vw.phi !== 0) {
+        vw.theta = theta;
+        vw.phi = 0;
+        this.viewport.updateCamera();
+      }
+    }
+    this.sideRange = this.measureSide(side);
     this.viewport.lockRotation = plan;
     this.viewport.setGridVisible(!plan);
+    this.viewport.setAxesVisible(!side);
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
+  }
+
+  /** 단면도·입면도가 열려 있으면 그 면 */
+  private sideFrame(): SideFrame | null {
+    const v = this.activeView();
+    return v?.viewType === 'section' ? sectionFrame(v.line) : v?.viewType === 'elevation' ? elevationFrame(v.angle) : null;
+  }
+
+  /** 레벨선의 왼쪽·오른쪽 끝: 단면도는 단면선, 입면도는 모델 폭 */
+  private measureSide(frame: SideFrame | null): typeof this.sideRange {
+    const v = this.activeView();
+    if (!frame || !v) return null;
+    if (v.viewType === 'section') return { from: v.line[0], to: v.line[1], frame };
+    const box = this.modelBounds();
+    const { u } = frame;
+    const xs = [box.min.x, box.max.x].flatMap((x) => [box.min.y, box.max.y].map((y) => x * u[0] + y * u[1]));
+    const [lo, hi] = [Math.min(...xs), Math.max(...xs)];
+    return { from: [u[0] * lo, u[1] * lo], to: [u[0] * hi, u[1] * hi], frame };
+  }
+
+  /** 모델(편집 중인 인플레이스 포함) 범위. 비었으면 10 m × 10 m */
+  private modelBounds(): THREE.Box3 {
+    const box = this.modelView.bounds();
+    const ip = this.inPlace?.resultMesh();
+    if (ip) box.expandByObject(ip);
+    return box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000)) : box;
+  }
+
+  /** 단면도·입면도의 전체 보기 범위: 보이는 폭 × (모델 + 레벨) 높이 */
+  private sideBounds(): THREE.Box3 | null {
+    const v = this.activeView();
+    const frame = this.sideFrame();
+    const r = frame && this.measureSide(frame);
+    if (!v || !r) return null;
+    const m = this.modelBounds();
+    const zs = [m.min.z, m.max.z, ...this.store.query().levels().map((l) => l.elevation)];
+    return new THREE.Box3().setFromPoints([new THREE.Vector3(...r.from, Math.min(...zs)), new THREE.Vector3(...r.to, Math.max(...zs))]);
+  }
+
+  /** 속성창에 보일 뷰: 고른 단면선이 있으면 그 단면도, 아니면 열린 뷰 */
+  private shownView(): View | undefined {
+    return (this.sectionSel ? this.store.query().get(this.sectionSel, 'view') : undefined) ?? this.activeView();
+  }
+
+  private selectSection(id: GlobalId): void {
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = id;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  private deleteView(id: GlobalId | null): void {
+    if (!id) return;
+    const name = this.store.query().get(id, 'view')?.name ?? '';
+    if (this.run({ command: 'view.delete', args: { viewId: id } }).ok) this.toast(tf('msg.viewDeleted', { name }));
+  }
+
+  /** 단면도·입면도 만들기: 평면도나 3D 뷰에서 두 점 */
+  startViewTool(kind: 'section' | 'elevation'): void {
+    if (this.sketch || this.inPlace) return;
+    if (this.sideFrame()) return this.toast(t('msg.viewToolPlan'));
+    this.endOp();
+    this.setSelection([]);
+    const z = this.activeLevel()?.elevation ?? 0;
+    let made: GlobalId | null = null;
+    this.op = new TransformTool(
+      {
+        ...this.commonOpHost(),
+        planeZ: () => z,
+        snapPoints: () => this.elementSnapPoints(null).map((p) => [p[0], p[1], z] as const),
+        axisEdges: () => [],
+        preview: () => {},
+        commit: (T) => {
+          if (T.kind !== 'mirror') return false;
+          const line: [Point2, Point2] = [T.a, T.b];
+          const args = kind === 'section' ? { viewType: kind, line, depth: this.depthFor(line) } : { viewType: kind, angle: lookAngle(line) };
+          const r = this.run<{ viewId: GlobalId }>({ command: 'view.create', args });
+          if (r.ok) made = r.result.viewId;
+          return r.ok;
+        },
+        done: () => {
+          this.endOp();
+          if (!made) return;
+          const name = this.store.query().get(made, 'view')!.name;
+          // 평면도에서 만든 단면도는 기호를 고른 채로 두고, 그 밖에는 바로 연다
+          if (kind === 'section' && this.activeView()?.viewType === 'plan') {
+            this.selectSection(made);
+            this.toast(tf('msg.sectionMade', { name }));
+          } else {
+            this.openView(made);
+            this.toast(tf('msg.viewMade', { name }));
+          }
+        },
+      },
+      kind,
+      this.opOptions,
+    );
+    this.refresh();
+  }
+
+  /** 새 단면도의 뷰 깊이: 바라보는 쪽의 모델 끝까지 + 500, 100 단위로 */
+  private depthFor(line: readonly [Point2, Point2]): number {
+    const { look } = sectionFrame(line);
+    const b = this.modelView.bounds();
+    if (b.isEmpty()) return 10_000;
+    const far = Math.max(...[b.min.x, b.max.x].flatMap((x) => [b.min.y, b.max.y].map((y) => (x - line[0][0]) * look[0] + (y - line[0][1]) * look[1])));
+    return Math.max(1000, Math.ceil(far / 100) * 100 + 500);
   }
 
   /** 단면 상자 클리핑을 요소·인플레이스에 걸고 잘린 면 채움을 다시 만든다 */
@@ -2047,6 +2232,7 @@ export class App {
         return;
       }
       this.sectionBox.select(false);
+      this.sectionSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         this.grips.noteCanvasDown(e);
@@ -2086,7 +2272,9 @@ export class App {
         return;
       }
       const hp = this.viewport.planePoint(e, 0);
-      this.xyEl.textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
+      // 단면도·입면도에서는 높이
+      if (this.sideFrame()) this.xyEl.textContent = `Z ${fmt(this.viewport.ray(e).origin.z)}`;
+      else this.xyEl.textContent = hp ? `X ${fmt(hp.x)}   Y ${fmt(hp.y)}` : 'X —   Y —';
       // 단면 상자 테두리 사전 강조
       if (!this.boxGrips.dragging && !this.grips.dragging) {
         this.sectionBox.hover(e);
@@ -2177,8 +2365,10 @@ export class App {
         e.preventDefault();
         return this.redo();
       }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
       if (e.key === 'Escape') {
+        if (this.notes.dragging) return this.notes.cancel();
         this.sectionBox.select(false);
         return this.select(null);
       }
@@ -2204,7 +2394,7 @@ export class App {
   }
 }
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane'> = { rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation'> = { section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 const LEVEL_FRAME: Frame = { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] };
 /** 수평 모서리 → 평면의 선 선택 후보 */

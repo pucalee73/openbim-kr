@@ -1,6 +1,7 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { transformForm } from '../model/forms';
-import { defaultLevelName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { tf } from '../i18n';
+import { defaultLevelName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -667,6 +668,66 @@ export const elementsSetLevel = defineCommand<ElementsSetLevelArgs, { elementIds
 // ── 뷰 (결정사항 2026-12-21 (5)): 문서에 저장, IFC로는 안 나감 ──
 const point3: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
 
+const roundLine = (l: readonly [Point2, Point2]): [Point2, Point2] => [[roundInput(l[0][0]), roundInput(l[0][1])], [roundInput(l[1][0]), roundInput(l[1][1])]];
+const normalAngle = (a: number) => roundInput(((a % 360) + 360) % 360) % 360;
+
+export interface ViewCreateArgs {
+  viewType: 'section' | 'elevation';
+  /** 빼면 자리(단면도)나 방향(입면도)으로 짓는다 */
+  name?: string;
+  /** 단면도: 화면 왼쪽 끝 → 오른쪽 끝. 이 방향의 왼쪽(위에서 볼 때)을 바라본다 */
+  line?: [Point2, Point2];
+  /** 단면도: 뷰 깊이 (기본 10000) */
+  depth?: number;
+  /** 입면도: 바라보는 방향 (도, +X에서 반시계, 90 = 정면도) */
+  angle?: number;
+}
+
+export const viewCreate = defineCommand<ViewCreateArgs, { viewId: GlobalId }>({
+  name: 'view.create',
+  termKey: 'command.view.create',
+  description:
+    '단면도·입면도를 만든다. 단면도(section): line([[x,y],[x,y]] 화면 왼쪽 끝 → 오른쪽 끝, 진행 방향의 왼쪽을 바라봄. 예: [[0,1000],[5000,1000]]은 +Y를 봄)과 depth(뷰 깊이 mm, 기본 10000). 입면도(elevation): angle(바라보는 방향, 도, 90 = 정면도). 이름을 빼면 자리나 방향으로 짓는다.',
+  argsSchema: {
+    type: 'object',
+    properties: { viewType: { enum: ['section', 'elevation'] }, name: nonBlank, line: twoPoints, depth: { type: 'number' }, angle: { type: 'number' } },
+    required: ['viewType'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const id = newId();
+    const taken = (n: string) => tx.query().all('view').some((v) => v.viewType === args.viewType && v.name === n);
+    const given = args.name?.trim();
+    if (given && taken(given)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${given}`);
+    // 지은 이름이 겹치면 GlobalId 앞부분을 붙인다 (순번을 만들지 않음)
+    const named = (base: string) => given ?? (taken(base) ? `${base} · ${id.slice(0, 4)}` : base);
+    if (args.viewType === 'section') {
+      if (!args.line || args.angle !== undefined) throw new CommandError('view.wrongType', '단면도에는 line이 있어야 하고 angle은 쓰지 않음');
+      const line = roundLine(args.line);
+      tx.add({ kind: 'view', viewType: 'section', id, name: named(defaultSectionName(line)), line, depth: roundInput(args.depth ?? 10_000) });
+    } else {
+      if (args.angle === undefined || args.line || args.depth !== undefined) throw new CommandError('view.wrongType', '입면도에는 angle만');
+      const angle = normalAngle(args.angle);
+      tx.add({ kind: 'view', viewType: 'elevation', id, name: named(tf('view.elevationName', { a: Math.round(angle * 10) / 10 })), angle });
+    }
+    return { viewId: id };
+  },
+});
+
+export const viewDelete = defineCommand<{ viewId: GlobalId }, null>({
+  name: 'view.delete',
+  termKey: 'command.view.delete',
+  description: '단면도·입면도를 지운다. 3D 뷰와 레벨 평면도는 지우지 않는다(평면도는 레벨을 지우면 함께 지워짐).',
+  argsSchema: { type: 'object', properties: { viewId: globalId }, required: ['viewId'], additionalProperties: false },
+  run(args, { tx }) {
+    const v = tx.get(args.viewId, 'view');
+    if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
+    if (v.viewType !== 'section' && v.viewType !== 'elevation') throw new CommandError('view.cannotDelete', '3D 뷰와 평면도는 지울 수 없음');
+    tx.remove(v.id);
+    return null;
+  },
+});
+
 export interface ViewEditArgs {
   viewId: GlobalId;
   name?: string;
@@ -676,13 +737,19 @@ export interface ViewEditArgs {
   viewDepth?: number;
   /** 3D 뷰: 단면 상자 범위, null이면 끔 */
   sectionBox?: { min: [number, number, number]; max: [number, number, number] } | null;
+  /** 단면도: 단면선 [왼쪽 끝, 오른쪽 끝]. 두 점을 바꾸면 반대쪽을 본다 */
+  line?: [Point2, Point2];
+  /** 단면도: 뷰 깊이 (mm, 단면선에서) */
+  depth?: number;
+  /** 입면도: 바라보는 방향 (도, +X에서 반시계, 90 = 정면도) */
+  angle?: number;
 }
 
 export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -691,6 +758,9 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       cutHeight: { type: 'number' },
       viewDepth: { type: 'number' },
       sectionBox: { oneOf: [{ type: 'null' }, { type: 'object', properties: { min: point3, max: point3 }, required: ['min', 'max'], additionalProperties: false }] },
+      line: twoPoints,
+      depth: { type: 'number' },
+      angle: { type: 'number' },
     },
     required: ['viewId'],
     minProperties: 2,
@@ -701,8 +771,15 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
     if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
-    if (v.viewType === 'plan') {
-      if (args.sectionBox !== undefined) throw new CommandError('view.notThreeD', '단면 상자는 3D 뷰에만');
+    // 그 종류의 뷰에 없는 속성은 거부
+    const allowed: Record<typeof v.viewType, readonly string[]> = { plan: ['cutHeight', 'viewDepth'], '3d': ['sectionBox'], section: ['line', 'depth'], elevation: ['angle'] };
+    const extra = (['sectionBox', 'cutHeight', 'viewDepth', 'line', 'depth', 'angle'] as const).find((k) => args[k] !== undefined && !allowed[v.viewType].includes(k));
+    if (extra) throw new CommandError(extra === 'sectionBox' ? 'view.notThreeD' : extra === 'cutHeight' || extra === 'viewDepth' ? 'view.notPlan' : 'view.wrongType', `이 종류의 뷰(${v.viewType})에는 없는 속성: ${extra}`);
+    if (v.viewType === 'section') {
+      tx.put({ ...v, name, line: args.line ? roundLine(args.line) : v.line, depth: args.depth === undefined ? v.depth : roundInput(args.depth) });
+    } else if (v.viewType === 'elevation') {
+      tx.put({ ...v, name, angle: args.angle === undefined ? v.angle : normalAngle(args.angle) });
+    } else if (v.viewType === 'plan') {
       tx.put({
         ...v,
         name,
@@ -710,7 +787,6 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
         viewDepth: args.viewDepth === undefined ? v.viewDepth : roundInput(args.viewDepth),
       });
     } else {
-      if (args.cutHeight !== undefined || args.viewDepth !== undefined) throw new CommandError('view.notPlan', '절단면·뷰 깊이는 평면도에만');
       const { sectionBox: _drop, ...rest } = v;
       const box = args.sectionBox === undefined ? v.sectionBox : args.sectionBox;
       tx.put(
@@ -740,7 +816,9 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   levelEdit,
   levelDelete,
   elementsSetLevel,
+  viewCreate,
   viewEdit,
+  viewDelete,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

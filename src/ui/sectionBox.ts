@@ -7,18 +7,24 @@
 // - 고르기: 테두리 선을 클릭(화면 거리 7px 안). 마우스를 올리면 연한 파란 강조, 고르면 진한 파란 강조(레빗처럼).
 // - 크기 조정: 고른 상자의 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
 import * as THREE from 'three';
-import { addSegmentsHighlight } from './highlight';
+import { addFatSegments, addSegmentsHighlight } from './highlight';
 import type { ExtrusionShape } from './modelView';
+import { cutSegments, sectionFrame } from '../geometry/viewPlane';
+import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
 
 const FRAME_COLOR = 0xe8731a;
 const CAP_COLOR = 0x8d969e;
+const OUTLINE_COLOR = 0x14181c;
+const OUTLINE_PX = 2.5;
 
 /** 테두리 선 고르기 허용 거리 (화면 px) */
 const PICK_PX = 7;
 
 /** 뷰가 정하는 자르기 상태: 끔 / 3D 단면 상자 / 평면도 뷰 범위(위·아래만) */
-export type ClipState = { readonly kind: 'off' } | { readonly kind: 'box'; readonly box: THREE.Box3 } | { readonly kind: 'plan'; readonly z0: number; readonly z1: number };
+export type ClipState = { readonly kind: 'off' } | { readonly kind: 'box'; readonly box: THREE.Box3 } | { readonly kind: 'plan'; readonly z0: number; readonly z1: number }
+  /** 단면도: 단면선 a→b의 왼쪽을 depth까지 */
+  | { readonly kind: 'section'; readonly line: readonly [Point2, Point2]; readonly depth: number };
 
 /** 평면도 뷰 범위의 가로 크기 (사실상 무한) */
 const PLAN_XY = 1e7;
@@ -26,8 +32,12 @@ const PLAN_DEPTH_EPS = 1;
 
 export class SectionBox {
   enabled = false;
-  /** 평면도 뷰 범위로 쓰는 중 (테두리·고르기·그립 없음) */
+  /** 평면도 뷰 범위나 단면도로 쓰는 중 (테두리·고르기·그립 없음) */
   planMode = false;
+  /** 채우고 외곽선을 그리는 절단면 (planMode일 때): 평면도는 위(5), 단면도는 단면선(0) */
+  private cutIndex = 5;
+  private stateKey = '';
+  private readonly outline = new THREE.Group();
   /** 골랐는가 (그립·진한 강조) */
   selected = false;
   /** 마우스가 테두리 위에 있는가 (연한 강조) */
@@ -53,7 +63,7 @@ export class SectionBox {
     this.frame = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: FRAME_COLOR, dashSize: 120, gapSize: 80, depthTest: false, transparent: true, opacity: 0.9 }));
     this.frame.renderOrder = 20;
     this.frame.visible = false;
-    vp.scene.add(this.frame, this.caps, this.hl);
+    vp.scene.add(this.frame, this.caps, this.hl, this.outline);
     // 평면마다 캡 (다른 다섯 평면으로 잘라 상자 면 크기에 맞춤)
     this.planes.forEach((plane, i) => {
       const mat = new THREE.MeshBasicMaterial({
@@ -85,6 +95,7 @@ export class SectionBox {
     this.enabled = on;
     if (on && fit && !fit.isEmpty()) this.setBox(fit.clone().expandByScalar(Math.max(200, fit.getSize(new THREE.Vector3()).length() * 0.02)));
     this.vp.clipBox = on ? this.box : null;
+    this.vp.clipPlanes = on ? this.planes : null;
     this.frame.visible = on;
     this.caps.visible = on;
     if (!on) this.selected = this.hovered = false;
@@ -111,26 +122,96 @@ export class SectionBox {
    */
   apply(s: ClipState): boolean {
     const was = this.enabled;
+    // 자르는 자리가 바뀌면 잘린 면과 외곽선도 다시 만든다 (3D 단면 상자는 평면만 옮기면 된다)
+    const key = s.kind === 'box' || s.kind === 'off' ? s.kind : JSON.stringify(s);
+    const changed = key !== this.stateKey;
+    this.stateKey = key;
     if (s.kind === 'off') {
       if (was) this.setEnabled(false);
       this.planMode = false;
+      this.clearOutline();
       return was;
+    }
+    if (s.kind === 'section') {
+      if (!changed) return false;
+      this.enabled = this.planMode = true;
+      this.cutIndex = 0;
+      this.setSection(s.line, s.depth);
+      this.vp.clipBox = null;
+      this.vp.clipPlanes = this.planes;
+      this.frame.visible = false;
+      this.caps.visible = true;
+      this.selected = this.hovered = false;
+      this.updateLook();
+      return true;
     }
     // 평면도: 뷰 깊이 면은 1 mm 아래로 — 뷰 깊이에 딱 놓인 바닥 윗면이 보이게(겹친 면 깜빡임 없이)
     const box =
       s.kind === 'box' ? s.box : new THREE.Box3(new THREE.Vector3(-PLAN_XY, -PLAN_XY, s.z0 - PLAN_DEPTH_EPS), new THREE.Vector3(PLAN_XY, PLAN_XY, s.z1));
-    const modeChanged = this.planMode !== (s.kind === 'plan');
     this.planMode = s.kind === 'plan';
-    if (!this.box.equals(box) || !was || modeChanged) {
+    this.cutIndex = 5;
+    if (!this.planMode) this.clearOutline();
+    if (!this.box.equals(box) || !was || changed) {
       this.enabled = true;
       this.vp.clipBox = this.box;
+      this.vp.clipPlanes = this.planes;
       this.setBox(box);
       this.frame.visible = !this.planMode;
       this.caps.visible = true;
       if (this.planMode) this.selected = this.hovered = false;
       this.updateLook();
     }
-    return !was || modeChanged;
+    return !was || changed;
+  }
+
+  /** 단면도의 여섯 평면: 단면선, 뷰 깊이, 왼쪽·오른쪽 끝, 아래·위(끝없음) */
+  private setSection(line: readonly [Point2, Point2], depth: number): void {
+    const { u, look } = sectionFrame(line);
+    const [a, b] = line;
+    const along = (n: Point2, p: Point2) => n[0] * p[0] + n[1] * p[1];
+    const set = (i: number, n: readonly [number, number, number], c: number) => this.planes[i]!.set(new THREE.Vector3(...n), c);
+    set(0, [look[0], look[1], 0], -along(look, a));
+    set(1, [-look[0], -look[1], 0], along(look, a) + depth);
+    set(2, [u[0], u[1], 0], -along(u, a));
+    set(3, [-u[0], -u[1], 0], along(u, b));
+    set(4, [0, 0, 1], PLAN_XY);
+    set(5, [0, 0, -1], PLAN_XY);
+    this.placeCaps(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), 2e6);
+  }
+
+  private placeCaps(center: THREE.Vector3, size: number): void {
+    this.capPlanes.forEach((m) => {
+      const plane = m.userData.plane as THREE.Plane;
+      plane.projectPoint(center, m.position);
+      m.up.set(0, Math.abs(plane.normal.z) > 0.5 ? 1 : 0, Math.abs(plane.normal.z) > 0.5 ? 0 : 1);
+      m.lookAt(m.position.clone().sub(plane.normal));
+      m.scale.set(size, size, 1);
+    });
+    this.vp.requestRender();
+  }
+
+  private clearOutline(): void {
+    for (const c of this.outline.children.slice()) {
+      this.outline.remove(c);
+      (c as THREE.Mesh).geometry.dispose();
+      ((c as THREE.Mesh).material as THREE.Material).dispose();
+    }
+  }
+
+  /** 잘린 면의 외곽선 (굵은 선). 평면도와 단면도에만 */
+  private drawOutline(meshes: readonly THREE.Mesh[]): void {
+    this.clearOutline();
+    if (!this.enabled || !this.planMode) return;
+    const { normal: n, constant } = this.planes[this.cutIndex]!;
+    const segs: number[] = [];
+    for (const m of meshes) {
+      const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+      if (!pos) continue;
+      m.updateWorldMatrix(true, false);
+      const o = new THREE.Vector3().setFromMatrixPosition(m.matrixWorld);
+      segs.push(...cutSegments(pos.array, m.geometry.getIndex()?.array ?? null, [o.x, o.y, o.z], [n.x, n.y, n.z], constant));
+    }
+    if (segs.length) addFatSegments(this.outline, segs, OUTLINE_COLOR, OUTLINE_PX, this.vp, 19, this.planes.filter((_, i) => i !== this.cutIndex));
   }
 
   /** 테두리 선 위인가 (화면 거리) */
@@ -162,12 +243,13 @@ export class SectionBox {
   setBox(b: THREE.Box3): void {
     this.box.copy(b);
     const { min, max } = b;
-    this.planes[0]!.constant = -min.x;
-    this.planes[1]!.constant = max.x;
-    this.planes[2]!.constant = -min.y;
-    this.planes[3]!.constant = max.y;
-    this.planes[4]!.constant = -min.z;
-    this.planes[5]!.constant = max.z;
+    const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+    this.planes[0]!.set(v(1, 0, 0), -min.x);
+    this.planes[1]!.set(v(-1, 0, 0), max.x);
+    this.planes[2]!.set(v(0, 1, 0), -min.y);
+    this.planes[3]!.set(v(0, -1, 0), max.y);
+    this.planes[4]!.set(v(0, 0, 1), -min.z);
+    this.planes[5]!.set(v(0, 0, -1), max.z);
     // 테두리 (점선 상자)
     const c = [
       [min.x, min.y], [max.x, min.y], [max.x, max.y], [min.x, max.y],
@@ -184,15 +266,7 @@ export class SectionBox {
     this.edges = pts;
     this.updateLook();
     // 캡 평면: 상자 면 위치·크기
-    const size = b.getSize(new THREE.Vector3()).length() * 2 + 1000;
-    const center = b.getCenter(new THREE.Vector3());
-    this.capPlanes.forEach((m) => {
-      const plane = m.userData.plane as THREE.Plane;
-      plane.projectPoint(center, m.position);
-      m.lookAt(m.position.clone().sub(plane.normal));
-      m.scale.set(size, size, 1);
-    });
-    this.vp.requestRender();
+    this.placeCaps(b.getCenter(new THREE.Vector3()), b.getSize(new THREE.Vector3()).length() * 2 + 1000);
   }
 
   /** 그립용: 상자 = 직사각형 프로파일(반시계) + 바닥 Z + 높이 */
@@ -220,10 +294,11 @@ export class SectionBox {
       this.caps.remove(c);
       if (!this.capPlanes.includes(c as THREE.Mesh)) (c as THREE.Mesh).material && ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
+    this.drawOutline(meshes);
     if (!this.enabled) return;
     this.planes.forEach((plane, i) => {
-      // 평면도는 절단면(위)만 채운다 — 레빗처럼 뷰 깊이 면은 채우지 않음
-      if (this.planMode && i !== 5) return;
+      // 평면도·단면도는 절단면만 채운다 — 레빗처럼 뷰 깊이 면은 채우지 않음
+      if (this.planMode && i !== this.cutIndex) return;
       const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp);
       const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp);
       for (const mesh of meshes) {
