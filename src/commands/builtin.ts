@@ -867,9 +867,9 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 });
 
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
-export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step'];
+export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   unit?: number;
@@ -878,6 +878,7 @@ export interface UnderlayPlace {
   angle?: number;
   levelId?: GlobalId;
   upright?: boolean;
+  page?: number;
   hiddenLayers?: string[];
   hidden?: boolean;
   colored?: boolean;
@@ -894,7 +895,8 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, hiddenLayers, ...rest } = u;
+  const { upright, hidden, colored, hiddenLayers, page: oldPage, ...rest } = u;
+  const page = a.page ?? oldPage ?? 1;
   const flag = (k: 'upright' | 'hidden' | 'colored', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
   return {
@@ -905,6 +907,7 @@ const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
     angle: a.angle === undefined ? u.angle : Math.round((((a.angle % 360) + 360) % 360) * 1e6) / 1e6,
     levelId: a.levelId ?? u.levelId,
     ...flag('upright', upright),
+    ...(page > 1 ? { page } : {}),
     ...flag('hidden', hidden),
     ...flag('colored', colored),
     ...(layers?.length ? { hiddenLayers: layers } : {}),

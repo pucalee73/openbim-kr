@@ -10,14 +10,16 @@ import { checkbox, help, levelSelect, numberInput, ro, row, sec, textInput } fro
 import { onWhite, type UnderlayStatus } from './underlayView';
 
 export interface UnderlayActions {
-  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; hidden?: boolean; colored?: boolean; hiddenLayers?: string[] }): void;
+  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; hiddenLayers?: string[] }): void;
   op(op: 'move' | 'rotate'): void;
+  calibrate(): void;
   reload(): void;
   fit(): void;
   remove(): void;
   toast(msg: string): void;
 }
 
+const SCALES = [1, 20, 30, 50, 60, 100, 150, 200, 250, 300, 400, 500, 600, 1000, 1200] as const;
 const UNITS = [['mm', 1], ['cm', 10], ['m', 1000], ['inch', 25.4], ['ft', 304.8]] as const;
 
 export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus, g: UnderlayGeometry | null, act: UnderlayActions): HTMLElement[] {
@@ -29,8 +31,12 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     return b;
   };
   const unit = h('select', { class: 'lsel', 'data-testid': 'link-unit' });
-  for (const [name, mm] of UNITS) unit.append(h('option', { value: mm, text: name, selected: mm === u.unit }));
-  if (!UNITS.some(([, mm]) => mm === u.unit)) unit.append(h('option', { value: u.unit, text: tf('underlay.unit.other', { mm: fmtS(u.unit) }), selected: true }));
+  const pt = 25.4 / 72;
+  // PDF는 도면 축척으로 고른다
+  const choices: readonly (readonly [string, number])[] = u.format === 'pdf' ? SCALES.map((n) => [`1:${n}`, n * pt] as const) : UNITS;
+  const same = (mm: number) => Math.abs(mm - u.unit) < 1e-9 * u.unit;
+  for (const [name, mm] of choices) unit.append(h('option', { value: mm, text: name, selected: same(mm) }));
+  if (!choices.some(([, mm]) => same(mm))) unit.append(h('option', { value: u.unit, text: u.format === 'pdf' ? `1:${fmtS(u.unit / pt)}` : tf('underlay.unit.other', { mm: fmtS(u.unit) }), selected: true }));
   unit.addEventListener('change', () => {
     unit.blur();
     act.edit({ unit: Number(unit.value) });
@@ -39,13 +45,19 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   out.push(row(t('props.name'), textInput(u.name, (v) => v.trim() && act.edit({ name: v }), 'link-name')));
   out.push(row(t('underlay.file'), ro(u.fileName)));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
-  out.push(h('div', { class: 'lvadd' }, btn(t('op.move'), () => act.op('move'), 'link-move'), btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  out.push(h('div', { class: 'lvadd' }, btn(t('op.move'), () => act.op('move'), 'link-move'), btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate'), btn(t('op.calibrate'), act.calibrate, 'link-calibrate'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  if ((g?.pages ?? 1) > 1) {
+    const page = h('select', { class: 'lsel', 'data-testid': 'link-page' });
+    for (let i = 1; i <= g!.pages!; i++) page.append(h('option', { value: i, text: `${i} / ${g!.pages}`, selected: i === (u.page ?? 1) }));
+    page.addEventListener('change', () => act.edit({ page: Number(page.value), hiddenLayers: [] }));
+    out.push(row(t('underlay.page'), page));
+  }
   out.push(sec(t('group.constraints')));
   out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level')));
   out.push(row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z')));
   out.push(row(t('underlay.angle'), num(u.angle, (angle) => act.edit({ angle }), 'link-angle')));
-  out.push(row(t('underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0)));
-  if (!g?.solid) out.push(checkbox(t('underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright'));
+  out.push(row(t(u.format === 'pdf' ? 'underlay.paper' : 'underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0)));
+  out.push(checkbox(t(g?.solid ? 'underlay.yUp' : 'underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright'));
   out.push(checkbox(t('underlay.show'), !u.hidden, (v) => act.edit({ hidden: !v }), 'link-show'));
   out.push(checkbox(t('underlay.colored'), !!u.colored, (colored) => act.edit({ colored }), 'link-colored'));
   if (g?.layers.length) {

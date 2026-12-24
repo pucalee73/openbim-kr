@@ -1448,7 +1448,7 @@ export class App {
     let g: UnderlayGeometry;
     const fileId = await this.underFiles.add(f.bytes);
     try {
-      g = await this.underFiles.read(fileId, format)!;
+      g = await this.underFiles.read(fileId, format, 1, f.name)!;
     } catch (e) {
       console.warn('링크 파일을 읽지 못함', e);
       const code = e instanceof UnderlayError ? e.code : 'damaged';
@@ -1459,21 +1459,22 @@ export class App {
       const u = this.store.query().get(replace, 'underlay');
       if (!u) return;
       if (u.fileId === fileId) return this.toast(t('underlay.msg.same'));
-      if (this.run({ command: 'underlay.edit', args: { underlayId: replace, ...file } }).ok) this.toast(tf('underlay.msg.reloaded', { name: f.name }));
+      if (this.run({ command: 'underlay.edit', args: { underlayId: replace, ...file, page: 1 } }).ok) this.toast(tf('underlay.msg.reloaded', { name: f.name }));
       return;
     }
     const level = this.activeLevel();
     if (!level) return;
-    const unit = g.unitMm ?? 1;
+    // PDF는 종이 크기라 1:100으로, 이미지는 축척을 알 수 없어 가로 10 m로 놓는다
+    const unit = format === 'pdf' ? (g.unitMm ?? 1) * 100 : g.image ? 10_000 / g.image.w : (g.unitMm ?? 1);
     const base = defaultBase(g, unit);
     const hiddenLayers = g.layers.filter((l) => l.off).map((l) => l.name);
-    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
+    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(g.yUp ? { upright: true } : {}), ...(g.image ? { colored: true } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
     if (!r.ok) return;
     this.selectUnderlay(r.result.underlayId);
     this.fitUnder = r.result.underlayId;
     if (this.under.status(this.fitUnder) === 'ready') this.fitUnderlay(this.fitUnder), (this.fitUnder = null);
     const far = base.some((v) => v);
-    this.toast(tf(far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name }));
+    this.toast(tf(format === 'pdf' ? 'underlay.msg.linkedPdf' : g.image ? 'underlay.msg.linkedImage' : far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name }));
   }
 
   underlayStatus(id: GlobalId): UnderlayStatus {
@@ -1502,11 +1503,61 @@ export class App {
     return {
       edit: (c) => void (this.run({ command: 'underlay.edit', args: { underlayId: id, ...c } }).ok || this.renderPropsForce()),
       op: (op) => this.startOp(op),
+      calibrate: () => this.startCalibrate(id),
       reload: () => void this.linkFile(pickUnderlayFile, id),
       fit: () => this.fitUnderlay(id),
       remove: () => this.deleteUnderlay(),
       toast: (m) => this.toast(m),
     };
+  }
+
+  /** 축척 맞추기: 도면에서 두 점을 찍고 실제 거리를 넣는다. 첫 점은 제자리에 남는다 */
+  private startCalibrate(id: GlobalId): void {
+    const u = this.store.query().get(id, 'underlay');
+    if (!u || this.sketch || this.inPlace) return;
+    this.endOp();
+    // 세운 도면은 정면에서 볼 때 화면과 나란한 면에, 나머지는 도면이 놓인 높이에
+    const frame = this.viewFrame();
+    this.opSpace = frame ? new PlaneSpace(this.viewport, this.overlays, frame) : null;
+    const z = (this.store.query().get(u.levelId, 'level')?.elevation ?? 0) + u.origin[2];
+    let line: readonly [Point2, Point2] | null = null;
+    this.op = new TransformTool(
+      {
+        ...this.viewOpHost(),
+        ...(frame ? {} : { planeZ: () => z }),
+        ortho: () => false,
+        snapIncrement: () => 0,
+        snapPoints: () => inFrame(frame, this.underlayPoints()),
+        axisEdges: () => [],
+        preview: () => {},
+        commit: (T) => {
+          if (T.kind === 'mirror') line = [T.a, T.b];
+          return true;
+        },
+        done: () => {
+          this.endOp();
+          const l = line;
+          if (!l) return;
+          const [a, b] = l.map((p): Vec3 => (frame ? toWorld(frame, p) : [p[0], p[1], z])) as [Vec3, Vec3];
+          const now = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+          const at = this.viewport.toScreen((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+          // 클릭의 기본 동작이 지나간 뒤에 입력창을 연다
+          setTimeout(() =>
+            this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(now), t('underlay.calibrate.input'), (str) => {
+              const v = Number(str.trim().replace(/,/g, ''));
+              if (!(v > 0)) return this.toast(t('msg.needNumber'));
+              const k = v / now;
+              const lz = z - u.origin[2];
+              const origin = [a[0] + (u.origin[0] - a[0]) * k, a[1] + (u.origin[1] - a[1]) * k, a[2] - lz + (u.origin[2] + lz - a[2]) * k];
+              if (this.run({ command: 'underlay.edit', args: { underlayId: id, unit: u.unit * k, origin } }).ok) this.toast(tf('underlay.msg.calibrated', { d: fmtS(v) }));
+            }),
+          );
+        },
+      },
+      'calibrate',
+      this.opOptions,
+    );
+    this.refresh();
   }
 
   /** 링크 하나의 이동·회전: 미리보기는 그림만, 적용은 명령 1회 */
@@ -2815,7 +2866,7 @@ export class App {
   }
 }
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane'> = { refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane' | 'op.calibrate'> = { calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 /** 망가진 초안이면 빈 목록 */
 const linkedFilesSafe = (doc: ModelDoc): string[] => (doc?.entities ? linkedFiles(doc) : []);

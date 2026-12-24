@@ -292,6 +292,7 @@
         "levelId": { "$ref": "#/$defs/globalId" },
         "angle": { "type": "number" },
         "upright": { "const": true },
+        "page": { "type": "integer", "minimum": 2 },
         "hiddenLayers": { "type": "array", "items": { "type": "string" } },
         "hidden": { "const": true },
         "colored": { "const": true }

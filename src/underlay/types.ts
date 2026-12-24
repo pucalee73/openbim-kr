@@ -1,7 +1,7 @@
 // 밑그림(링크 파일)의 형상 — 파일 형식과 관계없이 같은 모양 (결정사항 2026-12-24 (2)).
 // 좌표는 파일 좌표 그대로(파일 단위). 놓는 자리·단위는 문서의 underlay 객체가 정한다.
 import type { Vec3 } from '../geometry/workPlane';
-import type { FoundEdge } from './meshEdges';
+import { pathEdges, type FoundEdge } from './meshEdges';
 
 export interface UnderlayLayer {
   readonly name: string;
@@ -25,6 +25,8 @@ export interface UnderlayText {
   /** 기준점의 자리: 0 = 왼쪽·아래, 1 = 오른쪽·위 */
   readonly ax: number;
   readonly ay: number;
+  /** 글자 줄의 길이 (있으면 글꼴이 달라도 여기에 맞춘다) */
+  readonly len?: number;
 }
 
 export interface UnderlayGeometry {
@@ -51,6 +53,12 @@ export interface UnderlayGeometry {
   readonly unitMm: number | null;
   /** 그리지 못한 것: 종류 → 개수 */
   readonly skipped: Readonly<Record<string, number>>;
+  /** 그림 (이미지 파일, 스캔한 PDF). 왼쪽 아래가 원점, 크기는 파일 단위 */
+  readonly image?: { readonly bitmap: ImageBitmap; readonly w: number; readonly h: number };
+  /** Y축이 위인 형식이라 처음에 세워 놓는다 (FBX, glTF) */
+  readonly yUp?: boolean;
+  /** PDF의 쪽수 */
+  readonly pages?: number;
 }
 
 /** 모서리를 하나씩 쌓아 UnderlayGeometry로 */
@@ -123,6 +131,12 @@ export class GeometryBuilder {
       if (p.length === 3) this.arc(p[0]!, p[1]!, p[2]!, layer, color, g);
       else this.line(p[0]!, p[1]!, layer, color, g);
     }
+  }
+  /** 이어진 점들에서 직선·원호를 되살려 넣는다 */
+  path(pts: readonly Vec3[], closed: boolean, tol: number, layer: number, color: number): void {
+    const out: FoundEdge[] = [];
+    pathEdges(closed && pts.length > 2 ? [...pts, pts[0]!] : pts, tol, { n: 0 }, out);
+    this.found(out, (p) => p, layer, color);
   }
   /** 정확한 곡선 (at: 0~1 → 점). 직선·원호는 그대로, 나머지는 잘게 나눠 한 묶음으로 */
   curve(at: (t: number) => Vec3, closed: boolean, classify: (p: readonly Vec3[]) => Vec3[] | null, layer: number, color: number, n = 48): void {

@@ -23,24 +23,24 @@ export class UnderlayFiles {
   }
 
   /** 형상 읽기. 내용이 없으면 null */
-  read(fileId: string, format: UnderlayFormat): Promise<UnderlayGeometry> | null {
-    const key = `${format}:${fileId}`;
+  read(fileId: string, format: UnderlayFormat, page = 1, name = ''): Promise<UnderlayGeometry> | null {
+    const key = `${format}:${fileId}:${page}`;
     const hit = this.geometry.get(key);
     if (hit) return hit;
     const bytes = this.bytes.get(fileId);
     if (!bytes) return null;
-    const p = this.send(format, bytes);
+    const p = this.send(format, bytes, page, name);
     this.geometry.set(key, p);
     p.catch(() => this.geometry.delete(key));
     return p;
   }
 
-  private send(format: UnderlayFormat, bytes: Uint8Array): Promise<UnderlayGeometry> {
+  private send(format: UnderlayFormat, bytes: Uint8Array, page: number, name: string): Promise<UnderlayGeometry> {
     this.worker ??= this.spawn();
     const id = this.nextId++;
     return new Promise((ok, no) => {
       this.waiting.set(id, { ok, no });
-      this.worker!.postMessage({ id, format, bytes } satisfies ReadRequest);
+      this.worker!.postMessage({ id, format, bytes, page, name } satisfies ReadRequest);
     });
   }
 

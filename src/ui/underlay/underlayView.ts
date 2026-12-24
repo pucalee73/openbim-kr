@@ -21,6 +21,7 @@ interface Item {
   group: THREE.Group | null;
   lines: THREE.LineSegments | null;
   faces: THREE.Mesh | null;
+  image: THREE.Mesh | null;
   /** 선 조각마다 모서리 번호 */
   segEdge: Uint32Array;
   /** 화면에 켜진 도면층 */
@@ -98,7 +99,7 @@ export class UnderlayView {
     for (const u of list) {
       let it = this.items.get(u.id);
       if (!it) {
-        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, segEdge: new Uint32Array(), on: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
+        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, image: null, segEdge: new Uint32Array(), on: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
         this.items.set(u.id, it);
       }
       it.u = u;
@@ -109,9 +110,9 @@ export class UnderlayView {
 
   private load(it: Item): void {
     const { u } = it;
-    const key = `${u.format}:${u.fileId}`;
+    const key = `${u.format}:${u.fileId}:${u.page ?? 1}`;
     if (it.key === key && it.status !== 'missing') return;
-    const p = this.files.read(u.fileId, u.format);
+    const p = this.files.read(u.fileId, u.format, u.page, u.fileName);
     if (!p) {
       if (it.key !== key) this.unload(it);
       it.key = key;
@@ -143,11 +144,13 @@ export class UnderlayView {
 
   private unload(it: Item): void {
     if (it.group) this.vp.scene.remove(it.group);
-    for (const o of [it.lines, it.faces]) {
+    for (const o of [it.lines, it.faces, it.image]) {
       o?.geometry.dispose();
-      (o?.material as THREE.Material | undefined)?.dispose();
+      const m = o?.material as THREE.MeshBasicMaterial | undefined;
+      m?.map?.dispose();
+      m?.dispose();
     }
-    it.group = it.lines = it.faces = it.g = null;
+    it.group = it.lines = it.faces = it.image = it.g = null;
     it.look = '';
   }
 
@@ -182,6 +185,22 @@ export class UnderlayView {
       const opt = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
       it.faces = new THREE.Mesh(fg, g.solid ? new THREE.MeshLambertMaterial(opt) : new THREE.MeshBasicMaterial({ ...opt, transparent: true, opacity: 0.35, depthWrite: false }));
       it.group.add(it.faces);
+    }
+    if (g.image) {
+      const { bitmap, w, h } = g.image;
+      const ig = new THREE.BufferGeometry();
+      const [x, y, z] = [-b[0], -b[1], -b[2]];
+      ig.setAttribute('position', new THREE.Float32BufferAttribute([x, y, z, x + w, y, z, x + w, y + h, z, x, y + h, z], 3));
+      // ImageBitmap은 뒤집어 올릴 수 없어 좌표를 뒤집는다
+      ig.setAttribute('uv', new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
+      ig.setIndex([0, 1, 2, 0, 2, 3]);
+      const map = new THREE.Texture(bitmap as unknown as HTMLImageElement);
+      map.flipY = false;
+      map.colorSpace = THREE.SRGBColorSpace;
+      map.needsUpdate = true;
+      it.image = new THREE.Mesh(ig, new THREE.MeshBasicMaterial({ map, side: THREE.DoubleSide, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 3, polygonOffsetUnits: 3 }));
+      it.image.renderOrder = -1;
+      it.group.add(it.image);
     }
     this.vp.scene.add(it.group);
   }
@@ -218,7 +237,7 @@ export class UnderlayView {
     group.matrixWorldNeedsUpdate = true;
     const s = this.shown(it);
     group.visible = s.on;
-    for (const o of [it.lines, it.faces]) {
+    for (const o of [it.lines, it.faces, it.image]) {
       const m = o?.material as THREE.Material | undefined;
       const planes = s.clip ? this.clip : null;
       if (m && m.clippingPlanes !== planes) {
@@ -232,6 +251,7 @@ export class UnderlayView {
       const off = new Set(u.hiddenLayers);
       it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) ? 0 : 1));
       this.paint(it, g);
+      if (it.image) (it.image.material as THREE.MeshBasicMaterial).opacity = u.colored ? 1 : 0.5;
     }
     this.vp.requestRender();
   }
@@ -427,6 +447,9 @@ export class UnderlayView {
       const add = (a: Float64Array, o: number) => [0, 1, 2].forEach((k) => pts[k]!.push(a[o + k]!));
       for (let i = 0; i < g.arc.length; i++) if (it.on[g.edgeLayer[i]!]) add(g.edges, i * 9), add(g.edges, i * 9 + 3), g.arc[i] && add(g.edges, i * 9 + 6);
       for (let i = 0; i < g.triLayer.length; i++) if (it.on[g.triLayer[i]!]) for (let k = 0; k < 9; k += 3) add(g.tris, i * 9 + k);
+      const im = g.image;
+      if (im) for (const p of [[0, 0, 0], [im.w, im.h, 0]]) p.forEach((v, k) => pts[k]!.push(v));
+      for (const x of g.texts) if (it.on[x.layer]) x.p.forEach((v, k) => pts[k]!.push(v));
       const n = pts[0]!.length;
       if (!n) continue;
       const cut = n > 400 ? Math.floor(n * 0.005) : 0;
@@ -476,7 +499,8 @@ export class UnderlayView {
         const step = 120;
         const total = 72 + (x.lines.length - 1) * step;
         x.lines.forEach((line, i) => {
-          const w = x.ax ? ctx.measureText(line).width : 0;
+          const w = x.ax || x.len ? ctx.measureText(line).width : 0;
+          if (x.len && w) ctx.transform((x.len * 72) / x.h / w, 0, 0, 1, 0, 0);
           ctx.fillText(line, -w * x.ax, 72 - total * (1 - x.ay) + i * step);
         });
       }
