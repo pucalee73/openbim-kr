@@ -229,8 +229,17 @@ test('그립을 반대편 너머까지 끌기: 윗면 → 바닥 아래, 옆면 
   await drag('grip-1', [-5000, 0, 0]);
   expect((await form()).xs).toEqual([-1000, 0]);
   expect(await form()).toMatchObject({ start: 0, end: 2000 });
+  // 실행 취소로 그립을 다시 만들면 다음 프레임을 기다리지 않고 바로 제자리에 놓인다
+  const lag = await page.evaluate(async () => {
+    const at = () => document.querySelector('[data-testid=grip-top]')!.getBoundingClientRect();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', code: 'KeyZ', ctrlKey: true, bubbles: true }));
+    const a = at();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const b = at();
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  });
+  expect(lag).toBeLessThan(1);
   // 두께 0인 자리에서 놓으면 취소
-  await page.keyboard.press('Control+z');
   await expect(page.getByTestId('grip-top')).toBeVisible();
   const b = (await page.getByTestId('grip-top').boundingBox())!;
   const dy = await page.evaluate(() => { const vp = (window as any).__openbim.viewport; return vp.toScreen(0, 0, 0).y - vp.toScreen(0, 0, 2000).y; });

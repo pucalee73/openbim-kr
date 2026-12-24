@@ -209,6 +209,7 @@ export class Grips {
       this.layer.append(el);
       this.items.push({ el, key: f.key });
     }
+    this.position(); // 다음 프레임까지 구석에 놓여 있지 않게
     this.host.vp.requestRender();
   }
 
