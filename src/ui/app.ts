@@ -1288,9 +1288,10 @@ export class App {
       this.op = new FacePicker({
         vp: this.viewport,
         toast: (m) => this.toast(m),
-        meshes: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m)],
+        meshes: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m), ...this.under.solidMeshes()],
+        faceData: (m, i) => this.under.faceData(m, i),
         exactPoints: (m) => (m === ip.resultMesh() ? ip.edges() : this.modelView.edgesOf(m.userData.id as GlobalId)).flatMap((e) => [...e.pts]),
-        onArc: (m, p, n) => m !== ip.resultMesh() && this.onArcSide(m.userData.id as GlobalId, p, n),
+        onArc: (m, p, n) => m !== ip.resultMesh() && !!m.userData.id && this.onArcSide(m.userData.id as GlobalId, p, n),
         refPlaneAt: (ev) => this.notes.refAt(ev),
         hoverRef: (r) => this.notes.hoverRef(r?.id ?? null),
         face: (plane, pts, n) => this.usePlane(planeFromBase(plane, ip.setup.baseZ), t('props.workPlane.face'), pts, dot3(planeFrame(plane).w, n) > 0 ? -1 : 1),
@@ -1401,9 +1402,14 @@ export class App {
   /** 마우스 근처의 링크 선을 작업면에 내린 것 (frame이 없으면 수평 작업면) */
   private underlayEdges(px: number, frame: Frame | null): PickEdge[] {
     const seg = (e: ModelEdge) => edgeOnPlane(e, frame ?? LEVEL_FRAME);
-    return this.under.near(this.mouse, px).flatMap(({ edge, whole }) => {
+    const had = new Set<string>();
+    return this.under.near(this.mouse, px, 60).flatMap(({ edge, whole }) => {
       const s = seg(edge);
       if (!s) return [];
+      // 위아래로 겹친 모서리는 하나만
+      const k = [s[0]!.slice(0, 2).join(), s[1]!.slice(0, 2).join()].sort().join('|') + (s[0]![2] ?? 0).toFixed(4);
+      if (had.has(k)) return [];
+      had.add(k);
       const z = edge.pts[0]![2];
       const flat = edge.pts.every((p) => Math.abs(p[2] - z) < 0.02);
       const all = whole?.map(seg).filter((x): x is Loop => !!x);
@@ -1461,7 +1467,7 @@ export class App {
     const unit = g.unitMm ?? 1;
     const base = defaultBase(g, unit);
     const hiddenLayers = g.layers.filter((l) => l.off).map((l) => l.name);
-    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
+    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
     if (!r.ok) return;
     this.selectUnderlay(r.result.underlayId);
     this.fitUnder = r.result.underlayId;
@@ -1646,7 +1652,8 @@ export class App {
       vp: this.viewport,
       toast: (m) => this.toast(m),
       edges: () => this.modelEdges(),
-      occluders: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m)],
+      nearEdges: () => this.under.near(this.mouse, 10).map((n) => n.edge),
+      occluders: () => [...this.modelView.visibleMeshes(), ...[ip.resultMesh()].filter((m): m is THREE.Mesh => !!m), ...this.under.solidMeshes()],
       changed: () => this.refresh(),
       cancel: () => {
         this.endOp();
@@ -1718,6 +1725,7 @@ export class App {
         ...this.commonOpHost(),
         baseZ: ip.setup.baseZ,
         edges: () => this.modelEdges(),
+        nearEdges: () => this.under.near(this.mouse, 14).map((n) => n.edge),
         levels: () => this.store.query().levels(),
         done: (p) => {
           leave();

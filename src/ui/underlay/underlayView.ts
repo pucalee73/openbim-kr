@@ -40,6 +40,7 @@ export interface NearEdge {
 
 const GRAY = 0x8b95a1;
 const GRAY_FACE = 0xb9c1c9;
+const GRAY_SOLID = 0xe3e7ec;
 const TEXT_MIN_PX = 5;
 const TEXT_MAX = 3000;
 
@@ -238,13 +239,13 @@ export class UnderlayView {
   /** 도면층 켜고 끄기와 색 */
   private paint(it: Item, g: UnderlayGeometry): void {
     const c = new THREE.Color();
-    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number) => {
+    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number, tone: (c: number) => number = onWhite) => {
       const col = geo.getAttribute('color') as THREE.BufferAttribute;
       const idx = new Uint32Array(n * per);
       let k = 0;
       for (let i = 0; i < n; i++) {
         if (!it.on[layer(i)]) continue;
-        c.set(it.u.colored ? onWhite(color(i)) : gray);
+        c.set(it.u.colored ? tone(color(i)) : gray);
         for (let j = i * per; j < (i + 1) * per; j++) {
           idx[k++] = j;
           col.setXYZ(j, c.r, c.g, c.b);
@@ -255,7 +256,7 @@ export class UnderlayView {
     };
     const e = it.segEdge;
     fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY);
-    if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => g.triColor[i]!, GRAY_FACE);
+    if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => g.triColor[i]!, g.solid ? GRAY_SOLID : GRAY_FACE, g.solid ? (v) => v : onWhite);
   }
 
   /** 옮기는 중: 모델 좌표에서의 변환을 얹어 보여 준다. null이면 원래 자리 */
@@ -324,8 +325,84 @@ export class UnderlayView {
       }
     }
     found.sort((a, b) => a.d - b.d);
-    this.scanned = { key, found };
-    return found;
+    const seen = this.dropHidden(m, found);
+    this.scanned = { key, found: seen };
+    return seen;
+  }
+
+  /** 3D 링크: 커서 자리의 앞면보다 뒤에 있는 모서리는 뺀다 (벽 너머의 선이 잡히지 않게) */
+  private dropHidden(m: { x: number; y: number }, found: { it: Item; i: number; d: number }[]): typeof found {
+    if (!found.some((f) => f.it.g!.solid)) return found;
+    const r = this.vp.canvas.getBoundingClientRect();
+    const ray = this.vp.ray({ clientX: r.left + m.x, clientY: r.top + m.y });
+    const f = ray.direction;
+    let front = Infinity;
+    for (const it of this.items.values()) if (it.g?.solid && this.shown(it).on) front = Math.min(front, this.frontOf(it, ray));
+    if (front === Infinity) return found;
+    front += ray.origin.dot(f);
+    const wpp = this.vp.worldPerPixel();
+    return found.filter((x) => {
+      if (!x.it.g!.solid) return true;
+      const e = this.placed(x.it, x.i).pts;
+      const depth = Math.min(...e.map((p) => p[0] * f.x + p[1] * f.y + p[2] * f.z));
+      return depth < front + (x.d + 15) * wpp * 3;
+    });
+  }
+
+  /** 광선이 처음 만나는 보이는 면까지의 거리. 삼각형이 수십만 개라 three.js 광선 검사 대신 숫자 배열을 바로 훑는다 */
+  private frontOf(it: Item, ray: THREE.Ray): number {
+    const g = it.g!;
+    const inv = it.matrix.clone().invert();
+    const o = ray.origin.clone().applyMatrix4(inv);
+    const d = ray.origin.clone().add(ray.direction).applyMatrix4(inv).sub(o); // 길이를 그대로 두어 t = 모델에서의 거리
+    const T = g.tris;
+    let best = Infinity;
+    const p = new THREE.Vector3();
+    for (let i = 0, k = 0; i < g.triLayer.length; i++, k += 9) {
+      const ax = T[k]! - o.x, ay = T[k + 1]! - o.y, az = T[k + 2]! - o.z;
+      const bx = T[k + 3]! - o.x, by = T[k + 4]! - o.y, bz = T[k + 5]! - o.z;
+      const cx = T[k + 6]! - o.x, cy = T[k + 7]! - o.y, cz = T[k + 8]! - o.z;
+      // 광선이 세 변의 같은 쪽을 지나는가 (부피의 부호)
+      const u = d.x * (cy * bz - cz * by) + d.y * (cz * bx - cx * bz) + d.z * (cx * by - cy * bx);
+      const v = d.x * (ay * cz - az * cy) + d.y * (az * cx - ax * cz) + d.z * (ax * cy - ay * cx);
+      if (u < 0 !== v < 0 && u !== 0 && v !== 0) continue;
+      const w = d.x * (by * az - bz * ay) + d.y * (bz * ax - bx * az) + d.z * (bx * ay - by * ax);
+      if ((w < 0 !== u < 0 && u !== 0 && w !== 0) || (w < 0 !== v < 0 && v !== 0 && w !== 0)) continue;
+      const s = u + v + w;
+      if (!s || !it.on[g.triLayer[i]!]) continue;
+      const hx = (u * ax + v * bx + w * cx) / s, hy = (u * ay + v * by + w * cy) / s, hz = (u * az + v * bz + w * cz) / s;
+      const t = (hx * d.x + hy * d.y + hz * d.z) / (d.x * d.x + d.y * d.y + d.z * d.z);
+      if (t <= 0 || t >= best) continue;
+      if (this.vp.clipPlanes && !this.vp.unclipped(p.copy(ray.origin).addScaledVector(ray.direction, t))) continue;
+      best = t;
+    }
+    return best;
+  }
+
+  /** 보이는 3D 링크의 면들 (가림·면 고르기용) */
+  solidMeshes(): THREE.Mesh[] {
+    return [...this.items.values()].filter((it) => it.g?.solid && it.faces && this.shown(it).on).map((it) => it.faces!);
+  }
+
+  /** 면 고르기: 맞은 삼각형이 속한 물체만 절대 좌표의 메시로 */
+  faceData(mesh: THREE.Mesh, faceIndex: number): { pos: Float64Array; tri: number } | null {
+    const it = [...this.items.values()].find((x) => x.faces === mesh);
+    const g = it?.g;
+    if (!it || !g) return null;
+    const hit = Math.floor(mesh.geometry.getIndex()!.getX(faceIndex * 3) / 3);
+    const owner = g.triOwner[hit]!;
+    const out: number[] = [];
+    let tri = 0;
+    const p = new THREE.Vector3();
+    for (let i = 0; i < g.triOwner.length; i++) {
+      if (g.triOwner[i] !== owner) continue;
+      if (i === hit) tri = out.length / 9;
+      for (let k = 0; k < 9; k += 3) {
+        p.set(g.tris[i * 9 + k]!, g.tris[i * 9 + k + 1]!, g.tris[i * 9 + k + 2]!).applyMatrix4(it.matrix);
+        out.push(p.x, p.y, p.z);
+      }
+    }
+    return { pos: Float64Array.from(out), tri };
   }
 
   private groupOf(it: Item, grp: number): ModelEdge[] {

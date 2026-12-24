@@ -11,6 +11,8 @@ export interface EdgePickerHost {
   readonly vp: Viewport;
   toast(msg: string): void;
   edges(): ModelEdge[];
+  /** 마우스 근처의 링크 파일 모서리 (가려진 것은 빼고) */
+  nearEdges?(): ModelEdge[];
   /** 모서리를 가리는 메시들 */
   occluders(): THREE.Mesh[];
   done(edges: readonly ModelEdge[]): void;
@@ -26,6 +28,8 @@ export class EdgePicker {
   private hover: { e: ModelEdge; chain: boolean } | null = null;
   private readonly group = new THREE.Group();
   private readonly all: { e: ModelEdge; pts: Vec3[] }[];
+  /** 한 번이라도 가까이 간 링크 모서리 (all에 더해 둠) */
+  private readonly seen = new Set<string>();
 
   constructor(private readonly host: EdgePickerHost) {
     this.all = host.edges().map((e) => ({ e, pts: edgePolyline(e) }));
@@ -36,7 +40,7 @@ export class EdgePicker {
     return t('op.pickEdges');
   }
   get empty(): boolean {
-    return !this.all.length;
+    return !this.all.length && !this.host.nearEdges;
   }
 
   hint(): string {
@@ -53,6 +57,12 @@ export class EdgePicker {
   /** 커서 아래의 보이는 모서리 */
   private at(ev: { clientX: number; clientY: number }): ModelEdge | null {
     const { vp } = this.host;
+    for (const e of this.host.nearEdges?.() ?? []) {
+      const k = `${e.owner}|${e.pts.join('|')}`;
+      if (this.seen.has(k)) continue;
+      this.seen.add(k);
+      this.all.push({ e, pts: edgePolyline(e) });
+    }
     const m = vp.local(ev);
     const fwd = vp.camera.getWorldDirection(new THREE.Vector3());
     const found: { e: ModelEdge; d: number; p: THREE.Vector3; depth: number }[] = [];

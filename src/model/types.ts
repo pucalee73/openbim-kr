@@ -288,7 +288,7 @@ export interface RefPlane {
 }
 
 /** 밑그림으로 걸 수 있는 파일 형식 */
-export type UnderlayFormat = 'dxf' | 'dwg';
+export type UnderlayFormat = 'dxf' | 'dwg' | '3dm' | 'ifc' | 'step';
 
 /**
  * 링크 파일 (레빗 "링크"): 다른 프로그램의 2D·3D 파일을 밑그림으로 놓는다. 보고 스냅하고 선을 따올 뿐 편집하지 않는다.

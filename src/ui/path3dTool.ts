@@ -24,6 +24,8 @@ export interface Path3DHost {
   snapIncrement(): number;
   /** 스냅할 모델 모서리 (절대 좌표) */
   edges(): ModelEdge[];
+  /** 마우스 근처의 링크 파일 모서리 */
+  nearEdges?(): ModelEdge[];
   /** 레벨 (절대 높이). 옆에서 보거나 위아래로 그을 때 그 높이에 붙는다 */
   levels(): readonly { readonly name: string; readonly elevation: number }[];
   /** 요소 기준면 높이. 경로의 z는 여기서 잰다 */
@@ -64,8 +66,18 @@ export class Path3DTool {
   private cursor: Cursor | null = null;
   private lastMouse = { x: 200, y: 200 };
   private readonly group = new THREE.Group();
-  private readonly lines: Vec3[][];
-  private readonly vertices: Vec3[];
+  private readonly modelLines: Vec3[][];
+  private readonly modelVertices: Vec3[];
+  private get lines(): Vec3[][] {
+    return [...this.modelLines, ...this.near().map((e) => edgePolyline(e).map(this.local))];
+  }
+  private get vertices(): Vec3[] {
+    return [...this.modelVertices, ...this.near().flatMap((e) => [this.local(e.pts[0]!), this.local(e.pts.at(-1)!)])];
+  }
+  private near(): ModelEdge[] {
+    return this.host.nearEdges?.() ?? [];
+  }
+  private readonly local = (p: Vec3): Vec3 => [p[0], p[1], p[2] - this.host.baseZ];
 
   constructor(
     private readonly host: Path3DHost,
@@ -73,10 +85,9 @@ export class Path3DTool {
   ) {
     this.s = { points: initial?.points ?? [], arcs: initial?.arcs ?? [], closed: !!initial?.closed };
     this.drawing = !initial;
-    const local = (p: Vec3): Vec3 => [p[0], p[1], p[2] - host.baseZ];
     const edges = host.edges();
-    this.lines = edges.map((e) => edgePolyline(e).map(local));
-    this.vertices = edges.flatMap((e) => [local(e.pts[0]!), local(e.pts.at(-1)!)]);
+    this.modelLines = edges.map((e) => edgePolyline(e).map(this.local));
+    this.modelVertices = edges.flatMap((e) => [this.local(e.pts[0]!), this.local(e.pts.at(-1)!)]);
     host.vp.scene.add(this.group);
     this.redraw();
   }
