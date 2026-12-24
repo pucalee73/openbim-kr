@@ -219,7 +219,7 @@ test('편집 상태가 망가져도 모델은 되살리고, 모델이 망가지�
     page.evaluate(
       (what) =>
         new Promise<void>((ok) => {
-          const r = indexedDB.open('openbim-kr', 1);
+          const r = indexedDB.open('openbim-kr');
           r.onsuccess = () => {
             const s = r.result.transaction('drafts', 'readwrite').objectStore('drafts');
             s.getAll().onsuccess = (e: any) => {

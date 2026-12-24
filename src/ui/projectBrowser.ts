@@ -3,14 +3,18 @@ import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import { h } from './dom';
+import type { UnderlayStatus } from './underlay/underlayView';
 
 export class ProjectBrowser {
   readonly el = h('div', { class: 'browser', 'data-testid': 'browser' });
   private collapsed = new Set<string>();
 
-  constructor(private readonly open: (viewId: GlobalId) => void) {}
+  constructor(
+    private readonly open: (viewId: GlobalId) => void,
+    private readonly pickLink: (id: GlobalId) => void,
+  ) {}
 
-  render(q: ModelQuery, activeViewId: GlobalId | null): void {
+  render(q: ModelQuery, activeViewId: GlobalId | null, linkStatus: (id: GlobalId) => UnderlayStatus): void {
     const views = q.views();
     const groups: { key: string; label: string; items: typeof views }[] = [
       { key: '3d', label: t('browser.views3d'), items: views.filter((v) => v.viewType === '3d') },
@@ -26,7 +30,7 @@ export class ProjectBrowser {
       head.addEventListener('click', () => {
         if (shut) this.collapsed.delete(g.key);
         else this.collapsed.add(g.key);
-        this.render(q, activeViewId);
+        this.render(q, activeViewId, linkStatus);
       });
       root.append(head);
       if (shut) continue;
@@ -34,6 +38,17 @@ export class ProjectBrowser {
         const on = v.id === activeViewId;
         const item = h('button', { class: `tree-item${on ? ' on' : ''}`, 'data-testid': `browser-view-${v.name}`, title: t('browser.open'), text: v.name });
         item.addEventListener('click', () => this.open(v.id));
+        root.append(item);
+      }
+    }
+    const links = q.underlays();
+    if (links.length) {
+      root.append(h('div', { class: 'tree-root', text: t('browser.links') }));
+      for (const u of links) {
+        const st = linkStatus(u.id);
+        const mark = st === 'missing' || st === 'failed' ? ' ⚠' : st === 'loading' ? ' …' : '';
+        const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t('browser.link'), text: u.name + mark });
+        item.addEventListener('click', () => this.pickLink(u.id));
         root.append(item);
       }
     }

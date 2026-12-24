@@ -3,6 +3,7 @@
 // 탭이 살아 있는 동안 그 초안의 잠금(Web Locks)을 쥔다. 탭이 죽거나 닫히면 잠금이 저절로 풀리므로,
 // 다음에 열린 탭은 "잠금이 없는 초안 = 주인을 잃은 작업"으로 알아본다. 다른 탭에서 작업 중인 초안은 건드리지 않는다.
 import type { ModelDoc } from '../model/types';
+import { linkedFiles } from './obm';
 
 /** 편집 상태(edit)의 형식 버전. 다르면 모델만 되살린다 */
 export const DRAFT_EDIT_VERSION = 1;
@@ -25,6 +26,8 @@ export interface Draft<E = unknown> {
 
 const DB = 'openbim-kr';
 const STORE = 'drafts';
+/** 링크 파일의 내용 (fileId → 바이트). 초안마다 다시 쓰지 않게 따로 둔다 */
+const FILES = 'files';
 const lockName = (id: string) => `openbim-kr/draft/${id}`;
 
 const done = <T>(r: IDBRequest<T>) =>
@@ -41,21 +44,36 @@ export class DraftBox<E = unknown> {
 
   private open(): Promise<IDBDatabase> {
     if (!this.db) {
-      const r = indexedDB.open(DB, 1);
-      r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
-      this.db = done(r);
+      const r = indexedDB.open(DB, 2);
+      r.onupgradeneeded = (e) => {
+        if (e.oldVersion < 1) r.result.createObjectStore(STORE, { keyPath: 'id' });
+        r.result.createObjectStore(FILES);
+      };
+      this.db = new Promise<IDBDatabase>((ok, no) => {
+        r.onsuccess = () => {
+          // 새 버전의 앱이 다른 탭에서 보관함을 고치려 하면 비켜 준다 (다음 저장 때 다시 연다)
+          r.result.onversionchange = () => {
+            r.result.close();
+            this.db = null;
+          };
+          ok(r.result);
+        };
+        r.onerror = () => no(r.error);
+        // 옛 버전의 앱이 열린 탭이 있으면 그 탭이 닫힐 때까지 쓸 수 없다. 기다리지 않고 다음에 다시 시도한다
+        r.onblocked = () => no(new Error('다른 탭의 옛 버전이 보관함을 쓰는 중'));
+      });
       this.db.catch(() => (this.db = null));
     }
     return this.db;
   }
 
-  private async run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-    const tx = (await this.open()).transaction(STORE, mode, { durability: 'strict' });
+  private async run<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>, store = STORE): Promise<T> {
+    const tx = (await this.open()).transaction(store, mode, { durability: 'strict' });
     const finished = new Promise<void>((ok, no) => {
       tx.oncomplete = () => ok();
       tx.onabort = tx.onerror = () => no(tx.error);
     });
-    const [v] = await Promise.all([done(f(tx.objectStore(STORE))), finished]);
+    const [v] = await Promise.all([done(f(tx.objectStore(store))), finished]);
     return v;
   }
 
@@ -90,6 +108,20 @@ export class DraftBox<E = unknown> {
     }
   }
 
+  /** 링크 파일의 내용을 보관한다 (이미 있으면 그대로) */
+  async putFiles(files: Iterable<readonly [string, Uint8Array]>): Promise<void> {
+    const have = new Set(await this.run('readonly', (s) => s.getAllKeys(), FILES));
+    for (const [id, b] of files) if (!have.has(id)) await this.run('readwrite', (s) => s.put(b, id), FILES);
+  }
+  async getFile(id: string): Promise<Uint8Array | undefined> {
+    return (await this.run('readonly', (s) => s.get(id), FILES)) as Uint8Array | undefined;
+  }
+  /** 어느 초안도 가리키지 않는 파일을 지운다 */
+  private async sweepFiles(drafts: readonly Draft<E>[]): Promise<void> {
+    const used = new Set(drafts.flatMap((d) => linkedFiles(d.doc)));
+    for (const k of await this.run('readonly', (s) => s.getAllKeys(), FILES)) if (!used.has(String(k))) await this.run('readwrite', (s) => s.delete(k), FILES);
+  }
+
   async remove(id = this.id): Promise<void> {
     await this.run('readwrite', (s) => s.delete(id));
   }
@@ -100,6 +132,7 @@ export class DraftBox<E = unknown> {
     const held = new Set(navigator.locks ? ((await navigator.locks.query()).held ?? []).map((l) => l.name) : []);
     const free = all.filter((d) => d.id !== this.id && !held.has(lockName(d.id)));
     for (const d of free) if (now - d.savedAt > KEEP_MS) await this.remove(d.id);
+    await this.sweepFiles(all).catch((e: unknown) => console.warn('보관한 링크 파일 정리 실패', e));
     return free.filter((d) => now - d.savedAt <= KEEP_MS).sort((a, b) => b.savedAt - a.savedAt);
   }
 }

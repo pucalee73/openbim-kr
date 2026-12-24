@@ -1,0 +1,78 @@
+// 링크 파일을 골랐을 때의 속성창
+import { t, tf } from '../../i18n';
+import type { GlobalId } from '../../model/globalId';
+import type { ModelQuery } from '../../model/query';
+import type { Point3, Underlay } from '../../model/types';
+import type { UnderlayGeometry } from '../../underlay/types';
+import { h } from '../dom';
+import { fmtS } from '../format';
+import { checkbox, help, levelSelect, numberInput, ro, row, sec, textInput } from '../propsPanel';
+import { onWhite, type UnderlayStatus } from './underlayView';
+
+export interface UnderlayActions {
+  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; hidden?: boolean; colored?: boolean; hiddenLayers?: string[] }): void;
+  op(op: 'move' | 'rotate'): void;
+  reload(): void;
+  fit(): void;
+  remove(): void;
+  toast(msg: string): void;
+}
+
+const UNITS = [['mm', 1], ['cm', 10], ['m', 1000], ['inch', 25.4], ['ft', 304.8]] as const;
+
+export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus, g: UnderlayGeometry | null, act: UnderlayActions): HTMLElement[] {
+  const num = (v: number, set: (v: number) => void, id: string, ok = (x: number) => Number.isFinite(x)) => numberInput(v, (x) => (ok(x) ? set(x) : (act.toast(t('msg.needNumber')), act.edit({}))), id);
+  const at = (i: number) => (v: number) => act.edit({ origin: u.origin.map((o, k) => (k === i ? v : o)) as unknown as Point3 });
+  const btn = (text: string, run: () => void, id: string) => {
+    const b = h('button', { class: 'lv-add', text, 'data-testid': id });
+    b.addEventListener('click', run);
+    return b;
+  };
+  const unit = h('select', { class: 'lsel', 'data-testid': 'link-unit' });
+  for (const [name, mm] of UNITS) unit.append(h('option', { value: mm, text: name, selected: mm === u.unit }));
+  if (!UNITS.some(([, mm]) => mm === u.unit)) unit.append(h('option', { value: u.unit, text: tf('underlay.unit.other', { mm: fmtS(u.unit) }), selected: true }));
+  unit.addEventListener('change', () => {
+    unit.blur();
+    act.edit({ unit: Number(unit.value) });
+  });
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t('underlay.title')}` })];
+  out.push(row(t('props.name'), textInput(u.name, (v) => v.trim() && act.edit({ name: v }), 'link-name')));
+  out.push(row(t('underlay.file'), ro(u.fileName)));
+  if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
+  out.push(h('div', { class: 'lvadd' }, btn(t('op.move'), () => act.op('move'), 'link-move'), btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  out.push(sec(t('group.constraints')));
+  out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level')));
+  out.push(row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z')));
+  out.push(row(t('underlay.angle'), num(u.angle, (angle) => act.edit({ angle }), 'link-angle')));
+  out.push(row(t('underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0)));
+  if (!g?.solid) out.push(checkbox(t('underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright'));
+  out.push(checkbox(t('underlay.show'), !u.hidden, (v) => act.edit({ hidden: !v }), 'link-show'));
+  out.push(checkbox(t('underlay.colored'), !!u.colored, (colored) => act.edit({ colored }), 'link-colored'));
+  if (g?.layers.length) {
+    const off = new Set(u.hiddenLayers);
+    const set = (names: string[]) => act.edit({ hiddenLayers: names });
+    out.push(sec(tf('underlay.layers', { n: g.layers.length })));
+    out.push(h('div', { class: 'lvadd' }, btn(t('underlay.all'), () => set([]), 'link-layers-all'), btn(t('underlay.none'), () => set(g.layers.map((l) => l.name)), 'link-layers-none')));
+    const list = h('div', { class: 'layers', 'data-testid': 'link-layers' });
+    for (const l of [...g.layers].sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }))) {
+      const box = h('input', { type: 'checkbox', 'data-testid': `link-layer-${l.name}` });
+      box.checked = !off.has(l.name);
+      box.addEventListener('change', () => {
+        box.blur();
+        set(box.checked ? [...off].filter((n) => n !== l.name) : [...off, l.name]);
+      });
+      const sw = h('i');
+      sw.style.background = `#${onWhite(l.color).toString(16).padStart(6, '0')}`;
+      list.append(h('label', { title: l.name }, box, sw, h('span', { text: l.name })));
+    }
+    out.push(list);
+  }
+  if (g) {
+    const skipped = Object.entries(g.skipped);
+    out.push(row(t('props.model'), ro(tf('underlay.edges', { n: g.arc.length.toLocaleString() })), 'link-edges'));
+    if (skipped.length) out.push(h('div', { class: 'help', 'data-testid': 'link-skipped', text: tf('underlay.skipped', { list: skipped.map(([k, n]) => `${k} ${n}`).join(', ') }) }));
+  }
+  out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), btn(t('underlay.delete'), act.remove, 'link-delete')));
+  out.push(help(t('help.underlay')));
+  return out;
+}

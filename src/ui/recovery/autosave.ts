@@ -9,6 +9,8 @@ export interface AutosaveHost<E> {
   stamp(): readonly unknown[];
   /** 저장할 내용. 잃을 것이 없으면 null → 초안을 지운다 */
   content(): DraftContent<E> | null;
+  /** 문서가 가리키는 링크 파일의 내용 */
+  files?(c: DraftContent<E>): Iterable<readonly [string, Uint8Array]>;
   /** 저장했으면 시각, 지웠으면 null */
   saved(at: number | null): void;
   failed(e: unknown): void;
@@ -73,6 +75,8 @@ export class Autosave<E> {
       const content = this.host.content();
       if (content) {
         const savedAt = Date.now();
+        const files = [...(this.host.files?.(content) ?? [])];
+        if (files.length) await this.box.putFiles(files);
         await this.box.put({ ...content, savedAt });
         this.stored = true;
         this.host.saved(savedAt);

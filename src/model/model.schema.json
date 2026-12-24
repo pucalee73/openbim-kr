@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 3 },
+    "version": { "const": 4 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane"] }
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane", "underlay"] }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
@@ -80,6 +80,7 @@
         { "if": { "properties": { "kind": { "const": "element" } } }, "then": { "$ref": "#/$defs/element" } },
         { "if": { "properties": { "kind": { "const": "type" } } }, "then": { "$ref": "#/$defs/type" } },
         { "if": { "properties": { "kind": { "const": "refPlane" } } }, "then": { "$ref": "#/$defs/refPlane" } },
+        { "if": { "properties": { "kind": { "const": "underlay" } } }, "then": { "$ref": "#/$defs/underlay" } },
         { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } },
         { "if": { "properties": { "kind": { "const": "view" } } }, "then": { "$ref": "#/$defs/view" } }
       ]
@@ -272,6 +273,29 @@
         { "type": "object", "required": ["line"], "additionalProperties": false, "properties": { "line": { "$ref": "#/$defs/twoPoints" } } },
         { "type": "object", "required": ["origin", "normal", "xDir"], "additionalProperties": false, "properties": { "origin": { "$ref": "#/$defs/point3" }, "normal": { "$ref": "#/$defs/point3" }, "xDir": { "$ref": "#/$defs/point3" } } }
       ]
+    },
+    "underlay": {
+      "type": "object",
+      "description": "링크 파일: 밑그림으로 놓은 2D·3D 파일. 내용은 첨부(fileId = SHA-256). IFC로는 내보내지 않음",
+      "required": ["kind", "id", "name", "format", "fileName", "fileId", "unit", "base", "origin", "levelId", "angle"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": true,
+        "id": { "$ref": "#/$defs/globalId" },
+        "name": { "$ref": "#/$defs/name" },
+        "format": { "type": "string" },
+        "fileName": { "type": "string" },
+        "fileId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "unit": { "type": "number", "exclusiveMinimum": 0 },
+        "base": { "$ref": "#/$defs/point3" },
+        "origin": { "$ref": "#/$defs/point3" },
+        "levelId": { "$ref": "#/$defs/globalId" },
+        "angle": { "type": "number" },
+        "upright": { "const": true },
+        "hiddenLayers": { "type": "array", "items": { "type": "string" } },
+        "hidden": { "const": true },
+        "colored": { "const": true }
+      }
     },
     "refPlane": {
       "type": "object",

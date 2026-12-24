@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 3;
+export const MODEL_VERSION = 4;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -287,8 +287,43 @@ export interface RefPlane {
   readonly dir: Point3;
 }
 
+/** 밑그림으로 걸 수 있는 파일 형식 */
+export type UnderlayFormat = 'dxf' | 'dwg';
+
+/**
+ * 링크 파일 (레빗 "링크"): 다른 프로그램의 2D·3D 파일을 밑그림으로 놓는다. 보고 스냅하고 선을 따올 뿐 편집하지 않는다.
+ * 파일 내용은 문서 밖(첨부 보관함, .obm의 links/)에 두고 fileId(SHA-256)로 가리킨다. IFC로는 내보내지 않는다.
+ * 놓는 법: 파일의 base 점을 origin에 두고, unit을 곱하고, upright면 도면(XY)을 세운 뒤 Z축 둘레로 angle만큼 돌린다.
+ */
+export interface Underlay {
+  readonly kind: 'underlay';
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly format: UnderlayFormat;
+  readonly fileName: string;
+  /** 파일 내용의 SHA-256 (16진수) */
+  readonly fileId: string;
+  /** 파일의 1 단위가 몇 mm인가 */
+  readonly unit: number;
+  /** 파일 좌표의 기준점 (파일 단위) */
+  readonly base: Point3;
+  /** 기준점이 놓이는 자리. z는 레벨에서 */
+  readonly origin: Point3;
+  readonly levelId: GlobalId;
+  /** Z축 둘레 회전 (도, 반시계) */
+  readonly angle: number;
+  /** 도면을 세워 입면으로 (파일의 Y축이 위로) */
+  readonly upright?: true;
+  /** 끈 도면층 */
+  readonly hiddenLayers?: readonly string[];
+  /** 안 보이게 */
+  readonly hidden?: true;
+  /** 원래 색으로 (기본은 흐린 회색) */
+  readonly colored?: true;
+}
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

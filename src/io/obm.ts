@@ -1,7 +1,8 @@
 // 작업 파일 .obm = zip (결정사항 2026-12-11, 2026-12-22 (2))
 //   manifest.json  파일 형식 이름·버전, 저장한 앱과 시각
 //   model.json     모델 문서 전체 (src/model/model.schema.json). 형상은 저장하지 않는다
-// 첨부(원본 IFC, 이미지 …)는 나중에 attachments/ 아래에 둔다. 모르는 파일이 있어도 열 수는 있다.
+//   links/<sha256> 링크 파일(밑그림)의 원본
+// 모르는 파일이 있어도 열 수는 있다.
 import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
@@ -31,11 +32,19 @@ export class ObmError extends Error {
   }
 }
 
-export async function packObm(doc: ModelDoc, app: string, savedAt = new Date()): Promise<Uint8Array> {
+/** 문서가 가리키는 링크 파일들 */
+export const linkedFiles = (doc: ModelDoc): string[] => [...new Set(Object.values(doc.entities).flatMap((e) => (e.kind === 'underlay' ? [e.fileId] : [])))];
+
+/** files: 링크 파일의 내용 (fileId → 바이트). 문서가 가리키는 것만 담는다 */
+export async function packObm(doc: ModelDoc, app: string, savedAt = new Date(), files: ReadonlyMap<string, Uint8Array> = new Map()): Promise<Uint8Array> {
   const manifest: ObmManifest = { format: OBM_FORMAT, version: OBM_VERSION, app, savedAt: savedAt.toISOString() };
   const zip = new JSZip();
   zip.file('manifest.json', JSON.stringify(manifest, null, 2));
   zip.file('model.json', JSON.stringify(doc, null, 1));
+  for (const id of linkedFiles(doc)) {
+    const f = files.get(id);
+    if (f) zip.file(`links/${id}`, f, { binary: true });
+  }
   return zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
@@ -46,6 +55,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   1: (doc) => ({ ...doc, entities: { ...(doc.entities as object), ...Object.fromEntries(defaultElevations().map((v) => [v.id, v])) } }),
   // 3: 경사 작업면, 작업면 익스트루전, 참조 평면이 생김 (예전 문서는 그대로 유효)
   2: (doc) => doc,
+  // 4: 링크 파일이 생김
+  3: (doc) => doc,
 };
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {
@@ -65,6 +76,11 @@ let checkStructure: ReturnType<Ajv2020['compile']> | null = null;
 
 /** 열기. 구조가 틀리면 ObmError. 뜻의 검사(참조·형상)는 저장소가 연 뒤에 한다 */
 export async function unpackObm(bytes: Uint8Array | ArrayBuffer): Promise<ModelDoc> {
+  return (await unpackObmAll(bytes)).doc;
+}
+
+/** 모델과 링크 파일의 내용. 빠진 링크 파일이 있어도 연다 */
+export async function unpackObmAll(bytes: Uint8Array | ArrayBuffer): Promise<{ doc: ModelDoc; files: Map<string, Uint8Array> }> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(bytes);
@@ -87,7 +103,13 @@ export async function unpackObm(bytes: Uint8Array | ArrayBuffer): Promise<ModelD
   if (manifest.format !== OBM_FORMAT) throw new ObmError('notObm', `형식 이름이 다름: ${String(manifest.format)}`);
   if (typeof manifest.version !== 'number') throw new ObmError('damaged', '형식 버전이 없음');
   if (manifest.version > OBM_VERSION) throw new ObmError('tooNew', `더 새 버전의 파일: ${manifest.version} > ${OBM_VERSION}`);
-  return readModel(await json('model.json', 'damaged'));
+  const doc = readModel(await json('model.json', 'damaged'));
+  const files = new Map<string, Uint8Array>();
+  for (const id of linkedFiles(doc)) {
+    const f = zip.file(`links/${id}`);
+    if (f) files.set(id, await f.async('uint8array'));
+  }
+  return { doc, files };
 }
 
 /** 저장된 모델 문서를 지금 버전으로 올리고 구조를 확인한다 (.obm, 자동 저장) */
