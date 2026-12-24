@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 
 // 큰 모델의 속도 (결정사항 2026-12-23 (10)). 상한은 넉넉하다: 개수의 제곱으로 느려지는 실수를 잡는 용도
 const COUNT = 3000;
-const LIMIT = { load: 5000, edit: 1000, modelEdges: 1000 }; // ms
-const CALLS = { '3d': 2.1, plan: 4.1 }; // 요소 하나당 그리기 명령 수
+const LIMIT = { load: 5000, edit: 1000, planEdit: 1000, modelEdges: 1000 }; // ms
+const CALLS = { '3d': 60, plan: 100 }; // 한 화면의 그리기 명령 수 (묶어 그리기: 결정사항 2026-12-24 (6))
 
 test(`상자 ${COUNT}개: 띄우기·편집·모서리 모으기 시간과 그리기 명령 수`, async ({ page }) => {
   test.setTimeout(180_000);
@@ -46,10 +46,11 @@ test(`상자 ${COUNT}개: 띄우기·편집·모서리 모으기 시간과 그�
       gl.render(o.viewport.scene, o.viewport.camera);
       calls[type] = gl.info.render.calls;
     }
-    return { elements: o.store.query().all('element').length, load, edit, modelEdges, calls };
+    const planEdit = time(() => app.run({ command: 'elements.move', args: { ids: [first], delta: [10, 0] } })); // 평면도: 절단선·잘린 면 채움까지
+    return { elements: o.store.query().all('element').length, load, edit, planEdit, modelEdges, calls };
   }, COUNT);
   console.log('속도', JSON.stringify(r));
   expect(r.elements).toBe(COUNT);
-  for (const key of ['load', 'edit', 'modelEdges'] as const) expect(r[key], key).toBeLessThan(LIMIT[key]);
-  for (const key of ['3d', 'plan'] as const) expect(r.calls[key]! / COUNT, `${key} 그리기 명령`).toBeLessThan(CALLS[key]);
+  for (const key of ['load', 'edit', 'planEdit', 'modelEdges'] as const) expect(r[key], key).toBeLessThan(LIMIT[key]);
+  for (const key of ['3d', 'plan'] as const) expect(r.calls[key]!, `${key} 그리기 명령`).toBeLessThan(CALLS[key]);
 });

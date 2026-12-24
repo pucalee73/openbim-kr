@@ -2647,10 +2647,9 @@ export class App {
     const planes = sb.enabled ? sb.planes : null;
     this.modelView.setClipping(planes);
     this.inPlace?.setClipping(planes);
-    const meshes = this.modelView.visibleMeshes();
     const ipMesh = this.inPlace?.resultMesh();
-    if (ipMesh) meshes.push(ipMesh);
-    sb.rebuildCaps(meshes);
+    const extra = ipMesh ? [ipMesh] : [];
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], [...this.modelView.drawnMeshes(), ...extra]);
   }
 
   private deleteForm(): void {

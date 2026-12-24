@@ -27,8 +27,8 @@ export interface AffectedSet {
 }
 
 export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patches: readonly EntityPatch[]): AffectedSet {
-  const qb = new ModelQuery(beforeDoc);
-  const qa = new ModelQuery(afterDoc);
+  const qb = ModelQuery.of(beforeDoc);
+  const qa = ModelQuery.of(afterDoc);
   const hit = new Set<GlobalId>();
 
   const visit = (e: Entity | undefined, q: ModelQuery) => {

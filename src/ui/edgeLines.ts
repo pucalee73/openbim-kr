@@ -139,15 +139,3 @@ export function silhouetteCandidates(geo: THREE.BufferGeometry): Float32Array {
   }
   return new Float32Array(out);
 }
-
-/** 보는 방향 dir(화면 안쪽)에서 한 삼각형은 앞면, 다른 하나는 뒷면인 변 = 실루엣 */
-export function silhouetteSegments(cands: Float32Array, dir: THREE.Vector3): Float32Array {
-  const out: number[] = [];
-  for (let i = 0; i < cands.length; i += 12) {
-    const s1 = cands[i + 6]! * dir.x + cands[i + 7]! * dir.y + cands[i + 8]! * dir.z;
-    const s2 = cands[i + 9]! * dir.x + cands[i + 10]! * dir.y + cands[i + 11]! * dir.z;
-    // 거의 옆에서 보는 면(둘 다 0에 가까움)은 빼기 — 위에서 본 원기둥 옆면처럼 점으로만 보이고 깜빡임
-    if (s1 < 0 !== s2 < 0 && Math.max(Math.abs(s1), Math.abs(s2)) > 1e-3) out.push(cands[i]!, cands[i + 1]!, cands[i + 2]!, cands[i + 3]!, cands[i + 4]!, cands[i + 5]!);
-  }
-  return new Float32Array(out);
-}

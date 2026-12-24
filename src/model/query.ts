@@ -1,5 +1,5 @@
 // 모델 조회 색인. 관계 객체를 훑어 "누가 누구에 속하는가"를 빠르게 찾는다.
-// 모델이 바뀌면 새로 만든다 (작업 3에서 트랜잭션 변경분으로 갱신하도록 바꿀 수 있다).
+// 문서는 바뀌지 않는 값이라 문서마다 하나만 만들어 함께 쓴다(ModelQuery.of).
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
 import type { ParameterRegistry } from './parameters';
@@ -37,8 +37,19 @@ export class ModelQuery {
   private readonly down = new Map<string, Relation[]>(); // `${relType}:${relating}`
   private readonly up = new Map<string, Relation[]>(); // `${relType}:${related}`
 
+  private readonly kinds = new Map<EntityKind, Entity[]>();
+  private static readonly cache = new WeakMap<ModelDoc, ModelQuery>();
+
+  /** 그 문서의 색인 (한 번 만든 것을 다시 쓴다). 문서를 제자리에서 고치는 곳에서는 쓰지 말 것 */
+  static of(doc: ModelDoc): ModelQuery {
+    let q = this.cache.get(doc);
+    if (!q) this.cache.set(doc, (q = new ModelQuery(doc)));
+    return q;
+  }
+
   constructor(readonly doc: ModelDoc) {
     for (const e of Object.values(doc.entities)) {
+      push(this.kinds, e.kind, e);
       if (e.kind !== 'relation') continue;
       push(this.down, `${e.relType}:${e.relating}`, e);
       push(this.up, `${e.relType}:${e.related}`, e);
@@ -51,7 +62,7 @@ export class ModelQuery {
   }
 
   all<K extends EntityKind>(kind: K): ByKind[K][] {
-    return Object.values(this.doc.entities).filter((e): e is ByKind[K] => e.kind === kind);
+    return (this.kinds.get(kind) ?? []).slice() as ByKind[K][];
   }
 
   /** 뷰: 3D 뷰, 평면도(레벨 높이순), 입면도(정면·배면·좌측·우측 차례 = 만든 차례), 단면도(이름순) */
@@ -68,12 +79,12 @@ export class ModelQuery {
     ];
   }
 
-  /** 참조 평면 (이름순) */
-  /** 링크 파일, 이름순 */
+  /** 링크 파일 (이름순) */
   underlays(): Underlay[] {
     return this.all('underlay').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
+  /** 참조 평면 (이름순) */
   refPlanes(): RefPlane[] {
     return this.all('refPlane').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }

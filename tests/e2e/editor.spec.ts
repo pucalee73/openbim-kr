@@ -488,12 +488,19 @@ test('3D 모서리선: 접선으로 이어진 면 사이엔 선 없음, 곡면�
         const mv = o.app.modelView;
         return (ids as string[]).map((id) => {
           const m = mv.meshes.get(id);
-          const sil = m.children.find((c: any) => c.userData.silhouette);
+          // 윤곽선 후보 가운데 지금 방향에서 앞면·뒷면이 갈리는 변
+          const c = (m.userData.silCands ?? []) as Float32Array;
+          const d = v.camera.getWorldDirection(v.view.target.clone());
+          let sil = 0;
+          for (let i = 0; i < c.length; i += 12) {
+            const [s1, s2] = [6, 9].map((k) => c[i + k]! * d.x + c[i + k + 1]! * d.y + c[i + k + 2]! * d.z) as [number, number];
+            if (s1 < 0 !== s2 < 0 && Math.max(Math.abs(s1), Math.abs(s2)) > 1e-3) sil++;
+          }
           const e = Array.from(m.children[0].geometry.getAttribute('position').array as Float32Array) as number[];
           // 수직 모서리선 (x,y)
           const vs: string[] = [];
           for (let i = 0; i < e.length; i += 6) if (Math.abs(e[i]! - e[i + 3]!) < 1e-3 && Math.abs(e[i + 1]! - e[i + 4]!) < 1e-3 && Math.abs(e[i + 2]! - e[i + 5]!) > 1) vs.push(`${Math.round(e[i]!)},${Math.round(e[i + 1]!)}`);
-          return { sil: sil ? sil.geometry.getAttribute('position').count / 2 : 0, vs: [...new Set(vs)].sort() };
+          return { sil, vs: [...new Set(vs)].sort() };
         });
       },
       [made, theta, phi] as const,
@@ -503,6 +510,27 @@ test('3D 모서리선: 접선으로 이어진 면 사이엔 선 없음, 곡면�
   // 원기둥: 수직 모서리선 없음, 윤곽선 두 줄
   expect(iso[0]!.vs).toEqual([]);
   expect(iso[0]!.sil).toBeGreaterThanOrEqual(2);
+  // 화면: 윤곽선만 그려 놓고 원기둥 허리를 가로지르면 줄이 양쪽 둘뿐 (면에 반쯤 가려 흐려지는 것과 상관없이 세려고)
+  const lines = await page.evaluate(() => {
+    const v = (window as any).__openbim.viewport;
+    const r = v.renderer;
+    const [a, b] = [v.toScreen(0, 0, 1500), v.toScreen(1000 * Math.cos(v.view.theta + Math.PI / 2), 1000 * Math.sin(v.view.theta + Math.PI / 2), 1500)];
+    const [half, k] = [Math.abs(b.x - a.x) + 12, r.getPixelRatio()];
+    const w = Math.round(half * 2 * k);
+    const px = new Uint8Array(w * 4);
+    const { batches } = (window as any).__openbim.app.modelView.draw;
+    r.render(v.scene, v.camera); // 묶음을 만들어 둔다
+    const hide = v.scene.children.filter((c: any) => c.visible && c !== batches[0].faces.parent).concat(batches.flatMap((b: any) => [b.faces, b.edges]).filter((m: any) => m.visible));
+    for (const m of hide) m.visible = false;
+    r.render(v.scene, v.camera);
+    const gl = r.getContext();
+    gl.readPixels(Math.round((a.x - half) * k), Math.round(v.canvas.height - a.y * k), w, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    for (const m of hide) m.visible = true;
+    let n = 0;
+    for (let i = 1; i < w; i++) if (px[i * 4]! < 235 && px[i * 4 - 4]! >= 235) n++;
+    return n;
+  });
+  expect(lines).toBe(2);
   // D자 − 보이드: 직선·호 접선 자리(5000,±1000)엔 선 없음, 꺾인 모서리(3000,±1000)와 보이드 모서리는 있음
   expect(iso[1]!.vs).not.toContain('5000,-1000');
   expect(iso[1]!.vs).not.toContain('5000,1000');

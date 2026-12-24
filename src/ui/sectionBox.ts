@@ -56,6 +56,8 @@ export class SectionBox {
   ];
   private readonly frame: THREE.LineSegments;
   private readonly caps = new THREE.Group();
+  /** 지금 만들어 둔 잘린 면 채움의 구성 */
+  private capKey = '';
   private readonly capMats: THREE.MeshBasicMaterial[] = [];
   private readonly capPlanes: THREE.Mesh[] = [];
 
@@ -199,6 +201,9 @@ export class SectionBox {
   }
 
   /** 잘린 면의 외곽선 (굵은 선). 평면도와 단면도에만 */
+  /** 요소마다 절단선을 기억해 바뀐 요소만 다시 자른다 */
+  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; segs: readonly number[] }>();
+
   private drawOutline(meshes: readonly THREE.Mesh[]): void {
     this.clearOutline();
     if (!this.enabled || !this.planMode) return;
@@ -209,7 +214,10 @@ export class SectionBox {
       if (!pos) continue;
       m.updateWorldMatrix(true, false);
       const o = new THREE.Vector3().setFromMatrixPosition(m.matrixWorld);
-      segs.push(...cutSegments(pos.array, m.geometry.getIndex()?.array ?? null, [o.x, o.y, o.z], [n.x, n.y, n.z], constant));
+      const at = `${n.x},${n.y},${n.z},${constant},${o.z}`;
+      let c = this.cuts.get(m.geometry);
+      if (c?.at !== at) this.cuts.set(m.geometry, (c = { at, segs: cutSegments(pos.array, m.geometry.getIndex()?.array ?? null, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) }));
+      for (const v of c.segs) segs.push(v);
     }
     if (segs.length) addFatSegments(this.outline, segs, OUTLINE_COLOR, OUTLINE_PX, this.vp, 19, this.planes.filter((_, i) => i !== this.cutIndex));
   }
@@ -287,21 +295,26 @@ export class SectionBox {
 
   /**
    * 잘린 면 채움을 요소 메시에 맞춰 다시 만든다 (메시가 바뀔 때마다).
+   * solids = 요소마다의 메시(절단선 계산), drawn = 화면에 그리는 메시(여러 요소를 묶은 것 — 그리기 명령을 줄이려고).
    * 평면 i마다: 요소 뒷면 +1 / 앞면 −1 (평면 i로만 자름) → 캡은 스텐실 ≠ 0인 곳
    */
-  rebuildCaps(meshes: readonly THREE.Mesh[]): void {
+  rebuildCaps(solids: readonly THREE.Mesh[], drawn: readonly THREE.Mesh[]): void {
+    this.drawOutline(solids);
+    // 묶음의 geometry는 내용만 바뀌므로, 구성이 그대로면 다시 만들 것이 없다
+    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...drawn.map((m) => m.geometry.uuid)].join() : '';
+    if (key === this.capKey) return this.vp.requestRender();
+    this.capKey = key;
     for (const c of this.caps.children.slice()) {
       this.caps.remove(c);
       if (!this.capPlanes.includes(c as THREE.Mesh)) (c as THREE.Mesh).material && ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
-    this.drawOutline(meshes);
     if (!this.enabled) return;
     this.planes.forEach((plane, i) => {
       // 평면도·단면도는 절단면만 채운다 — 레빗처럼 뷰 깊이 면은 채우지 않음
       if (this.planMode && i !== this.cutIndex) return;
       const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp);
       const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp);
-      for (const mesh of meshes) {
+      for (const mesh of drawn) {
         mesh.updateWorldMatrix(true, false);
         for (const [mat, k] of [[back, 0], [front, 1]] as const) {
           const s = new THREE.Mesh(mesh.geometry, mat);
