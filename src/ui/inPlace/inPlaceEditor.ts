@@ -7,17 +7,17 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { checkPlane, checkRevolve, formSpan, isExtrusionForm, raiseForm, solidForm, transformForm } from '../../model/forms';
+import { checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
 import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop, type PlaneTransform } from '../../model/profile';
 import { roundTo } from '../format';
-import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
+import { jobKey, mergeResults, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
-import type { ExtrusionForm, InPlaceForm, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
+import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { formShape, kernelGeometry, kernelMesh, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
@@ -32,6 +32,8 @@ export interface InPlaceSetup {
   /** 요소 기준면 절대 Z (레벨 + 기준 간격띄우기) */
   readonly baseZ: number;
   readonly baseOffset: number;
+  /** 고치는 요소의 구성 (새 요소면 완료할 때 host.newPart) */
+  readonly part?: PartRole;
   /** 기존 요소를 고치면 그 요소 */
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly forms: readonly InPlaceForm[] };
 }
@@ -39,6 +41,10 @@ export interface InPlaceSetup {
 export interface InPlaceHost {
   readonly vp: Viewport;
   readonly kernel: GeometryKernel;
+  /** 구성 필터에 보이는가 */
+  shows(part: PartRole): boolean;
+  /** 지금 뷰에서 새로 만드는 것의 구성 (필터가 없으면 undefined = 구분없음) */
+  newPart(): PartRole | undefined;
   changed(): void;
 }
 
@@ -48,6 +54,7 @@ const SEL_COLOR = 0x1f6fd1;
 export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   id: f.id,
   ...(f.void ? { void: true } : {}),
+  ...(f.part ? { part: f.part } : {}),
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
   ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
@@ -73,6 +80,13 @@ export interface FormChange {
   /** 수평 작업면 높이 */
   planeZ?: number;
   void?: boolean;
+  /** null = 따로 정하지 않음 (솔리드는 요소를 따르고, 보이드는 모두 자름) */
+  part?: PartRole | null;
+}
+
+export interface PartVolume {
+  readonly part: PartRole;
+  readonly volume: number;
 }
 
 export class InPlaceEditor {
@@ -90,6 +104,8 @@ export class InPlaceEditor {
   private resultCurves: SolidResult['curves'] = [];
   /** 커널 결과의 체적 (mm³) */
   volume: number | null = null;
+  /** 구성마다의 체적 */
+  partVolumes: readonly PartVolume[] = [];
   /** 결과 솔리드 개수 (0이면 보이드가 다 덮음) */
   solids: number | null = null;
   /** 회전·스윕 형상 하나씩의 커널 결과 (고르기·보이드 표시·검사용). 아직이면 'pending', 만들 수 없으면 'failed' */
@@ -109,11 +125,20 @@ export class InPlaceEditor {
         const args = forms.map(formToInput);
         return setup.editing
           ? { command: 'inPlace.edit', args: { elementId: setup.editing.id, forms: args } }
-          : { command: 'inPlace.create', args: { levelId: setup.levelId, forms: args, ...(setup.baseOffset ? { baseOffset: setup.baseOffset } : {}) } };
+          : { command: 'inPlace.create', args: { levelId: setup.levelId, forms: args, ...(setup.baseOffset ? { baseOffset: setup.baseOffset } : {}), ...(host.newPart() ? { part: host.newPart() } : {}) } };
       },
     });
     host.vp.scene.add(this.group);
     this.redraw();
+  }
+
+  /** 요소의 구성: 따로 정하지 않은 솔리드가 따른다 */
+  get part(): PartRole {
+    return this.setup.part ?? this.host.newPart() ?? 'none';
+  }
+  /** 구성 필터에 보이는 형상인가 (모두 자르는 보이드는 늘 보임) */
+  private shown(f: DraftForm): boolean {
+    return (!!f.void && !f.part) || this.host.shows(f.part ?? this.part);
   }
 
   get forms(): readonly DraftForm[] {
@@ -134,7 +159,9 @@ export class InPlaceEditor {
 
   // ── 편집 (세션 1단계씩) ──
   addForms(forms: readonly NewForm[]): GlobalId[] {
-    const made = forms.map((f) => ({ ...f, id: newGlobalId() }) as DraftForm);
+    // 필터에 가려질 솔리드를 만들지 않게: 보이는 구성으로
+    const part = this.host.shows(this.part) ? undefined : this.host.newPart();
+    const made = forms.map((f) => ({ ...f, ...(part && !f.void ? { part } : {}), id: newGlobalId() }) as DraftForm);
     this.session.apply(t('inPlace.step.add'), [...this.forms, ...made]);
     this.selected = made.at(-1)?.id ?? null;
     this.redraw();
@@ -236,8 +263,9 @@ export class InPlaceEditor {
   setForm(id: GlobalId, change: FormChange): boolean {
     const f = this.form(id);
     if (!f) return false;
-    const { void: wasVoid, ...rest } = f;
-    const kind = (change.void ?? !!wasVoid) ? { void: true as const } : {};
+    const { void: wasVoid, part: wasPart, ...rest } = f;
+    const part = change.part === undefined ? wasPart : change.part;
+    const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}) };
     let next: DraftForm;
     if (isExtrusionForm(f)) {
       const start = change.start ?? f.start;
@@ -318,7 +346,7 @@ export class InPlaceEditor {
   // ── 화면 ──
   /** 형상의 절대 위치 (스냅·선 선택·스케치 편집용) */
   shapes(): ExtrusionShape[] {
-    return this.forms.filter((f): f is ExtrusionForm => f.id !== this.hidden && isExtrusionForm(f)).map((f) => this.extrusionShape(f));
+    return this.forms.filter((f): f is ExtrusionForm => f.id !== this.hidden && this.shown(f) && isExtrusionForm(f)).map((f) => this.extrusionShape(f));
   }
 
   /** 편집 중인 결과(불리언 뒤)의 실제 모서리 */
@@ -345,7 +373,8 @@ export class InPlaceEditor {
       disposeObj(c);
     }
     this.pickMeshes.length = 0;
-    const visible = this.forms.filter((f) => f.id !== this.hidden);
+    const present = this.forms.filter((f) => f.id !== this.hidden);
+    const visible = present.filter((f) => this.shown(f));
     const gp = this.gripPreview;
     for (const f of visible) {
       const sel = f.id === this.selected;
@@ -388,7 +417,7 @@ export class InPlaceEditor {
       } else edges.dispose();
     }
     // 드래그 중엔 결과(커널)를 다시 계산하지 않는다 — 놓을 때 한 번
-    if (!gp) this.updateResult(visible);
+    if (!gp) this.updateResult(present);
     this.applyClip();
     this.host.vp.requestRender();
   }
@@ -437,29 +466,32 @@ export class InPlaceEditor {
     });
   }
 
-  /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (같은 내용이면 다시 안 함) */
-  private updateResult(visible: readonly DraftForm[]): void {
-    const job = { forms: visible.map(solidForm) };
-    const key = jobKey(job);
+  /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (구성마다 따로, 같은 내용이면 다시 안 함) */
+  private updateResult(forms: readonly DraftForm[]): void {
+    const jobs = partJobs(forms, this.part).map((j) => ({ ...j, shown: this.host.shows(j.part) }));
+    const key = JSON.stringify(jobs);
     if (key === this.resultKey) return;
     this.resultKey = key;
-    if (!job.forms.some((f) => !f.void)) {
+    if (!jobs.length) {
       this.setResult(null);
       this.resultCurves = [];
       this.volume = null;
       this.solids = null;
+      this.partVolumes = [];
       return;
     }
-    this.host.kernel.build(job).then(
-      (r) => {
+    Promise.all(jobs.map((j) => this.host.kernel.build({ forms: j.forms }))).then(
+      (rs) => {
         if (this.resultKey !== key || !this.group.parent) return;
-        const m = kernelMesh(r);
-        m.position.z = this.setup.baseZ;
+        const seen = rs.filter((_, i) => jobs[i]!.shown);
+        const m = seen.length ? kernelMesh(mergeResults(seen)) : null;
+        if (m) m.position.z = this.setup.baseZ;
         this.setResult(m);
         this.applyClip();
-        this.resultCurves = r.curves;
-        this.volume = r.volume;
-        this.solids = r.solids;
+        this.resultCurves = seen.flatMap((r) => r.curves);
+        this.volume = rs.reduce((n, r) => n + r.volume, 0);
+        this.solids = rs.reduce((n, r) => n + r.solids, 0);
+        this.partVolumes = rs.map((r, i) => ({ part: jobs[i]!.part, volume: r.volume }));
         this.host.vp.requestRender();
         this.host.changed();
       },

@@ -9,6 +9,7 @@ import { ModelQuery } from './query';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
+  PART_ROLES,
   type Element,
   type InPlaceRecipe,
   type Profile,
@@ -99,6 +100,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const key = `${v.viewType}:${v.name}`;
     if (viewNames.has(key)) err('view.nameTaken', `같은 이름의 뷰: ${v.name}`, v.id);
     viewNames.add(key);
+    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '구성 필터가 비었거나 모르는 구성이 있음', v.id);
     if (v.viewType === 'plan') {
       if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
       if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
@@ -203,6 +205,7 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
+    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 구성: ${String(f.part)}`, id);
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {
@@ -275,6 +278,8 @@ function checkValue(def: ParameterDef, value: ParamValue): string | null {
       return typeof value === 'string' ? null : '문자열이 아님';
     case 'boolean':
       return typeof value === 'boolean' ? null : '예/아니오 값이 아님';
+    case 'choice':
+      return def.options?.some((o) => o.value === value) ? null : `고를 수 없는 값: ${String(value)}`;
     case 'elementRef':
       return typeof value === 'string' && isGlobalId(value) ? null : 'GlobalId가 아님';
   }

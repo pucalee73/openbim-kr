@@ -15,6 +15,7 @@ import {
   type PlaneTransform,
   type ProfileProblem,
 } from './profile';
+import { PART_ROLES, type PartRole } from './types';
 import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import { roundInput } from './units';
 
@@ -22,6 +23,49 @@ export function elementForms(el: Element, registry: ParameterRegistry): SolidFor
   const r = el.recipe;
   if (r.kind === 'extrusion') return [{ void: false, profile: r.profile, z0: 0, z1: Number(registry.valueOf(el.params, 'height')) }];
   return r.forms.map(solidForm);
+}
+
+/** 한 요소 안에서 같은 구성끼리 묶은 형상 */
+export interface PartJob {
+  readonly part: PartRole;
+  readonly forms: readonly SolidForm[];
+}
+
+export const elementPart = (el: Element, registry: ParameterRegistry): PartRole => registry.valueOf(el.params, 'part') as PartRole;
+
+/** 요소 → 구성마다의 형상. 구성이 하나뿐이면 묶음 하나(elementForms와 같음) */
+export function elementParts(el: Element, registry: ParameterRegistry): PartJob[] {
+  const part = elementPart(el, registry);
+  return el.recipe.kind === 'extrusion' ? [{ part, forms: elementForms(el, registry) }] : partJobs(el.recipe.forms, part);
+}
+
+/**
+ * 인플레이스 형상들을 구성별로 나눈다. base = 요소의 구성.
+ * - 보이드는 모든 구성을 자른다. 구성을 정한 보이드는 그 구성만.
+ * - 구성이 다른 솔리드가 겹치면 앞선 구성(구조 > 내부마감 > 외부마감 > 구분없음)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
+ */
+export function partJobs(forms: readonly InPlaceForm[], base: PartRole): PartJob[] {
+  const partOf = (f: InPlaceForm) => f.part ?? base;
+  const solids = forms.filter((f) => !f.void);
+  const roles = PART_ROLES.filter((r) => solids.some((f) => partOf(f) === r));
+  return roles.map((part, i) => {
+    const own = forms.filter((f) => (f.void ? !f.part || f.part === part : partOf(f) === part)).map(solidForm);
+    const winners = solids.filter((f) => roles.indexOf(partOf(f)) < i).map(solidForm);
+    const cut = winners.filter((w) => own.some((o) => !o.void && mayOverlap(o, w))).map((w) => ({ ...w, void: true }));
+    return { part, forms: [...own, ...cut] };
+  });
+}
+
+/** 두 형상이 겹칠 수 있는가: 수직 압출끼리는 범위 상자로 (맞닿기만 하면 아님), 나머지는 겹칠 수 있다고 본다 */
+function mayOverlap(a: SolidForm, b: SolidForm): boolean {
+  if (!isExtrusionSolid(a) || !isExtrusionSolid(b)) return true;
+  const box = (f: ExtrusionSolid) => {
+    const pts = tessellateLoop(profileToLoop(f.profile));
+    const [xs, ys] = [pts.map((p) => p[0]), pts.map((p) => p[1])];
+    return [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys), f.z0, f.z1] as const;
+  };
+  const [p, q] = [box(a), box(b)];
+  return [0, 2, 4].every((k) => p[k]! < q[k + 1]! - 0.01 && q[k]! < p[k + 1]! - 0.01);
 }
 
 export const isExtrusionForm = (f: InPlaceForm): f is ExtrusionForm => f.kind === undefined;

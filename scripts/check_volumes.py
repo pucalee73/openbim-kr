@@ -13,7 +13,10 @@ def check(path: str) -> int:
     model = ifcopenshell.open(path)
     settings = ifcopenshell.geom.settings()
     bad = 0
-    for el in model.by_type("IfcBuildingElementProxy"):
+    # 구성이 섞인 요소는 형상이 부분(IfcBuildingElementPart)에 있다
+    for el in model.by_type("IfcBuildingElementProxy") + model.by_type("IfcBuildingElementPart"):
+        if not el.Representation:
+            continue
         want = [q.VolumeValue for r in el.IsDefinedBy for q in getattr(r.RelatingPropertyDefinition, "Quantities", ()) if q.is_a("IfcQuantityVolume")]
         if not want:
             continue

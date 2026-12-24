@@ -72,7 +72,7 @@ import {
   type PlaneTransform,
 } from '../../model/profile';
 import { checkPath } from '../../model/forms';
-import type { Point2, ProfileArc, SweepPath } from '../../model/types';
+import type { PartRole, Point2, ProfileArc, SweepPath } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
@@ -136,6 +136,8 @@ export interface SketchHost {
   elementEdges(): PickEdge[];
   /** 링크 파일의 선 가운데 마우스에서 px 안에 있는 것 (개수가 많아 매번 근처만 찾는다) */
   nearEdges?(px: number): PickEdge[];
+  /** 새 요소의 구성 (열린 뷰의 구성 필터에 보이는 것으로) */
+  newPart?(): PartRole | undefined;
   /** 옆에서 보이는 레벨 면 (수직 작업면) */
   levelLines?(): readonly SnapLine[];
   /** 선 선택: 지금 뷰에서 보이는 높이 범위 (평면도의 절단면, 단면 상자). 없으면 전부 */
@@ -417,6 +419,7 @@ export class SketchController {
           editingId: setup.editing?.id ?? null,
           height: this.height,
           baseOffset: this.baseOffset,
+          part: host.newPart?.(),
         }),
     });
     this.group.renderOrder = 10;

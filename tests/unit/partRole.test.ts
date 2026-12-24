@@ -1,0 +1,94 @@
+// 구성(구조·내부마감·외부마감·구분없음): 속성, 구성별 형상 나누기, 뷰 필터
+import { OcctKernel } from 'occt-wasm';
+import { describe, expect, it } from 'vitest';
+import { createDefaultCommands } from '../../src/commands/builtin';
+import { CommandExecutor } from '../../src/commands/executor';
+import { mergeResults } from '../../src/geometry/kernel';
+import { buildSolid } from '../../src/geometry/occt/buildSolid';
+import { packObm, unpackObm } from '../../src/io/obm';
+import { createEmptyModel, normalizeForms, type InPlaceFormInput } from '../../src/model/factory';
+import { elementParts, partJobs } from '../../src/model/forms';
+import { derivedGlobalId, isGlobalId, newGlobalId } from '../../src/model/globalId';
+import { createDefaultRegistry } from '../../src/model/parameters';
+import { ModelStore } from '../../src/model/store';
+import type { Point2 } from '../../src/model/types';
+
+const rect = (x0: number, y0: number, x1: number, y1: number): Point2[] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const setup = () => {
+  const registry = createDefaultRegistry();
+  const store = new ModelStore(createEmptyModel(), registry);
+  const ex = new CommandExecutor(store, createDefaultCommands());
+  const run = (command: string, args: object) => {
+    const r = ex.execute<any>({ command, args });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    return r.result;
+  };
+  return { registry, store, ex, run, levelId: store.query().levels()[0]!.id };
+};
+/** 벽 단면: 구조 200, 외부마감 100, 내부마감 20. 창 보이드 */
+const wall: InPlaceFormInput[] = [
+  { profile: rect(0, 0, 4000, 200), end: 3000 },
+  { profile: rect(0, -100, 4000, 0), end: 3000, part: 'exterior' },
+  { profile: rect(0, 200, 4000, 220), end: 2400, part: 'interior' },
+  { void: true, profile: rect(1000, -500, 2000, 500), start: 900, end: 2100 },
+];
+
+describe('구성', () => {
+  it('구성별로 나눠 계산: 보이드는 모두 자르고, 구성을 정한 보이드는 그 구성만', async () => {
+    const k = await OcctKernel.init();
+    const vol = (forms: InPlaceFormInput[]) => Object.fromEntries(partJobs(normalizeForms(forms), 'structure').map((p) => [p.part, Math.round(buildSolid(k, { forms: p.forms }).volume / 1e3) / 1e6]));
+    const [open, area] = [1.2, 12];
+    expect(vol(wall)).toEqual({ structure: (area - open) * 0.2, interior: 0.168, exterior: 1.08 });
+    // 외부마감만 파내기
+    expect(vol([...wall.slice(0, 3), { ...wall[3]!, part: 'exterior' }])).toEqual({ structure: 2.4, interior: 0.192, exterior: 1.08 });
+    // 겹치면 구조가 이긴다: 외부마감이 구조 자리까지 덮어도 물량이 겹치지 않는다
+    expect(vol([wall[0]!, { profile: rect(-100, -100, 4100, 300), end: 3000, part: 'exterior' }])).toEqual({ structure: 2.4, exterior: 2.64 });
+    // 맞닿기만 한 것은 서로 파내지 않는다
+    expect(partJobs(normalizeForms(wall), 'structure').map((p) => p.forms.length)).toEqual([2, 2, 2]);
+    const whole = mergeResults(partJobs(normalizeForms(wall), 'structure').map((p) => buildSolid(k, { forms: p.forms })));
+    expect(whole.volume / 1e9).toBeCloseTo(2.16 + 0.168 + 1.08, 6);
+    expect(Math.max(...whole.indices)).toBe(whole.positions.length / 3 - 1);
+  }, 60_000);
+
+  it('명령: 만들 때·여러 개 한 번에·형상마다. 복사해도 남고, 모르는 값은 거부', () => {
+    const { registry, store, ex, run, levelId } = setup();
+    const a = run('extrusion.create', { levelId, profile: rect(0, 0, 1000, 1000), height: 3000, part: 'structure' }).elementId;
+    const b = run('inPlace.create', { levelId, forms: wall }).elementId;
+    const parts = (id: any) => elementParts(store.query().get(id, 'element')!, registry).map((p) => p.part);
+    expect([parts(a), parts(b)]).toEqual([['structure'], ['interior', 'exterior', 'none']]);
+    run('elements.setPart', { ids: [a, b], part: 'structure' });
+    expect(parts(b)).toEqual(['structure', 'interior', 'exterior']); // 따로 정한 형상은 그대로
+    const c = run('elements.copy', { ids: [b], delta: [5000, 0] }).elementIds[0];
+    expect(parts(c)).toEqual(parts(b));
+    store.undo();
+    run('params.set', { id: a, params: { part: 'exterior' } });
+    expect(parts(a)).toEqual(['exterior']);
+    expect(ex.execute({ command: 'params.set', args: { id: a, params: { part: '구조' } } }).ok).toBe(false);
+    expect(ex.execute({ command: 'elements.setPart', args: { ids: [a], part: 'finish' } }).ok).toBe(false);
+    run('elements.setPart', { ids: [a], part: 'none' });
+    expect(store.query().get(a, 'element')!.params).toEqual({ height: 3000 });
+  });
+
+  it('뷰 필터: 순서를 맞추고, 비었거나 넷 다면 필터 없음. .obm에 남는다', async () => {
+    const { store, run } = setup();
+    const id = store.query().views()[0]!.id;
+    const view = () => store.query().get(id, 'view')!;
+    run('view.edit', { viewId: id, showParts: ['exterior', 'structure'], dimOthers: true });
+    expect([view().showParts, view().dimOthers]).toEqual([['structure', 'exterior'], true]);
+    const back = await unpackObm(await packObm(store.doc, 'test'));
+    expect(back.entities[id]).toEqual(view());
+    run('view.edit', { viewId: id, name: '구조 보기' }); // 다른 것을 바꿔도 그대로
+    expect(view().showParts).toEqual(['structure', 'exterior']);
+    run('view.edit', { viewId: id, showParts: ['none', 'structure', 'interior', 'exterior'] });
+    expect('showParts' in view()).toBe(false);
+    run('view.edit', { viewId: id, showParts: ['structure'], dimOthers: false });
+    run('view.edit', { viewId: id, showParts: null });
+    expect([view().showParts, view().dimOthers]).toEqual([undefined, undefined]);
+  });
+
+  it('부분의 GlobalId는 늘 같고 서로 다르다', () => {
+    const id = newGlobalId();
+    const [s, e] = [derivedGlobalId(id, 'structure'), derivedGlobalId(id, 'exterior')];
+    expect([isGlobalId(s), isGlobalId(e), s === e, s === derivedGlobalId(id, 'structure')]).toEqual([true, true, false, true]);
+  });
+});

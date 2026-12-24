@@ -5,17 +5,23 @@
 // 요소마다의 메시는 고르기·스냅·범위 계산용이고, 화면에는 BatchDraw가 여러 요소를 묶어 그린다.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { jobKey, type GeometryKernel, type SolidResult } from '../geometry/kernel';
-import { elementForms, isExtrusionSolid, needsKernel } from '../model/forms';
+import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
+import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
-import type { Profile } from '../model/types';
+import type { Element, PartRole, Profile } from '../model/types';
 import { BatchDraw, COLOR, EDGE_COLOR } from './batchDraw';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
 import type { Vec3 } from '../geometry/workPlane';
 import { extrusionEdges, extrusionModelEdges, silhouetteCandidates } from './edgeLines';
+
+/** 구성 하나의 커널 결과 */
+export interface PartResult {
+  readonly part: PartRole;
+  readonly result: SolidResult;
+}
 
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
 export interface ExtrusionShape {
@@ -41,8 +47,18 @@ export class ModelView {
   private readonly ghostGroup = new THREE.Group();
   /** 커널 결과를 기다리는 요소: 요청한 레시피 키 */
   private readonly pending = new Map<GlobalId, string>();
-  /** 커널 결과 (체적 등) — 속성창이 쓴다 */
-  private readonly results = new Map<GlobalId, SolidResult>();
+  /** 커널 결과 (구성마다 하나) */
+  private readonly results = new Map<GlobalId, readonly PartResult[]>();
+  /** 요소에 든 구성 */
+  private readonly roles = new Map<GlobalId, readonly PartRole[]>();
+  /** 구성 필터 (열린 뷰). null = 모두 */
+  private show: ReadonlySet<PartRole> | null = null;
+  private dim = false;
+  /** 필터로 끈 구성을 흐리게 그리는 묶음과, 구성이 섞인 요소의 꺼진 부분 */
+  private readonly dimDraw: BatchDraw;
+  private readonly dimMeshes = new Map<GlobalId, THREE.Mesh>();
+  /** 편집·미리보기 때문에 잠깐 숨긴 요소 */
+  private readonly off = new Set<GlobalId>();
   /** 커널 결과가 들어와 화면이 바뀌면 */
   onKernelResult: ((id: GlobalId) => void) | null = null;
   /** 요소 메시가 바뀌면 (단면 상자 캡을 다시 만든다) */
@@ -54,18 +70,57 @@ export class ModelView {
     private readonly kernel: GeometryKernel,
   ) {
     this.draw = new BatchDraw(vp.scene);
+    this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
       for (const id of ev.affected.removed) {
         this.drop(id);
         this.pending.delete(id); // 지운 요소의 커널 결과는 버림
         this.results.delete(id);
+        this.roles.delete(id);
+        this.off.delete(id);
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
       vp.requestRender();
       this.onMeshesChanged?.();
     });
     for (const el of store.query().all('element')) this.rebuild(el.id);
+  }
+
+  // ── 구성 필터 ──
+  /** 열린 뷰의 필터. 바뀌었으면 true */
+  setFilter(show: readonly PartRole[] | null, dim: boolean): boolean {
+    const key = (s: Iterable<PartRole> | null) => (s ? [...s].join() : '');
+    if (key(this.show) === key(show) && this.dim === dim) return false;
+    this.show = show && new Set(show);
+    this.dim = dim;
+    for (const id of [...this.meshes.keys()]) this.refilter(id);
+    this.vp.requestRender();
+    this.onMeshesChanged?.();
+    return true;
+  }
+
+  shows(part: PartRole): boolean {
+    return !this.show || this.show.has(part);
+  }
+
+  /** 필터에 조금이라도 보이는 요소인가 */
+  isShown(id: GlobalId): boolean {
+    return !this.show || (this.roles.get(id) ?? []).some((r) => this.shows(r));
+  }
+
+  /** 필터가 바뀐 뒤 요소 하나: 구성이 하나면 켜고 끄기만, 섞였으면 보이는 부분만으로 다시 */
+  private refilter(id: GlobalId): void {
+    if ((this.roles.get(id)?.length ?? 0) > 1) this.compose(id);
+    else this.applyVisible(id);
+  }
+
+  /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
+  formsOf(el: Element): SolidForm[] {
+    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry) : [];
+    const base = elementPart(el, this.store.registry);
+    if (!this.isShown(el.id)) return [];
+    return el.recipe.forms.filter((f) => (f.void && !f.part) || this.shows(f.part ?? base)).map(solidForm);
   }
 
   /** 일반 익스트루전 요소의 현재 형상 (면 그립·스케치 편집용). 모델 인플레이스는 null — shapesOf를 쓴다 */
@@ -82,7 +137,7 @@ export class ModelView {
     const el = q.get(id, 'element');
     if (!el) return [];
     const baseZ = q.baseZ(el, this.store.registry);
-    return elementForms(el, this.store.registry)
+    return this.formsOf(el)
       .filter(isExtrusionSolid)
       .map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0, f.void));
   }
@@ -118,15 +173,20 @@ export class ModelView {
     if (!el || this.meshes.get(id)?.visible === false) return [];
     if (!needsKernel(el)) return this.shapesOf(id).flatMap((s) => extrusionModelEdges(id, s));
     const z = q.baseZ(el, this.store.registry);
-    return (this.results.get(id)?.curves ?? []).map((pts) => ({ owner: id, pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + z]) }));
+    return this.shownResults(id).flatMap((r) => r.curves).map((pts) => ({ owner: id, pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + z]) }));
   }
 
   /** 형상 커널 결과(불리언 요소만). 아직이면 undefined */
-  kernelResult(id: GlobalId): SolidResult | undefined {
+  kernelResult(id: GlobalId): readonly PartResult[] | undefined {
     return this.results.get(id);
   }
 
+  private shownResults(id: GlobalId): SolidResult[] {
+    return (this.results.get(id) ?? []).filter((r) => this.shows(r.part)).map((r) => r.result);
+  }
+
   private drop(id: GlobalId): void {
+    this.dropDim(id);
     const m = this.meshes.get(id);
     if (!m) return;
     this.draw.remove(id);
@@ -134,38 +194,31 @@ export class ModelView {
     this.meshes.delete(id);
   }
 
+  private dropDim(id: GlobalId): void {
+    this.dimDraw.remove(id);
+    const m = this.dimMeshes.get(id);
+    if (m) dispose(m);
+    this.dimMeshes.delete(id);
+  }
+
   private rebuild(id: GlobalId): void {
-    this.drop(id);
     this.results.delete(id);
+    this.pending.delete(id);
     const el = this.store.query().get(id, 'element');
-    if (!el) {
-      this.pending.delete(id);
-      return;
-    }
-    if (!needsKernel(el)) {
-      this.pending.delete(id);
-      const shape = this.shapesOf(id)[0];
-      if (shape) this.put(id, shape);
-      return;
-    }
-    // 불리언 요소: 결과가 올 때까지 솔리드 형상들을 합쳐 보여 주고, 커널에 계산을 맡긴다
-    const shapes = this.shapesOf(id);
-    this.putMesh(id, mergedMesh(shapes.filter((s) => !s.void)));
-    const job = { forms: elementForms(el, this.store.registry) };
-    const key = jobKey(job);
-    const baseZ = this.store.query().baseZ(el, this.store.registry);
+    if (!el) return this.drop(id);
+    const parts = elementParts(el, this.store.registry);
+    this.roles.set(id, parts.map((p) => p.part));
+    this.compose(id);
+    if (!needsKernel(el)) return;
+    // 불리언 요소: 결과가 올 때까지 솔리드 형상들을 합쳐 보여 주고(compose), 커널에 계산을 맡긴다
+    const key = JSON.stringify(parts);
     this.pending.set(id, key);
-    this.kernel.build(job).then(
+    Promise.all(parts.map(async (p): Promise<PartResult> => ({ part: p.part, result: await this.kernel.build({ forms: p.forms }) }))).then(
       (r) => {
         if (this.pending.get(id) !== key) return; // 그사이 바뀜
         this.pending.delete(id);
         this.results.set(id, r);
-        const visible = this.meshes.get(id)?.visible ?? true;
-        this.drop(id);
-        const m = kernelMesh(r);
-        m.position.z = baseZ;
-        m.visible = visible;
-        this.putMesh(id, m);
+        this.compose(id);
         this.vp.requestRender();
         this.onKernelResult?.(id);
         this.onMeshesChanged?.();
@@ -176,6 +229,58 @@ export class ModelView {
         console.warn('형상 커널 실패 — 솔리드를 합치지 않은 형상으로 표시', e);
       },
     );
+  }
+
+  /** 요소의 메시를 다시 만든다: 필터에 보이는 구성만 (하나도 안 보이면 전체를 만들어 숨겨 둔다) */
+  private compose(id: GlobalId): void {
+    this.drop(id);
+    const el = this.store.query().get(id, 'element');
+    if (!el) return;
+    if (!needsKernel(el)) {
+      const shape = this.solidShapes(el, () => true)[0];
+      if (shape) this.put(id, shape);
+      return;
+    }
+    const any = this.isShown(id);
+    this.putMesh(id, this.partMesh(el, any ? (p) => this.shows(p) : () => true));
+    if (any && this.dim && this.roles.get(id)!.some((p) => !this.shows(p))) {
+      const m = this.partMesh(el, (p) => !this.shows(p));
+      silhouettes(m);
+      this.dimMeshes.set(id, m);
+      this.applyVisible(id);
+    }
+  }
+
+  /** 고른 구성만의 메시: 커널 결과가 있으면 그것으로, 아직이면 솔리드 형상들을 합쳐서 */
+  private partMesh(el: Element, want: (p: PartRole) => boolean): THREE.Mesh {
+    const r = this.results.get(el.id);
+    if (!r) return mergedMesh(this.solidShapes(el, want));
+    const m = kernelMesh(mergeResults(r.filter((x) => want(x.part)).map((x) => x.result)));
+    m.position.z = this.store.query().baseZ(el, this.store.registry);
+    return m;
+  }
+
+  /** 필터와 상관없는 솔리드 압출 형상들 (보이드 빼고) */
+  private solidShapes(el: Element, want: (p: PartRole) => boolean): ExtrusionShape[] {
+    const baseZ = this.store.query().baseZ(el, this.store.registry);
+    const base = elementPart(el, this.store.registry);
+    const forms = el.recipe.kind === 'extrusion' ? elementForms(el, this.store.registry) : el.recipe.forms.filter((f) => !f.void && want(f.part ?? base)).map(solidForm);
+    return forms.filter(isExtrusionSolid).map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0));
+  }
+
+  /** 보임 = 잠깐 숨긴 것이 아니고 필터에 보임. 꺼진 구성은 흐린 묶음으로 */
+  private applyVisible(id: GlobalId): void {
+    const m = this.meshes.get(id);
+    if (!m) return;
+    const off = this.off.has(id);
+    const visible = !off && this.isShown(id);
+    if (m.visible !== visible) {
+      m.visible = visible;
+      this.draw.touch(id);
+    }
+    this.dimDraw.remove(id);
+    const faded = off || !this.dim ? undefined : this.isShown(id) ? this.dimMeshes.get(id) : m;
+    if (faded) this.dimDraw.set(id, faded, false);
   }
 
   /** 커널 계산을 기다리는 요소가 있는가 */
@@ -189,14 +294,13 @@ export class ModelView {
 
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
-    // 곡면 윤곽선 후보
-    const cands = silhouetteCandidates(m.geometry);
-    if (cands.length) m.userData.silCands = cands;
+    silhouettes(m);
     if (m.material !== pickMat) (m.material as THREE.Material).dispose();
     m.material = pickMat;
     m.updateMatrixWorld(); // 화면(scene)에 없어 저절로 갱신되지 않는다
     this.meshes.set(id, m);
     this.draw.set(id, m, this.selected.has(id));
+    this.applyVisible(id);
   }
 
   /** 미리보기: 모델은 그대로 두고 메시만 바꾼다. null이면 모델대로 되돌림 */
@@ -207,12 +311,11 @@ export class ModelView {
     this.vp.requestRender();
   }
 
+  /** 편집·미리보기 동안 잠깐 숨기기 (구성 필터와는 따로) */
   setVisible(id: GlobalId, visible: boolean): void {
-    const m = this.meshes.get(id);
-    if (m && m.visible !== visible) {
-      m.visible = visible;
-      this.draw.touch(id);
-    }
+    if (visible) this.off.delete(id);
+    else this.off.add(id);
+    this.applyVisible(id);
     this.vp.requestRender();
   }
 
@@ -247,6 +350,7 @@ export class ModelView {
   /** 단면 상자로 자르기 (null = 끄기) */
   setClipping(planes: THREE.Plane[] | null): void {
     this.draw.setClipping(planes);
+    this.dimDraw.setClipping(planes);
     this.vp.requestRender();
   }
 
@@ -275,6 +379,12 @@ export class ModelView {
     for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);
     return box;
   }
+}
+
+/** 곡면 윤곽선 후보 */
+function silhouettes(m: THREE.Mesh): void {
+  const cands = silhouetteCandidates(m.geometry);
+  if (cands.length) m.userData.silCands = cands;
 }
 
 export function formShape(profile: Profile, baseZ: number, height: number, isVoid = false): ExtrusionShape {

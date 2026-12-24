@@ -3,7 +3,7 @@ import { CommandError, type CommandCall } from '../../commands/types';
 import type { GlobalId } from '../../model/globalId';
 import { polygonInside, polygonsTouch } from '../../model/geometry2d';
 import { canCloseLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, tessellateLoop, type Loop, type LoopVertex } from '../../model/profile';
-import type { Point2 } from '../../model/types';
+import type { PartRole, Point2 } from '../../model/types';
 import { joinOpens, samePoint } from '../../geometry/sketch2d';
 
 export interface SketchState {
@@ -126,6 +126,8 @@ export interface FinishContext {
   readonly editingId: GlobalId | null;
   readonly height: number;
   readonly baseOffset: number;
+  /** 새 요소의 구성 */
+  readonly part?: PartRole;
 }
 
 /** [완료] 명령: 새로 만들기(루프마다 요소 하나, 명령 1회) 또는 편집(루프 정확히 하나) */
@@ -162,6 +164,7 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
       profiles,
       height: ctx.height,
       ...(ctx.baseOffset ? { baseOffset: ctx.baseOffset } : {}),
+      ...(ctx.part ? { part: ctx.part } : {}),
     },
   };
 }

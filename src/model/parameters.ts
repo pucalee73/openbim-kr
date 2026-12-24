@@ -2,7 +2,7 @@
 // 파라미터마다 정의를 한 번 등록하고, 속성창·일람표·검증·IFC 내보내기가 같은 정의를 따른다.
 // 국내 표준 프로파일 매핑(작업 10)은 이 정의에 필드를 더하는 방식으로 붙인다.
 import type { TermKey } from '../i18n';
-import type { ElementClass, ParamValue, RecipeKind, TypeClass } from './types';
+import { PART_ROLES, type ElementClass, type ParamValue, type RecipeKind, type TypeClass } from './types';
 
 /** 길이 mm, 면적 mm², 체적 mm³, 각도 rad (내부값). 화면 단위 변환은 표시 단계에서 */
 export type ParamDataType =
@@ -14,7 +14,8 @@ export type ParamDataType =
   | 'real'
   | 'text'
   | 'boolean'
-  | 'elementRef';
+  | 'elementRef'
+  | 'choice';
 
 export type ParamScope = 'instance' | 'type';
 
@@ -45,6 +46,8 @@ export interface ParameterDef {
   readonly derived?: boolean;
   /** 숫자 하한. exclusive면 같은 값도 허용하지 않는다. */
   readonly min?: { readonly value: number; readonly exclusive: boolean };
+  /** choice일 때 고를 수 있는 값 */
+  readonly options?: readonly { readonly value: string; readonly termKey: TermKey }[];
   readonly ifc?: IfcTarget;
 }
 
@@ -96,6 +99,17 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     appliesTo: [PROXY],
     defaultValue: 0,
     ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
+  },
+  {
+    key: 'part',
+    termKey: 'param.part',
+    dataType: 'choice',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: 'none',
+    options: PART_ROLES.map((value) => ({ value, termKey: `part.${value}` as const })),
+    ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Composition' },
   },
   {
     key: 'height',

@@ -28,6 +28,7 @@ import {
   type Relation,
   type RelationType,
   type Site,
+  type PartRole,
 } from './types';
 import { roundInput } from './units';
 
@@ -164,6 +165,7 @@ export interface NewExtrusionInput {
   height: number;
   baseOffset?: number;
   name?: string;
+  part?: PartRole;
   params?: ParamValues;
 }
 
@@ -174,6 +176,7 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
   const profile = normalizeProfile(input.profile, input.arcs, input.holes);
   const params: Record<string, number | string | boolean | null> = { ...input.params, height: roundInput(input.height) };
   if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
+  if (input.part && input.part !== 'none') params.part = input.part;
   const element: Element = {
     kind: 'element',
     ifcClass: 'IfcBuildingElementProxy',
@@ -194,6 +197,8 @@ interface FormInputBase {
   /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
   id?: GlobalId;
   void?: boolean;
+  /** 구성. 빼면 솔리드는 요소를 따르고, 보이드는 모두 자른다 */
+  part?: PartRole;
   profile: readonly Point2[];
   arcs?: readonly ProfileArc[];
   holes?: readonly HoleInput[];
@@ -232,6 +237,7 @@ export interface NewInPlaceInput {
   forms: readonly InPlaceFormInput[];
   baseOffset?: number;
   name?: string;
+  part?: PartRole;
 }
 
 export interface Sweep3DFormInput extends FormInputBase {
@@ -259,7 +265,7 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
-    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);
       const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];
@@ -282,8 +288,9 @@ export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSour
 
 /** 모델 인플레이스 요소(레빗 "모델 인플레이스", 일반 모델)와 레벨 포함 관계 */
 export function newInPlace(input: NewInPlaceInput, newId: IdSource = newGlobalId): Entity[] {
-  const params: Record<string, number> = {};
+  const params: Record<string, number | string> = {};
   if (input.baseOffset !== undefined && input.baseOffset !== 0) params.baseOffset = roundInput(input.baseOffset);
+  if (input.part && input.part !== 'none') params.part = input.part;
   const element: Element = {
     kind: 'element',
     ifcClass: 'IfcBuildingElementProxy',

@@ -3,7 +3,7 @@ import type { GeometryKernel } from '../geometry/kernel';
 import { t, tf } from '../i18n';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
 import { extrusionInputsFromModel, levelsFromModel } from '../ifc/fromModel';
-import { elementSolids, needsMesh, type ElementSolids } from '../ifc/kernelSolids';
+import { needsMesh, solidsOf, type ElementSolids } from '../ifc/kernelSolids';
 import { elementForms } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import type { ModelStore } from '../model/store';
@@ -87,7 +87,7 @@ export class IfcDialog {
     const pairs = await Promise.all(
       els.map(async (el) => {
         try {
-          return [el.id, await elementSolids(this.kernel, elementForms(el, this.store.registry))] as const;
+          return [el.id, await solidsOf(this.kernel, el, this.store.registry)] as const;
         } catch (e) {
           console.warn('형상 커널 실패', e);
           return null;

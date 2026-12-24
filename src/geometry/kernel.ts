@@ -83,3 +83,33 @@ export const jobKey = (job: SolidJob): string => JSON.stringify(job.forms);
 
 /** 메시 정밀도: 곡면 현 오차 mm · 각도 rad */
 export const MESH_DEFLECTION = { linear: 2, angular: 0.25 } as const;
+
+/** 따로 계산한 결과들을 하나로 (서로 불리언하지 않고 나란히) */
+export function mergeResults(rs: readonly SolidResult[]): SolidResult {
+  if (rs.length === 1) return rs[0]!;
+  const sum = (f: (r: SolidResult) => number) => rs.reduce((n, r) => n + f(r), 0);
+  const join = (f: (r: SolidResult) => Float32Array) => {
+    const out = new Float32Array(sum((r) => f(r).length));
+    let at = 0;
+    for (const r of rs) out.set(f(r), at), (at += f(r).length);
+    return out;
+  };
+  const indices = new Uint32Array(sum((r) => r.indices.length));
+  let [i, v] = [0, 0];
+  for (const r of rs) {
+    for (const k of r.indices) indices[i++] = k + v;
+    v += r.positions.length / 3;
+  }
+  const zs = rs.flatMap((r) => r.zRange ?? []);
+  return {
+    positions: join((r) => r.positions),
+    normals: join((r) => r.normals),
+    indices,
+    edges: join((r) => r.edges),
+    curves: rs.flatMap((r) => r.curves),
+    volume: sum((r) => r.volume),
+    solids: sum((r) => r.solids),
+    zRange: zs.length ? [Math.min(...zs), Math.max(...zs)] : null,
+    valid: rs.every((r) => r.valid),
+  };
+}
