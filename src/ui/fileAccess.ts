@@ -1,5 +1,6 @@
 // 브라우저의 파일 저장·열기.
 // 크롬·엣지는 고른 파일에 바로 덮어쓰고(File System Access API), 없는 브라우저는 내려받기·파일 선택 창으로 대신한다.
+import { pickFile } from './pickFile';
 import { OBM_EXT } from '../io/obm';
 
 interface Writable {
@@ -85,14 +86,7 @@ export class FileAccess {
         throw e;
       }
     }
-    const file = await new Promise<File | null>((done) => {
-      const input = document.createElement('input');
-      input.type = 'file';
-      input.accept = OBM_EXT;
-      input.addEventListener('change', () => done(input.files?.[0] ?? null));
-      input.addEventListener('cancel', () => done(null));
-      input.click();
-    });
+    const file = await pickFile(OBM_EXT, 'open-file');
     return file ? { name: file.name, bytes: await file.arrayBuffer(), handle: null } : null;
   }
 }
