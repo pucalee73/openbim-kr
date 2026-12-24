@@ -7,7 +7,12 @@ import { UnderlayError, type UnderlayGeometry } from './types';
 export async function readUnderlay(format: UnderlayFormat, bytes: Uint8Array): Promise<UnderlayGeometry> {
   let g: UnderlayGeometry;
   if (format === 'dxf' && !isBinaryDxf(bytes)) g = flattenCad(parseDxf(bytes));
-  else {
+  else if (format === '3dm') g = await (await import('./rhino')).parse3dm(bytes);
+  else if (format === 'ifc') g = await (await import('./ifc')).parseIfc(bytes);
+  else if (format === 'step') {
+    const [{ parseStep }, { occtKernel }] = await Promise.all([import('./step'), import('./occtKernel')]);
+    g = parseStep(await occtKernel(), bytes);
+  } else {
     const { parseDwg } = await import('./dwg');
     g = flattenCad(await parseDwg(bytes, format === 'dxf'));
   }

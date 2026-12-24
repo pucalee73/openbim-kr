@@ -11,6 +11,8 @@ export interface FacePickerHost {
   readonly vp: Viewport;
   toast(msg: string): void;
   meshes(): THREE.Mesh[];
+  /** 링크 파일의 면이면 그 물체의 삼각형들 (절대 좌표) */
+  faceData?(mesh: THREE.Mesh, faceIndex: number): { pos: ArrayLike<number>; tri: number } | null;
   /** 그 메시의 정확한 모서리 점들 (절대 좌표) */
   exactPoints(mesh: THREE.Mesh): Vec3[];
   /** 메시로는 평평해 보이지만 호로 된 옆면인가 */
@@ -72,6 +74,11 @@ export class FacePicker {
     // 같은 면 안에서 움직이는 동안은 다시 찾지 않는다
     const h = this.hover;
     if (h?.face && h.mesh === mesh && h.face.has(tri)) return h.face;
+    const far = this.host.faceData?.(mesh, tri);
+    if (far) {
+      const r = planarFace({ pos: far.pos, index: null, normals: null, offset: [0, 0, 0] }, far.tri, []);
+      return r && { ...r, has: (t) => t === tri };
+    }
     const g = mesh.geometry;
     const o = new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld);
     const f = planarFace(

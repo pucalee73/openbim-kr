@@ -1,6 +1,7 @@
 // 밑그림(링크 파일)의 형상 — 파일 형식과 관계없이 같은 모양 (결정사항 2026-12-24 (2)).
 // 좌표는 파일 좌표 그대로(파일 단위). 놓는 자리·단위는 문서의 underlay 객체가 정한다.
 import type { Vec3 } from '../geometry/workPlane';
+import type { FoundEdge } from './meshEdges';
 
 export interface UnderlayLayer {
   readonly name: string;
@@ -41,6 +42,8 @@ export interface UnderlayGeometry {
   readonly tris: Float64Array;
   readonly triLayer: Uint16Array;
   readonly triColor: Uint32Array;
+  /** 삼각형이 속한 물체 (면 고르기에서 같은 물체 안에서만 잇는다) */
+  readonly triOwner: Uint32Array;
   readonly texts: readonly UnderlayText[];
   /** 3D 형상인가 (아니면 XY 평면의 도면) */
   readonly solid: boolean;
@@ -62,6 +65,8 @@ export class GeometryBuilder {
   private readonly t: number[] = [];
   private readonly tl: number[] = [];
   private readonly tc: number[] = [];
+  private readonly to: number[] = [];
+  private owners = 1;
   readonly texts: UnderlayText[] = [];
   readonly skipped: Record<string, number> = {};
   private groups = 0;
@@ -90,7 +95,9 @@ export class GeometryBuilder {
     // 거의 곧은 호는 선으로 (세 점이 한 줄이면 원을 정할 수 없다)
     const [a, b] = [[m[0] - p[0], m[1] - p[1], m[2] - p[2]], [q[0] - p[0], q[1] - p[1], q[2] - p[2]]] as const;
     const c = Math.hypot(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
-    if (!(c > 1e-7 * (b[0] ** 2 + b[1] ** 2 + b[2] ** 2))) return this.line(p, q, layer, color, group);
+    const [chord, half] = [b[0] ** 2 + b[1] ** 2 + b[2] ** 2, a[0] ** 2 + a[1] ** 2 + a[2] ** 2];
+    if (chord < 1e-10 * half) return; // 시작과 끝이 겹쳐 원을 정할 수 없다
+    if (!(c > 2e-4 * chord) || !(c > 1e-7 * half)) return this.line(p, q, layer, color, group);
     this.e.push(p[0], p[1], p[2], q[0], q[1], q[2], m[0], m[1], m[2]);
     this.a.push(1);
     this.meta(layer, color, group);
@@ -100,10 +107,45 @@ export class GeometryBuilder {
     this.ec.push(color);
     this.eg.push(group);
   }
-  tri(a: Vec3, b: Vec3, c: Vec3, layer: number, color: number): void {
+  newOwner(): number {
+    return this.owners++;
+  }
+  /** 메시에서 되살린 모서리들 */
+  found(list: readonly FoundEdge[], at: (p: Vec3) => Vec3, layer: number, color: number): void {
+    const groups = new Map<number, number>();
+    for (const e of list) {
+      let g = -1;
+      if (e.group >= 0) {
+        g = groups.get(e.group) ?? this.newGroup();
+        groups.set(e.group, g);
+      }
+      const p = e.pts.map(at);
+      if (p.length === 3) this.arc(p[0]!, p[1]!, p[2]!, layer, color, g);
+      else this.line(p[0]!, p[1]!, layer, color, g);
+    }
+  }
+  /** 정확한 곡선 (at: 0~1 → 점). 직선·원호는 그대로, 나머지는 잘게 나눠 한 묶음으로 */
+  curve(at: (t: number) => Vec3, closed: boolean, classify: (p: readonly Vec3[]) => Vec3[] | null, layer: number, color: number, n = 48): void {
+    const spans = closed ? ([[0, 0.5], [0.5, 1]] as const) : ([[0, 1]] as const);
+    const parts = spans.map(([a, b]) => classify([0, 0.25, 0.5, 0.75, 1].map((t) => at(a + (b - a) * t))));
+    if (parts.every((p) => p)) {
+      const g = closed ? this.newGroup() : -1;
+      for (const p of parts) p!.length === 3 ? this.arc(p![0]!, p![1]!, p![2]!, layer, color, g) : this.line(p![0]!, p![1]!, layer, color, g);
+      return;
+    }
+    const g = this.newGroup();
+    let p = at(0);
+    for (let i = 1; i <= n; i++) {
+      const q = at(i / n);
+      this.line(p, q, layer, color, g);
+      p = q;
+    }
+  }
+  tri(a: Vec3, b: Vec3, c: Vec3, layer: number, color: number, owner = 0): void {
     this.t.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
     this.tl.push(layer);
     this.tc.push(color);
+    this.to.push(owner);
   }
   skip(kind: string, n = 1): void {
     this.skipped[kind] = (this.skipped[kind] ?? 0) + n;
@@ -119,6 +161,7 @@ export class GeometryBuilder {
       tris: Float64Array.from(this.t),
       triLayer: Uint16Array.from(this.tl),
       triColor: Uint32Array.from(this.tc),
+      triOwner: Uint32Array.from(this.to),
       texts: this.texts,
       solid,
       unitMm,

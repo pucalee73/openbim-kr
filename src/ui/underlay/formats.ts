@@ -1,7 +1,7 @@
 // 링크할 수 있는 파일 형식과 파일 고르기
 import type { UnderlayFormat } from '../../model/types';
 
-const EXT: Readonly<Record<string, UnderlayFormat>> = { dxf: 'dxf', dwg: 'dwg' };
+const EXT: Readonly<Record<string, UnderlayFormat>> = { dxf: 'dxf', dwg: 'dwg', '3dm': '3dm', ifc: 'ifc', step: 'step', stp: 'step' };
 
 /** 확장자로 형식을 안다. 모르면 null */
 export const underlayFormat = (name: string): UnderlayFormat | null => EXT[name.split('.').pop()!.toLowerCase()] ?? null;

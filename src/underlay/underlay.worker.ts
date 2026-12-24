@@ -14,7 +14,7 @@ self.onmessage = async (ev: MessageEvent<ReadRequest>) => {
   const { id, format, bytes } = ev.data;
   try {
     const g = await readUnderlay(format, bytes);
-    post.postMessage({ id, geometry: g }, [g.edges, g.arc, g.edgeLayer, g.edgeColor, g.edgeGroup, g.tris, g.triLayer, g.triColor].map((a) => a.buffer as ArrayBuffer));
+    post.postMessage({ id, geometry: g }, [g.edges, g.arc, g.edgeLayer, g.edgeColor, g.edgeGroup, g.tris, g.triLayer, g.triColor, g.triOwner].map((a) => a.buffer as ArrayBuffer));
   } catch (e) {
     post.postMessage({ id, error: e instanceof Error ? e.message : String(e), code: e instanceof UnderlayError ? e.code : 'damaged' });
   }

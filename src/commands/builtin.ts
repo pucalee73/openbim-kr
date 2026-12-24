@@ -867,7 +867,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 });
 
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
-export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg'];
+export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
 const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' } };
 
