@@ -30,6 +30,7 @@ const look = (page: Page, x: number, y: number, z: number, h: number) => page.ev
 const r2 = (v: any): any => (Array.isArray(v) ? v.map(r2) : typeof v === 'number' ? Math.round(v * 100) / 100 || 0 : v);
 
 test.beforeEach(async ({ page }) => {
+  page.on('filechooser', () => {}); // 파일 창 가로채기를 처음부터 켜 둔다 (기다리기 시작할 때 켜면 단축키가 먼저 눌려 놓칠 때가 있다)
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));

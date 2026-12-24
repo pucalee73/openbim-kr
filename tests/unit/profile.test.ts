@@ -194,14 +194,22 @@ describe('3D 모서리선: 꺾인 꼭짓점만 수직선', () => {
     expect(isSharpCorner(inward as never, 1)).toBe(true);
   });
 
-  it('원기둥 실루엣: 옆에서 보면 양쪽 가장자리 두 줄, 위에서 보면 없음', async () => {
+  it('원기둥 실루엣 후보: 옆에서 보면 양쪽 가장자리 두 줄, 위에서 보면 없음', async () => {
     const THREE = await import('three');
-    const { silhouetteCandidates, silhouetteSegments } = await import('../../src/ui/edgeLines');
+    const { silhouetteCandidates } = await import('../../src/ui/edgeLines');
+    // 화면에서는 그래픽 칩이 고른다(batchDraw의 silhouetteMaterial). 여기서는 같은 조건을 후보에 적용한다
+    const silhouettes = (c: Float32Array, d: readonly [number, number, number]) => {
+      let n = 0;
+      for (let i = 0; i < c.length; i += 12) {
+        const [s1, s2] = [6, 9].map((k) => c[i + k]! * d[0] + c[i + k + 1]! * d[1] + c[i + k + 2]! * d[2]) as [number, number];
+        if (s1 < 0 !== s2 < 0 && Math.max(Math.abs(s1), Math.abs(s2)) > 1e-3) n++;
+      }
+      return n;
+    };
     const geo = new THREE.CylinderGeometry(1000, 1000, 3000, 64, 1, false);
     const c = silhouetteCandidates(geo);
     expect(c.length).toBeGreaterThan(0);
-    const side = silhouetteSegments(c, new THREE.Vector3(0, 0, -1)); // 원기둥 축 = y, z 방향에서 봄
-    expect(side.length / 6).toBe(2);
-    expect(silhouetteSegments(c, new THREE.Vector3(0, -1, 0)).length).toBe(0);
+    expect(silhouettes(c, [0, 0, -1])).toBe(2); // 원기둥 축 = y, z 방향에서 봄
+    expect(silhouettes(c, [0, -1, 0])).toBe(0);
   });
 });

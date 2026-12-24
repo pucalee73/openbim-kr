@@ -58,7 +58,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     }
   }
 
-  const q = new ModelQuery(doc);
+  const q = ModelQuery.of(doc);
   const projects = q.all('project');
   if (projects.length !== 1) err('project.count', `프로젝트는 하나여야 함 (${projects.length}개)`);
   if (!q.get(doc.projectId, 'project')) err('project.missing', `projectId가 프로젝트를 가리키지 않음: ${doc.projectId}`);

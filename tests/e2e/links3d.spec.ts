@@ -27,6 +27,7 @@ const sketch = (page: Page) => page.evaluate(() => { const s = (window as any)._
 const look = (page: Page, theta: number, phi: number) => page.evaluate(([t, p]) => { const v = (window as any).__openbim.viewport; v.view.theta = t; v.view.phi = p; v.fit(); }, [theta, phi] as const);
 
 test.beforeEach(async ({ page }) => {
+  page.on('filechooser', () => {}); // 파일 창 가로채기를 처음부터 켜 둔다 (기다리기 시작할 때 켜면 단축키가 먼저 눌려 놓칠 때가 있다)
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
