@@ -288,7 +288,7 @@ export interface RefPlane {
 }
 
 /** 밑그림으로 걸 수 있는 파일 형식 */
-export type UnderlayFormat = 'dxf' | 'dwg' | '3dm' | 'ifc' | 'step';
+export type UnderlayFormat = 'dxf' | 'dwg' | '3dm' | 'ifc' | 'step' | 'pdf' | 'image' | 'mesh' | 'skp';
 
 /**
  * 링크 파일 (레빗 "링크"): 다른 프로그램의 2D·3D 파일을 밑그림으로 놓는다. 보고 스냅하고 선을 따올 뿐 편집하지 않는다.
@@ -314,6 +314,8 @@ export interface Underlay {
   readonly angle: number;
   /** 도면을 세워 입면으로 (파일의 Y축이 위로) */
   readonly upright?: true;
+  /** PDF의 몇 쪽 (없으면 1) */
+  readonly page?: number;
   /** 끈 도면층 */
   readonly hiddenLayers?: readonly string[];
   /** 안 보이게 */

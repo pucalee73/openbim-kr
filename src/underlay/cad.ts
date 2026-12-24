@@ -205,19 +205,7 @@ export function flattenCad(doc: CadDoc): UnderlayGeometry {
         return;
       }
       case 'fill': {
-        // 안에 든 경계는 구멍 (짝수 번째 깊이만 칠한다)
-        const loops = e.loops.map((l) => flattenBulges(l)).filter((l) => l.length > 2);
-        const area = (l: THREE.Vector2[]) => Math.abs(THREE.ShapeUtils.area(l));
-        const depth = loops.map((l) => loops.filter((k) => k !== l && area(k) > area(l) && inside(l[0]!, k)).length);
-        loops.forEach((l, i) => {
-          if (depth[i]! % 2) return;
-          const holes = loops.filter((k, j) => depth[j] === depth[i]! + 1 && inside(k[0]!, l));
-          const all = [l, ...holes].flat();
-          for (const [p, q, r] of THREE.ShapeUtils.triangulateShape(l, holes) as [number, number, number][]) {
-            const v = (j: number) => at(all[j]!.x, all[j]!.y);
-            b.tri(v(p), v(q), v(r), li, color);
-          }
-        });
+        addFill(b, e.loops.map((l) => flattenBulges(l)), at, li, color);
         return;
       }
     }
@@ -250,6 +238,22 @@ function flattenBulges(l: readonly (readonly [number, number, number, number])[]
   const [f, z] = [out[0], out.at(-1)];
   if (out.length > 1 && f!.distanceTo(z!) < 1e-9) out.pop();
   return out;
+}
+
+/** 닫힌 경계들 안을 칠한다. 안에 든 경계는 구멍 (짝수 번째 깊이만) */
+export function addFill(b: GeometryBuilder, list: readonly THREE.Vector2[][], at: (x: number, y: number) => Vec3, layer: number, color: number): void {
+  const loops = list.filter((l) => l.length > 2);
+  const area = loops.map((l) => Math.abs(THREE.ShapeUtils.area(l)));
+  const depth = loops.map((l, i) => loops.filter((k, j) => j !== i && area[j]! > area[i]! && inside(l[0]!, k)).length);
+  loops.forEach((l, i) => {
+    if (depth[i]! % 2) return;
+    const holes = loops.filter((k, j) => depth[j] === depth[i]! + 1 && inside(k[0]!, l));
+    const all = [l, ...holes].flat();
+    for (const [p, q, r] of THREE.ShapeUtils.triangulateShape(l, holes) as [number, number, number][]) {
+      const v = (j: number) => at(all[j]!.x, all[j]!.y);
+      b.tri(v(p), v(q), v(r), layer, color);
+    }
+  });
 }
 
 function inside(p: THREE.Vector2, l: readonly THREE.Vector2[]): boolean {

@@ -444,6 +444,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   if (op.op === 'rotate') out.push(checkbox(t('op.opt.copy'), opt.rotateCopy, (v) => ((opt.rotateCopy = v), changed()), 'opt-rotate-copy'), help(t('help.rotate')));
   if (op.op === 'workPlane' || op.op === 'pickFace') return [...out, ...planeChooser(op.op, planes, confirm)];
+  if (op.op === 'calibrate') return [...out, help(t('help.calibrate'))];
   if (op.op === 'refPlane') return [...out, help(t('help.refPlane'))];
   if (op.op === 'section' || op.op === 'elevation') {
     out.push(help(t(op.op === 'section' ? 'help.section' : 'help.elevation')));

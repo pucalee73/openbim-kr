@@ -69,7 +69,7 @@ export function meshEdges(pos: ArrayLike<number>, idx: ArrayLike<number>, weld: 
   const out: FoundEdge[] = [];
   const used = new Set<number>();
   const key = (a: number, b: number) => (a < b ? a * n + b : b * n + a);
-  let groups = 0;
+  const groups = { n: 0 };
   const walk = (a: number, b: number): number[] => {
     const c = [a, b];
     used.add(key(a, b));
@@ -83,46 +83,49 @@ export function meshEdges(pos: ArrayLike<number>, idx: ArrayLike<number>, weld: 
       c.push(r);
     }
   };
-  const emit = (c: number[]) => {
-    const closed = c.length > 3 && c[0] === c.at(-1);
-    let pts = c.map((i) => P[i]!);
-    if (closed) {
-      // 원 하나인가, 아니면 꺾인 자리를 시작으로
-      const m = pts.length - 1;
-      const h = m >> 1;
-      if (m >= 8 && onCircle(pts, 0, m, weld)) {
-        const g = groups++;
-        out.push({ pts: [pts[0]!, pts[h >> 1]!, pts[h]!], group: g }, { pts: [pts[h]!, pts[h + ((m - h) >> 1)]!, pts[0]!], group: g });
-        return;
-      }
-      const turn = (i: number) => dot(sub(pts[i]!, pts[(i + m - 1) % m]!), sub(pts[(i + 1) % m]!, pts[i]!)) / (len(sub(pts[i]!, pts[(i + m - 1) % m]!)) * len(sub(pts[(i + 1) % m]!, pts[i]!)));
-      let s = 0;
-      for (let i = 1; i < m; i++) if (turn(i) < turn(s)) s = i;
-      pts = [...pts.slice(s, m), ...pts.slice(0, s), pts[s]!];
-    }
-    let i = 0;
-    while (i < pts.length - 1) {
-      // 곧은 구간
-      let j = i + 1;
-      while (j + 1 < pts.length && straight(pts, i, j + 1, weld)) j++;
-      // 원호 구간 (조각 셋 이상)
-      let k = i + 3;
-      if (k < pts.length && onCircle(pts, i, k, weld)) {
-        while (k + 1 < pts.length && onCircle(pts, i, k + 1, weld)) k++;
-        if (len(sub(pts[k]!, pts[i]!)) < weld * 4) k = i + ((k - i) >> 1); // 한 바퀴 돈 것은 둘로
-        if (k > j) {
-          out.push({ pts: [pts[i]!, pts[(i + k) >> 1]!, pts[k]!], group: -1 });
-          i = k;
-          continue;
-        }
-      }
-      out.push({ pts: [pts[i]!, pts[j]!], group: -1 });
-      i = j;
-    }
-  };
-  for (const [a, nx] of adj) if (nx.length !== 2) for (const b of nx) if (!used.has(key(a, b))) emit(walk(a, b));
-  for (const [a, nx] of adj) for (const b of nx) if (!used.has(key(a, b))) emit(walk(a, b)); // 갈림길 없는 고리
+  for (const [a, nx] of adj) if (nx.length !== 2) for (const b of nx) if (!used.has(key(a, b))) pathEdges(walk(a, b).map((i) => P[i]!), weld, groups, out);
+  for (const [a, nx] of adj) for (const b of nx) if (!used.has(key(a, b))) pathEdges(walk(a, b).map((i) => P[i]!), weld, groups, out); // 갈림길 없는 고리
   return out;
+}
+
+/** 이어진 점들 → 직선·원호. 처음과 끝이 같으면 고리 */
+export function pathEdges(path: readonly Vec3[], weld: number, groups: { n: number }, out: FoundEdge[]): void {
+  let pts = path.filter((p, i) => !i || len(sub(p, path[i - 1]!)) > weld * 0.01);
+  if (pts.length < 2) return;
+  const closed = pts.length > 3 && len(sub(pts[0]!, pts.at(-1)!)) <= weld;
+  if (closed) {
+    // 원 하나인가, 아니면 꺾인 자리를 시작으로
+    const m = pts.length - 1;
+    const h = m >> 1;
+    if (m >= 8 && onCircle(pts, 0, m, weld)) {
+      const g = groups.n++;
+      out.push({ pts: [pts[0]!, pts[h >> 1]!, pts[h]!], group: g }, { pts: [pts[h]!, pts[h + ((m - h) >> 1)]!, pts[0]!], group: g });
+      return;
+    }
+    const turn = (i: number) => dot(sub(pts[i]!, pts[(i + m - 1) % m]!), sub(pts[(i + 1) % m]!, pts[i]!)) / (len(sub(pts[i]!, pts[(i + m - 1) % m]!)) * len(sub(pts[(i + 1) % m]!, pts[i]!)));
+    let s = 0;
+    for (let i = 1; i < m; i++) if (turn(i) < turn(s)) s = i;
+    pts = [...pts.slice(s, m), ...pts.slice(0, s), pts[s]!];
+  }
+  let i = 0;
+  while (i < pts.length - 1) {
+    // 곧은 구간
+    let j = i + 1;
+    while (j + 1 < pts.length && straight(pts, i, j + 1, weld)) j++;
+    // 원호 구간 (조각 셋 이상)
+    let k = i + 3;
+    if (k < pts.length && onCircle(pts, i, k, weld)) {
+      while (k + 1 < pts.length && onCircle(pts, i, k + 1, weld)) k++;
+      if (len(sub(pts[k]!, pts[i]!)) < weld * 4) k = i + ((k - i) >> 1); // 한 바퀴 돈 것은 둘로
+      if (k > j) {
+        out.push({ pts: [pts[i]!, pts[(i + k) >> 1]!, pts[k]!], group: -1 });
+        i = k;
+        continue;
+      }
+    }
+    out.push({ pts: [pts[i]!, pts[j]!], group: -1 });
+    i = j;
+  }
 }
 
 function straight(p: readonly Vec3[], i: number, j: number, tol: number): boolean {
