@@ -12,7 +12,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Element, Level, ModelDoc, ParamValue, Path3D, Point3, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
@@ -20,13 +20,13 @@ import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog, safeName } from './ifcDialog';
-import { ModelView, type ExtrusionShape } from './modelView';
+import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
 import { SectionBox, type ClipState } from './sectionBox';
 import { Dock } from './dock';
 import { ProjectBrowser } from './projectBrowser';
 import { InPlaceEditor, type DraftForm, type FormChange, type NewForm } from './inPlace/inPlaceEditor';
 import { OcctKernelClient } from '../geometry/kernelClient';
-import { checkRevolve, elementForms, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
+import { checkRevolve, elementForms, elementPart, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
@@ -54,6 +54,7 @@ import { UnderlayView, type UnderlayStatus } from './underlay/underlayView';
 import { defaultBase } from '../underlay/place';
 import { UnderlayError, type UnderlayGeometry } from '../underlay/types';
 import { FacePicker } from './facePicker';
+import { PartBar } from './partBar';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -147,6 +148,7 @@ export class App {
   private readonly dock: Dock;
   private readonly browser: ProjectBrowser;
   private vpHost!: HTMLElement;
+  private partBar!: PartBar;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -258,6 +260,10 @@ export class App {
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
     new ViewCube(this.viewport, vpHost);
+    this.partBar = new PartBar(vpHost, (c) => {
+      const v = this.activeView();
+      if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
+    });
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
     this.under.onChange = (id) => {
@@ -822,6 +828,7 @@ export class App {
       editLevel: (id, change) => this.run({ command: 'level.edit', args: { levelId: id, ...change } }),
       deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
       setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
+      setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
       activeView: this.shownView(),
       openView: this.sectionSel ? () => this.openView(this.sectionSel!) : null,
@@ -851,9 +858,9 @@ export class App {
         : this.refSel
         ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : el
-        ? elementProps(el, q, this.registry, act, kr ? { volume: kr.volume, solids: kr.solids } : simpleSolid(el, this.registry))
+        ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry))
         : this.selection.length > 1
-          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean))
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), this.registry, act)
           : projectProps(q, act);
     if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
@@ -1051,6 +1058,7 @@ export class App {
         elementSnapPoints: () => this.elementSnapPoints(editId),
         elementEdges: () => this.elementEdges(editId),
         nearEdges: (px) => this.underlayEdges(px, null),
+        newPart: () => this.newPart(),
         opActive: () => !!this.op,
         changed: () => this.refresh(),
       },
@@ -1078,7 +1086,7 @@ export class App {
     const out: Point2[] = [];
     for (const el of this.store.query().all('element')) {
       if (el.id === except) continue;
-      for (const f of elementForms(el, this.registry)) {
+      for (const f of this.modelView.formsOf(el)) {
         if (!isExtrusionSolid(f)) {
           out.push(...formKeyPoints(f).map((p): Point2 => [p[0], p[1]]));
           continue;
@@ -1096,6 +1104,7 @@ export class App {
     const out: PickEdge[] = [];
     for (const el of this.store.query().all('element')) {
       if (el.id === except) continue;
+      if (!this.modelView.isShown(el.id)) continue;
       if (this.modelView.kernelResult(el.id)) {
         // 불리언·회전·스윕: 보이는 그대로의 수평 모서리
         out.push(...flatEdges(this.modelView.edgesOf(el.id)));
@@ -1180,11 +1189,12 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
-    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
+    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,
       baseZ: level.elevation + baseOffset,
       baseOffset,
+      ...(el ? { part: elementPart(el, this.registry) } : {}),
       editing: el && el.recipe.kind === 'inPlace' ? { id: el.id, name: el.name, forms: el.recipe.forms } : undefined,
     });
     if (el) this.modelView.setVisible(el.id, false);
@@ -1996,7 +2006,7 @@ export class App {
       } else out.push(...formKeyPoints(f).map((p): Vec3 => [p[0], p[1], p[2] + z]));
     };
     const q = this.store.query();
-    for (const el of q.all('element')) if (el.id !== exceptEl) for (const f of elementForms(el, this.registry)) add(f, q.baseZ(el, this.registry));
+    for (const el of q.all('element')) if (el.id !== exceptEl) for (const f of this.modelView.formsOf(el)) add(f, q.baseZ(el, this.registry));
     for (const f of this.inPlace?.forms ?? []) if (f.id !== exceptForm) add(solidForm(f), this.inPlace!.setup.baseZ);
     return out;
   }
@@ -2198,7 +2208,7 @@ export class App {
         const out: [number, number, number][] = [[0, 0, 0]];
         const q = this.store.query();
         for (const el of q.all('element')) {
-          for (const f of elementForms(el, this.registry)) for (const p of formKeyPoints(f)) out.push([p[0], p[1], p[2] + q.baseZ(el, this.registry)]);
+          for (const f of this.modelView.formsOf(el)) for (const p of formKeyPoints(f)) out.push([p[0], p[1], p[2] + q.baseZ(el, this.registry)]);
           for (const s of this.modelView.shapesOf(el.id)) {
             for (const v of [s.loop, ...s.holes].flat()) out.push([v[0], v[1], s.baseZ], [v[0], v[1], s.baseZ + s.height]);
           }
@@ -2495,6 +2505,7 @@ export class App {
   private applyView(): void {
     const v = this.activeView();
     const q = this.store.query();
+    this.applyPartFilter(v);
     let state: ClipState = { kind: 'off' };
     if (v?.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -2530,6 +2541,23 @@ export class App {
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null);
+  }
+
+  /** 열린 뷰의 구성 필터: 가려진 요소는 고른 것에서 뺀다 */
+  private applyPartFilter(v: View | undefined): void {
+    this.partBar.sync(v);
+    if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
+    const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
+    if (!hidden.length) return;
+    this.selection = this.selection.filter((id) => !hidden.includes(id));
+    this.modelView.setSelected(this.selection);
+    this.toast(tf('msg.partHidden', { n: hidden.length }));
+  }
+
+  /** 지금 뷰에서 새로 만드는 요소의 구성: 필터가 있으면 보이는 것으로 (그리자마자 사라지지 않게) */
+  private newPart(): PartRole | undefined {
+    const show = this.activeView()?.showParts;
+    return !show || show.includes('none') ? undefined : show[0];
   }
 
   /** 단면도·입면도가 열려 있으면 그 면 */
@@ -2888,6 +2916,12 @@ const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly 
   left: [Math.PI, 0],
   top: [-Math.PI / 2, Math.PI / 2 - 1e-4],
 };
+
+const kernelInfo = (rs: readonly PartResult[]): KernelInfo => ({
+  volume: rs.reduce((n, r) => n + r.result.volume, 0),
+  solids: rs.reduce((n, r) => n + r.result.solids, 0),
+  parts: rs.map((r) => ({ part: r.part, volume: r.result.volume })),
+});
 
 /** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
 function simpleSolid(el: Element, registry: ParameterRegistry): KernelInfo | null {

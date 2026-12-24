@@ -5,7 +5,8 @@ import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion
 import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat } from '../model/types';
+import { PART_ROLES, type PartRole } from '../model/types';
+import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -49,6 +50,7 @@ const threePointsUnlessArcs: JsonSchema = {
   then: { properties: { profile: { type: 'array', minItems: 3 } } },
 };
 const nonBlank: JsonSchema = { type: 'string', pattern: '\\S' };
+const part: JsonSchema = { enum: PART_ROLES };
 const paramValue: JsonSchema = { type: ['number', 'string', 'boolean', 'null'] };
 
 // ── 익스트루전 만들기 ──
@@ -62,6 +64,8 @@ export interface ExtrusionCreateArgs {
   height: number;
   baseOffset?: number;
   name?: string;
+  /** 구성 (기본 구분없음) */
+  part?: PartRole;
 }
 
 export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: GlobalId }>({
@@ -80,6 +84,7 @@ export const extrusionCreate = defineCommand<ExtrusionCreateArgs, { elementId: G
       height: positiveLength,
       baseOffset: { type: 'number' },
       name: nonBlank,
+      part,
     },
     required: ['levelId', 'profile', 'height'],
     ...threePointsUnlessArcs,
@@ -102,6 +107,8 @@ export interface ExtrusionCreateManyArgs {
   height: number;
   baseOffset?: number;
   name?: string;
+  /** 구성 (기본 구분없음) */
+  part?: PartRole;
 }
 
 export const extrusionCreateMany = defineCommand<ExtrusionCreateManyArgs, { elementIds: GlobalId[] }>({
@@ -128,6 +135,7 @@ export const extrusionCreateMany = defineCommand<ExtrusionCreateManyArgs, { elem
       height: positiveLength,
       baseOffset: { type: 'number' },
       name: nonBlank,
+      part,
     },
     required: ['levelId', 'profiles', 'height'],
     additionalProperties: false,
@@ -232,6 +240,27 @@ export const paramsSet = defineCommand<ParamsSetArgs, null>({
     // 범위·클래스·자료형 검사는 트랜잭션 확정 전 validateModel이 맡는다.
     tx.put({ ...target, params });
     return null;
+  },
+});
+
+// ── 구성 바꾸기 (여러 요소) ──
+export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }, { elementIds: GlobalId[] }>({
+  name: 'elements.setPart',
+  termKey: 'command.elements.setPart',
+  description:
+    '요소들의 구성을 정한다: structure(구조), interior(내부마감), exterior(외부마감), none(구분없음). 모델 인플레이스는 구성을 따로 정한 형상만 빼고 이 값을 따른다(형상마다는 inPlace.edit의 forms[].part).',
+  argsSchema: {
+    type: 'object',
+    properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, part },
+    required: ['ids', 'part'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    for (const el of elementsOf(tx, args.ids)) {
+      const { part: _old, ...params } = el.params;
+      tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
+    }
+    return { elementIds: args.ids };
   },
 });
 
@@ -463,7 +492,7 @@ const path3d: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
-const formBase = { id: globalId, void: { type: 'boolean' }, profile, arcs, holes };
+const formBase = { id: globalId, void: { type: 'boolean' }, part, profile, arcs, holes };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,
@@ -488,16 +517,17 @@ export interface InPlaceCreateArgs {
   forms: InPlaceFormInput[];
   baseOffset?: number;
   name?: string;
+  part?: PartRole;
 }
 
 export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: GlobalId }>({
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 구성이 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구성, forms[].part: 그 형상만 다르게. 겹치면 구조가 이김. 보이드의 part는 그 구성만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
-    properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank },
+    properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank, part },
     required: ['levelId', 'forms'],
     additionalProperties: false,
   },
@@ -810,13 +840,27 @@ export interface ViewEditArgs {
   depth?: number;
   /** 입면도: 바라보는 방향 (도, +X에서 반시계, 90 = 정면도) */
   angle?: number;
+  /** 구성 필터: 이 구성만 보인다. null이거나 비었거나 넷 다면 모두 */
+  showParts?: PartRole[] | null;
+  /** 필터로 끈 구성을 흐리게 */
+  dimOthers?: boolean;
+}
+
+/** 구성 필터 바꾸기. 모두 보이면 필터가 없는 것 */
+function withFilter(v: View, args: Pick<ViewEditArgs, 'showParts' | 'dimOthers'>): View {
+  if (args.showParts === undefined && args.dimOthers === undefined) return v;
+  const { showParts: oldShow, dimOthers: oldDim, ...rest } = v;
+  const want = args.showParts === undefined ? oldShow : args.showParts;
+  const show = PART_ROLES.filter((p) => want?.includes(p));
+  const on = show.length > 0 && show.length < PART_ROLES.length;
+  return { ...rest, ...(on ? { showParts: show } : {}), ...((args.dimOthers ?? oldDim) ? { dimOthers: true as const } : {}) } as View;
 }
 
 export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구성 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 구성을 숨기지 않고 흐리게). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -828,14 +872,17 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       line: twoPoints,
       depth: { type: 'number' },
       angle: { type: 'number' },
+      showParts: { oneOf: [{ type: 'null' }, { type: 'array', items: part }] },
+      dimOthers: { type: 'boolean' },
     },
     required: ['viewId'],
     minProperties: 2,
     additionalProperties: false,
   },
   run(args, { tx }) {
-    const v = tx.get(args.viewId, 'view');
-    if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
+    const old = tx.get(args.viewId, 'view');
+    if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
+    const v = withFilter(old, args);
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
@@ -963,6 +1010,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   elementsMirror,
   elementsRotate,
   paramsSet,
+  elementsSetPart,
   entityRename,
   elementsDelete,
   inPlaceCreate,

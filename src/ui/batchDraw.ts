@@ -37,10 +37,18 @@ export class BatchDraw {
   private readonly edgeMat = new THREE.LineBasicMaterial({ vertexColors: true });
   private readonly outlineMat = silhouetteMaterial();
 
-  constructor(scene: THREE.Scene) {
+  /** @param faded 흐리게: 구성 필터로 끈 것. 다른 요소를 가리지 않는다 */
+  constructor(scene: THREE.Scene, private readonly faded = false) {
     scene.add(this.group);
+    if (faded) {
+      for (const [m, opacity] of [[this.faceMat, 0.1], [this.edgeMat, 0.22], [this.outlineMat, 0.22]] as const) Object.assign(m, { transparent: true, opacity, depthWrite: false });
+    }
     // 그리기 직전 (화면 갱신과 화면 저장 모두)
-    scene.onBeforeRender = () => this.flush();
+    const before = scene.onBeforeRender;
+    scene.onBeforeRender = (...a) => {
+      before.apply(scene, a);
+      this.flush();
+    };
   }
 
   set(id: string, mesh: THREE.Mesh, selected: boolean): void {
@@ -108,13 +116,13 @@ export class BatchDraw {
     for (const b of this.batches) {
       if (!b.dirty) continue;
       b.dirty = false;
-      build(b);
+      build(b, this.faded);
     }
   }
 }
 
-function build(b: Batch): void {
-  const list = [...b.items].filter((it) => it.mesh.visible && it.verts);
+function build(b: Batch, faded: boolean): void {
+  const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts);
   const edgeOf = (it: Item) => (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => it.mesh.userData.silCands as Float32Array | undefined;
   let [nv, ni, ne, ns] = [0, 0, 0, 0];

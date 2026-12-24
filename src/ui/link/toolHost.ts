@@ -2,7 +2,8 @@
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
-import { elementForms } from '../../model/forms';
+import { mergeResults } from '../../geometry/kernel';
+import { elementPart, elementParts } from '../../model/forms';
 import type { GlobalId } from '../../model/globalId';
 import type { Element } from '../../model/types';
 import type { App } from '../app';
@@ -97,9 +98,12 @@ export class ToolHost {
     const q = this.app.store.query();
     const registry = this.app.store.registry;
     const baseZ = q.baseZ(el, registry);
-    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, levelId: q.levelOf(el.id)?.id };
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, part: elementPart(el, registry), levelId: q.levelOf(el.id)?.id };
     try {
-      const r = await this.app.kernel.build({ forms: elementForms(el, registry) });
+      const parts = elementParts(el, registry);
+      const rs = await Promise.all(parts.map((p) => this.app.kernel.build({ forms: p.forms })));
+      const r = mergeResults(rs);
+      const m3 = (v: number) => Math.round(v / 1e3) / 1e6;
       const lo = [Infinity, Infinity, Infinity];
       const hi = [-Infinity, -Infinity, -Infinity];
       r.positions.forEach((v, i) => {
@@ -111,7 +115,8 @@ export class ToolHost {
       return {
         ...base,
         ...(r.positions.length ? { bbox: { min: at(lo), max: at(hi) } } : {}),
-        volumeM3: Math.round(r.volume / 1e3) / 1e6,
+        volumeM3: m3(r.volume),
+        ...(parts.length > 1 ? { volumeM3ByPart: Object.fromEntries(parts.map((p, i) => [p.part, m3(rs[i]!.volume)])) } : {}),
         ...(r.solids !== 1 ? { separateSolids: r.solids } : {}),
         ...(r.valid ? {} : { warning: '형상이 스스로 교차함. 단면을 줄이거나 경로를 고칠 것' }),
       };

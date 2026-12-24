@@ -1,8 +1,13 @@
 // IFC 내보내기에 필요한 커널 결과: 인플레이스의 체적·높이 범위, 스윕 형상의 메시.
 import type { GeometryKernel, SolidForm, SolidResult } from '../geometry/kernel';
 import type { SolidMesh } from './exportExtrusions';
+import { elementParts } from '../model/forms';
+import type { ParameterRegistry } from '../model/parameters';
+import type { Element } from '../model/types';
 
 export interface ElementSolids {
+  /** 구성이 섞인 요소: 구성마다 (elementParts와 같은 순서) */
+  readonly parts?: readonly ElementSolids[];
   /** mm³ */
   readonly volume: number;
   /** 요소 기준면에서 아래·위 높이 (mm) */
@@ -26,4 +31,10 @@ export async function elementSolids(kernel: GeometryKernel, forms: readonly Soli
   const curved = forms.some((f) => f.kind !== undefined);
   const mesh = forms.length > 1 && needsMesh(forms) && whole.indices.length ? { mesh: whole } : {};
   return { volume: whole.volume, ...(curved ? { zRange: whole.zRange ?? undefined, sweepMeshes: parts } : {}), ...mesh };
+}
+
+/** 요소 하나: 구성이 섞였으면 구성마다 따로 */
+export async function solidsOf(kernel: GeometryKernel, el: Element, registry: ParameterRegistry): Promise<ElementSolids> {
+  const parts = await Promise.all(elementParts(el, registry).map((p) => elementSolids(kernel, p.forms)));
+  return parts.length === 1 ? parts[0]! : { volume: parts.reduce((n, p) => n + p.volume, 0), parts };
 }

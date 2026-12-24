@@ -236,3 +236,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .p3edge { display: flex; justify-content: space-between; align-items: center; padding: 1px 6px 1px 36px; color: var(--muted); font-size: 11px; }
 .ibtn { border: none; background: none; color: var(--muted); cursor: pointer; font: inherit; width: 22px; padding: 2px 0; border-radius: 3px; }
 .ibtn:hover { background: var(--accent-bg); color: var(--accent); }
+/* 구성 필터 */
+.part-bar { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; background: #fffffff0; border: 1px solid #cfd6dd; border-radius: 6px; z-index: 5; }
+.part-chip { font: inherit; font-size: 12px; line-height: 20px; padding: 1px 9px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; white-space: nowrap; }
+.part-chip:hover { background: #eef4fc; }
+.part-chip.on { background: var(--accent); color: #fff; }
+.part-chip.part-dim { margin-left: 4px; color: var(--muted); }
+.part-chip.part-dim.on { background: #e3edf9; color: #1f6fd1; }

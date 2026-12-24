@@ -57,6 +57,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   2: (doc) => doc,
   // 4: 링크 파일이 생김
   3: (doc) => doc,
+  // 5: 구성 속성과 뷰의 구성 필터가 생김 (없으면 구분없음·모두 보기)
+  4: (doc) => doc,
 };
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {

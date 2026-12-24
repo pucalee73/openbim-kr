@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 4;
+export const MODEL_VERSION = 5;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -77,6 +77,13 @@ export interface Profile extends ProfileRing {
 }
 
 /** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */
+/**
+ * 구성 (결정사항 2026-12-25): 구조 · 내부마감 · 외부마감 · 구분없음. 모든 요소가 하나를 갖고(파라미터 part),
+ * 모델 인플레이스는 형상마다 다르게 줄 수 있다. 순서 = 겹칠 때 이기는 순서(구조가 마감을 파낸다)와 화면에 늘어놓는 순서.
+ */
+export const PART_ROLES = ['structure', 'interior', 'exterior', 'none'] as const;
+export type PartRole = (typeof PART_ROLES)[number];
+
 export interface ExtrusionRecipe {
   readonly kind: 'extrusion';
   readonly profile: Profile;
@@ -93,6 +100,8 @@ interface FormBase {
   readonly id: GlobalId;
   /** 보이드면 true (없으면 솔리드) */
   readonly void?: true;
+  /** 구성. 솔리드: 없으면 요소의 구성을 따름. 보이드: 없으면 모든 구성을 자르고, 있으면 그 구성만 자름 */
+  readonly part?: PartRole;
   readonly profile: Profile;
 }
 
@@ -232,6 +241,10 @@ interface ViewBase {
   readonly kind: 'view';
   readonly id: GlobalId;
   readonly name: string;
+  /** 구성 필터: 이 구성만 보인다 (없으면 모두) */
+  readonly showParts?: readonly PartRole[];
+  /** 필터로 끈 구성을 숨기지 않고 흐리게 */
+  readonly dimOthers?: true;
 }
 
 /** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */

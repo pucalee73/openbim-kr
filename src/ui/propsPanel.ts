@@ -6,12 +6,14 @@ import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
+import { elementPart } from '../model/forms';
+import { PART_ROLES, type PartRole } from '../model/types';
 import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
-import type { FormChange, InPlaceEditor } from './inPlace/inPlaceEditor';
+import type { FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
 import type { EdgePicker } from './edgePicker';
 import type { FacePicker } from './facePicker';
 import { refPlaneToWork } from '../geometry/workPlane';
@@ -35,6 +37,7 @@ export interface PropsActions {
   editLevel(id: GlobalId, change: { name?: string; elevation?: number }): void;
   deleteLevel(id: GlobalId): void;
   setElementLevel(ids: GlobalId[], levelId: GlobalId): void;
+  setPart(ids: GlobalId[], part: PartRole): void;
   /** 뷰 */
   readonly activeView: View | undefined;
   editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number }): void;
@@ -55,17 +58,36 @@ export type SketchParamKey = 'height' | 'baseOffset' | 'sides' | 'offset' | 'fil
 export interface KernelInfo {
   readonly volume: number | null;
   readonly solids: number | null;
+  /** 구성마다의 체적 */
+  readonly parts?: readonly PartVolume[];
 }
 
 const kernelVolumeText = (k: KernelInfo | null | undefined): string =>
   !k || k.volume === null ? t('props.kernelPending') : k.solids === 0 ? t('props.kernelGone') : k.solids && k.solids > 1 ? tf('props.kernelParts', { v: (k.volume / 1e9).toFixed(4), n: k.solids }) : `${(k.volume / 1e9).toFixed(4)} m³`;
+
+/** 구성이 섞였을 때 구성마다의 체적 */
+const partVolumeRows = (parts: readonly PartVolume[] | undefined, id: string): HTMLElement[] =>
+  (parts?.length ?? 0) > 1 ? parts!.map((p) => row(`　${tf('part.volumeOf', { name: t(`part.${p.part}`) })}`, ro(`${(p.volume / 1e9).toFixed(4)} m³`), `${id}-${p.part}`)) : [];
+
+/** 구성 고르기. value가 null이면 first(따름·여러 값)가 골라져 있다 */
+function partSelect(value: PartRole | null, onChange: (p: PartRole | null) => void, testid: string, first?: { readonly text: string; readonly disabled?: boolean }, label = (p: PartRole) => t(`part.${p}`)): HTMLSelectElement {
+  const el = h('select', { 'data-testid': testid, class: 'lsel' });
+  if (first) el.append(h('option', { value: '', text: first.text, selected: value === null, disabled: first.disabled }));
+  for (const p of PART_ROLES) el.append(h('option', { value: p, text: label(p), selected: p === value }));
+  el.addEventListener('change', () => {
+    onChange((el.value || null) as PartRole | null);
+    el.blur();
+  });
+  return el;
+}
 
 /** 모델 인플레이스 편집 모드 */
 export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: ip.editingId ? `${t('props.inPlaceEditing')} — ${ip.setup.editing!.name}` : t('props.inPlace') })];
   const s = ip.forms.filter((f) => !f.void).length;
   out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: ip.forms.length - s })), 'prop-ip-forms'));
-  out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'));
+  out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'), ...partVolumeRows(ip.partVolumes, 'prop-ip-volume'));
+  out.push(row(t('part.elementDefault'), ro(t(`part.${ip.part}`)), 'prop-ip-part'));
   const planeRow: HTMLElement[] = [ro(act.planeLabel ?? tf('props.workPlane.value', { name: ip.setup.levelName, z: fmtS(ip.setup.baseZ) }))];
   if (act.planeLabel) {
     const b = h('button', { class: 'ibtn', text: '×', title: t('props.workPlane.reset'), 'data-testid': 'ip-plane-reset' });
@@ -83,6 +105,8 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
       kind.blur();
     });
     out.push(row(t('props.formKind'), kind));
+    const all = f.void ? t('part.voidAll') : tf('part.follow', { name: t(`part.${ip.part}`) });
+    out.push(row(t('param.part'), partSelect(f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: t(`part.${p}`) }) : undefined)));
     out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined || f.kind === 'extrude') {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
@@ -99,6 +123,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, act: PropsActions): HTMLEl
       if (ip.badForm()?.id === f.id) out.push(h('div', { class: 'help warn', 'data-testid': 'prop-form-bad', text: t('msg.formInvalid') }));
     }
   }
+  if (f) out.push(help(t('help.part.form')));
   out.push(help(t('help.inPlace')));
   return out;
 }
@@ -260,10 +285,12 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
   const type = q.typeOf(el.id);
   out.push(row(t('props.type'), ro(type?.name ?? t('props.none'))));
   out.push(row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)?.id ?? null, (id) => act.setElementLevel([el.id], id), 'prop-level')));
+  out.push(row(t('param.part'), partSelect(elementPart(el, registry), (p) => p && act.setPart([el.id], p), 'prop-part')));
+  if (r.kind === 'inPlace' && r.forms.some((f) => f.part)) out.push(help(t('help.part.mixed')));
   const derived = q.derived(el, registry);
   const groups: ParamGroup[] = ['constraints', 'dimensions', 'identity'];
   for (const g of groups) {
-    const defs = registry.forClass(el.ifcClass, 'instance', r.kind).filter((d) => d.group === g);
+    const defs = registry.forClass(el.ifcClass, 'instance', r.kind).filter((d) => d.group === g && d.key !== 'part'); // 구성은 위에
     if (!defs.length) continue;
     out.push(sec(t(`group.${g}` as TermKey)));
     for (const d of defs) {
@@ -280,6 +307,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
               ? `${(derived.volume / 1e9).toFixed(4)} m³`
               : '';
         out.push(row(label, ro(v), `prop-${d.key}`));
+        if (d.key === 'volume') out.push(...partVolumeRows(kernel?.parts, 'prop-volume'));
         continue;
       }
       const value = registry.valueOf(el.params, d.key);
@@ -384,9 +412,12 @@ function levelList(q: ModelQuery, act: PropsActions): HTMLElement[] {
 }
 
 /** 여러 요소를 골랐을 때 */
-export function multiProps(els: readonly Element[]): HTMLElement[] {
+export function multiProps(els: readonly Element[], registry: ParameterRegistry, act: PropsActions): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.multi', { n: els.length }) })];
   out.push(row(t('props.elementCount'), ro(tf('props.count', { n: els.length })), 'prop-selection-count'));
+  const parts = new Set(els.map((e) => elementPart(e, registry)));
+  const one = parts.size === 1 ? [...parts][0]! : null;
+  out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
   els.slice(0, 12).forEach((e, i) => out.push(row(String(i + 1), ro(e.name))));
   if (els.length > 12) out.push(row('…', ro(tf('props.count', { n: els.length - 12 }))));
   out.push(help(t('help.multi')));

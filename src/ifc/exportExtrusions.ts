@@ -1,8 +1,9 @@
 // STEP 01 프로토타입의 IFC4 내보내기를 옮긴 것.
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
-import { newGlobalId, type GlobalId } from '../model/globalId';
+import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
-import type { Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
+import type { PartRole, Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
+import { t } from '../i18n';
 import type { ExtrusionSolid, PlaneExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
 import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
 import { stepLength, stepReal, stepString } from './step';
@@ -14,9 +15,25 @@ export interface SolidMesh {
   readonly indices: Uint32Array;
 }
 
+/** 형상 한 벌: 요소 전체, 또는 구성이 섞인 요소의 한 구성 */
+export interface BodyInput {
+  forms: readonly SolidForm[];
+  sweepMeshes?: readonly (SolidMesh | undefined)[];
+  mesh?: SolidMesh;
+  zRange?: readonly [number, number];
+  volume?: number;
+}
+
 export interface ExtrusionInput {
   globalId?: GlobalId;
   name: string;
+  /** 구성 (OpenBIM_Identity.Composition). 구분없음이면 쓰지 않는다 */
+  part?: PartRole;
+  /**
+   * 구성이 섞인 모델 인플레이스: 구성마다 IfcBuildingElementPart로 쓰고 요소가 그것을 모은다(IfcRelAggregates).
+   * 있으면 요소 자체의 형상은 쓰지 않는다
+   */
+  parts?: readonly (BodyInput & { readonly part: PartRole })[];
   /** 반시계 방향 닫힌 프로파일 꼭짓점 (마지막 점은 첫 점과 다르게) */
   profile: readonly Point2[];
   /** 호 변 (시작·중간·끝 세 점). 있으면 IfcIndexedPolyCurve로 쓴다 */
@@ -176,16 +193,16 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     return E(`IFCTRIANGULATEDFACESET(${E(`IFCCARTESIANPOINTLIST3D((${coords.join(',')}))`)},$,.T.,(${faces.join(',')}),$)`);
   };
 
-  for (const el of elements) {
-    const st = storeyOf(el.levelId);
-    const forms: readonly SolidForm[] = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
+  /** 형상 한 벌 → IfcProductDefinitionShape */
+  const bodyShape = (el: BodyInput, name: string): string => {
+    const { forms } = el;
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
     const items = whole ? [] : forms.map((f, i) => {
       if (f.kind === 'revolve') return revolved(f);
       if (f.kind === 'extrude') return planeExtruded(f);
       if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
-      if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${el.name}`);
+      if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${name}`);
       return faceSet(mesh);
     });
     const solids = items.filter((_, i) => !forms[i]!.void);
@@ -198,33 +215,65 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${style}),$)`);
     const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
-    const shape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
+    return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
+  };
+  const quantitySet = (product: string, qs: readonly string[]) => {
+    if (!qs.length) return;
+    const quantities = E(`IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${qs.join(',')}))`);
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${product}),${quantities})`);
+  };
+  /** 인플레이스: 높이 = 형상들의 위·아래 범위, 체적 = 형상 커널의 불리언 결과 */
+  const bodyQuantities = (el: BodyInput): string[] => {
+    const spans = el.forms.filter((f): f is ExtrusionSolid => f.kind === undefined);
+    const range = el.zRange ?? (spans.length === el.forms.length ? [Math.min(...spans.map((f) => f.z0)), Math.max(...spans.map((f) => f.z1))] : null);
+    return [
+      ...(range ? [E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(range[1]! - range[0]!)},$)`)] : []),
+      ...(el.volume !== undefined ? [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)] : []),
+    ];
+  };
+  /** 구성마다 속성 묶음 하나를 여러 부재가 함께 쓴다 */
+  const composed = new Map<PartRole, string[]>();
+  const compose = (product: string, part?: PartRole) => {
+    if (part && part !== 'none') composed.set(part, [...(composed.get(part) ?? []), product]);
+  };
+
+  for (const el of elements) {
+    const st = storeyOf(el.levelId);
     const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
-    const proxy = E(
-      `IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`,
-    );
-    const qs: string[] = [];
-    if (!el.forms) {
-      const area = Math.abs(profileArea({ outer: el.profile, arcs: el.arcs, holes: el.holes })) / 1e6; // m² (호 포함 정확값, 구멍 뺀 순면적)
-      qs.push(
-        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(el.height)},$)`),
-        E(`IFCQUANTITYAREA('FootprintArea',$,$,${stepReal(area)},$)`),
-        E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal((area * el.height) / 1000)},$)`),
-      );
-    } else {
-      // 인플레이스: 높이 = 형상들의 위·아래 범위, 체적 = 형상 커널의 불리언 결과
-      const spans = forms.filter((f): f is ExtrusionSolid => f.kind === undefined);
-      const range = el.zRange ?? (spans.length === forms.length ? [Math.min(...spans.map((f) => f.z0)), Math.max(...spans.map((f) => f.z1))] : null);
-      if (range) qs.push(E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(range[1]! - range[0]!)},$)`));
-      if (el.volume !== undefined) qs.push(E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`));
-    }
-    if (!qs.length) {
+    const proxyOf = (shape: string) => E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);
+    if (el.parts) {
+      const proxy = proxyOf('$');
+      const parts = el.parts.map((p) => {
+        const name = `${el.name} - ${t(`part.${p.part}`)}`;
+        const id = el.globalId ? derivedGlobalId(el.globalId, p.part) : undefined;
+        const ref = E(`IFCBUILDINGELEMENTPART(${G(id)},$,${stepString(name)},$,${stepString(t(`part.${p.part}`))},${placement(elPl)},${bodyShape(p, name)},$,.USERDEFINED.)`);
+        quantitySet(ref, bodyQuantities(p));
+        compose(ref, p.part);
+        return ref;
+      });
+      E(`IFCRELAGGREGATES(${G()},$,$,$,${proxy},(${parts.join(',')}))`);
+      if (el.volume !== undefined) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
       st.products.push(proxy);
       continue;
     }
-    const quantities = E(`IFCELEMENTQUANTITY(${G()},$,'OpenBIM_BaseQuantities',$,$,(${qs.join(',')}))`);
-    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${proxy}),${quantities})`);
+    const forms: readonly SolidForm[] = el.forms ?? [{ void: false, profile: { outer: el.profile, arcs: el.arcs, holes: el.holes }, z0: 0, z1: el.height }];
+    const proxy = proxyOf(bodyShape({ ...el, forms }, el.name));
+    if (el.forms) quantitySet(proxy, bodyQuantities({ ...el, forms }));
+    else {
+      const area = Math.abs(profileArea({ outer: el.profile, arcs: el.arcs, holes: el.holes })) / 1e6; // m² (호 포함 정확값, 구멍 뺀 순면적)
+      quantitySet(proxy, [
+        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(el.height)},$)`),
+        E(`IFCQUANTITYAREA('FootprintArea',$,$,${stepReal(area)},$)`),
+        E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal((area * el.height) / 1000)},$)`),
+      ]);
+    }
+    compose(proxy, el.part);
     st.products.push(proxy);
+  }
+  for (const [part, products] of composed) {
+    const value = E(`IFCPROPERTYSINGLEVALUE('Composition',$,IFCLABEL('${part.toUpperCase()}'),$)`);
+    const pset = E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Identity',$,(${value}))`);
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${products.join(',')}),${pset})`);
   }
   for (const s of storeys) {
     if (s.products.length) E(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${s.products.join(',')}),${s.ref})`);
