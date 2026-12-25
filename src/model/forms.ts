@@ -17,10 +17,14 @@ import {
 } from './profile';
 import { PART_ROLES, type PartRole } from './types';
 import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
+import type { ModelQuery } from './query';
 import { roundInput } from './units';
+import { isWall, wallBands, wallHeight, wallPlan } from './wall';
 
-export function elementForms(el: Element, registry: ParameterRegistry): SolidForm[] {
+export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQuery): SolidForm[] {
   const r = el.recipe;
+  if (isWall(el)) return elementParts(el, registry, q).flatMap((p) => p.forms);
+  if (r.kind === 'wall') return [];
   if (r.kind === 'extrusion') return [{ void: false, profile: r.profile, z0: 0, z1: Number(registry.valueOf(el.params, 'height')) }];
   return r.forms.map(solidForm);
 }
@@ -34,9 +38,18 @@ export interface PartJob {
 export const elementPart = (el: Element, registry: ParameterRegistry): PartRole => registry.valueOf(el.params, 'part') as PartRole;
 
 /** 요소 → 구성마다의 형상. 구성이 하나뿐이면 묶음 하나(elementForms와 같음) */
-export function elementParts(el: Element, registry: ParameterRegistry): PartJob[] {
+export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQuery): PartJob[] {
+  if (isWall(el)) {
+    // 벽: 레이어마다 압출 하나 (서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
+    const bands = wallBands(wallPlan(el, q, registry)) ?? [];
+    const z1 = wallHeight(el, q, registry);
+    return PART_ROLES.flatMap((part) => {
+      const forms = bands.filter((b) => b.part === part).map((b): SolidForm => ({ void: false, profile: b.profile, z0: 0, z1 }));
+      return forms.length ? [{ part, forms }] : [];
+    });
+  }
   const part = elementPart(el, registry);
-  return el.recipe.kind === 'extrusion' ? [{ part, forms: elementForms(el, registry) }] : partJobs(el.recipe.forms, part);
+  return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, part) : [{ part, forms: elementForms(el, registry, q) }];
 }
 
 /**

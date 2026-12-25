@@ -42,8 +42,8 @@ it('경사면·수직면 익스트루전 → 자리를 돌린 IfcExtrudedAreaSol
   const k = await OcctKernel.init();
   const kernel = { build: (job: Parameters<typeof buildSolid>[1]) => Promise.resolve(buildSolid(k, job)) };
   const solids = new Map<GlobalId, ElementSolids>();
-  for (const el of new ModelQuery(doc).all('element')) solids.set(el.id, await elementSolids(kernel, elementForms(el, registry)));
-  const r = buildSolid(k, { forms: elementForms(new ModelQuery(doc).get(gable, 'element')!, registry) });
+  for (const el of new ModelQuery(doc).all('element')) solids.set(el.id, await elementSolids(kernel, elementForms(el, registry, new ModelQuery(doc))));
+  const r = buildSolid(k, { forms: elementForms(new ModelQuery(doc).get(gable, 'element')!, registry, new ModelQuery(doc)) });
   expect(r.volume! / 1e9).toBeCloseTo(18 + 0.7 - 0.3, 6);
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry, solids), { projectName: '작업면 샘플', fileName: 'work-plane.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc) });
   expect(ifc.match(/=IFCEXTRUDEDAREASOLID/g)!.length).toBeGreaterThanOrEqual(4);

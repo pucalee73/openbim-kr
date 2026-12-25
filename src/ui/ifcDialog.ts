@@ -87,7 +87,7 @@ export class IfcDialog {
     const pairs = await Promise.all(
       els.map(async (el) => {
         try {
-          return [el.id, await solidsOf(this.kernel, el, this.store.registry)] as const;
+          return [el.id, await solidsOf(this.kernel, el, this.store.registry, this.store.query())] as const;
         } catch (e) {
           console.warn('형상 커널 실패', e);
           return null;
@@ -102,7 +102,7 @@ export class IfcDialog {
 
   /** 스윕은 커널 메시가 있어야 쓸 수 있다 */
   private ready(): boolean {
-    return this.store.query().all('element').every((el) => !needsMesh(elementForms(el, this.store.registry)) || this.solids.has(el.id));
+    return this.store.query().all('element').every((el) => !needsMesh(elementForms(el, this.store.registry, this.store.query())) || this.solids.has(el.id));
   }
 
   private build(): void {

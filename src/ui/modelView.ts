@@ -117,7 +117,8 @@ export class ModelView {
 
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
-    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry) : [];
+    if (el.recipe.kind === 'wall') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
+    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];
     return el.recipe.forms.filter((f) => (f.void && !f.part) || this.shows(f.part ?? base)).map(solidForm);
@@ -145,7 +146,7 @@ export class ModelView {
   /** 회전·스윕이 있어 압출 형상만으로는 모양을 알 수 없는 요소인가 */
   isCurved(id: GlobalId): boolean {
     const el = this.store.query().get(id, 'element');
-    return !!el && elementForms(el, this.store.registry).some((f) => !isExtrusionSolid(f));
+    return !!el && elementForms(el, this.store.registry, this.store.query()).some((f) => !isExtrusionSolid(f));
   }
 
   /** 화면 메시의 선분 (두 점씩 절대 XYZ). triangles면 삼각형 변, 아니면 모서리(모서리가 없는 구 같은 형상은 삼각형 변) */
@@ -206,7 +207,7 @@ export class ModelView {
     this.pending.delete(id);
     const el = this.store.query().get(id, 'element');
     if (!el) return this.drop(id);
-    const parts = elementParts(el, this.store.registry);
+    const parts = elementParts(el, this.store.registry, this.store.query());
     this.roles.set(id, parts.map((p) => p.part));
     this.compose(id);
     if (!needsKernel(el)) return;
@@ -236,7 +237,7 @@ export class ModelView {
     this.drop(id);
     const el = this.store.query().get(id, 'element');
     if (!el) return;
-    if (!needsKernel(el)) {
+    if (el.recipe.kind === 'extrusion') {
       const shape = this.solidShapes(el, () => true)[0];
       if (shape) this.put(id, shape);
       return;
@@ -264,7 +265,10 @@ export class ModelView {
   private solidShapes(el: Element, want: (p: PartRole) => boolean): ExtrusionShape[] {
     const baseZ = this.store.query().baseZ(el, this.store.registry);
     const base = elementPart(el, this.store.registry);
-    const forms = el.recipe.kind === 'extrusion' ? elementForms(el, this.store.registry) : el.recipe.forms.filter((f) => !f.void && want(f.part ?? base)).map(solidForm);
+    const forms =
+      el.recipe.kind === 'inPlace'
+        ? el.recipe.forms.filter((f) => !f.void && want(f.part ?? base)).map(solidForm)
+        : elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (want(p.part) ? p.forms : []));
     return forms.filter(isExtrusionSolid).map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0));
   }
 

@@ -42,7 +42,7 @@ describe('인플레이스 IFC', () => {
 
     const k = await OcctKernel.init();
     const el = new ModelQuery(doc).get(inPlace[0]!.id, 'element')!;
-    const r = buildSolid(k, { forms: elementForms(el, registry) });
+    const r = buildSolid(k, { forms: elementForms(el, registry, new ModelQuery(doc)) });
     const exact = 4000 * 2000 * 1000 + 2000 * 2000 * 2000 - 1000 * 1000 * 3000 - Math.PI * 500 ** 2 * 500;
     expect(r.volume / exact).toBeCloseTo(1, 9);
     const volumes = new Map([[el.id, { volume: r.volume }]]);

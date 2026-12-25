@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 5;
+export const MODEL_VERSION = 6;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -83,6 +83,27 @@ export interface Profile extends ProfileRing {
  */
 export const PART_ROLES = ['structure', 'interior', 'exterior', 'none'] as const;
 export type PartRole = (typeof PART_ROLES)[number];
+
+/** 벽의 레이어 하나. gap = 공기층·각상처럼 속이 빈 자리(두께는 차지하고 형상·물량은 없음) */
+export interface WallLayer {
+  readonly name: string;
+  readonly thickness: number;
+  readonly part: PartRole;
+  readonly gap?: true;
+}
+
+/** 벽의 위치선: 시작 → 끝. mid가 있으면 그 점을 지나는 호 */
+export interface WallLine {
+  readonly a: Point2;
+  readonly b: Point2;
+  readonly mid?: Point2;
+}
+
+/** 벽 (IfcWall): 위치선만 저장하고, 두께는 유형의 레이어, 높이는 파라미터에서 */
+export interface WallRecipe {
+  readonly kind: 'wall';
+  readonly line: WallLine;
+}
 
 export interface ExtrusionRecipe {
   readonly kind: 'extrusion';
@@ -184,11 +205,11 @@ export interface InPlaceRecipe {
   readonly forms: readonly InPlaceForm[];
 }
 
-export type Recipe = ExtrusionRecipe | InPlaceRecipe;
+export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy';
-export type TypeClass = 'IfcBuildingElementProxyType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType';
 
 export interface Element extends EntityBase {
   readonly kind: 'element';
@@ -203,6 +224,8 @@ export interface Element extends EntityBase {
 export interface ElementType extends EntityBase {
   readonly kind: 'type';
   readonly ifcClass: TypeClass;
+  /** 벽 유형: 바깥 → 안 순서의 레이어 */
+  readonly layers?: readonly WallLayer[];
   /** 파라미터 레지스트리에 등록된 유형 파라미터 값 */
   readonly params: ParamValues;
   readonly psets?: UserPsets;

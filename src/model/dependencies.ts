@@ -2,7 +2,7 @@
 //
 // 규칙 (관계가 곧 의존성 그래프의 간선)
 // - 요소 자체가 바뀜 → 그 요소
-// - 레벨이 바뀜(높이 등) → 그 레벨에 속한 요소 전부
+// - 레벨이 바뀜(높이 등) → 그 레벨에 속한 요소 전부 + 상단 구속이 그 레벨인 벽
 // - 유형이 바뀜 → 그 유형의 인스턴스 전부
 // - contains / definesByType 관계가 생기거나 없어짐 → 그 관계의 요소
 // - aggregates 관계 → 형상 영향 없음
@@ -39,6 +39,7 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
         break;
       case 'level':
         for (const el of q.elementsOn(e.id)) hit.add(el.id);
+        for (const el of q.all('element')) if (el.params.topLevel === e.id) hit.add(el.id);
         break;
       case 'type':
         for (const el of q.instancesOf(e.id)) hit.add(el.id);

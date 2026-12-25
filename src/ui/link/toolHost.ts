@@ -98,9 +98,9 @@ export class ToolHost {
     const q = this.app.store.query();
     const registry = this.app.store.registry;
     const baseZ = q.baseZ(el, registry);
-    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, part: elementPart(el, registry), levelId: q.levelOf(el.id)?.id };
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(el.recipe.kind === 'wall' ? {} : { part: elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
     try {
-      const parts = elementParts(el, registry);
+      const parts = elementParts(el, registry, q);
       const rs = await Promise.all(parts.map((p) => this.app.kernel.build({ forms: p.forms })));
       const r = mergeResults(rs);
       const m3 = (v: number) => Math.round(v / 1e3) / 1e6;
@@ -117,7 +117,7 @@ export class ToolHost {
         ...(r.positions.length ? { bbox: { min: at(lo), max: at(hi) } } : {}),
         volumeM3: m3(r.volume),
         ...(parts.length > 1 ? { volumeM3ByPart: Object.fromEntries(parts.map((p, i) => [p.part, m3(rs[i]!.volume)])) } : {}),
-        ...(r.solids !== 1 ? { separateSolids: r.solids } : {}),
+        ...(r.solids !== 1 && el.recipe.kind !== 'wall' ? { separateSolids: r.solids } : {}),
         ...(r.valid ? {} : { warning: '형상이 스스로 교차함. 단면을 줄이거나 경로를 고칠 것' }),
       };
     } catch {
@@ -133,7 +133,7 @@ export class ToolHost {
       project: q.project().name,
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
-      types: q.all('type').map((x) => ({ id: x.id, name: x.name })),
+      types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.layers ? { wallLayers: x.layers } : {}) })),
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
       links: q.underlays().map((u) => ({ id: u.id, name: u.name, fileName: u.fileName, status: app.underlayStatus(u.id), levelId: u.levelId, origin: u.origin, angle: u.angle, unit: u.unit })),
       views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.id === app.activeView()?.id ? { open: true } : {}) })),

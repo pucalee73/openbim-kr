@@ -66,7 +66,7 @@ const kernelVolumeText = (k: KernelInfo | null | undefined): string =>
   !k || k.volume === null ? t('props.kernelPending') : k.solids === 0 ? t('props.kernelGone') : k.solids && k.solids > 1 ? tf('props.kernelParts', { v: (k.volume / 1e9).toFixed(4), n: k.solids }) : `${(k.volume / 1e9).toFixed(4)} m³`;
 
 /** 구성이 섞였을 때 구성마다의 체적 */
-const partVolumeRows = (parts: readonly PartVolume[] | undefined, id: string): HTMLElement[] =>
+export const partVolumeRows = (parts: readonly PartVolume[] | undefined, id: string): HTMLElement[] =>
   (parts?.length ?? 0) > 1 ? parts!.map((p) => row(`　${tf('part.volumeOf', { name: t(`part.${p.part}`) })}`, ro(`${(p.volume / 1e9).toFixed(4)} m³`), `${id}-${p.part}`)) : [];
 
 /** 구성 고르기. value가 null이면 first(따름·여러 값)가 골라져 있다 */
@@ -323,6 +323,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
     out.push(help(t('help.inPlaceElement')));
     return out;
   }
+  if (r.kind !== 'extrusion') return out;
   const loop = profileToLoop(r.profile);
   const circle = circleInfo(loop);
   out.push(sec(tf('props.vertices', { n: loop.length })));
@@ -412,12 +413,15 @@ function levelList(q: ModelQuery, act: PropsActions): HTMLElement[] {
 }
 
 /** 여러 요소를 골랐을 때 */
-export function multiProps(els: readonly Element[], registry: ParameterRegistry, act: PropsActions): HTMLElement[] {
+export function multiProps(els: readonly Element[], registry: ParameterRegistry, act: PropsActions, extra: readonly HTMLElement[] = []): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.multi', { n: els.length }) })];
   out.push(row(t('props.elementCount'), ro(tf('props.count', { n: els.length })), 'prop-selection-count'));
+  out.push(...extra);
+  // 벽의 구성은 유형의 레이어마다 정하므로 벽이 섞이면 보이지 않는다
+  const walls = els.some((e) => e.recipe.kind === 'wall');
   const parts = new Set(els.map((e) => elementPart(e, registry)));
   const one = parts.size === 1 ? [...parts][0]! : null;
-  out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
+  if (!walls) out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
   els.slice(0, 12).forEach((e, i) => out.push(row(String(i + 1), ro(e.name))));
   if (els.length > 12) out.push(row('…', ro(tf('props.count', { n: els.length - 12 }))));
   out.push(help(t('help.multi')));

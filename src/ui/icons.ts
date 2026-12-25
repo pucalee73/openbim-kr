@@ -76,6 +76,7 @@ export const ICONS = {
   fileSave: svg(floppy),
   fileSaveAs: svg(floppy + pencil(16.500, 29)),
   // 형태
+  wall: svg('<path d="M3 11 19 4l10 5-16 8z" fill="#dbe7f7" stroke="#1f6fd1" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 11v10l10 6V17z" fill="#b9d0ee" stroke="#1f6fd1" stroke-width="1.4" stroke-linejoin="round"/><path d="M13 17v10l16-8V9z" fill="#eef4fc" stroke="#1f6fd1" stroke-width="1.4" stroke-linejoin="round"/><path d="M6.5 13.1 22.5 5.8M10 15.1 26 7.6" stroke="#1f6fd1" stroke-width="1.1" fill="none"/>'),
   inPlace: svg(box(13, 9, 10, 9, SOLID) + box(22, 3, 7, 7, VOID)),
   solid: svg(extrusion(SOLID)),
   voidForm: svg(extrusion(VOID)),

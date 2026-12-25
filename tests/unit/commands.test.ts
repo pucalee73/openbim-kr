@@ -43,7 +43,7 @@ describe('명령 레지스트리', () => {
   it('기본 명령이 등록되고 목록·스키마를 내준다', () => {
     const names = createDefaultCommands().list().map((c) => c.name);
     expect(names).toEqual(['extrusion.create', 'extrusion.createMany', 'extrusion.edit', 'elements.move', 'elements.copy', 'elements.mirror', 'elements.rotate', 'params.set',
-      'elements.setPart', 'entity.rename', 'elements.delete', 'inPlace.create', 'inPlace.edit', 'level.create', 'level.edit', 'level.delete', 'elements.setLevel', 'view.create', 'view.edit', 'view.delete', 'refPlane.create', 'refPlane.edit', 'refPlane.delete', 'underlay.create', 'underlay.edit', 'underlay.delete']);
+      'elements.setPart', 'entity.rename', 'elements.delete', 'inPlace.create', 'inPlace.edit', 'level.create', 'level.edit', 'level.delete', 'elements.setLevel', 'view.create', 'view.edit', 'view.delete', 'refPlane.create', 'refPlane.edit', 'refPlane.delete', 'underlay.create', 'underlay.edit', 'underlay.delete', 'wall.create', 'wall.edit', 'wall.flip', 'wall.setType', 'wallType.create', 'wallType.edit', 'wallType.delete']);
   });
 
   it('이름 형식이 틀리거나 중복이면 등록 거부', () => {
@@ -86,7 +86,7 @@ describe('명령 실행기', () => {
 
   it('없는 명령', () => {
     const { exec } = setup();
-    const r = exec.execute({ command: 'wall.create', args: {} });
+    const r = exec.execute({ command: 'stair.create', args: {} });
     expect(r).toMatchObject({ ok: false, reason: 'unknownCommand' });
   });
 

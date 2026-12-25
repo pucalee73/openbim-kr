@@ -63,6 +63,7 @@ import {
   tessellateChain,
   tessellateLoop,
   loopArea,
+  reverseLoop,
   transformPoint,
   withBulge,
   loopToProfile,
@@ -146,8 +147,22 @@ export interface SketchHost {
   planeMoved?(z: number): void;
   /** 이동·복사·대칭 도구가 도는 중인가 (임시 치수를 숨긴다) */
   opActive?(): boolean;
+  /** 벽 그리기: 스케치에 쌓지 않고, 선이 끝날 때마다 바로 넘긴다 */
+  readonly wall?: WallDrawHost;
   /** 리본·속성창·힌트 다시 그리기 */
   changed(): void;
+}
+
+export interface WallDrawHost {
+  /** 다 그린 선들 (변마다 하나, 바깥이 왼쪽). 닫힌 선은 시계 방향으로 맞춘다 = 바깥이 밖 */
+  draw(edges: Loop[]): void;
+  /** 그리는 중인 선들 */
+  preview(edges: Loop[]): void;
+  /** 그리던 것이 없을 때의 실행 취소·다시 실행 = 모델 */
+  undo(): void;
+  redo(): void;
+  flip(): void;
+  exit(): void;
 }
 
 export interface SketchOptions {
@@ -337,7 +352,8 @@ function deleteOpenVertex(c: Loop, vi: number): LoopVertex[] {
 }
 
 export class SketchController {
-  readonly session: SketchSession<SketchState>;
+  session: SketchSession<SketchState>;
+  private readonly newSession: (initial: SketchState) => SketchSession<SketchState>;
   readonly group = new THREE.Group();
   tool: SketchTool;
   readonly options: SketchOptions;
@@ -411,7 +427,7 @@ export class SketchController {
     this.height = setup.height;
     this.baseOffset = setup.baseOffset;
     const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop, ...(setup.editing.holes ?? [])], ...setup.initial } : { ...EMPTY_SKETCH, ...setup.initial };
-    this.session = new SketchSession(initial, {
+    this.newSession = (from) => new SketchSession(from, {
       toCommand: (s) =>
         finishCommand(s, {
           levelId: this._setup.levelId,
@@ -422,12 +438,17 @@ export class SketchController {
           part: host.newPart?.(),
         }),
     });
+    this.session = this.newSession(initial);
     this.group.renderOrder = 10;
     host.vp.scene.add(this.group);
     this.box = new BoxSelect(host.vp);
     this.redraw();
   }
 
+  /** 벽을 그리는 중인가 */
+  get isWall(): boolean {
+    return !!this.host.wall;
+  }
   get editingId(): GlobalId | null {
     return this.setup.editing?.id ?? null;
   }
@@ -502,8 +523,55 @@ export class SketchController {
   }
 
   // ───────── 상태 바꾸기 ─────────
+  /** 벽 그리기: 다 그린 선을 넘기고 스케치를 비운다 */
+  private flushWalls(): void {
+    const w = this.host.wall;
+    const s = this.session.state;
+    if (!w || !(s.loops.length || s.opens.length)) return;
+    const edges = [...s.loops.flatMap(outwardEdges), ...s.opens.flatMap((c) => chainEdges(c, false))];
+    this.session = this.newSession({ ...s, loops: [], opens: [] });
+    w.draw(edges);
+  }
+
+  /** 벽 미리보기: 그린 체인 + 마우스까지의 선 */
+  private wallEdges(): Loop[] {
+    const s = this.state;
+    const p = this.preview?.p;
+    const chain = chainEdges(s.chain, false);
+    if (!p) return chain;
+    const last = s.chain.length ? xy(s.chain[s.chain.length - 1]!) : null;
+    const seg = (b: number, e: Point2): Loop[] => (samePoint(last!, e) ? [] : [[withBulge(last!, b), e]]);
+    switch (this.tool) {
+      case 'line':
+        return last ? [...chain, ...seg(0, p)] : chain;
+      case 'arc':
+        return last && s.arcEnd ? [...chain, ...seg(this.arcSnap?.b ?? bulgeThrough(last, s.arcEnd, p), s.arcEnd)] : chain;
+      case 'arcTangent':
+        return last && s.chain.length >= 2 && !samePoint(last, p) ? [...chain, ...seg(bulgeTangent(last, endTangent(s.chain)!, p), p)] : chain;
+      case 'arcCenter':
+        return s.center && s.arcStart && Math.abs(this.sweep.acc) > 1e-3 ? chainEdges(centerArc(s.center, s.arcStart, this.sweep.acc), false) : [];
+      case 'rect': {
+        const a = s.rectStart;
+        return a && Math.abs(p[0] - a[0]) > 0.01 && Math.abs(p[1] - a[1]) > 0.01 ? outwardEdges([[a[0], a[1]], [p[0], a[1]], [p[0], p[1]], [a[0], p[1]]]) : [];
+      }
+      case 'circle':
+      case 'polygon': {
+        const c = s.center;
+        const r = c ? Math.hypot(p[0] - c[0], p[1] - c[1]) : 0;
+        if (!c || r < 0.5) return [];
+        const ang = Math.atan2(p[1] - c[1], p[0] - c[0]);
+        return outwardEdges(this.tool === 'circle' ? circleLoop(c, r, ang) : polygonLoop(c, r, this.options.sides, ang));
+      }
+      case 'pick':
+        return this.hoverPick ? (this.hoverPick.whole ?? [this.hoverPick.seg]).flatMap((c) => chainEdges(c, false)) : [];
+      default:
+        return chain;
+    }
+  }
+
   private apply(label: StepKey, next: SketchState, repick: [Point2, Point2][] = []): void {
     this.session.apply(t(label), next);
+    this.flushWalls();
     // 곡선·변 번호가 바뀔 수 있으므로 (열린 선 잇기 등) 다시 찾는다 — 밀기 뒤에도 그 선이 선택된 채로
     this.picked = repick.map(([a, b]) => findEdge(next, a, b)).filter((e): e is EdgeHit => !!e);
     this.redraw();
@@ -523,6 +591,7 @@ export class SketchController {
   undo(): void {
     if (this.drag || this.edgeDrag) return;
     const before = this.session.state;
+    if (!this.session.canUndo && this.host.wall) return this.host.wall.undo();
     if (!this.session.undo()) {
       this.host.toast(t('sketch.msg.nothingToUndo'));
       return;
@@ -540,6 +609,7 @@ export class SketchController {
 
   redo(): void {
     const before = this.session.state;
+    if (!this.session.canRedo && this.host.wall) return this.host.wall.redo();
     if (this.drag || this.edgeDrag || !this.session.redo()) return;
     this.followLift(before);
     this.resetHover();
@@ -577,6 +647,7 @@ export class SketchController {
       if (keep) {
         if (s.rectStart || s.arcEnd || s.center || s.arcStart) this.session.apply(t('sketch.step.cancelInput'), clearPending(s, true));
       } else this.session.apply(t(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput'), endChain(s));
+      this.flushWalls();
     }
     this.redraw();
     this.host.changed();
@@ -591,7 +662,7 @@ export class SketchController {
       this.apply('sketch.step.cancelInput', s.chain.length ? endChain(s) : clearPending(s, true));
     } else if (s.chain.length) {
       this.apply(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput', endChain(s));
-      if (s.chain.length >= 2) this.host.toast(t('sketch.msg.chainEnded'));
+      if (s.chain.length >= 2 && !this.host.wall) this.host.toast(t('sketch.msg.chainEnded'));
     } else if (this.filletPair) {
       this.filletPair = null; // 반지름 조정 취소 (두 선 다시 고르기)
       this.filletLabel = null;
@@ -1930,6 +2001,8 @@ export class SketchController {
       return true;
     }
     const s = this.session.state;
+    if (this.host.wall && e.key === ' ') return this.host.wall.flip(), this.redraw(), true;
+    if (this.host.wall && e.key === 'Escape' && !hasPending(s)) return this.host.wall.exit(), true;
     if (e.key === 'Escape') {
       // 진행 중인 입력 취소·체인 끝내기(그린 선은 남음) → 모깎기 첫 선 해제 → 수정 도구 → 선택 해제
       if (hasPending(s) || this.filletPair || this.filletFirst || this.splitFirst) this.rightClick();
@@ -2322,6 +2395,7 @@ export class SketchController {
     }
 
     this.host.overlays.set(labels, snap ? [snap[0], snap[1], this.z] : null);
+    this.host.wall?.preview(this.wallEdges());
     this.host.vp.requestRender();
   }
 
@@ -2437,3 +2511,11 @@ function insidePolygon(pt: Point2, pts: readonly Point2[]): boolean {
   }
   return c;
 }
+
+/** 이어진 선 → 변마다 [시작(벌지), 끝] */
+function chainEdges(c: Loop, closed: boolean): Loop[] {
+  return Array.from({ length: closed ? c.length : Math.max(0, c.length - 1) }, (_, i): Loop => [c[i]!, xy(c[(i + 1) % c.length]!)]);
+}
+
+/** 닫힌 선 → 시계 방향의 변들 (진행 방향의 왼쪽 = 밖) */
+const outwardEdges = (l: Loop): Loop[] => chainEdges(loopArea(l) > 0 ? reverseLoop(l) : l, true);

@@ -2,6 +2,7 @@
 // 문서는 바뀌지 않는 값이라 문서마다 하나만 만들어 함께 쓴다(ModelQuery.of).
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
+import { isWall, wallBands, wallHeight, wallPlan } from './wall';
 import type { ParameterRegistry } from './parameters';
 import type {
   Building,
@@ -144,6 +145,10 @@ export class ModelQuery {
    * 모델 인플레이스는 불리언 결과라 형상 커널이 계산해야 해서 null (화면·IFC는 커널 결과를 쓴다)
    */
   derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } | null {
+    if (isWall(element)) {
+      const area = (wallBands(wallPlan(element, this, registry)) ?? []).reduce((n, b) => n + Math.abs(profileArea(b.profile)), 0);
+      return { footprintArea: area, volume: area * wallHeight(element, this, registry) };
+    }
     if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));
     return { footprintArea: area, volume: area * Number(registry.valueOf(element.params, 'height')) };

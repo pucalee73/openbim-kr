@@ -6,6 +6,7 @@ import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
+import { wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
@@ -160,10 +161,17 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const types = q.relatingOf('definesByType', el.id);
     if (types.length > 1) err('element.type', `유형이 ${types.length}개 지정됨`, el.id);
     checkParams(el.params, el.ifcClass, 'instance', el.id, registry, err, el.recipe?.kind);
-    checkRecipe(el, err);
+    if (el.recipe?.kind === 'wall') checkWall(el as WallElement, q, registry, err);
+    else checkRecipe(el, err);
   }
+  const wallTypeNames = new Set<string>();
   for (const type of q.all('type')) {
     checkParams(type.params, type.ifcClass, 'type', type.id, registry, err);
+    if (type.ifcClass === 'IfcWallType') {
+      if (wallTypeNames.has(type.name)) err('type.nameTaken', `같은 이름의 벽 유형: ${type.name}`, type.id);
+      wallTypeNames.add(type.name);
+      checkLayers(type, err);
+    } else if (type.layers) err('type.layers', '레이어는 벽 유형에만', type.id);
   }
 
   return issues;
@@ -171,6 +179,32 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
 
 export function hasErrors(issues: readonly Issue[]): boolean {
   return issues.some((i) => i.severity === 'error');
+}
+
+type Err = (code: string, message: string, id?: string) => void;
+
+/** 벽 유형: 레이어 하나 이상, 두께 > 0, 형상이 있는 레이어 하나 이상 */
+function checkLayers(type: ElementType, err: Err) {
+  const ls = type.layers;
+  if (!Array.isArray(ls) || !ls.length) return err('wallType.layers', '벽 유형에 레이어가 없음', type.id);
+  ls.forEach((l, i) => {
+    if (typeof l.name !== 'string' || !l.name.trim()) err('wallType.layerName', `레이어 ${i + 1}: 이름이 비어 있음`, type.id);
+    if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
+    if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구성: ${String(l.part)}`, type.id);
+  });
+  if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 벽을 만들 수 없음', type.id);
+}
+
+/** 벽: 벽 유형, 선 길이, 호 반지름, 상단 레벨, 높이 */
+function checkWall(el: WallElement, q: ModelQuery, registry: ParameterRegistry, err: Err) {
+  if (el.ifcClass !== 'IfcWall') err('recipe.class', `벽 레시피는 IfcWall에만: ${el.ifcClass}`, el.id);
+  if (!q.typeOf(el.id)?.layers) return err('wall.type', '벽 유형이 지정되지 않음', el.id);
+  const { a, b, mid } = el.recipe.line;
+  if (![...a, ...b, ...(mid ?? [])].every(Number.isFinite) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) return err('wall.line', '벽이 너무 짧음 (1 mm 미만)', el.id);
+  if (!wallBands(wallPlan(el, q, registry))) err('wall.radius', '호의 반지름이 벽 두께보다 작음', el.id);
+  const top = registry.valueOf(el.params, 'topLevel');
+  if (top && !q.get(String(top), 'level')) return err('wall.topLevel', `상단 레벨이 없음: ${String(top)}`, el.id);
+  if (q.levelOf(el.id) && !(wallHeight(el, q, registry) > 0)) err('wall.height', '벽의 위가 아래보다 높아야 함', el.id);
 }
 
 function checkRecipe(el: Element, err: (code: string, message: string, id?: string) => void) {

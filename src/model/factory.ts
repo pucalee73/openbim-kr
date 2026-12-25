@@ -29,7 +29,10 @@ import {
   type RelationType,
   type Site,
   type PartRole,
+  type WallLayer,
+  type WallLine,
 } from './types';
+import { roundLine, WALL_PRESETS, type WallLocation } from './wall';
 import { roundInput } from './units';
 
 /** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
@@ -85,6 +88,7 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     building,
     level,
     type,
+    ...defaultWallTypes(),
     relation('aggregates', project.id, site.id),
     relation('aggregates', site.id, building.id),
     relation('aggregates', building.id, level.id),
@@ -93,6 +97,42 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     newPlanView(level),
     ...defaultElevations(),
   ]);
+}
+
+/** 처음 들어 있는 벽 유형 */
+export const defaultWallTypes = (newId: IdSource = newGlobalId): ElementType[] => WALL_PRESETS.map((p) => newWallType(p, newId));
+
+export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId): ElementType {
+  return { kind: 'type', ifcClass: 'IfcWallType', id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
+}
+
+export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
+  layers.map((l) => ({ name: l.name.trim(), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : {}) }));
+
+export interface NewWallInput {
+  levelId: GlobalId;
+  typeId: GlobalId;
+  line: WallLine;
+  locationLine?: WallLocation;
+  flipped?: boolean;
+  baseOffset?: number;
+  topLevelId?: GlobalId;
+  topOffset?: number;
+  /** 상단 구속이 없을 때의 높이 (기본 3000) */
+  height?: number;
+  name?: string;
+}
+
+/** 벽 하나와 관계(레벨 포함, 유형 지정) */
+export function newWall(input: NewWallInput, newId: IdSource = newGlobalId): Entity[] {
+  const params: Record<string, number | string | boolean> = { height: roundInput(input.height ?? 3000) };
+  if (input.baseOffset) params.baseOffset = roundInput(input.baseOffset);
+  if (input.topLevelId) params.topLevel = input.topLevelId;
+  if (input.topOffset) params.topOffset = roundInput(input.topOffset);
+  if (input.locationLine && input.locationLine !== 'coreCenter') params.locationLine = input.locationLine;
+  if (input.flipped) params.flipped = true;
+  const el: Element = { kind: 'element', ifcClass: 'IfcWall', id: newId(), name: input.name ?? t('element.wall'), recipe: { kind: 'wall', line: roundLine(input.line) }, params };
+  return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
 
 /** 평면도 기본값: 절단면 1200, 뷰 깊이 0 (레빗 기본 뷰 범위와 같은 생각) */

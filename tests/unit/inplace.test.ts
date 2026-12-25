@@ -49,7 +49,7 @@ describe('모델 인플레이스 명령', () => {
     expect(el.params).toEqual({ baseOffset: 100 });
     expect(q().derived(el, store.registry)).toBeNull(); // 체적은 커널이
     expect(needsKernel(el)).toBe(true);
-    expect(elementForms(el, store.registry).filter(isExtrusionSolid).map((f) => [f.void, f.z0, f.z1])).toEqual([[false, 0, 1000], [true, -1, 1001]]);
+    expect(elementForms(el, store.registry, store.query()).filter(isExtrusionSolid).map((f) => [f.void, f.z0, f.z1])).toEqual([[false, 0, 1000], [true, -1, 1001]]);
     const validate = new Ajv2020({ strict: false }).compile(schema);
     expect(validate(store.doc)).toBe(true);
   });
@@ -108,7 +108,7 @@ describe('모델 인플레이스 명령', () => {
     );
     const el = q().get(elementId, 'element')!;
     expect(forms(el).map((f) => [f.start, f.end])).toEqual([[0, -1500], [-300, -100], [-2000, -1000]]); // 넣은 그대로 저장
-    expect(elementForms(el, store.registry).filter(isExtrusionSolid).map((f) => [f.z0, f.z1])).toEqual([[-1500, 0], [-300, -100], [-2000, -1000]]);
+    expect(elementForms(el, store.registry, store.query()).filter(isExtrusionSolid).map((f) => [f.z0, f.z1])).toEqual([[-1500, 0], [-300, -100], [-2000, -1000]]);
     expect(code(exec.execute({ command: 'inPlace.edit', args: { elementId, forms: [{ profile: rect(0, 0, 1, 1), start: -5, end: -5 }] } }))).toBe('invalidModel');
   });
 });

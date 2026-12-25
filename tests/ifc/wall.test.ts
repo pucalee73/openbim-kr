@@ -1,0 +1,41 @@
+// 벽 → IfcWall + IfcWallType + 재료 레이어. tests/ifc/out/wall.ifc는 CI에서 스키마와 체적을 검증한다.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { expect, it } from 'vitest';
+import { exportExtrusionsIfc } from '../../src/ifc/exportExtrusions';
+import { extrusionInputsFromModel, levelsFromModel } from '../../src/ifc/fromModel';
+import { addEntities, createEmptyModel, newLevel, newWall } from '../../src/model/factory';
+import { createDefaultRegistry } from '../../src/model/parameters';
+import { ModelQuery } from '../../src/model/query';
+import { hasErrors, validateModel } from '../../src/model/validate';
+
+const outDir = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
+
+it('외벽·내벽·칸막이·곡면 벽', () => {
+  const registry = createDefaultRegistry();
+  let doc = createEmptyModel({ projectName: '벽 샘플' });
+  const q = new ModelQuery(doc);
+  const levelId = q.levels()[0]!.id;
+  const [ext, inner, partition] = q.all('type').filter((x) => x.layers).map((x) => x.id);
+  const top = newLevel({ buildingId: q.all('building')[0]!.id, name: '2층', elevation: 3600 });
+  const topLevelId = top[0]!.id;
+  doc = addEntities(doc, [
+    ...top,
+    ...newWall({ levelId, typeId: ext!, line: { a: [0, 0], b: [0, 6000] }, topLevelId }),
+    ...newWall({ levelId, typeId: ext!, line: { a: [1000, 0], b: [5000, 3000] }, flipped: true, locationLine: 'finishExterior', baseOffset: -200 }),
+    ...newWall({ levelId, typeId: ext!, line: { a: [8000, 0], b: [12000, 0], mid: [10000, 2000] } }),
+    ...newWall({ levelId, typeId: inner!, line: { a: [0, -3000], b: [4000, -3000] } }),
+    ...newWall({ levelId, typeId: partition!, line: { a: [0, -5000], b: [3000, -6000] }, topLevelId, topOffset: -100 }),
+  ]);
+  expect(hasErrors(validateModel(doc, registry))).toBe(false);
+  const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), { projectName: '벽 샘플', fileName: 'wall.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc) });
+  const count = (re: RegExp) => ifc.match(re)?.length ?? 0;
+  expect(count(/IFCWALL\(/g)).toBe(5);
+  expect(count(/IFCWALLTYPE\(/g)).toBe(3);
+  expect(count(/IFCBUILDINGELEMENTPART\(/g)).toBe(3 * 3 + 2); // 외벽 셋 × 구성 셋, 내벽 둘. 칸막이는 구성 하나라 벽에 바로
+  expect(count(/IFCMATERIALLAYERSETUSAGE\(/g)).toBe(4);
+  expect(count(/IFCBOOLEANRESULT\(/g)).toBe(0);
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(resolve(outDir, 'wall.ifc'), ifc);
+});

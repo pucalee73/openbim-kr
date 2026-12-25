@@ -54,7 +54,7 @@ describe('구성', () => {
     const { registry, store, ex, run, levelId } = setup();
     const a = run('extrusion.create', { levelId, profile: rect(0, 0, 1000, 1000), height: 3000, part: 'structure' }).elementId;
     const b = run('inPlace.create', { levelId, forms: wall }).elementId;
-    const parts = (id: any) => elementParts(store.query().get(id, 'element')!, registry).map((p) => p.part);
+    const parts = (id: any) => elementParts(store.query().get(id, 'element')!, registry, store.query()).map((p) => p.part);
     expect([parts(a), parts(b)]).toEqual([['structure'], ['interior', 'exterior', 'none']]);
     run('elements.setPart', { ids: [a, b], part: 'structure' });
     expect(parts(b)).toEqual(['structure', 'interior', 'exterior']); // 따로 정한 형상은 그대로

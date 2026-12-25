@@ -42,7 +42,7 @@ it('구조·외부마감(스윕 두겁 포함)·내부마감 → 부분 셋, 단
   const k = await OcctKernel.init();
   const kernel: GeometryKernel = { build: async (job) => buildSolid(k, job) };
   const el = new ModelQuery(doc).get(wall[0]!.id, 'element')!;
-  const solids = new Map([[el.id, await solidsOf(kernel, el, registry)]]);
+  const solids = new Map([[el.id, await solidsOf(kernel, el, registry, new ModelQuery(doc))]]);
   const write = () => exportExtrusionsIfc(extrusionInputsFromModel(doc, registry, solids), { projectName: '구성 샘플', fileName: 'part-role.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc) });
   const ifc = write();
   const parts = ifc.match(/IFCBUILDINGELEMENTPART\('[^']+'/g)!;

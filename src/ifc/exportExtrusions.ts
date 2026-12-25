@@ -2,7 +2,7 @@
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
-import type { PartRole, Point2, Profile, ProfileArc, ProfileRing } from '../model/types';
+import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
 import { t } from '../i18n';
 import type { ExtrusionSolid, PlaneExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
 import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
@@ -22,9 +22,27 @@ export interface BodyInput {
   mesh?: SolidMesh;
   zRange?: readonly [number, number];
   volume?: number;
+  /** 서로 겹치지 않는 솔리드들(벽의 레이어): 합치지 않고 SweptSolid 여러 개로 */
+  separate?: true;
+}
+
+/** 벽 (IfcWall). 형상은 forms(구성 하나) 또는 parts(여럿)에, 벽의 좌표계로 */
+export interface WallInput {
+  readonly type: { readonly id: GlobalId; readonly name: string; readonly layers: readonly WallLayer[] };
+  /** 벽 좌표계의 원점과 X 방향 (평면) */
+  readonly origin: Point2;
+  readonly dir: Point2;
+  readonly line: WallLine;
+  /** 위치선에서 바깥면까지 (벽 좌표계의 Y) */
+  readonly offset: number;
+  readonly sense: 'POSITIVE' | 'NEGATIVE';
+  readonly length: number;
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface ExtrusionInput {
+  wall?: WallInput;
   globalId?: GlobalId;
   name: string;
   /** 구성 (OpenBIM_Identity.Composition). 구분없음이면 쓰지 않는다 */
@@ -107,9 +125,12 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   );
   const project = E(`IFCPROJECT(${G()},$,${stepString(options.projectName)},$,$,$,$,(${context}),${units})`);
 
-  const placement = (relativeTo: string | null, z = 0) => {
-    const point = z ? P3(0, 0, z) : origin;
-    const axis = E(`IFCAXIS2PLACEMENT3D(${point},$,$)`);
+  // 방향·작도점은 유효숫자 12자리, 0에 가까운 값은 0으로
+  const real = (x: number) => stepReal(Math.abs(x) < 1e-12 ? 0 : x);
+  const dir3 = (d: Vec3) => E(`IFCDIRECTION((${d.map(real).join(',')}))`);
+  const placement = (relativeTo: string | null, z = 0, at?: Point2, dir?: Point2) => {
+    const point = z || at ? P3(at?.[0] ?? 0, at?.[1] ?? 0, z) : origin;
+    const axis = E(`IFCAXIS2PLACEMENT3D(${point},${dir ? `${dirZ},${dir3([dir[0], dir[1], 0])}` : '$,$'})`);
     return E(`IFCLOCALPLACEMENT(${relativeTo ?? '$'},${axis})`);
   };
   const sitePl = placement(null);
@@ -147,9 +168,6 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     return E(`IFCEXTRUDEDAREASOLID(${profileDef(p)},${position},${dirZ},${stepLength(z1 - z0)})`);
   };
 
-  // 방향·작도점은 유효숫자 12자리, 0에 가까운 값은 0으로
-  const real = (x: number) => stepReal(Math.abs(x) < 1e-12 ? 0 : x);
-  const dir3 = (d: Vec3) => E(`IFCDIRECTION((${d.map(real).join(',')}))`);
   /** 작업면 익스트루전: 면의 좌표계에 놓고 법선 방향으로 */
   const planeExtruded = (f: PlaneExtrusionSolid): string => {
     const fr = planeFrame(f.plane);
@@ -194,7 +212,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   };
 
   /** 형상 한 벌 → IfcProductDefinitionShape */
-  const bodyShape = (el: BodyInput, name: string): string => {
+  const bodyShape = (el: BodyInput, name: string, reps: readonly string[] = []): string => {
     const { forms } = el;
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
     const items = whole ? [] : forms.map((f, i) => {
@@ -207,6 +225,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     });
     const solids = items.filter((_, i) => !forms[i]!.void);
     const voids = items.filter((_, i) => forms[i]!.void);
+    if (el.separate) {
+      for (const x of solids) E(`IFCSTYLEDITEM(${x},(${style}),$)`);
+      return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solids.join(',')}))`)].join(',')}))`);
+    }
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
     let item = whole ?? solids[0]!;
     for (const s of solids.slice(1)) item = E(`IFCBOOLEANRESULT(.UNION.,${item},${s})`);
@@ -237,12 +259,74 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (part && part !== 'none') composed.set(part, [...(composed.get(part) ?? []), product]);
   };
 
+  // ── 벽: 유형(재료 레이어 묶음)과 위치선 ──
+  const materials = new Map<string, string>();
+  const material = (name: string) => {
+    if (!materials.has(name)) materials.set(name, E(`IFCMATERIAL(${stepString(name)},$,$)`));
+    return materials.get(name)!;
+  };
+  const wallTypes = new Map<GlobalId, { ref: string; set: string; walls: string[]; usages: Map<string, { ref: string; walls: string[] }> }>();
+  const wallTypeOf = (ty: WallInput['type']) => {
+    let rec = wallTypes.get(ty.id);
+    if (!rec) {
+      // 속이 빈 자리(공기층·각상)는 IsVentilated = 모름(.U.): 막힌 층이 아님
+      const layers = ty.layers.map((l) => E(`IFCMATERIALLAYER(${material(l.name)},${stepLength(l.thickness)},${l.gap ? '.U.' : '.F.'},${stepString(l.name)},$,$,$)`));
+      const set = E(`IFCMATERIALLAYERSET((${layers.join(',')}),${stepString(ty.name)},$)`);
+      const ref = E(`IFCWALLTYPE(${G(ty.id)},$,${stepString(ty.name)},$,$,$,$,$,$,.NOTDEFINED.)`);
+      E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${ref}),${set})`);
+      wallTypes.set(ty.id, (rec = { ref, set, walls: [], usages: new Map() }));
+    }
+    return rec;
+  };
+  let axisContext = '';
+  const wallAxis = ({ a, b, mid }: WallLine): string => {
+    axisContext ||= E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,${context},$,.GRAPH_VIEW.,$)`);
+    const at = (p: Point2) => `(${real(p[0])},${real(p[1])})`;
+    const curve = mid
+      ? E(`IFCINDEXEDPOLYCURVE(${E(`IFCCARTESIANPOINTLIST2D((${[a, mid, b].map(at).join(',')}))`)},(IFCARCINDEX((1,2,3))),.F.)`)
+      : E(`IFCPOLYLINE((${[a, b].map((p) => E(`IFCCARTESIANPOINT(${at(p)})`)).join(',')}))`);
+    return E(`IFCSHAPEREPRESENTATION(${axisContext},'Axis','Curve2D',(${curve}))`);
+  };
+  const useWallType = (ref: string, w: WallInput) => {
+    const ty = wallTypeOf(w.type);
+    ty.walls.push(ref);
+    const key = `${w.sense}:${w.offset}`;
+    let u = ty.usages.get(key);
+    if (!u) ty.usages.set(key, (u = { ref: E(`IFCMATERIALLAYERSETUSAGE(${ty.set},.AXIS2.,.${w.sense}.,${stepLength(w.offset)},$)`), walls: [] }));
+    u.walls.push(ref);
+  };
+  const wallQuantities = (ref: string, w: WallInput, volume: number) => {
+    const q = E(
+      `IFCELEMENTQUANTITY(${G()},$,'Qto_WallBaseQuantities',$,$,(${[
+        E(`IFCQUANTITYLENGTH('Length',$,$,${stepLength(w.length)},$)`),
+        E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(w.width)},$)`),
+        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(w.height)},$)`),
+        E(`IFCQUANTITYAREA('GrossSideArea',$,$,${stepReal((w.length * w.height) / 1e6)},$)`),
+        E(`IFCQUANTITYVOLUME('NetVolume',$,$,${stepReal(volume / 1e9)},$)`),
+      ].join(',')}))`,
+    );
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+  };
+
   for (const el of elements) {
     const st = storeyOf(el.levelId);
-    const elPl = placement(st.pl, el.baseElevation - st.elevation); // 레벨 기준 = 기준 간격띄우기
-    const proxyOf = (shape: string) => E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);
+    const w = el.wall;
+    const elPl = placement(st.pl, el.baseElevation - st.elevation, w?.origin, w?.dir); // 레벨 기준 = 기준 간격띄우기
+    const proxyOf = (shape: string) => {
+      if (!w) return E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);
+      const ref = E(`IFCWALL(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.NOTDEFINED.)`);
+      useWallType(ref, w);
+      wallQuantities(ref, w, el.volume ?? 0);
+      return ref;
+    };
+    if (w && el.forms) {
+      const ref = proxyOf(bodyShape({ forms: el.forms, separate: true }, el.name, [wallAxis(w.line)]));
+      compose(ref, el.part);
+      st.products.push(ref);
+      continue;
+    }
     if (el.parts) {
-      const proxy = proxyOf('$');
+      const proxy = proxyOf(w ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${wallAxis(w.line)}))`) : '$');
       const parts = el.parts.map((p) => {
         const name = `${el.name} - ${t(`part.${p.part}`)}`;
         const id = el.globalId ? derivedGlobalId(el.globalId, p.part) : undefined;
@@ -252,7 +336,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         return ref;
       });
       E(`IFCRELAGGREGATES(${G()},$,$,$,${proxy},(${parts.join(',')}))`);
-      if (el.volume !== undefined) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
+      if (el.volume !== undefined && !w) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
       st.products.push(proxy);
       continue;
     }
@@ -269,6 +353,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     }
     compose(proxy, el.part);
     st.products.push(proxy);
+  }
+  for (const ty of wallTypes.values()) {
+    E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.walls.join(',')}),${ty.ref})`);
+    for (const u of ty.usages.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${u.walls.join(',')}),${u.ref})`);
   }
   for (const [part, products] of composed) {
     const value = E(`IFCPROPERTYSINGLEVALUE('Composition',$,IFCLABEL('${part.toUpperCase()}'),$)`);
