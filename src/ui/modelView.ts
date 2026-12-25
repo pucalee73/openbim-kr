@@ -19,12 +19,15 @@ import { extrusionEdges, extrusionModelEdges, silhouetteCandidates } from './edg
 
 /** 구성 하나의 커널 결과 */
 export interface PartResult {
+  readonly material: GlobalId | null;
   readonly part: PartRole;
   readonly result: SolidResult;
 }
 
 /** 화면에 그릴 익스트루전 형상 (절대 좌표) */
 export interface ExtrusionShape {
+  /** 재료 (절단선 굵기) */
+  readonly material?: GlobalId | null;
   readonly loop: Loop;
   /** 구멍 (반시계). 면 그립은 바깥 경계만 바꾸고 구멍은 그대로 둔다 */
   readonly holes: readonly Loop[];
@@ -117,7 +120,8 @@ export class ModelView {
 
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
-    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry) : [];
+    if (el.recipe.kind === 'wall') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
+    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];
     return el.recipe.forms.filter((f) => (f.void && !f.part) || this.shows(f.part ?? base)).map(solidForm);
@@ -145,7 +149,7 @@ export class ModelView {
   /** 회전·스윕이 있어 압출 형상만으로는 모양을 알 수 없는 요소인가 */
   isCurved(id: GlobalId): boolean {
     const el = this.store.query().get(id, 'element');
-    return !!el && elementForms(el, this.store.registry).some((f) => !isExtrusionSolid(f));
+    return !!el && elementForms(el, this.store.registry, this.store.query()).some((f) => !isExtrusionSolid(f));
   }
 
   /** 화면 메시의 선분 (두 점씩 절대 XYZ). triangles면 삼각형 변, 아니면 모서리(모서리가 없는 구 같은 형상은 삼각형 변) */
@@ -206,14 +210,14 @@ export class ModelView {
     this.pending.delete(id);
     const el = this.store.query().get(id, 'element');
     if (!el) return this.drop(id);
-    const parts = elementParts(el, this.store.registry);
+    const parts = elementParts(el, this.store.registry, this.store.query());
     this.roles.set(id, parts.map((p) => p.part));
     this.compose(id);
     if (!needsKernel(el)) return;
     // 불리언 요소: 결과가 올 때까지 솔리드 형상들을 합쳐 보여 주고(compose), 커널에 계산을 맡긴다
     const key = JSON.stringify(parts);
     this.pending.set(id, key);
-    Promise.all(parts.map(async (p): Promise<PartResult> => ({ part: p.part, result: await this.kernel.build({ forms: p.forms }) }))).then(
+    Promise.all(parts.map(async (p): Promise<PartResult> => ({ part: p.part, material: p.material, result: await this.kernel.build({ forms: p.forms }) }))).then(
       (r) => {
         if (this.pending.get(id) !== key) return; // 그사이 바뀜
         this.pending.delete(id);
@@ -236,7 +240,7 @@ export class ModelView {
     this.drop(id);
     const el = this.store.query().get(id, 'element');
     if (!el) return;
-    if (!needsKernel(el)) {
+    if (el.recipe.kind === 'extrusion') {
       const shape = this.solidShapes(el, () => true)[0];
       if (shape) this.put(id, shape);
       return;
@@ -255,17 +259,18 @@ export class ModelView {
   private partMesh(el: Element, want: (p: PartRole) => boolean): THREE.Mesh {
     const r = this.results.get(el.id);
     if (!r) return mergedMesh(this.solidShapes(el, want));
-    const m = kernelMesh(mergeResults(r.filter((x) => want(x.part)).map((x) => x.result)));
+    const m = resultMesh(r.filter((x) => want(x.part)));
     m.position.z = this.store.query().baseZ(el, this.store.registry);
     return m;
   }
 
   /** 필터와 상관없는 솔리드 압출 형상들 (보이드 빼고) */
   private solidShapes(el: Element, want: (p: PartRole) => boolean): ExtrusionShape[] {
-    const baseZ = this.store.query().baseZ(el, this.store.registry);
-    const base = elementPart(el, this.store.registry);
-    const forms = el.recipe.kind === 'extrusion' ? elementForms(el, this.store.registry) : el.recipe.forms.filter((f) => !f.void && want(f.part ?? base)).map(solidForm);
-    return forms.filter(isExtrusionSolid).map((f) => formShape(f.profile, baseZ + f.z0, f.z1 - f.z0));
+    const q = this.store.query();
+    const baseZ = q.baseZ(el, this.store.registry);
+    return elementParts(el, this.store.registry, q)
+      .filter((p) => want(p.part))
+      .flatMap((p) => p.forms.filter(isExtrusionSolid).filter((f) => !f.void).map((f) => ({ ...formShape(f.profile, baseZ + f.z0, f.z1 - f.z0), material: p.material })));
   }
 
   /** 보임 = 잠깐 숨긴 것이 아니고 필터에 보임. 꺼진 구성은 흐린 묶음으로 */
@@ -411,6 +416,24 @@ export function kernelMesh(r: SolidResult): THREE.Mesh {
   return mesh;
 }
 
+/** 메시의 어느 삼각형들이 어느 재료인가 (절단선 굵기용). start·count는 정점(색인이 있으면 색인) 수 */
+export interface CutRange {
+  readonly material: GlobalId | null;
+  readonly start: number;
+  readonly count: number;
+}
+const setCuts = (geo: THREE.BufferGeometry, list: readonly { material: GlobalId | null; count: number }[]): void => {
+  let start = 0;
+  geo.userData.cuts = list.map(({ material, count }): CutRange => ({ material, start: (start += count) - count, count }));
+};
+
+/** 구분·재료마다의 커널 결과를 나란히 담은 메시 */
+export function resultMesh(rs: readonly Pick<PartResult, 'material' | 'result'>[]): THREE.Mesh {
+  const m = kernelMesh(mergeResults(rs.map((r) => r.result)));
+  setCuts(m.geometry, rs.map((r) => ({ material: r.material, count: r.result.indices.length })));
+  return m;
+}
+
 /** 형상 여러 개를 메시 하나로 (커널 결과 전 임시 표시, 위치는 각 형상의 절대 Z를 정점에 넣음) */
 function mergedMesh(shapes: readonly ExtrusionShape[]): THREE.Mesh {
   const parts = shapes.map(buildMesh);
@@ -423,6 +446,7 @@ function mergedMesh(shapes: readonly ExtrusionShape[]): THREE.Mesh {
     dispose(m);
   }
   const geo = geos.length ? mergeGeometries(geos.map((g) => (g.deleteAttribute('uv'), g))) : new THREE.BufferGeometry();
+  setCuts(geo, shapes.map((s, i) => ({ material: s.material ?? null, count: geos[i]!.getAttribute('position').count })));
   const mesh = new THREE.Mesh(geo, pickMat);
   mesh.add(new THREE.LineSegments(edges.length ? mergeGeometries(edges) : new THREE.BufferGeometry(), edgeMat));
   return mesh;
@@ -433,6 +457,7 @@ function buildMesh(shape: ExtrusionShape): THREE.Mesh {
   const outline = new THREE.Shape(v2(shape.loop));
   for (const h of shape.holes) outline.holes.push(new THREE.Path(v2(h))); // 방향은 three.js가 맞춘다
   const geo = new THREE.ExtrudeGeometry(outline, { depth: shape.height, bevelEnabled: false, steps: 1 });
+  setCuts(geo, [{ material: shape.material ?? null, count: geo.getAttribute('position').count }]);
   const mesh = new THREE.Mesh(geo, pickMat);
   mesh.position.z = shape.baseZ;
   // 꺾인 모서리만 (직선·호가 접선으로 이어지는 자리엔 수직선 없음)

@@ -2,6 +2,7 @@
 // 파라미터마다 정의를 한 번 등록하고, 속성창·일람표·검증·IFC 내보내기가 같은 정의를 따른다.
 // 국내 표준 프로파일 매핑(작업 10)은 이 정의에 필드를 더하는 방식으로 붙인다.
 import type { TermKey } from '../i18n';
+import { WALL_LOCATIONS } from './wall';
 import { PART_ROLES, type ElementClass, type ParamValue, type RecipeKind, type TypeClass } from './types';
 
 /** 길이 mm, 면적 mm², 체적 mm³, 각도 rad (내부값). 화면 단위 변환은 표시 단계에서 */
@@ -87,6 +88,8 @@ export class ParameterRegistry {
 
 const PROXY: ElementClass = 'IfcBuildingElementProxy';
 const PROXY_TYPE: TypeClass = 'IfcBuildingElementProxyType';
+const WALL: ElementClass = 'IfcWall';
+const WALL_TYPE: TypeClass = 'IfcWallType';
 
 /** 기본 제공 파라미터 */
 export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
@@ -96,9 +99,47 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'length',
     scope: 'instance',
     group: 'constraints',
-    appliesTo: [PROXY],
+    appliesTo: [PROXY, WALL],
     defaultValue: 0,
     ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
+  },
+  // 벽: 상단 구속이 있으면 그 레벨 + 상단 간격띄우기까지, 없으면(미연결) 높이 값
+  {
+    key: 'topLevel',
+    termKey: 'param.topLevel',
+    dataType: 'elementRef',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [WALL],
+    defaultValue: null,
+  },
+  {
+    key: 'topOffset',
+    termKey: 'param.topOffset',
+    dataType: 'length',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [WALL],
+    defaultValue: 0,
+  },
+  {
+    key: 'locationLine',
+    termKey: 'param.locationLine',
+    dataType: 'choice',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [WALL],
+    defaultValue: 'coreCenter',
+    options: WALL_LOCATIONS.map((value) => ({ value, termKey: `wall.location.${value}` as const })),
+  },
+  {
+    key: 'flipped',
+    termKey: 'param.flipped',
+    dataType: 'boolean',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [WALL],
+    defaultValue: false,
   },
   {
     key: 'part',
@@ -112,13 +153,23 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Composition' },
   },
   {
+    // 없으면 구조·마감 구분의 기본 재료를 따른다. IFC에는 IfcMaterial로
+    key: 'material',
+    termKey: 'param.material',
+    dataType: 'elementRef',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: null,
+  },
+  {
     key: 'height',
     termKey: 'param.height',
     dataType: 'length',
     scope: 'instance',
     group: 'dimensions',
-    appliesTo: [PROXY],
-    recipes: ['extrusion'],
+    appliesTo: [PROXY, WALL],
+    recipes: ['extrusion', 'wall'],
     defaultValue: 3000,
     min: { value: 0, exclusive: true },
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Height' },
@@ -141,7 +192,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'volume',
     scope: 'instance',
     group: 'dimensions',
-    appliesTo: [PROXY],
+    appliesTo: [PROXY, WALL],
     defaultValue: null,
     derived: true,
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Volume' },
@@ -152,7 +203,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY],
+    appliesTo: [PROXY, WALL],
     defaultValue: '',
     ifc: { kind: 'attribute', name: 'Tag' },
   },
@@ -162,7 +213,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY],
+    appliesTo: [PROXY, WALL],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Comments' },
   },
@@ -172,7 +223,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'type',
     group: 'identity',
-    appliesTo: [PROXY_TYPE],
+    appliesTo: [PROXY_TYPE, WALL_TYPE],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'TypeComments' },
   },

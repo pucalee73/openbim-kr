@@ -2,9 +2,10 @@
 //
 // 규칙 (관계가 곧 의존성 그래프의 간선)
 // - 요소 자체가 바뀜 → 그 요소
-// - 레벨이 바뀜(높이 등) → 그 레벨에 속한 요소 전부
+// - 레벨이 바뀜(높이 등) → 그 레벨에 속한 요소 전부 + 상단 구속이 그 레벨인 벽
 // - 유형이 바뀜 → 그 유형의 인스턴스 전부
 // - contains / definesByType 관계가 생기거나 없어짐 → 그 관계의 요소
+// - 프로젝트의 기본 재료가 바뀜 → 모든 요소 (재료 자체의 이름·굵기는 형상과 무관)
 // - aggregates 관계 → 형상 영향 없음
 // 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
 import type { GlobalId } from './globalId';
@@ -39,9 +40,13 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
         break;
       case 'level':
         for (const el of q.elementsOn(e.id)) hit.add(el.id);
+        for (const el of q.all('element')) if (el.params.topLevel === e.id) hit.add(el.id);
         break;
       case 'type':
         for (const el of q.instancesOf(e.id)) hit.add(el.id);
+        break;
+      case 'project': // 기본 재료가 바뀌면 재료를 따로 정하지 않은 곳이 모두 바뀐다
+        for (const el of q.all('element')) hit.add(el.id);
         break;
       case 'relation':
         if (e.relType === 'contains' || e.relType === 'definesByType') hit.add(e.related);
@@ -51,6 +56,7 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
     }
   };
   for (const p of patches) {
+    if (p.before?.kind === 'project' && p.after?.kind === 'project' && p.before.defaultMaterials === p.after.defaultMaterials) continue; // 이름만
     visit(p.before, qb);
     visit(p.after, qa);
   }

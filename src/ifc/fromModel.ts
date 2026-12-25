@@ -1,9 +1,12 @@
 // 데이터 모델 → 임시 IFC 내보내기 입력. 작업 7에서 모델을 직접 읽는 내보내기로 교체한다.
 import type { ParameterRegistry } from '../model/parameters';
-import { elementPart, elementParts } from '../model/forms';
+import { elementMaterial, elementPart, elementParts, isExtrusionSolid, type PartJob } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
-import type { ModelDoc } from '../model/types';
+import { profileArea } from '../model/profile';
+import type { ModelDoc, WallLine } from '../model/types';
+import { t } from '../i18n';
+import { isWall, lineLength, lineOf, locationDepth, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import type { ExportLevel, ExtrusionInput } from './exportExtrusions';
 
@@ -15,18 +18,65 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
   return q.levels().flatMap((level) =>
     q.elementsOn(level.id).map((el): ExtrusionInput => {
       const base = { globalId: el.id, name: el.name, baseElevation: q.baseZ(el, registry), levelId: level.id, part: elementPart(el, registry) };
+      const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
       const r = el.recipe;
       if (r.kind === 'inPlace') {
-        const parts = elementParts(el, registry);
+        const parts = elementParts(el, registry, q);
         const { parts: ps, ...whole }: Partial<ElementSolids> = solids?.get(el.id) ?? {};
         const empty = { ...base, profile: [], height: 0 };
-        if (parts.length === 1) return { ...empty, part: parts[0]!.part, forms: parts[0]!.forms, ...whole };
+        if (parts.length === 1) return { ...empty, part: parts[0]!.part, material: nameOf(parts[0]!.material), forms: parts[0]!.forms, ...whole };
         // 다 잘려 나간 구성은 쓸 형상이 없다
-        return { ...empty, parts: parts.map((p, i) => ({ ...p, ...ps?.[i] })).filter((p) => p.volume === undefined || p.volume > 0), volume: ps ? whole.volume : undefined };
+        return { ...empty, parts: withKeys(parts).map((p, i) => ({ ...p, material: nameOf(p.material), ...ps?.[i] })).filter((p) => p.volume === undefined || p.volume > 0), volume: ps ? whole.volume : undefined };
       }
-      return { ...base, profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
+      if (isWall(el)) return { ...base, profile: [], height: 0, ...wallInput(el, q, registry) };
+      if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
+      return { ...base, material: nameOf(elementMaterial(el, registry, q)), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }),
   );
+}
+
+/** 같은 구분에 재료가 여럿이면 재료 id로 부분을 가린다 (하나뿐이면 예전과 같은 GlobalId) */
+const withKeys = (parts: readonly PartJob[]): (PartJob & { key?: string })[] =>
+  parts.map((p) => (parts.filter((x) => x.part === p.part).length > 1 ? { ...p, key: p.material ?? 'none' } : p));
+
+/** 벽 → 자기 좌표계(원점 = 선의 시작, X = 시작 → 끝)의 레이어 띠와 치수 */
+function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'volume'> {
+  const w = wallPlan(el, q, registry);
+  const { a, b, mid } = w.line;
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const [cx, cy] = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+  const m = mid && ([(mid[0] - a[0]) * cx + (mid[1] - a[1]) * cy, (mid[1] - a[1]) * cx - (mid[0] - a[0]) * cy] as const);
+  const line: WallLine = { a: [0, 0], b: [L, 0], ...(m ? { mid: m } : {}) };
+  const local: WallPlan = { ...w, line };
+  const height = wallHeight(el, q, registry);
+  // 구분·재료마다의 묶음은 화면과 같고, 도형만 벽 좌표계로
+  const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
+  const localEl: WallElement = { ...el, recipe: { kind: 'wall', line } };
+  const bodies = withKeys(elementParts(localEl, registry, q)).map((p) => ({
+    ...p,
+    material: nameOf(p.material),
+    separate: true as const,
+    volume: p.forms.filter(isExtrusionSolid).reduce((n, f) => n + Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), 0),
+  }));
+  const width = wallWidth(w.layers);
+  const ref = locationDepth(w.layers, w.location);
+  const type = q.typeOf(el.id)!;
+  return {
+    wall: {
+      type: { id: type.id, name: type.name, layers: w.layers.map((l) => ({ ...l, name: nameOf(l.material ?? q.defaultMaterial(l.part)) ?? t(`part.${l.part}`) })) },
+      origin: a,
+      dir: [cx, cy],
+      line,
+      // 레이어는 바깥 → 안. 뒤집지 않았으면 바깥이 +Y쪽이라 −Y로 쌓는다
+      offset: w.flipped ? -ref : ref,
+      sense: w.flipped ? 'POSITIVE' : 'NEGATIVE',
+      length: lineLength(lineOf(wallEdge(local, width / 2)!)),
+      width,
+      height,
+    },
+    volume: bodies.reduce((n, x) => n + x.volume, 0),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]!.part, forms: bodies[0]!.forms }),
+  };
 }
 
 /** 레벨 목록 → IFC 내보내기 옵션 */

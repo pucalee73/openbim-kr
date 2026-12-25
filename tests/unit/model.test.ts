@@ -37,7 +37,7 @@ describe('새 모델', () => {
     const q = new ModelQuery(doc);
     expect(q.project().name).toBe('새 프로젝트');
     expect(q.levels().map((l) => [l.name, l.elevation])).toEqual([['레벨 1', 0]]);
-    expect(q.all('type')).toHaveLength(1);
+    expect(q.all('type').map((x) => x.ifcClass)).toEqual(['IfcBuildingElementProxyType', 'IfcWallType', 'IfcWallType', 'IfcWallType']);
     expect(validateModel(doc, registry)).toEqual([]);
     expect(schemaValid(doc), JSON.stringify(schemaValid.errors)).toBe(true);
   });
@@ -187,7 +187,7 @@ describe('파라미터 레지스트리', () => {
   });
   it('클래스·범위별 목록과 기본값', () => {
     expect(registry.forClass('IfcBuildingElementProxy', 'instance').map((d) => d.key)).toEqual([
-      'baseOffset', 'part', 'height', 'footprintArea', 'volume', 'mark', 'comments',
+      'baseOffset', 'part', 'material', 'height', 'footprintArea', 'volume', 'mark', 'comments',
     ]);
     expect(registry.forClass('IfcBuildingElementProxyType', 'type').map((d) => d.key)).toEqual(['typeComments']);
     expect(registry.valueOf({}, 'baseOffset')).toBe(0);

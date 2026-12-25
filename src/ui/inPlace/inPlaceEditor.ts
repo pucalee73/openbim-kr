@@ -7,19 +7,19 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm } from '../../model/forms';
+import { checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm, type PartBase } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
 import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop, type PlaneTransform } from '../../model/profile';
 import { roundTo } from '../format';
-import { jobKey, mergeResults, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
+import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
 import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import { formShape, kernelGeometry, kernelMesh, type ExtrusionShape } from '../modelView';
+import { formShape, kernelGeometry, resultMesh, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
 import { t } from '../../i18n';
 
@@ -34,6 +34,8 @@ export interface InPlaceSetup {
   readonly baseOffset: number;
   /** 고치는 요소의 구성 (새 요소면 완료할 때 host.newPart) */
   readonly part?: PartRole;
+  /** 고치는 요소에 직접 정한 재료 */
+  readonly material?: GlobalId | null;
   /** 기존 요소를 고치면 그 요소 */
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly forms: readonly InPlaceForm[] };
 }
@@ -43,6 +45,7 @@ export interface InPlaceHost {
   readonly kernel: GeometryKernel;
   /** 구성 필터에 보이는가 */
   shows(part: PartRole): boolean;
+  defaultMaterial(part: PartRole): GlobalId | null;
   /** 지금 뷰에서 새로 만드는 것의 구성 (필터가 없으면 undefined = 구분없음) */
   newPart(): PartRole | undefined;
   changed(): void;
@@ -55,6 +58,7 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   id: f.id,
   ...(f.void ? { void: true } : {}),
   ...(f.part ? { part: f.part } : {}),
+  ...(f.material ? { material: f.material } : {}),
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
   ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
@@ -82,9 +86,12 @@ export interface FormChange {
   void?: boolean;
   /** null = 따로 정하지 않음 (솔리드는 요소를 따르고, 보이드는 모두 자름) */
   part?: PartRole | null;
+  /** null = 자동 (구분의 기본 재료나 요소의 재료) */
+  material?: GlobalId | null;
 }
 
 export interface PartVolume {
+  readonly material: GlobalId | null;
   readonly part: PartRole;
   readonly volume: number;
 }
@@ -133,6 +140,11 @@ export class InPlaceEditor {
   }
 
   /** 요소의 구성: 따로 정하지 않은 솔리드가 따른다 */
+  /** 솔리드가 따를 요소의 구분과 재료 */
+  get base(): PartBase {
+    const defaults = (p: PartRole) => this.host.defaultMaterial(p);
+    return { part: this.part, material: this.setup.material ?? defaults(this.part), defaults };
+  }
   get part(): PartRole {
     return this.setup.part ?? this.host.newPart() ?? 'none';
   }
@@ -263,9 +275,10 @@ export class InPlaceEditor {
   setForm(id: GlobalId, change: FormChange): boolean {
     const f = this.form(id);
     if (!f) return false;
-    const { void: wasVoid, part: wasPart, ...rest } = f;
+    const { void: wasVoid, part: wasPart, material: wasMaterial, ...rest } = f;
     const part = change.part === undefined ? wasPart : change.part;
-    const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}) };
+    const material = change.material === undefined ? wasMaterial : change.material;
+    const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}), ...(material ? { material } : {}) };
     let next: DraftForm;
     if (isExtrusionForm(f)) {
       const start = change.start ?? f.start;
@@ -468,8 +481,8 @@ export class InPlaceEditor {
 
   /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (구성마다 따로, 같은 내용이면 다시 안 함) */
   private updateResult(forms: readonly DraftForm[]): void {
-    const jobs = partJobs(forms, this.part).map((j) => ({ ...j, shown: this.host.shows(j.part) }));
-    const key = JSON.stringify(jobs);
+    const jobs = partJobs(forms, this.base).map((j) => ({ ...j, shown: this.host.shows(j.part) }));
+    const key = JSON.stringify(jobs.map((j) => [j.part, j.material, j.forms, j.shown]));
     if (key === this.resultKey) return;
     this.resultKey = key;
     if (!jobs.length) {
@@ -484,14 +497,14 @@ export class InPlaceEditor {
       (rs) => {
         if (this.resultKey !== key || !this.group.parent) return;
         const seen = rs.filter((_, i) => jobs[i]!.shown);
-        const m = seen.length ? kernelMesh(mergeResults(seen)) : null;
+        const m = seen.length ? resultMesh(jobs.flatMap((j, i) => (j.shown ? [{ material: j.material, result: rs[i]! }] : []))) : null;
         if (m) m.position.z = this.setup.baseZ;
         this.setResult(m);
         this.applyClip();
         this.resultCurves = seen.flatMap((r) => r.curves);
         this.volume = rs.reduce((n, r) => n + r.volume, 0);
         this.solids = rs.reduce((n, r) => n + r.solids, 0);
-        this.partVolumes = rs.map((r, i) => ({ part: jobs[i]!.part, volume: r.volume }));
+        this.partVolumes = rs.map((r, i) => ({ part: jobs[i]!.part, material: jobs[i]!.material, volume: r.volume }));
         this.host.vp.requestRender();
         this.host.changed();
       },

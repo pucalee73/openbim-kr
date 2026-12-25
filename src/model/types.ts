@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 5;
+export const MODEL_VERSION = 6;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -32,6 +32,16 @@ export interface Project extends EntityBase {
   readonly ifcClass: 'IfcProject';
   /** 길이 단위는 mm 고정. 파일을 읽는 쪽이 확인할 수 있게 명시한다. */
   readonly lengthUnit: 'mm';
+  /** 구조·마감 구분마다의 기본 재료 (재료를 따로 정하지 않은 곳에 쓴다) */
+  readonly defaultMaterials?: Readonly<Partial<Record<PartRole, GlobalId>>>;
+}
+
+/** 재료 (결정사항 2026-12-25 (3)). 색·해치는 나중에 여기에 */
+export interface Material extends EntityBase {
+  readonly kind: 'material';
+  readonly ifcClass: 'IfcMaterial';
+  /** 잘린 면 외곽선 굵기 (출력 mm) */
+  readonly cutWeight: number;
 }
 
 export interface Site extends EntityBase {
@@ -78,11 +88,33 @@ export interface Profile extends ProfileRing {
 
 /** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */
 /**
- * 구성 (결정사항 2026-12-25): 구조 · 내부마감 · 외부마감 · 구분없음. 모든 요소가 하나를 갖고(파라미터 part),
+ * 구조·마감 구분 (결정사항 2026-12-25. 코드의 주석에서는 줄여서 "구성"): 구조 · 내부마감 · 외부마감 · 구분없음. 모든 요소가 하나를 갖고(파라미터 part),
  * 모델 인플레이스는 형상마다 다르게 줄 수 있다. 순서 = 겹칠 때 이기는 순서(구조가 마감을 파낸다)와 화면에 늘어놓는 순서.
  */
 export const PART_ROLES = ['structure', 'interior', 'exterior', 'none'] as const;
 export type PartRole = (typeof PART_ROLES)[number];
+
+/** 벽의 레이어 하나. gap = 공기층·각상처럼 속이 빈 자리(두께는 차지하고 형상·물량은 없음) */
+export interface WallLayer {
+  /** 재료. 없으면 구조·마감 구분의 기본 재료를 따른다 */
+  readonly material?: GlobalId;
+  readonly thickness: number;
+  readonly part: PartRole;
+  readonly gap?: true;
+}
+
+/** 벽의 위치선: 시작 → 끝. mid가 있으면 그 점을 지나는 호 */
+export interface WallLine {
+  readonly a: Point2;
+  readonly b: Point2;
+  readonly mid?: Point2;
+}
+
+/** 벽 (IfcWall): 위치선만 저장하고, 두께는 유형의 레이어, 높이는 파라미터에서 */
+export interface WallRecipe {
+  readonly kind: 'wall';
+  readonly line: WallLine;
+}
 
 export interface ExtrusionRecipe {
   readonly kind: 'extrusion';
@@ -102,6 +134,8 @@ interface FormBase {
   readonly void?: true;
   /** 구성. 솔리드: 없으면 요소의 구성을 따름. 보이드: 없으면 모든 구성을 자르고, 있으면 그 구성만 자름 */
   readonly part?: PartRole;
+  /** 재료 (솔리드). 없으면 구분을 따로 정한 솔리드는 그 구분의 기본 재료, 아니면 요소의 재료 */
+  readonly material?: GlobalId;
   readonly profile: Profile;
 }
 
@@ -184,11 +218,11 @@ export interface InPlaceRecipe {
   readonly forms: readonly InPlaceForm[];
 }
 
-export type Recipe = ExtrusionRecipe | InPlaceRecipe;
+export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy';
-export type TypeClass = 'IfcBuildingElementProxyType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType';
 
 export interface Element extends EntityBase {
   readonly kind: 'element';
@@ -203,6 +237,8 @@ export interface Element extends EntityBase {
 export interface ElementType extends EntityBase {
   readonly kind: 'type';
   readonly ifcClass: TypeClass;
+  /** 벽 유형: 바깥 → 안 순서의 레이어 */
+  readonly layers?: readonly WallLayer[];
   /** 파라미터 레지스트리에 등록된 유형 파라미터 값 */
   readonly params: ParamValues;
   readonly psets?: UserPsets;
@@ -338,7 +374,7 @@ export interface Underlay {
 }
 
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

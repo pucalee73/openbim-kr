@@ -6,6 +6,7 @@ import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
+import { wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
@@ -100,7 +101,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const key = `${v.viewType}:${v.name}`;
     if (viewNames.has(key)) err('view.nameTaken', `같은 이름의 뷰: ${v.name}`, v.id);
     viewNames.add(key);
-    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '구성 필터가 비었거나 모르는 구성이 있음', v.id);
+    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '구조·마감 필터가 비었거나 모르는 값이 있음', v.id);
     if (v.viewType === 'plan') {
       if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
       if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
@@ -137,6 +138,19 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     if (!(u.unit > 0) || ![u.unit, u.angle, ...u.base, ...u.origin].every(Number.isFinite)) err('underlay.place', '링크의 단위·자리가 유한한 숫자가 아님', u.id);
   }
 
+  // 재료: 이름은 하나씩, 굵기 > 0, 가리키는 재료가 있어야 함
+  const materialNames = new Set<string>();
+  for (const m of q.all('material')) {
+    if (materialNames.has(m.name)) err('material.nameTaken', `같은 이름의 재료: ${m.name}`, m.id);
+    materialNames.add(m.name);
+    if (!Number.isFinite(m.cutWeight) || !(m.cutWeight > 0)) err('material.cutWeight', '선 굵기가 0보다 커야 함', m.id);
+  }
+  for (const [part, id] of Object.entries(projects[0]?.defaultMaterials ?? {})) if (!q.get(id!, 'material')) err('material.missing', `${part}의 기본 재료가 없음: ${id}`, projects[0]!.id);
+  for (const el of q.all('element')) {
+    const used = [el.params?.material, ...(el.recipe?.kind === 'inPlace' && Array.isArray(el.recipe.forms) ? el.recipe.forms.map((f) => f.material) : [])];
+    for (const id of used) if (id && !q.get(String(id), 'material')) err('material.missing', `없는 재료: ${String(id)}`, el.id);
+  }
+
   // 3. 공간 구조: 프로젝트 외 공간 객체는 상위가 정확히 하나
   for (const kind of ['site', 'building', 'level'] as const) {
     for (const s of q.all(kind)) {
@@ -160,10 +174,17 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const types = q.relatingOf('definesByType', el.id);
     if (types.length > 1) err('element.type', `유형이 ${types.length}개 지정됨`, el.id);
     checkParams(el.params, el.ifcClass, 'instance', el.id, registry, err, el.recipe?.kind);
-    checkRecipe(el, err);
+    if (el.recipe?.kind === 'wall') checkWall(el as WallElement, q, registry, err);
+    else checkRecipe(el, err);
   }
+  const wallTypeNames = new Set<string>();
   for (const type of q.all('type')) {
     checkParams(type.params, type.ifcClass, 'type', type.id, registry, err);
+    if (type.ifcClass === 'IfcWallType') {
+      if (wallTypeNames.has(type.name)) err('type.nameTaken', `같은 이름의 벽 유형: ${type.name}`, type.id);
+      wallTypeNames.add(type.name);
+      checkLayers(type, q, err);
+    } else if (type.layers) err('type.layers', '레이어는 벽 유형에만', type.id);
   }
 
   return issues;
@@ -171,6 +192,32 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
 
 export function hasErrors(issues: readonly Issue[]): boolean {
   return issues.some((i) => i.severity === 'error');
+}
+
+type Err = (code: string, message: string, id?: string) => void;
+
+/** 벽 유형: 레이어 하나 이상, 두께 > 0, 형상이 있는 레이어 하나 이상 */
+function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
+  const ls = type.layers;
+  if (!Array.isArray(ls) || !ls.length) return err('wallType.layers', '벽 유형에 레이어가 없음', type.id);
+  ls.forEach((l, i) => {
+    if (l.material && !q.get(l.material, 'material')) err('material.missing', `레이어 ${i + 1}: 없는 재료: ${l.material}`, type.id);
+    if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
+    if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);
+  });
+  if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 벽을 만들 수 없음', type.id);
+}
+
+/** 벽: 벽 유형, 선 길이, 호 반지름, 상단 레벨, 높이 */
+function checkWall(el: WallElement, q: ModelQuery, registry: ParameterRegistry, err: Err) {
+  if (el.ifcClass !== 'IfcWall') err('recipe.class', `벽 레시피는 IfcWall에만: ${el.ifcClass}`, el.id);
+  if (!q.typeOf(el.id)?.layers) return err('wall.type', '벽 유형이 지정되지 않음', el.id);
+  const { a, b, mid } = el.recipe.line;
+  if (![...a, ...b, ...(mid ?? [])].every(Number.isFinite) || Math.hypot(b[0] - a[0], b[1] - a[1]) < 1) return err('wall.line', '벽이 너무 짧음 (1 mm 미만)', el.id);
+  if (!wallBands(wallPlan(el, q, registry))) err('wall.radius', '호의 반지름이 벽 두께보다 작음', el.id);
+  const top = registry.valueOf(el.params, 'topLevel');
+  if (top && !q.get(String(top), 'level')) return err('wall.topLevel', `상단 레벨이 없음: ${String(top)}`, el.id);
+  if (q.levelOf(el.id) && !(wallHeight(el, q, registry) > 0)) err('wall.height', '벽의 위가 아래보다 높아야 함', el.id);
 }
 
 function checkRecipe(el: Element, err: (code: string, message: string, id?: string) => void) {
@@ -205,7 +252,7 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
-    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 구성: ${String(f.part)}`, id);
+    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 구조·마감 구분: ${String(f.part)}`, id);
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {

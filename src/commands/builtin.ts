@@ -1,12 +1,14 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { transformForm } from '../model/forms';
 import { tf } from '../i18n';
-import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
-import { transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
+import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
+import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
+import { materialUse } from '../model/materials';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
-import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View } from '../model/types';
+import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -233,6 +235,7 @@ export const paramsSet = defineCommand<ParamsSetArgs, null>({
     for (const [key, raw] of Object.entries(args.params)) {
       const def = registry.get(key);
       if (!def) throw new CommandError('param.unknown', `등록되지 않은 파라미터: ${key}`);
+      if (key === 'locationLine') throw new CommandError('param.locationLine', '위치선은 wall.edit로 바꾼다 (벽을 제자리에 두고 선만 옮김)');
       if (def.derived) throw new CommandError('param.derived', `${key}는 형상에서 계산되는 값이라 바꿀 수 없음`);
       if (raw === null) delete params[key];
       else params[key] = def.dataType === 'length' && typeof raw === 'number' ? roundInput(raw) : raw;
@@ -248,7 +251,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   name: 'elements.setPart',
   termKey: 'command.elements.setPart',
   description:
-    '요소들의 구성을 정한다: structure(구조), interior(내부마감), exterior(외부마감), none(구분없음). 모델 인플레이스는 구성을 따로 정한 형상만 빼고 이 값을 따른다(형상마다는 inPlace.edit의 forms[].part).',
+    '요소들의 구조·마감 구분을 정한다: structure(구조), interior(내부마감), exterior(외부마감), none(구분없음). 모델 인플레이스는 구분을 따로 정한 형상만 빼고 이 값을 따른다(형상마다는 inPlace.edit의 forms[].part).',
   argsSchema: {
     type: 'object',
     properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, part },
@@ -257,8 +260,91 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   },
   run(args, { tx }) {
     for (const el of elementsOf(tx, args.ids)) {
+      if (isWall(el)) throw new CommandError('wall.part', '벽의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit)');
       const { part: _old, ...params } = el.params;
       tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
+    }
+    return { elementIds: args.ids };
+  },
+});
+
+// ── 재료 (이름 + 잘린 선 굵기) ──
+const materialOf = (tx: Transaction, id: GlobalId): Material => {
+  const m = tx.get(id, 'material');
+  if (!m) throw new CommandError('material.notFound', `없는 재료: ${id}`);
+  return m;
+};
+const materialNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
+  if (tx.query().all('material').some((m) => m.id !== except && m.name === name)) throw new CommandError('material.nameTaken', `같은 이름의 재료가 있음: ${name}`);
+};
+const cutWeight: JsonSchema = { type: 'number', minimum: 0.01, maximum: 5 };
+
+export const materialCreate = defineCommand<{ name: string; cutWeight: number }, { materialId: GlobalId }>({
+  name: 'material.create',
+  termKey: 'command.material.create',
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1).',
+  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight }, required: ['name', 'cutWeight'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    materialNameFree(tx, args.name.trim());
+    const m = newMaterial(args, newId);
+    tx.add(m);
+    return { materialId: m.id };
+  },
+});
+
+export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number }, null>({
+  name: 'material.edit',
+  termKey: 'command.material.edit',
+  description: '재료의 이름이나 잘린 선 굵기(cutWeight, 출력 mm)를 바꾼다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight }, required: ['materialId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const m = materialOf(tx, args.materialId);
+    const name = args.name?.trim() ?? m.name;
+    materialNameFree(tx, name, m.id);
+    tx.put({ ...m, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight) });
+    return null;
+  },
+});
+
+export const materialDelete = defineCommand<{ materialId: GlobalId }, null>({
+  name: 'material.delete',
+  termKey: 'command.material.delete',
+  description: '재료를 지운다. 벽 유형·요소·솔리드·기본 재료에서 쓰고 있으면 거부한다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId }, required: ['materialId'], additionalProperties: false },
+  run(args, { tx }) {
+    const m = materialOf(tx, args.materialId);
+    const where = materialUse(tx.query(), m.id);
+    if (where.length) throw new CommandError('material.inUse', `쓰고 있는 재료: ${where.slice(0, 3).join(', ')}${where.length > 3 ? ` 외 ${where.length - 3}곳` : ''}`);
+    tx.remove(m.id);
+    return null;
+  },
+});
+
+export const projectSetDefaultMaterial = defineCommand<{ part: PartRole; materialId: GlobalId | null }, null>({
+  name: 'project.setDefaultMaterial',
+  termKey: 'command.project.setDefaultMaterial',
+  description: '구조·마감 구분(part)의 기본 재료를 정한다. 재료를 따로 정하지 않은 요소·솔리드·벽 레이어가 이 재료를 따른다. null이면 기본 재료 없음.',
+  argsSchema: { type: 'object', properties: { part, materialId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['part', 'materialId'], additionalProperties: false },
+  run(args, { tx }) {
+    if (args.materialId) materialOf(tx, args.materialId);
+    const p = tx.query().project();
+    const { [args.part]: _old, ...rest } = p.defaultMaterials ?? {};
+    tx.put({ ...p, defaultMaterials: args.materialId ? { ...rest, [args.part]: args.materialId } : rest });
+    return null;
+  },
+});
+
+export const elementsSetMaterial = defineCommand<{ ids: GlobalId[]; materialId: GlobalId | null }, { elementIds: GlobalId[] }>({
+  name: 'elements.setMaterial',
+  termKey: 'command.elements.setMaterial',
+  description: '요소들의 재료를 정한다. null이면 구조·마감 구분의 기본 재료를 따른다. 벽은 유형의 레이어마다 정하므로 거부한다. 모델 인플레이스의 솔리드마다는 inPlace.edit의 forms[].material.',
+  argsSchema: { type: 'object', properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, materialId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['ids', 'materialId'], additionalProperties: false },
+  run(args, { tx }) {
+    if (args.materialId) materialOf(tx, args.materialId);
+    for (const el of elementsOf(tx, args.ids)) {
+      if (isWall(el)) throw new CommandError('wall.part', '벽의 재료는 유형의 레이어마다 정한다 (wallType.edit)');
+      const { material: _old, ...params } = el.params;
+      tx.put({ ...el, params: args.materialId ? { ...params, material: args.materialId } : params });
     }
     return { elementIds: args.ids };
   },
@@ -319,6 +405,12 @@ const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueIte
 function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
+  if (r.kind === 'wall') {
+    const { a, b, mid } = r.line;
+    const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
+    const moved: Element = { ...el, recipe: { kind: 'wall', line } };
+    return T.kind === 'mirror' ? flippedWall(moved) : moved; // 대칭하면 그린 방향의 왼쪽·오른쪽이 바뀐다
+  }
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
 }
 
@@ -351,7 +443,10 @@ const moveDelta: JsonSchema = { type: 'array', items: { type: 'number' }, minIte
 function movedBy(el: Element, delta: MoveDelta, k = 1): Element {
   const next = transformed(el, { kind: 'move', d: [delta[0] * k, delta[1] * k] });
   const dz = (delta[2] ?? 0) * k;
-  return dz ? { ...next, params: { ...next.params, baseOffset: roundInput(Number(next.params.baseOffset ?? 0) + dz) } } : next;
+  if (!dz) return next;
+  // 위가 레벨에 묶인 벽은 위도 같은 만큼
+  const top: Record<string, ParamValue> = next.params.topLevel ? { topOffset: roundInput(Number(next.params.topOffset ?? 0) + dz) } : {};
+  return { ...next, params: { ...next.params, ...top, baseOffset: roundInput(Number(next.params.baseOffset ?? 0) + dz) } };
 }
 
 export interface ElementsMoveArgs {
@@ -492,7 +587,7 @@ const path3d: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
-const formBase = { id: globalId, void: { type: 'boolean' }, part, profile, arcs, holes };
+const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, profile, arcs, holes };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,
@@ -524,7 +619,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 구성이 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구성, forms[].part: 그 형상만 다르게. 겹치면 구조가 이김. 보이드의 part는 그 구성만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 구조·마감 구분이나 재료가 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구분, forms[].part: 그 형상만 다르게, forms[].material: 재료 id — 빼면 구분의 기본 재료. 겹치면 구조가 이김. 보이드의 part는 그것만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank, part },
@@ -650,6 +745,8 @@ export const levelDelete = defineCommand<LevelDeleteArgs, null>({
     if (q.levels().length <= 1) throw new CommandError('level.last', '마지막 레벨은 지울 수 없음');
     const n = q.elementsOn(args.levelId).length;
     if (n) throw new CommandError('level.notEmpty', `레벨에 요소가 ${n}개 있음`);
+    const tops = q.all('element').filter((el) => el.params.topLevel === args.levelId).length;
+    if (tops) throw new CommandError('level.isTop', `이 레벨까지 올라가는 벽이 ${tops}개 있음`);
     const links = q.underlays().filter((u) => u.levelId === args.levelId);
     if (links.length) throw new CommandError('level.notEmpty', `레벨에 링크가 있음: ${links.map((u) => u.name).join(', ')}`);
     // 그 레벨의 평면도도 함께
@@ -860,7 +957,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구성 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 구성을 숨기지 않고 흐리게). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구조·마감 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1001,6 +1098,175 @@ export const underlayDelete = defineCommand<{ underlayId: GlobalId }, null>({
   },
 });
 
+// ── 벽 (레빗 "벽: 건축") ──
+const wallLine: JsonSchema = { type: 'object', properties: { a: point2, b: point2, mid: point2 }, required: ['a', 'b'], additionalProperties: false };
+const wallLayers: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  items: { type: 'object', properties: { material: globalId, thickness: positiveLength, part, gap: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
+};
+const locationLine: JsonSchema = { enum: WALL_LOCATIONS };
+
+const flippedWall = (el: Element): Element => {
+  const { flipped, ...params } = el.params;
+  return { ...el, params: flipped ? params : { ...params, flipped: true } };
+};
+
+function wallsOf(tx: Transaction, list: readonly GlobalId[]): WallElement[] {
+  return elementsOf(tx, list).map((el) => {
+    if (!isWall(el)) throw new CommandError('wall.notWall', `벽이 아님: ${el.id}`);
+    return el;
+  });
+}
+
+function wallTypeOf(tx: Transaction, id: GlobalId) {
+  const type = tx.get(id, 'type');
+  if (type?.ifcClass !== 'IfcWallType') throw new CommandError('wallType.notFound', `없는 벽 유형: ${id}`);
+  return type;
+}
+
+export interface WallCreateArgs {
+  levelId: GlobalId;
+  typeId: GlobalId;
+  lines: WallLine[];
+  locationLine?: WallLocation;
+  flipped?: boolean;
+  baseOffset?: number;
+  topLevelId?: GlobalId;
+  topOffset?: number;
+  height?: number;
+  name?: string;
+}
+
+export const wallCreate = defineCommand<WallCreateArgs, { elementIds: GlobalId[] }>({
+  name: 'wall.create',
+  termKey: 'command.wall.create',
+  description:
+    '선마다 벽을 하나씩 만든다. 구조·마감이 유형의 레이어로 함께 들어간다. lines: [{a:[x,y], b:[x,y], mid?:[x,y]}] (mid는 호가 지나는 점). 바깥쪽 = 그린 방향의 왼쪽(방을 시계 방향으로 돌면 바깥이 밖), flipped면 오른쪽. locationLine은 선이 벽 두께의 어디인가(기본 coreCenter 구조 중심). 높이는 topLevelId가 있으면 그 레벨 + topOffset까지, 없으면 height(기본 3000).',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      levelId: globalId,
+      typeId: globalId,
+      lines: { type: 'array', items: wallLine, minItems: 1 },
+      locationLine,
+      flipped: { type: 'boolean' },
+      baseOffset: { type: 'number' },
+      topLevelId: globalId,
+      topOffset: { type: 'number' },
+      height: positiveLength,
+      name: nonBlank,
+    },
+    required: ['levelId', 'typeId', 'lines'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    if (args.topLevelId && !tx.get(args.topLevelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.topLevelId}`);
+    wallTypeOf(tx, args.typeId);
+    const { lines, ...rest } = args;
+    return {
+      elementIds: lines.map((line) => {
+        const out = newWall({ ...rest, line }, newId);
+        tx.add(...out);
+        return out[0]!.id;
+      }),
+    };
+  },
+});
+
+export const wallEdit = defineCommand<{ elementId: GlobalId; line?: WallLine; locationLine?: WallLocation }, { elementId: GlobalId }>({
+  name: 'wall.edit',
+  termKey: 'command.wall.edit',
+  description: '벽의 선(line)이나 위치선 기준(locationLine)을 바꾼다. locationLine을 바꾸면 벽은 제자리에 있고 선만 옮겨 간다. 높이·간격띄우기·상단 레벨은 params.set으로.',
+  argsSchema: { type: 'object', properties: { elementId: globalId, line: wallLine, locationLine }, required: ['elementId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx, registry }) {
+    let el = wallsOf(tx, [args.elementId])[0]!;
+    if (args.line) el = { ...el, recipe: { kind: 'wall', line: roundLine2(args.line) } };
+    if (args.locationLine) {
+      const line = relocated({ ...wallPlan(el, tx.query(), registry), line: el.recipe.line }, args.locationLine);
+      if (!line) throw new CommandError('wall.radius', '호의 반지름이 벽 두께보다 작음');
+      const { locationLine: _old, ...params } = el.params;
+      el = { ...el, recipe: { kind: 'wall', line: roundLine2(line) }, params: args.locationLine === 'coreCenter' ? params : { ...params, locationLine: args.locationLine } };
+    }
+    tx.put(el);
+    return { elementId: el.id };
+  },
+});
+
+export const wallFlip = defineCommand<{ ids: GlobalId[] }, { elementIds: GlobalId[] }>({
+  name: 'wall.flip',
+  termKey: 'command.wall.flip',
+  description: '벽의 안팎을 위치선을 기준으로 뒤집는다.',
+  argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
+  run(args, { tx }) {
+    for (const el of wallsOf(tx, args.ids)) tx.put(flippedWall(el));
+    return { elementIds: args.ids };
+  },
+});
+
+export const wallSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId }, { elementIds: GlobalId[] }>({
+  name: 'wall.setType',
+  termKey: 'command.wall.setType',
+  description: '벽들의 유형을 바꾼다. 선은 그대로 두고 두께와 레이어가 새 유형을 따른다.',
+  argsSchema: { type: 'object', properties: { ids, typeId: globalId }, required: ['ids', 'typeId'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    wallTypeOf(tx, args.typeId);
+    const list = new Set(wallsOf(tx, args.ids).map((el) => el.id));
+    for (const r of tx.query().all('relation')) if (r.relType === 'definesByType' && list.has(r.related)) tx.remove(r.id);
+    for (const id of list) tx.add(relation('definesByType', args.typeId, id, newId));
+    return { elementIds: args.ids };
+  },
+});
+
+const typeNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
+  if (tx.query().all('type').some((x) => x.ifcClass === 'IfcWallType' && x.id !== except && x.name === name)) throw new CommandError('type.nameTaken', `같은 이름의 벽 유형이 있음: ${name}`);
+};
+
+export const wallTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
+  name: 'wallType.create',
+  termKey: 'command.wallType.create',
+  description:
+    '벽 유형을 만든다. layers는 바깥 → 안 순서: { material 재료 id(빼면 구분의 기본 재료), thickness mm, part 구조·마감 구분(structure·interior·exterior·none), gap 속이 빈 자리(공기층·각상·스터드 — 두께만 차지) }. 구조 레이어가 있으면 그 범위가 구조 중심의 기준이 된다.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    typeNameFree(tx, args.name.trim());
+    const type = newWallType(args, newId);
+    tx.add(type);
+    return { typeId: type.id };
+  },
+});
+
+export const wallTypeEdit = defineCommand<{ typeId: GlobalId; name?: string; layers?: WallLayer[] }, null>({
+  name: 'wallType.edit',
+  termKey: 'command.wallType.edit',
+  description: '벽 유형의 이름이나 레이어를 바꾼다. 그 유형의 벽이 모두 함께 바뀐다(위치선은 그대로). layers 형식은 wallType.create와 같고, 전체를 새로 넣는다.',
+  argsSchema: { type: 'object', properties: { typeId: globalId, name: nonBlank, layers: wallLayers }, required: ['typeId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const type = wallTypeOf(tx, args.typeId);
+    const name = args.name?.trim() ?? type.name;
+    typeNameFree(tx, name, type.id);
+    tx.put({ ...type, name, ...(args.layers ? { layers: normalizeLayers(args.layers) } : {}) });
+    return null;
+  },
+});
+
+export const wallTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
+  name: 'wallType.delete',
+  termKey: 'command.wallType.delete',
+  description: '벽 유형을 지운다. 그 유형의 벽이 남아 있거나 마지막 벽 유형이면 거부한다.',
+  argsSchema: { type: 'object', properties: { typeId: globalId }, required: ['typeId'], additionalProperties: false },
+  run(args, { tx }) {
+    const type = wallTypeOf(tx, args.typeId);
+    const q = tx.query();
+    const n = q.instancesOf(type.id).length;
+    if (n) throw new CommandError('wallType.inUse', `이 유형의 벽이 ${n}개 있음`);
+    if (q.all('type').filter((x) => x.ifcClass === 'IfcWallType').length <= 1) throw new CommandError('wallType.last', '마지막 벽 유형은 지울 수 없음');
+    tx.remove(type.id);
+    return null;
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -1028,6 +1294,18 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   underlayCreate,
   underlayEdit,
   underlayDelete,
+  wallCreate,
+  wallEdit,
+  wallFlip,
+  wallSetType,
+  wallTypeCreate,
+  wallTypeEdit,
+  wallTypeDelete,
+  materialCreate,
+  materialEdit,
+  materialDelete,
+  projectSetDefaultMaterial,
+  elementsSetMaterial,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

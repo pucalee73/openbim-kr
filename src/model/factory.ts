@@ -29,7 +29,11 @@ import {
   type RelationType,
   type Site,
   type PartRole,
+  type WallLayer,
+  type Material,
+  type WallLine,
 } from './types';
+import { DEFAULT_MATERIALS, MATERIAL_PRESETS, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
 
 /** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
@@ -55,12 +59,14 @@ export interface EmptyModelOptions {
 
 /** 새 프로젝트: 프로젝트 → 대지 → 건물 → 레벨 1(0 mm), 익스트루전 기본 유형 하나 */
 export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
+  const lib = defaultLibrary();
   const project: Project = {
     kind: 'project',
     ifcClass: 'IfcProject',
     id: newGlobalId(),
     name: options.projectName ?? t('default.projectName'),
     lengthUnit: 'mm',
+    defaultMaterials: lib.defaults,
   };
   const site: Site = { kind: 'site', ifcClass: 'IfcSite', id: newGlobalId(), name: t('spatial.site') };
   const building: Building = { kind: 'building', ifcClass: 'IfcBuilding', id: newGlobalId(), name: t('spatial.building') };
@@ -85,6 +91,7 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     building,
     level,
     type,
+    ...lib.entities,
     relation('aggregates', project.id, site.id),
     relation('aggregates', site.id, building.id),
     relation('aggregates', building.id, level.id),
@@ -93,6 +100,55 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     newPlanView(level),
     ...defaultElevations(),
   ]);
+}
+
+/** 처음 들어 있는 재료·벽 유형·기본 재료 */
+export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<PartRole, GlobalId>> } {
+  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight }, newId));
+  const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
+  const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
+  return { entities: [...materials, ...types], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
+}
+
+export const newMaterial = (input: { name: string; cutWeight: number }, newId: IdSource = newGlobalId): Material => ({
+  kind: 'material',
+  ifcClass: 'IfcMaterial',
+  id: newId(),
+  name: input.name.trim(),
+  cutWeight: roundInput(input.cutWeight),
+});
+
+export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId): ElementType {
+  return { kind: 'type', ifcClass: 'IfcWallType', id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
+}
+
+export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
+  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : {}) }));
+
+export interface NewWallInput {
+  levelId: GlobalId;
+  typeId: GlobalId;
+  line: WallLine;
+  locationLine?: WallLocation;
+  flipped?: boolean;
+  baseOffset?: number;
+  topLevelId?: GlobalId;
+  topOffset?: number;
+  /** 상단 구속이 없을 때의 높이 (기본 3000) */
+  height?: number;
+  name?: string;
+}
+
+/** 벽 하나와 관계(레벨 포함, 유형 지정) */
+export function newWall(input: NewWallInput, newId: IdSource = newGlobalId): Entity[] {
+  const params: Record<string, number | string | boolean> = { height: roundInput(input.height ?? 3000) };
+  if (input.baseOffset) params.baseOffset = roundInput(input.baseOffset);
+  if (input.topLevelId) params.topLevel = input.topLevelId;
+  if (input.topOffset) params.topOffset = roundInput(input.topOffset);
+  if (input.locationLine && input.locationLine !== 'coreCenter') params.locationLine = input.locationLine;
+  if (input.flipped) params.flipped = true;
+  const el: Element = { kind: 'element', ifcClass: 'IfcWall', id: newId(), name: input.name ?? t('element.wall'), recipe: { kind: 'wall', line: roundLine(input.line) }, params };
+  return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
 
 /** 평면도 기본값: 절단면 1200, 뷰 깊이 0 (레빗 기본 뷰 범위와 같은 생각) */
@@ -199,6 +255,8 @@ interface FormInputBase {
   void?: boolean;
   /** 구성. 빼면 솔리드는 요소를 따르고, 보이드는 모두 자른다 */
   part?: PartRole;
+  /** 재료. 빼면 구분의 기본 재료나 요소의 재료 */
+  material?: GlobalId;
   profile: readonly Point2[];
   arcs?: readonly ProfileArc[];
   holes?: readonly HoleInput[];
@@ -265,7 +323,7 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
-    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);
       const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];

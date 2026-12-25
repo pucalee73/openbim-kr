@@ -6,7 +6,7 @@
 import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
-import { defaultElevations } from '../model/factory';
+import { defaultElevations, defaultLibrary } from '../model/factory';
 import { MODEL_VERSION, type ModelDoc } from '../model/types';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
@@ -59,6 +59,14 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   3: (doc) => doc,
   // 5: 구성 속성과 뷰의 구성 필터가 생김 (없으면 구분없음·모두 보기)
   4: (doc) => doc,
+  // 6: 벽과 재료가 생김 → 기본 재료와 벽 유형을 더한다
+  5: (doc) => {
+    const entities = doc.entities as Record<string, Record<string, unknown>>;
+    if (Object.values(entities).some((e) => e?.kind === 'material')) return doc;
+    const lib = defaultLibrary();
+    const project = entities[doc.projectId as string];
+    return { ...doc, entities: { ...entities, ...(project ? { [doc.projectId as string]: { ...project, defaultMaterials: lib.defaults } } : {}), ...Object.fromEntries(lib.entities.map((e) => [e.id, e])) } };
+  },
 };
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {

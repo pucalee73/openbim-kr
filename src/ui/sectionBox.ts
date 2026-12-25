@@ -8,7 +8,8 @@
 // - 크기 조정: 고른 상자의 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
-import type { ExtrusionShape } from './modelView';
+import type { GlobalId } from '../model/globalId';
+import type { CutRange, ExtrusionShape } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
@@ -16,7 +17,11 @@ import type { Viewport } from './viewport';
 const FRAME_COLOR = 0xe8731a;
 const CAP_COLOR = 0x8d969e;
 const OUTLINE_COLOR = 0x14181c;
-const OUTLINE_PX = 2.5;
+/** 출력 1 mm를 화면 몇 px로 보일까 (콘크리트 0.25 mm = 2.5 px) */
+const PX_PER_MM = 10;
+const MIN_PX = 0.8;
+/** 재료가 없는 것의 잘린 선 굵기 (출력 mm) */
+export const NO_MATERIAL_WEIGHT = 0.15;
 
 /** 테두리 선 고르기 허용 거리 (화면 px) */
 const PICK_PX = 7;
@@ -202,13 +207,14 @@ export class SectionBox {
 
   /** 잘린 면의 외곽선 (굵은 선). 평면도와 단면도에만 */
   /** 요소마다 절단선을 기억해 바뀐 요소만 다시 자른다 */
-  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; segs: readonly number[] }>();
+  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; parts: readonly { material: GlobalId | null; segs: readonly number[] }[] }>();
 
-  private drawOutline(meshes: readonly THREE.Mesh[]): void {
+  private drawOutline(meshes: readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
     this.clearOutline();
     if (!this.enabled || !this.planMode) return;
     const { normal: n, constant } = this.planes[this.cutIndex]!;
-    const segs: number[] = [];
+    /** 굵기 → 선분들 */
+    const segs = new Map<number, number[]>();
     for (const m of meshes) {
       const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
       if (!pos) continue;
@@ -216,10 +222,26 @@ export class SectionBox {
       const o = new THREE.Vector3().setFromMatrixPosition(m.matrixWorld);
       const at = `${n.x},${n.y},${n.z},${constant},${o.z}`;
       let c = this.cuts.get(m.geometry);
-      if (c?.at !== at) this.cuts.set(m.geometry, (c = { at, segs: cutSegments(pos.array, m.geometry.getIndex()?.array ?? null, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) }));
-      for (const v of c.segs) segs.push(v);
+      if (c?.at !== at) this.cuts.set(m.geometry, (c = { at, parts: this.cutParts(m.geometry, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) }));
+      for (const p of c.parts) {
+        if (!p.segs.length) continue;
+        const w = weightOf(p.material);
+        let list = segs.get(w);
+        if (!list) segs.set(w, (list = []));
+        for (const v of p.segs) list.push(v);
+      }
     }
-    if (segs.length) addFatSegments(this.outline, segs, OUTLINE_COLOR, OUTLINE_PX, this.vp, 19, this.planes.filter((_, i) => i !== this.cutIndex));
+    // 가는 것부터: 두 재료가 맞닿은 선은 굵은 쪽이 덮는다
+    const planes = this.planes.filter((_, i) => i !== this.cutIndex);
+    [...segs].sort((a, b) => a[0] - b[0]).forEach(([w, list], i) => addFatSegments(this.outline, list, OUTLINE_COLOR, Math.max(MIN_PX, w * PX_PER_MM), this.vp, 19 + i / 100, planes));
+  }
+
+  /** 메시를 재료마다 자른다 */
+  private cutParts(geo: THREE.BufferGeometry, o: readonly [number, number, number], n: readonly [number, number, number], constant: number) {
+    const pos = geo.getAttribute('position').array;
+    const index = geo.getIndex()?.array ?? null;
+    const all: CutRange[] = geo.userData.cuts ?? [{ material: null, start: 0, count: index ? index.length : pos.length / 3 }];
+    return all.map((r) => ({ material: r.material, segs: cutSegments(pos, index, o, n, constant, r.start, r.count) }));
   }
 
   /** 테두리 선 위인가 (화면 거리) */
@@ -298,8 +320,8 @@ export class SectionBox {
    * solids = 요소마다의 메시(절단선 계산), drawn = 화면에 그리는 메시(여러 요소를 묶은 것 — 그리기 명령을 줄이려고).
    * 평면 i마다: 요소 뒷면 +1 / 앞면 −1 (평면 i로만 자름) → 캡은 스텐실 ≠ 0인 곳
    */
-  rebuildCaps(solids: readonly THREE.Mesh[], drawn: readonly THREE.Mesh[]): void {
-    this.drawOutline(solids);
+  rebuildCaps(solids: readonly THREE.Mesh[], drawn: readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
+    this.drawOutline(solids, weightOf);
     // 묶음의 geometry는 내용만 바뀌므로, 구성이 그대로면 다시 만들 것이 없다
     const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...drawn.map((m) => m.geometry.uuid)].join() : '';
     if (key === this.capKey) return this.vp.requestRender();

@@ -32,6 +32,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'file-saveAs', label: 'file.saveAs', title: 'file.saveAs.title', icon: I.fileSaveAs },
     ],
   },
+  { mode: 'idle', caption: 'ribbon.group.build', buttons: [{ id: 'wall', label: 'ribbon.wall', title: 'ribbon.wall.title', icon: I.wall }, { id: 'materials', label: 'ribbon.materials', title: 'ribbon.materials.title', icon: I.materials }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.form',
@@ -196,7 +197,7 @@ export const RIBBON: readonly RibbonGroup[] = [
 export class Ribbon {
   readonly el: HTMLElement;
   private readonly buttons = new Map<string, HTMLButtonElement>();
-  private readonly groups: { mode: RibbonMode; el: HTMLElement }[] = [];
+  private readonly groups: { mode: RibbonMode; el: HTMLElement; ids: string[] }[] = [];
   private readonly contextTab: HTMLElement;
   private readonly autosaveEl = h('span', { class: 'autosave', title: t('recover.status.title'), 'data-testid': 'autosave' });
   private readonly fileEl = h('span', { class: 'file-name', 'data-testid': 'file-name' });
@@ -229,7 +230,7 @@ export class Ribbon {
       }
       const gel = h('div', { class: g.buttons.some((b) => b.cls === 'ok') ? 'grp pin' : 'grp' }, btns, h('div', { class: 'cap', text: t(g.caption) }));
       bar.append(gel);
-      this.groups.push({ mode: g.mode, el: gel });
+      this.groups.push({ mode: g.mode, el: gel, ids: g.buttons.map((b) => b.id) });
     }
     this.el = h('div', { class: 'ribbon' }, tabs, bar);
   }
@@ -250,7 +251,7 @@ export class Ribbon {
   }
 
   update(mode: RibbonMode, contextLabel: string, state: { on?: readonly string[]; disabled?: readonly string[]; hidden?: readonly string[] }): void {
-    for (const g of this.groups) g.el.style.display = g.mode === mode ? '' : 'none';
+    for (const g of this.groups) g.el.style.display = g.mode === mode && !g.ids.every((id) => state.hidden?.includes(id)) ? '' : 'none';
     this.contextTab.style.display = mode === 'idle' ? 'none' : '';
     this.contextTab.textContent = contextLabel;
     const on = new Set(state.on);

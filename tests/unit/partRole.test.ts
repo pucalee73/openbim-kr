@@ -33,10 +33,12 @@ const wall: InPlaceFormInput[] = [
   { void: true, profile: rect(1000, -500, 2000, 500), start: 900, end: 2100 },
 ];
 
-describe('구성', () => {
+const BASE = { part: 'structure', material: null, defaults: () => null } as const;
+
+describe('구조·마감 구분', () => {
   it('구성별로 나눠 계산: 보이드는 모두 자르고, 구성을 정한 보이드는 그 구성만', async () => {
     const k = await OcctKernel.init();
-    const vol = (forms: InPlaceFormInput[]) => Object.fromEntries(partJobs(normalizeForms(forms), 'structure').map((p) => [p.part, Math.round(buildSolid(k, { forms: p.forms }).volume / 1e3) / 1e6]));
+    const vol = (forms: InPlaceFormInput[]) => Object.fromEntries(partJobs(normalizeForms(forms), BASE).map((p) => [p.part, Math.round(buildSolid(k, { forms: p.forms }).volume / 1e3) / 1e6]));
     const [open, area] = [1.2, 12];
     expect(vol(wall)).toEqual({ structure: (area - open) * 0.2, interior: 0.168, exterior: 1.08 });
     // 외부마감만 파내기
@@ -44,8 +46,8 @@ describe('구성', () => {
     // 겹치면 구조가 이긴다: 외부마감이 구조 자리까지 덮어도 물량이 겹치지 않는다
     expect(vol([wall[0]!, { profile: rect(-100, -100, 4100, 300), end: 3000, part: 'exterior' }])).toEqual({ structure: 2.4, exterior: 2.64 });
     // 맞닿기만 한 것은 서로 파내지 않는다
-    expect(partJobs(normalizeForms(wall), 'structure').map((p) => p.forms.length)).toEqual([2, 2, 2]);
-    const whole = mergeResults(partJobs(normalizeForms(wall), 'structure').map((p) => buildSolid(k, { forms: p.forms })));
+    expect(partJobs(normalizeForms(wall), BASE).map((p) => p.forms.length)).toEqual([2, 2, 2]);
+    const whole = mergeResults(partJobs(normalizeForms(wall), BASE).map((p) => buildSolid(k, { forms: p.forms })));
     expect(whole.volume / 1e9).toBeCloseTo(2.16 + 0.168 + 1.08, 6);
     expect(Math.max(...whole.indices)).toBe(whole.positions.length / 3 - 1);
   }, 60_000);
@@ -54,7 +56,7 @@ describe('구성', () => {
     const { registry, store, ex, run, levelId } = setup();
     const a = run('extrusion.create', { levelId, profile: rect(0, 0, 1000, 1000), height: 3000, part: 'structure' }).elementId;
     const b = run('inPlace.create', { levelId, forms: wall }).elementId;
-    const parts = (id: any) => elementParts(store.query().get(id, 'element')!, registry).map((p) => p.part);
+    const parts = (id: any) => elementParts(store.query().get(id, 'element')!, registry, store.query()).map((p) => p.part);
     expect([parts(a), parts(b)]).toEqual([['structure'], ['interior', 'exterior', 'none']]);
     run('elements.setPart', { ids: [a, b], part: 'structure' });
     expect(parts(b)).toEqual(['structure', 'interior', 'exterior']); // 따로 정한 형상은 그대로

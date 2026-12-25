@@ -53,7 +53,7 @@ it('회전 → IfcRevolvedAreaSolid, 스윕 → 닫힌 면 집합, 섞으면 전
   const k = await OcctKernel.init();
   const kernel = { build: (job: Parameters<typeof buildSolid>[1]) => Promise.resolve(buildSolid(k, job)) };
   const solids = new Map<GlobalId, ElementSolids>();
-  for (const el of new ModelQuery(doc).all('element')) solids.set(el.id, await elementSolids(kernel, elementForms(el, registry)));
+  for (const el of new ModelQuery(doc).all('element')) solids.set(el.id, await elementSolids(kernel, elementForms(el, registry, new ModelQuery(doc))));
   expect(() => extrusionInputsFromModel(doc, registry)).not.toThrow();
   const opts = { projectName: '회전·스윕 샘플', fileName: 'revolve-sweep.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc) };
   expect(() => exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), opts)).toThrow('메시가 없음');
