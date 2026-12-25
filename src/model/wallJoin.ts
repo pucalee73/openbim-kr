@@ -12,8 +12,8 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeOf, bulgeThrough, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import { ModelQuery } from './query';
-import type { ModelDoc, PartRole, Point2, Profile } from './types';
-import { isWall, locationDepth, wallHeight, wallPlan, type WallElement } from './wall';
+import type { ModelDoc, PartRole, Point2, Profile, WallLine } from './types';
+import { isWall, locationDepth, roundLine, wallHeight, wallPlan, type WallElement } from './wall';
 
 const EPS = 1e-6;
 const TAU = Math.PI * 2;
@@ -711,4 +711,89 @@ export function withWallJoins(doc: ModelDoc, registry: ParameterRegistry): Model
   const q = new ModelQuery(doc);
   const added = joinChanges(q, registry, q.all('element').filter(isWall).map((e) => e.id)).flatMap((c) => ('add' in c ? [relation('joins', c.add[0], c.add[1])] : []));
   return added.length ? { ...doc, entities: { ...doc.entities, ...Object.fromEntries(added.map((r) => [r.id, r])) } } : doc;
+}
+
+// ───────── 옮길 때 붙은 벽이 따라오기 ─────────
+export interface WallMove {
+  /** 바뀐 벽 (옮긴 벽과 따라온 벽)의 새 위치선 */
+  readonly lines: ReadonlyMap<GlobalId, WallLine>;
+  /** 옮기려던 벽이 모두 양 끝의 벽에 붙잡혀 제자리 (길이 방향으로만 옮길 때) */
+  readonly held: boolean;
+}
+
+/**
+ * 벽들을 d만큼 옮길 때의 새 위치선 (결정사항 2026-12-25 (5)).
+ * - 붙은 벽은 방향을 바꾸지 않고 제 선 위에서 길이만 바뀐다. 옮기는 벽의 끝도 상대 벽을 계속 문다: 두 선의 새 교점까지.
+ * - 한 줄로 이어진 벽은 옆으로 옮기면 떨어지고, 길이 방향으로 옮기면 늘어난다.
+ * - 짧아져 뒤집힐 만큼 옮기면 그 벽은 따라오지 않고 떨어진다.
+ */
+export function movedWalls(q: ModelQuery, registry: ParameterRegistry, ids: readonly GlobalId[], d: Point2): WallMove {
+  const infos = new Map<GlobalId, Wall | null>();
+  const info = (id: GlobalId): Wall | null => {
+    if (!infos.has(id)) {
+      const el = q.get(id, 'element');
+      infos.set(id, isWall(el) ? wallInfo(el, q, registry) : null);
+    }
+    return infos.get(id)!;
+  };
+  const moving = new Set(ids);
+  const shifted = new Map<GlobalId, Wall>();
+  /** 새 끝: 제 선 위의 자리 (옮긴 벽은 옮긴 선 위) */
+  const ends = new Map<GlobalId, { a?: number; b?: number }>();
+  const set = (w: Wall, e: 'a' | 'b', s: number) => {
+    const cur = ends.get(w.id) ?? {};
+    if (cur[e] === undefined) ends.set(w.id, { ...cur, [e]: s });
+  };
+  const add = (p: Point2): Point2 => [p[0] + d[0], p[1] + d[1]];
+  for (const id of moving) {
+    const w = info(id);
+    if (w) shifted.set(id, { ...w, curve: w.curve.arc ? { ...w.curve, c: add(w.curve.c) } : { p: add(w.curve.p), d: w.curve.d } });
+  }
+  for (const [id, now] of shifted) {
+    const w = info(id)!;
+    const near = [...new Set([...q.relatedOf('joins', id), ...q.relatingOf('joins', id)])].filter((x) => !moving.has(x)).flatMap((x) => info(x) ?? []);
+    const all = near.flatMap((n) => contacts(w, n).map((c) => ({ n, c, me: c.m.find((m) => m.wall === w)!, it: c.m.find((m) => m.wall === n)! })));
+    for (const { n, c, me, it } of all) {
+      if (me.place === 'mid' && it.place === 'mid') continue;
+      // 이 끝에서 만나는 다른 벽과 한 줄로 이어진 벽은 레일: 끊지 않고 그 위로 미끄러진다
+      const outward = (m: Member) => tangent(m.wall, m.s) + (m.place === 'b' ? Math.PI : 0);
+      const rail = it.place === 'mid' || (me.place !== 'mid' && all.some((o) => o.n !== n && o.me.place === me.place && o.it.place !== 'mid' && Math.cos(outward(o.it) - outward(it)) < -0.9998));
+      const along = Math.abs(Math.sin(tangent(w, me.s) - tangent(n, it.s)));
+      if (along < 0.05) {
+        // 한 줄: 옮긴 뒤에도 한 줄이면 끝이 따라간다
+        const p = at(now, me.s);
+        if (!rail && !n.curve.arc && Math.abs(project(n, p).o - project(n, at(w, me.s)).o) <= TOUCH) set(n, it.place, project(n, p).s);
+        continue;
+      }
+      const x0 = nearest(crossings(w.curve, 0, n.curve, 0), c.p);
+      const x1 = x0 && nearest(crossings(now.curve, 0, n.curve, 0), add(x0));
+      if (!x0 || !x1) continue;
+      const [n0, n1, w0, w1] = [project(n, x0).s, project(n, x1).s, project(w, x0).s, project(now, x1).s];
+      if (it.place !== 'mid' && !rail) {
+        const s = it.s + n1 - n0;
+        // 다른 끝을 지나칠 만큼이면 따라가지 않고 떨어진다
+        if ((it.place === 'a' ? n.L - s : s) < Math.max(TOUCH, w.max - w.min)) continue;
+        set(n, it.place, s);
+      } else if (n1 < -TOUCH || n1 > n.L + TOUCH) {
+        // 상대 벽의 몸통을 벗어났다. 이어진 레일이면 옆 벽이 받아 준다
+        if (it.place === 'mid') continue;
+        if (!all.some((o) => o.n !== n && o.me.place === me.place && ((s) => s >= -TOUCH && s <= o.n.L + TOUCH)(project(o.n, x1).s))) continue;
+      }
+      if (me.place !== 'mid') set(w, me.place, me.s + w1 - w0);
+    }
+  }
+  const lines = new Map<GlobalId, WallLine>();
+  let still = shifted.size > 0;
+  for (const id of new Set([...shifted.keys(), ...ends.keys()])) {
+    const w = shifted.get(id) ?? info(id)!;
+    const e = ends.get(id) ?? {};
+    let [s0, s1] = [e.a ?? 0, e.b ?? w.L];
+    if (s1 - s0 < TOUCH) [s0, s1] = [0, w.L]; // 두 상대 사이가 없어졌다: 그대로 옮긴다
+    const line = roundLine({ a: at(w, s0), b: at(w, s1), ...(w.curve.arc ? { mid: at(w, (s0 + s1) / 2) } : {}) });
+    const old = (q.get(id, 'element') as WallElement).recipe.line;
+    if (dist(line.a, old.a) < 0.011 && dist(line.b, old.b) < 0.011) continue;
+    if (shifted.has(id)) still = false;
+    lines.set(id, line);
+  }
+  return { lines, held: still };
 }

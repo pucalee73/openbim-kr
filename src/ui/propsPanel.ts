@@ -499,6 +499,7 @@ function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
 export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
+  if (op.op === 'move') out.push(checkbox(t('op.opt.detach'), opt.detach, (v) => ((opt.detach = v), changed()), 'opt-detach'));
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   if (op.op === 'rotate') out.push(checkbox(t('op.opt.copy'), opt.rotateCopy, (v) => ((opt.rotateCopy = v), changed()), 'opt-rotate-copy'), help(t('help.rotate')));

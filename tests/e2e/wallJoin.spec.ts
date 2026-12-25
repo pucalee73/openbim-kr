@@ -116,3 +116,37 @@ test('높이가 다른 벽과 만나도 이어진 면에는 가로선이 없다 
   expect(c['2.5']).toBe(2 * 3200);
   expect(c['1']).toBe(2 * 3100 + 2 * 2 * 3009.5);
 });
+
+test('벽을 옮기면 붙은 벽이 따라온다 (미리보기까지). 분리를 켜면 그 벽만', async ({ page }) => {
+  await page.getByTestId('rb-tool-rect').click();
+  await click(page, 0, 0);
+  await click(page, 6000, 3000);
+  await page.keyboard.press('Escape');
+  const bounds = () => page.evaluate(() => { const b = (window as any).__openbim.app.modelView.bounds(); return [b.min.y, b.max.y].map(Math.round); });
+  await click(page, 3000, 3000);
+  await page.keyboard.press('m');
+  await page.keyboard.press('v');
+  await expect(page.getByTestId('opt-detach')).not.toBeChecked();
+  await click(page, 3000, 3000);
+  const q = await at(page, 3000, 4000);
+  await page.mouse.move(q.x, q.y);
+  // 끄는 동안 옮기는 벽과 따라오는 두 벽을 숨기고 새 모양을 보여 준다
+  expect(await page.evaluate(() => (window as any).__openbim.app.modelView.visibleMeshes().length)).toBe(1);
+  expect(await page.evaluate(() => (window as any).__openbim.app.modelView.ghostGroup.children.length)).toBe(3 * 5);
+  await page.keyboard.type('1000');
+  await page.keyboard.press('Enter');
+  expect(await bounds()).toEqual([-320, 4320]);
+  expect(await joins(page)).toBe(4);
+  expect(await page.evaluate(() => (window as any).__openbim.app.modelView.visibleMeshes().length)).toBe(4);
+  await page.keyboard.press('Control+z');
+  expect(await bounds()).toEqual([-320, 3320]);
+  // 분리
+  await page.keyboard.press('m');
+  await page.keyboard.press('v');
+  await page.getByTestId('opt-detach').check();
+  await click(page, 3000, 3000);
+  await page.mouse.move(q.x, q.y);
+  await page.keyboard.type('1000');
+  await page.keyboard.press('Enter');
+  expect(await joins(page)).toBe(2);
+});

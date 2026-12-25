@@ -21,6 +21,8 @@ const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 
 export interface TransformOptions {
   mirrorCopy: boolean;
   multiple: boolean;
+  /** 이동: 붙은 벽을 떼고 고른 것만 (레빗 "분리") */
+  detach: boolean;
   /** 회전: 원본을 두고 복사 (레빗 기본 끔) */
   rotateCopy: boolean;
 }

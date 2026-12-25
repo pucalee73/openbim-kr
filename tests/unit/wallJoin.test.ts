@@ -214,7 +214,7 @@ describe('관계', () => {
     const b = s.wall('ext', line([0, 4000], [5000, 4000]));
     let hit = new Set<string>();
     s.store.subscribe((e) => (hit = e.affected.regenerate as Set<string>));
-    s.run('elements.move', { ids: [b], delta: [0, 1000] });
+    s.run('elements.move', { ids: [b], delta: [0, 1000], detach: true });
     expect([s.relations(), hit.has(a)]).toEqual([0, true]);
     s.store.undo();
     expect([s.relations(), hit.has(a)]).toEqual([1, true]);
@@ -265,4 +265,91 @@ describe('관계', () => {
     console.log(`이동 ${Math.round(t1 - t0)} ms, 전체 모서리 ${Math.round(performance.now() - t1)} ms`);
     expect(t1 - t0).toBeLessThan(2500);
   }, 60_000);
+});
+
+describe('옮길 때 따라오기', () => {
+  const ends = (s: ReturnType<typeof setup>, id: GlobalId) => { const l = (s.q().get(id, 'element') as any).recipe.line; return [l.a, l.b]; };
+  const room = () => {
+    const s = setup();
+    const c: Pt[] = [[0, 0], [0, 4000], [6000, 4000], [6000, 0]];
+    const [left, top, right, bottom] = c.map((p, i) => s.wall('ext', line(p, c[(i + 1) % 4]!))) as [GlobalId, GlobalId, GlobalId, GlobalId];
+    return { s, left, top, right, bottom };
+  };
+
+  it('방의 한 벽을 밀면 옆 벽이 늘고 모서리가 그대로 맞물린다. 실행 취소 1단계', () => {
+    const { s, left, top, right, bottom } = room();
+    s.run('elements.move', { ids: [top], delta: [0, 1000] });
+    expect(ends(s, left)).toEqual([[0, 0], [0, 5000]]);
+    expect(ends(s, right)).toEqual([[6000, 5000], [6000, 0]]);
+    expect(ends(s, bottom)).toEqual([[6000, 0], [0, 0]]);
+    expect(s.relations()).toBe(4);
+    expect(s.probe([-400, -400, 6400, 5400], (p) => band(-320, -320, 6320, 5320)(p) && !band(150, 150, 5850, 4850)(p))).toEqual(OK);
+    s.store.undo();
+    expect(ends(s, left)).toEqual([[0, 0], [0, 4000]]);
+    // 비스듬히 옮겨도 직각을 지킨다
+    s.run('elements.move', { ids: [top], delta: [300, 1000] });
+    expect(ends(s, top)).toEqual([[0, 5000], [6000, 5000]]);
+    // 두 벽을 함께: 방 전체가 늘어난다
+    s.run('elements.move', { ids: [right, top], delta: [500, 0] });
+    expect([ends(s, top)[1], ends(s, bottom)[0]]).toEqual([[6500, 5000], [6500, 0]]);
+    expect(s.relations()).toBe(4);
+  });
+
+  it('길이 방향: 양 끝이 붙었으면 알리고, 분리하면 움직인다. 한쪽만 붙었으면 다른 끝만', () => {
+    const { s, top } = room();
+    expect(() => s.run('elements.move', { ids: [top], delta: [500, 0] })).toThrow(/move.held/);
+    s.run('elements.move', { ids: [top], delta: [500, 0], detach: true });
+    expect(ends(s, top)).toEqual([[500, 4000], [6500, 4000]]);
+    const s2 = setup();
+    s2.wall('ext', line([0, 0], [0, 4000]));
+    const b = s2.wall('ext', line([0, 4000], [5000, 4000]));
+    s2.run('elements.move', { ids: [b], delta: [700, 0] });
+    expect(ends(s2, b)).toEqual([[0, 4000], [5700, 4000]]);
+  });
+
+  it('T자: 칸막이는 두 벽 사이에서 미끄러지고, 벽을 밀면 칸막이가 따라 늘어난다', () => {
+    const { s, top, bottom } = room();
+    const p = s.wall('part', line([2000, 150], [2000, 3850])); // 면까지만 그린 칸막이
+    s.run('elements.move', { ids: [p], delta: [1500, 0] });
+    expect(ends(s, p)).toEqual([[3500, 150], [3500, 3850]]);
+    s.run('elements.move', { ids: [top], delta: [0, -500] });
+    expect(ends(s, p)).toEqual([[3500, 150], [3500, 3350]]);
+    expect(s.relations()).toBe(6);
+    s.run('elements.move', { ids: [bottom], delta: [0, -500] });
+    expect(ends(s, p)).toEqual([[3500, -350], [3500, 3350]]);
+    expect(s.probe([3000, -600, 4000, 3600], () => true).twice).toBe(0);
+  });
+
+  it('나눠 그린 벽에 붙은 T자, 비스듬한 벽, 한 줄로 이어진 벽', () => {
+    const s = setup();
+    const a = s.wall('inn', line([0, 0], [3000, 0]));
+    const b = s.wall('inn', line([3000, 0], [6000, 0]));
+    const t = s.wall('inn', line([3000, -3000], [3000, 0]));
+    s.run('elements.move', { ids: [t], delta: [1000, 0] }); // 이음 자리에서 b 위로
+    expect([ends(s, t), ends(s, a), ends(s, b)]).toEqual([[[4000, -3000], [4000, 0]], [[0, 0], [3000, 0]], [[3000, 0], [6000, 0]]]);
+    expect(s.relations()).toBe(2);
+    s.run('elements.move', { ids: [b], delta: [0, 400] }); // 한 줄은 떨어지고 T자는 따라온다
+    expect([ends(s, a), ends(s, t)]).toEqual([[[0, 0], [3000, 0]], [[4000, -3000], [4000, 400]]]);
+
+    const s2 = setup();
+    const top = s2.wall('ext', line([0, 0], [5000, 0]));
+    const slant = s2.wall('ext', line([5000, 0], [7000, -2000]));
+    s2.run('elements.move', { ids: [top], delta: [0, 500] });
+    expect([ends(s2, top)[1], ends(s2, slant)[0]]).toEqual([[4500, 500], [4500, 500]]); // 45° 그대로
+  });
+
+  it('곡면 벽도 제 호 위에서, 뒤집힐 만큼 옮기면 떨어진다', () => {
+    const s = setup();
+    const arc = s.wall('inn', line([0, 0], [4000, 0], [2000, 2000]));
+    const w = s.wall('inn', line([4000, 0], [8000, 0]));
+    s.run('elements.move', { ids: [w], delta: [0, 1000] });
+    const [, e] = ends(s, arc);
+    expect(Math.hypot(e[0] - 2000, e[1])).toBeCloseTo(2000, 1);
+    expect(e[1]).toBeCloseTo(1000, 2);
+    expect(s.relations()).toBe(1);
+    const { s: r, left, top } = room();
+    r.run('elements.move', { ids: [top], delta: [0, -9000] });
+    expect(ends(r, left)).toEqual([[0, 0], [0, 4000]]);
+    expect(ends(r, top)).toEqual([[0, -5000], [6000, -5000]]);
+  });
 });

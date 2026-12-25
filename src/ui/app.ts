@@ -30,6 +30,7 @@ import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
 import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
+import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
 import { openMaterialDialog } from './materialDialog';
@@ -186,7 +187,7 @@ export class App {
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
   op: TransformTool | EdgePicker | Path3DTool | FacePicker | null = null;
-  readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false, rotateCopy: false };
+  readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false, rotateCopy: false, detach: false };
   private box!: BoxSelect;
   ortho = true;
   snapInc = 10;
@@ -2370,6 +2371,10 @@ export class App {
     const curved = ids.filter((id) => this.modelView.isCurved(id));
     const shapes = ids.filter((id) => !curved.includes(id)).flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
     const segs = curved.map((id) => this.modelView.segments(id));
+    // 벽은 붙은 벽과 함께 따로 그린다 (끝이 달라지므로)
+    const isWallId = (id: GlobalId) => isWall(this.store.query().get(id, 'element'));
+    const rigid = ids.filter((id) => !curved.includes(id) && !isWallId(id)).flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
+    let trailing = new Set<GlobalId>();
     return {
       ...this.viewOpHost(),
       snapPoints: () => {
@@ -2386,14 +2391,20 @@ export class App {
       axisEdges: () => this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0)),
       preview: (local, copies) => {
         const m = local && toModel(frame, local);
-        this.modelView.ghost(m && shapes.map((s) => movedShape(s, m)), m ? segs.map((p) => movedSegments(p, m)) : []);
+        const follow = m && !copies && this.op?.op === 'move' && !this.opOptions.detach && m.T.kind === 'move' ? this.followShapes(ids, m.T.d, m.dz) : null;
+        this.modelView.ghost(m && [...(follow ? [...rigid.map((s) => movedShape(s, m)), ...follow.shapes] : shapes.map((s) => movedShape(s, m)))], m ? segs.map((p) => movedSegments(p, m)) : []);
+        const next = new Set(follow?.ids);
+        for (const id of trailing) if (!next.has(id)) this.modelView.setVisible(id, true);
+        for (const id of next) this.modelView.setVisible(id, false);
+        trailing = next;
         for (const id of ids) this.modelView.setVisible(id, !m || copies > 0);
       },
       commit: (local, copies, op) => {
         const { T, dz } = toModel(frame, local);
         this.modelView.ghost(null);
-        for (const id of ids) this.modelView.setVisible(id, true);
-        const r = this.run<{ elementIds: GlobalId[] }>(elementCommand(ids, T, dz, copies, op));
+        for (const id of [...ids, ...trailing]) this.modelView.setVisible(id, true);
+        trailing = new Set();
+        const r = this.run<{ elementIds: GlobalId[] }>(elementCommand(ids, T, dz, copies, op, this.opOptions.detach));
         if (!r.ok) return false;
         this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: r.result.elementIds.length }));
         // 복사본을 선택 (다중 복사 중에는 원본 선택 유지)
@@ -2401,6 +2412,19 @@ export class App {
         return true;
       },
     };
+  }
+
+  /** 벽을 옮길 때: 옮긴 벽과 따라오는 벽의 새 형상, 따라오는 벽들 */
+  private followShapes(ids: readonly GlobalId[], d: Point2, dz: number): { shapes: ExtrusionShape[]; ids: GlobalId[] } {
+    const q = this.store.query();
+    const { lines } = movedWalls(q, this.registry, ids, d);
+    const all = new Set([...ids, ...lines.keys()]);
+    const shapes = [...all].flatMap((id) => {
+      const el = q.get(id, 'element');
+      if (!isWall(el)) return [];
+      return bandShapes({ ...wallPlan(el, q, this.registry), line: lines.get(id) ?? el.recipe.line }, q.baseZ(el, this.registry) + (ids.includes(id) ? dz : 0), wallHeight(el, q, this.registry));
+    });
+    return { shapes, ids: [...lines.keys()].filter((id) => !ids.includes(id)) };
   }
 
   /** 화면 기준(정면·측면)이면 그 작업면으로 */
@@ -3161,8 +3185,8 @@ function movedSegments(p: Float32Array, m: ModelMove): Float32Array {
 }
 
 /** 3D 요소 변환 명령 */
-function elementCommand(ids: GlobalId[], T: PlaneTransform, dz: number, copies: number, op: TransformOp): CommandCall {
+function elementCommand(ids: GlobalId[], T: PlaneTransform, dz: number, copies: number, op: TransformOp, detach: boolean): CommandCall {
   if (T.kind === 'mirror') return { command: 'elements.mirror', args: { ids, axis: [T.a, T.b], copy: copies > 0 } };
   if (T.kind === 'rotate') return { command: 'elements.rotate', args: { ids, center: T.c, angle: T.angle, copy: copies > 0 } };
-  return { command: op === 'copy' ? 'elements.copy' : 'elements.move', args: { ids, delta: dz ? [T.d[0], T.d[1], dz] : T.d } };
+  return { command: op === 'copy' ? 'elements.copy' : 'elements.move', args: { ids, delta: dz ? [T.d[0], T.d[1], dz] : T.d, ...(op === 'move' && detach ? { detach } : {}) } };
 }

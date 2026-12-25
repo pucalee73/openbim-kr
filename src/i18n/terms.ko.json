@@ -431,6 +431,7 @@
   "op.mirrorDraw": { "label": "대칭 (축 그리기)" },
   "op.mirrorDraw.title": { "label": "대칭 - 축 그리기 (DM) — 두 점으로 대칭축" },
   "op.opt.copy": { "label": "복사 (원본 유지)" },
+  "op.opt.detach": { "label": "붙은 벽과 분리" },
   "op.opt.multiple": { "label": "다중" },
   "op.input.base": { "label": "기준점 x,y" },
   "op.input.target": { "label": "거리 · x,y · @dx,dy" },
