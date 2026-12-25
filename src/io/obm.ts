@@ -7,7 +7,9 @@ import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
 import { defaultElevations, defaultLibrary } from '../model/factory';
+import { createDefaultRegistry } from '../model/parameters';
 import { MODEL_VERSION, type ModelDoc } from '../model/types';
+import { withWallJoins } from '../model/wallJoin';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
 /** 묶음(zip) 형식의 버전. 모델 문서의 버전(MODEL_VERSION)과 따로 센다 */
@@ -66,6 +68,14 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     const lib = defaultLibrary();
     const project = entities[doc.projectId as string];
     return { ...doc, entities: { ...entities, ...(project ? { [doc.projectId as string]: { ...project, defaultMaterials: lib.defaults } } : {}), ...Object.fromEntries(lib.entities.map((e) => [e.id, e])) } };
+  },
+  // 7: 벽 접합 관계가 생김 → 만나 있는 벽들을 잇는다
+  6: (doc) => {
+    try {
+      return withWallJoins(doc as unknown as ModelDoc, createDefaultRegistry()) as unknown as RawDoc;
+    } catch {
+      return doc; // 깨진 문서는 뒤의 구조 검사가 알린다
+    }
   },
 };
 

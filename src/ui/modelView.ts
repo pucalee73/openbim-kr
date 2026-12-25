@@ -6,6 +6,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
+import { withoutSeams, withoutSplits, type SeamLine } from '../geometry/seams';
+import { isWall } from '../model/wall';
+import { WallJoins } from '../model/wallJoin';
 import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
@@ -258,7 +261,11 @@ export class ModelView {
   /** 고른 구성만의 메시: 커널 결과가 있으면 그것으로, 아직이면 솔리드 형상들을 합쳐서 */
   private partMesh(el: Element, want: (p: PartRole) => boolean): THREE.Mesh {
     const r = this.results.get(el.id);
-    if (!r) return mergedMesh(this.solidShapes(el, want));
+    if (!r) {
+      const m = mergedMesh(this.solidShapes(el, want));
+      if (isWall(el)) hideSeams(m, this.seamsOf(el), this.splitsOf(el));
+      return m;
+    }
     const m = resultMesh(r.filter((x) => want(x.part)));
     m.position.z = this.store.query().baseZ(el, this.store.registry);
     return m;
@@ -271,6 +278,20 @@ export class ModelView {
     return elementParts(el, this.store.registry, q)
       .filter((p) => want(p.part))
       .flatMap((p) => p.forms.filter(isExtrusionSolid).filter((f) => !f.void).map((f) => ({ ...formShape(f.profile, baseZ + f.z0, f.z1 - f.z0), material: p.material })));
+  }
+
+  /** 높이가 다른 벽과 만나 위아래로 나뉜 자리 (절대 높이) */
+  private splitsOf(el: Element): number[] {
+    const q = this.store.query();
+    const z = q.baseZ(el, this.store.registry);
+    return [...new Set((WallJoins.of(q, this.store.registry).shape(el.id)?.solids ?? []).map((s) => s.z0))].filter((v) => v > 0.01).map((v) => v + z);
+  }
+
+  /** 벽 접합의 이음선 (절대 높이) */
+  private seamsOf(el: Element): WallSeam[] {
+    const q = this.store.query();
+    const z = q.baseZ(el, this.store.registry);
+    return (WallJoins.of(q, this.store.registry).shape(el.id)?.seams ?? []).map((s) => ({ ...s, z0: s.z0 + z, z1: s.z1 + z }));
   }
 
   /** 보임 = 잠깐 숨긴 것이 아니고 필터에 보임. 꺼진 구성은 흐린 묶음으로 */
@@ -432,6 +453,18 @@ export function resultMesh(rs: readonly Pick<PartResult, 'material' | 'result'>[
   const m = kernelMesh(mergeResults(rs.map((r) => r.result)));
   setCuts(m.geometry, rs.map((r) => ({ material: r.material, count: r.result.indices.length })));
   return m;
+}
+
+/** 이음선. material = 그 재료의 선만 지운다 */
+export type WallSeam = SeamLine & { readonly material: GlobalId | null };
+
+/** 같은 재료끼리 이어진 자리의 모서리를 지우고, 절단선에서도 빼도록 적어 둔다 */
+function hideSeams(m: THREE.Mesh, seams: readonly WallSeam[], splits: readonly number[]): void {
+  if (!seams.length && !splits.length) return;
+  Object.assign(m.geometry.userData, { seams, splits });
+  const e = (m.children[0] as THREE.LineSegments).geometry;
+  const pos = e.getAttribute('position');
+  if (pos) e.setAttribute('position', new THREE.Float32BufferAttribute(withoutSplits(withoutSeams(pos.array, seams, 'edge'), splits), 3));
 }
 
 /** 형상 여러 개를 메시 하나로 (커널 결과 전 임시 표시, 위치는 각 형상의 절대 Z를 정점에 넣음) */

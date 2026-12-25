@@ -2,7 +2,8 @@
 // 문서는 바뀌지 않는 값이라 문서마다 하나만 만들어 함께 쓴다(ModelQuery.of).
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
-import { isWall, wallBands, wallHeight, wallPlan } from './wall';
+import { isWall } from './wall';
+import { WallJoins } from './wallJoin';
 import type { ParameterRegistry } from './parameters';
 import type {
   Building,
@@ -159,8 +160,9 @@ export class ModelQuery {
    */
   derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } | null {
     if (isWall(element)) {
-      const area = (wallBands(wallPlan(element, this, registry)) ?? []).reduce((n, b) => n + Math.abs(profileArea(b.profile)), 0);
-      return { footprintArea: area, volume: area * wallHeight(element, this, registry) };
+      const solids = WallJoins.of(this, registry).shape(element.id)?.solids ?? [];
+      const area = (s: (typeof solids)[number]) => Math.abs(profileArea(s.profile));
+      return { footprintArea: solids.reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0), volume: solids.reduce((n, s) => n + area(s) * (s.z1 - s.z0), 0) };
     }
     if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));

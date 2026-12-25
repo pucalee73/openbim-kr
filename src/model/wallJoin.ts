@@ -1,0 +1,714 @@
+// 벽 접합 (결정사항 2026-12-25 (4)): 모서리(L), T자, 십자, 한 점에 여럿.
+//
+// - 어느 벽끼리 만나는지는 관계 객체(joins)로 저장한다. 명령이 끝날 때 자동으로 맞춘다(syncWallJoins).
+// - 맞물린 모양은 저장하지 않고 여기서 푼다. 만나는 점(노드)마다 벽을 바깥으로 나가는 반직선(ray)으로 보고:
+//   1) 구조가 있는 벽끼리 푼다. 지나가는 벽, 없으면 가장 곧게 이어지는 두 벽이 "짝". 짝의 구조는 서로 맞물리고 나머지 구조는 짝의 구조면에서 멈춘다
+//   2) 이웃한 두 벽 사이의 쐐기마다 마주 보는 마감끼리 맞물린다 (같은 층은 같은 층끼리)
+//   3) 구조가 없는 벽(칸막이)은 다른 벽의 마감면에서 멈춘다
+// - 높이가 다른 벽은 높이 구간마다 따로 풀어, 만나는 구간만 맞물린다.
+import type { Transaction } from './store';
+import { relation, type IdSource } from './factory';
+import type { GlobalId } from './globalId';
+import type { ParameterRegistry } from './parameters';
+import { arcInfo, bulgeOf, bulgeThrough, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
+import { ModelQuery } from './query';
+import type { ModelDoc, PartRole, Point2, Profile } from './types';
+import { isWall, locationDepth, wallHeight, wallPlan, type WallElement } from './wall';
+
+const EPS = 1e-6;
+const TAU = Math.PI * 2;
+/** 끝점이 만났다고 보는 오차 (mm) */
+const TOUCH = 1;
+/** 이보다 곧으면 한 줄로 이어진 것 (rad) */
+const STRAIGHT = 0.02;
+
+// ───────── 벽의 평면 좌표: s = 선을 따라 간 거리, o = 진행 방향 왼쪽으로 떨어진 거리 ─────────
+type Curve = { readonly p: Point2; readonly d: Point2; readonly arc?: undefined } | { readonly arc: true; readonly c: Point2; readonly R: number; readonly sgn: 1 | -1; readonly a0: number };
+
+interface Strip {
+  /** 왼쪽 거리 o0 < o1 */
+  readonly o0: number;
+  readonly o1: number;
+  readonly part: PartRole;
+  readonly material: GlobalId | null;
+  readonly gap: boolean;
+}
+
+interface Wall {
+  readonly id: GlobalId;
+  readonly curve: Curve;
+  readonly L: number;
+  /** o가 작은 것부터 */
+  readonly strips: readonly Strip[];
+  /** 바깥 → 안 (유형에 적힌 차례) */
+  readonly inward: readonly Strip[];
+  readonly min: number;
+  readonly max: number;
+  /** 구조의 범위. 없으면 null */
+  readonly core: readonly [number, number] | null;
+  readonly z0: number;
+  readonly z1: number;
+  readonly free: { readonly a: boolean; readonly b: boolean };
+}
+
+function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Wall | null {
+  const w = wallPlan(el, q, registry);
+  if (!w.layers.length || !q.levelOf(el.id)) return null;
+  const { a, b, mid } = w.line;
+  const g = mid ? bulgeThrough(a, b, mid) : 0;
+  let curve: Curve;
+  let L: number;
+  if (g) {
+    const i = arcInfo(a, b, g);
+    curve = { arc: true, c: i.center, R: i.radius, sgn: g > 0 ? 1 : -1, a0: Math.atan2(a[1] - i.center[1], a[0] - i.center[0]) };
+    L = Math.abs(i.sweep) * i.radius;
+  } else {
+    L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < 1) return null;
+    curve = { p: a, d: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] };
+  }
+  const ref = locationDepth(w.layers, w.location);
+  const side = w.flipped ? -1 : 1;
+  let d = 0;
+  const strips = w.layers.map((l): Strip => {
+    const [p, r] = [side * (ref - d), side * (ref - d - l.thickness)];
+    d += l.thickness;
+    return { o0: Math.min(p, r), o1: Math.max(p, r), part: l.part, material: l.material ?? q.defaultMaterial(l.part), gap: !!l.gap };
+  });
+  const inward = strips.slice();
+  strips.sort((x, y) => x.o0 - y.o0);
+  const solid = strips.filter((s) => s.part === 'structure');
+  const z0 = q.baseZ(el, registry);
+  const flag = (key: string) => registry.valueOf(el.params, key) !== true;
+  const out: Wall = {
+    id: el.id, curve, L, strips, inward, min: strips[0]!.o0, max: strips.at(-1)!.o1,
+    core: solid.length ? [solid[0]!.o0, solid.at(-1)!.o1] : null,
+    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') },
+  };
+  return curve.arc && Math.min(curve.R - curve.sgn * out.min, curve.R - curve.sgn * out.max) <= 1 ? null : out;
+}
+
+const at = (w: Wall, s: number, o = 0): Point2 => {
+  const c = w.curve;
+  if (!c.arc) return [c.p[0] + c.d[0] * s - c.d[1] * o, c.p[1] + c.d[1] * s + c.d[0] * o];
+  const t = c.a0 + (c.sgn * s) / c.R;
+  const r = c.R - c.sgn * o;
+  return [c.c[0] + Math.cos(t) * r, c.c[1] + Math.sin(t) * r];
+};
+const tangent = (w: Wall, s: number): number => {
+  const c = w.curve;
+  return c.arc ? c.a0 + (c.sgn * s) / c.R + (c.sgn * Math.PI) / 2 : Math.atan2(c.d[1], c.d[0]);
+};
+function project(w: Wall, p: Point2): { s: number; o: number } {
+  const c = w.curve;
+  if (!c.arc) {
+    const [x, y] = [p[0] - c.p[0], p[1] - c.p[1]];
+    return { s: x * c.d[0] + y * c.d[1], o: c.d[0] * y - c.d[1] * x };
+  }
+  const half = w.L / c.R / 2;
+  let t = c.sgn * (Math.atan2(p[1] - c.c[1], p[0] - c.c[0]) - c.a0) - half; // 호의 가운데에서 잰 각도
+  t = ((((t + Math.PI) % TAU) + TAU) % TAU) - Math.PI + half;
+  return { s: t * c.R, o: c.sgn * (c.R - Math.hypot(p[0] - c.c[0], p[1] - c.c[1])) };
+}
+
+/** 두 선(왼쪽으로 각각 o1, o2 떨어진)의 교점들 */
+function crossings(a: Curve, o1: number, b: Curve, o2: number): Point2[] {
+  const lineOf = (c: Exclude<Curve, { arc: true }>, o: number) => ({ p: [c.p[0] - c.d[1] * o, c.p[1] + c.d[0] * o] as Point2, d: c.d });
+  if (!a.arc && !b.arc) {
+    const [l, m] = [lineOf(a, o1), lineOf(b, o2)];
+    const det = l.d[0] * m.d[1] - l.d[1] * m.d[0];
+    if (Math.abs(det) < 1e-9) return [];
+    const t = ((m.p[0] - l.p[0]) * m.d[1] - (m.p[1] - l.p[1]) * m.d[0]) / det;
+    return [[l.p[0] + l.d[0] * t, l.p[1] + l.d[1] * t]];
+  }
+  if (a.arc && b.arc) {
+    const [r, R] = [a.R - a.sgn * o1, b.R - b.sgn * o2];
+    const [dx, dy] = [b.c[0] - a.c[0], b.c[1] - a.c[1]];
+    const D = Math.hypot(dx, dy);
+    if (D < EPS) return [];
+    const x = (D * D + r * r - R * R) / (2 * D);
+    const h2 = r * r - x * x;
+    if (h2 < -1e-6 * r) return [];
+    const h = Math.sqrt(Math.max(0, h2));
+    const [ux, uy] = [dx / D, dy / D];
+    return [1, -1].map((k): Point2 => [a.c[0] + ux * x - uy * h * k, a.c[1] + uy * x + ux * h * k]);
+  }
+  if (a.arc) return crossings(b, o2, a, o1);
+  const l = lineOf(a, o1);
+  const c = b as Extract<Curve, { arc: true }>;
+  const r = c.R - c.sgn * o2;
+  const t0 = (c.c[0] - l.p[0]) * l.d[0] + (c.c[1] - l.p[1]) * l.d[1];
+  const foot: Point2 = [l.p[0] + l.d[0] * t0, l.p[1] + l.d[1] * t0];
+  const h2 = r * r - (foot[0] - c.c[0]) ** 2 - (foot[1] - c.c[1]) ** 2;
+  if (h2 < -1e-6 * r) return [];
+  const h = Math.sqrt(Math.max(0, h2));
+  return [1, -1].map((k): Point2 => [foot[0] + l.d[0] * h * k, foot[1] + l.d[1] * h * k]);
+}
+const dist = (p: Point2, q: Point2) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+const nearest = (ps: readonly Point2[], to: Point2): Point2 | null => ps.reduce<Point2 | null>((m, p) => (!m || dist(p, to) < dist(m, to) ? p : m), null);
+
+// ───────── 만나는 자리 ─────────
+/** 벽의 어디가: 시작, 끝, 가운데 */
+export type JoinPlace = 'a' | 'b' | 'mid';
+interface Member {
+  readonly wall: Wall;
+  readonly place: JoinPlace;
+  readonly s: number;
+}
+interface Contact {
+  readonly p: Point2;
+  readonly m: readonly [Member, Member];
+}
+
+/** 두 벽이 만나는 자리들. 없으면 [] */
+function contacts(w: Wall, v: Wall): Contact[] {
+  if (Math.min(w.z1, v.z1) - Math.max(w.z0, v.z0) < TOUCH) return [];
+  const out: Contact[] = [];
+  const has = (x: Wall, place: JoinPlace) => out.some((c) => c.m.some((m) => m.wall === x && m.place === place));
+  const half = (x: Wall) => Math.max(TOUCH, x.max, -x.min);
+  const ends = (x: Wall) => (['a', 'b'] as const).filter((e) => x.free[e]).map((e) => ({ e, s: e === 'a' ? 0 : x.L }));
+  const within = (x: Wall, o: number) => o > x.min - TOUCH && o < x.max + TOUCH;
+  const sinAt = (s: number, t: number) => Math.abs(Math.sin(tangent(w, s) - tangent(v, t)));
+  // 끝과 끝: 서로의 두께 안에 들어와 있으면 한 모서리
+  for (const x of ends(w)) {
+    for (const y of ends(v)) {
+      const [p, r] = [at(w, x.s), at(v, y.s)];
+      const [pv, rw] = [project(v, p), project(w, r)];
+      const near = dist(p, r) <= TOUCH;
+      if (!near && !(within(v, pv.o) && within(w, rw.o) && Math.abs(pv.s - y.s) <= half(w) && Math.abs(rw.s - x.s) <= half(v))) continue;
+      // 같은 쪽으로 포개진 벽은 모서리가 아니다
+      const out1 = tangent(w, x.s) + (x.e === 'a' ? 0 : Math.PI);
+      const out2 = tangent(v, y.s) + (y.e === 'a' ? 0 : Math.PI);
+      if (Math.cos(out1 - out2) > 0.985) continue;
+      const straight = Math.cos(out1 - out2) < -0.985;
+      if (straight && !near && Math.abs(pv.o) > TOUCH) continue; // 나란히 어긋난 벽
+      const c = near || straight ? p : (nearest(crossings(w.curve, 0, v.curve, 0), p) ?? p);
+      out.push({ p: c, m: [{ wall: w, place: x.e, s: x.s }, { wall: v, place: y.e, s: y.s }] });
+    }
+  }
+  // 끝이 다른 벽의 중간에: T자
+  for (const [x, y, swap] of [[w, v, false], [v, w, true]] as const) {
+    for (const e of ends(x)) {
+      if (has(x, e.e)) continue;
+      const p = at(x, e.s);
+      const f = project(y, p);
+      if (!within(y, f.o) || f.s <= TOUCH || f.s >= y.L - TOUCH) continue;
+      if (sinAt(swap ? f.s : e.s, swap ? e.s : f.s) < 0.17) continue; // 거의 나란하면 T자가 아니다
+      const c = nearest(crossings(x.curve, 0, y.curve, 0), p) ?? at(y, f.s);
+      const s = project(y, c).s;
+      if (s <= TOUCH || s >= y.L - TOUCH) continue;
+      out.push({ p: c, m: [{ wall: x, place: e.e, s: e.s }, { wall: y, place: 'mid', s }] });
+    }
+  }
+  // 서로 지나감: 십자
+  for (const p of crossings(w.curve, 0, v.curve, 0)) {
+    const [s, t] = [project(w, p).s, project(v, p).s];
+    if (s <= half(v) || s >= w.L - half(v) || t <= half(w) || t >= v.L - half(w) || sinAt(s, t) < 0.17) continue;
+    out.push({ p, m: [{ wall: w, place: 'mid', s }, { wall: v, place: 'mid', s: t }] });
+  }
+  return out;
+}
+
+// ───────── 노드 풀이 ─────────
+/** 노드에서 바깥으로 나가는 벽 한 토막. u = 나가는 방향의 왼쪽 거리 = out × o */
+interface Ray {
+  readonly wall: Wall;
+  readonly out: 1 | -1;
+  readonly s: number;
+  readonly angle: number;
+  readonly through: boolean;
+  /** u가 작은 것부터 */
+  readonly strips: readonly Strip[];
+  readonly min: number;
+  readonly max: number;
+  /** 풀이에 쓰는 가운데: 구조, 또는 벽 전체 */
+  core: readonly [number, number];
+  /** 끝을 자르는 꺾은선 (u가 작은 것부터) */
+  cut: Cut[];
+}
+interface Cut {
+  readonly u0: number;
+  readonly p0: Point2;
+  readonly u1: number;
+  readonly p1: Point2;
+}
+
+/** 재료가 같은 벽끼리 이어진 자리: 선을 그리지 않는다 */
+export interface Seam {
+  readonly p: Point2;
+  readonly q: Point2;
+  readonly material: GlobalId | null;
+  /** 한 줄로 곧게 이어짐: 끝의 세로 모서리도 없다 */
+  readonly flat: boolean;
+}
+
+interface Solved {
+  /** `${벽}:${out}` → 끝을 자르는 꺾은선 */
+  readonly cuts: Map<string, readonly Cut[]>;
+  /** 지나가는 벽 가운데 끊기지 않는 것: 가운데(구조)와 왼쪽·오른쪽 마감 */
+  readonly keep: Map<GlobalId, { core: boolean; left: boolean; right: boolean; span: readonly [number, number] }>;
+  readonly seams: readonly Seam[];
+}
+
+const turn = (from: number, to: number) => (((to - from) % TAU) + TAU) % TAU;
+
+function solveNode(p: Point2, members: readonly Member[]): Solved | null {
+  const rays: Ray[] = members.flatMap(({ wall, place, s }) =>
+    (place === 'a' ? [1] : place === 'b' ? [-1] : [1, -1]).map((o): Ray => {
+      const out = o as 1 | -1;
+      const strips = (out > 0 ? wall.strips : wall.strips.map((x) => ({ ...x, o0: -x.o1, o1: -x.o0 })).reverse()) as Strip[];
+      const core = wall.core ? (out > 0 ? wall.core : ([-wall.core[1], -wall.core[0]] as const)) : ([strips[0]!.o0, strips.at(-1)!.o1] as const);
+      return { wall, out, s, angle: tangent(wall, s) + (out > 0 ? 0 : Math.PI), through: place === 'mid', strips, min: strips[0]!.o0, max: strips.at(-1)!.o1, core, cut: [] };
+    }),
+  );
+  rays.sort((a, b) => turn(0, a.angle) - turn(0, b.angle) || (a.wall.id < b.wall.id ? -1 : 1));
+  const meet = (a: Ray, u: number, b: Ray, v: number) => nearest(crossings(a.wall.curve, a.out * u, b.wall.curve, b.out * v), p);
+  /** 노드를 지나 dir 쪽으로 그은 선과 만나는 점 */
+  const onLine = (a: Ray, u: number, dir: number): Point2 =>
+    nearest(crossings(a.wall.curve, a.out * u, { p, d: [Math.cos(dir), Math.sin(dir)] }, 0), p) ?? at(a.wall, a.s, a.out * u);
+  const far = (a: Ray, x: Point2) => a.out * (project(a.wall, x).s - a.s);
+
+  // 1) 누가 주인공인가
+  const cored = rays.filter((r) => r.wall.core);
+  const soft = rays.filter((r) => !r.wall.core);
+  let main: Ray[];
+  if (cored.length >= 2) main = cored;
+  else if (soft.some((r) => r.through)) {
+    const t = soft.filter((r) => r.through);
+    main = t.filter((r) => r.wall === t[0]!.wall);
+  } else main = cored.length ? cored : rays;
+  const pair = pickPair(main);
+  if (!cored.length || cored.length < 2) main = pair;
+  // 구조가 아닌 벽이 주인공이면 벽 전체를 한 덩어리로 (구조 하나가 칸막이에 닿을 때 포함)
+  const seams: Seam[] = [];
+  const addSeam = (a: Point2, b: Point2, material: GlobalId | null, flat: boolean) => dist(a, b) > 0.05 && seams.push({ p: a, q: b, material, flat });
+  const [i, j] = pair;
+
+  // 2) 짝의 가운데
+  const joined = (a: Ray, la: readonly Strip[], b: Ray, lb: readonly Strip[], ua: number, ub: number, w: number) => {
+    // la: ua에서 바깥(u가 커지는) 쪽으로, lb: ub에서 u가 작아지는 쪽으로. w = a에서 b로 도는 각
+    const steps = match(la, lb);
+    const mismatch = steps.some((x) => Math.abs(ua + x.a1 + (ub - x.b1)) > 0.01 || Math.abs(ua + x.a0 + (ub - x.b0)) > 0.01);
+    const straight = Math.abs(w - Math.PI) < STRAIGHT;
+    const line = straight || (Math.abs(Math.sin(w)) < 0.2 && mismatch);
+    const bis = a.angle + w / 2;
+    const pt = (x: number, y: number): [Point2, Point2] | null => {
+      if (line) return [onLine(a, ua + x, bis), onLine(b, ub - y, bis)];
+      const m = meet(a, ua + x, b, ub - y);
+      return m && [m, m];
+    };
+    const [ca, cb]: [Cut[], Cut[]] = [[], []];
+    for (const x of steps) {
+      const [s0, s1] = [pt(x.a0, x.b0), pt(x.a1, x.b1)];
+      if (!s0 || !s1) return null;
+      if (x.a1 > x.a0 + EPS) ca.push({ u0: ua + x.a0, p0: s0[0], u1: ua + x.a1, p1: s1[0] });
+      if (x.b1 > x.b0 + EPS) cb.push({ u0: ub - x.b1, p0: s1[1], u1: ub - x.b0, p1: s0[1] });
+      if (x.solid && (!line || !mismatch)) addSeam(s0[0], s1[0], x.solid.material, straight && !mismatch);
+    }
+    return [ca, cb.reverse()] as const;
+  };
+  const inside = (r: Ray, lo: number, hi: number) => r.strips.filter((x) => x.o0 > lo - EPS && x.o1 < hi + EPS);
+  if (j && !(i!.wall === j.wall)) {
+    // i의 가운데를 오른쪽 → 왼쪽으로, j는 왼쪽 → 오른쪽으로 짝짓는다 (j 쪽에서 i로 도는 쐐기의 바깥에서 시작)
+    const r = joined(i!, inside(i!, ...i!.core), j, [...inside(j, ...j.core)].reverse(), i!.core[0], j.core[1], turn(i!.angle, j.angle));
+    if (!r) return null;
+    i!.cut.push(...r[0]);
+    j.cut.push(...r[1]);
+  } else if (!j) i!.cut.push({ u0: i!.core[0], p0: onLine(i!, i!.core[0], i!.angle + Math.PI / 2), u1: i!.core[1], p1: onLine(i!, i!.core[1], i!.angle + Math.PI / 2) });
+
+  /** k의 [lo, hi]를 앞뒤 이웃(prev의 왼쪽 면, next의 오른쪽 면)에서 멈춘다 */
+  const butt = (k: Ray, lo: number, hi: number, prev: Ray, uPrev: number, next: Ray, uNext: number): Cut[] | null => {
+    const w = prev === next ? TAU : turn(prev.angle, next.angle);
+    let faces: [Ray, number][] = [[prev, uPrev], [next, uNext]];
+    if (prev === next) {
+      const t = turn(prev.angle, k.angle);
+      if (Math.abs(t - Math.PI) < 0.35) return [{ u0: lo, p0: onLine(k, lo, k.angle + Math.PI / 2), u1: hi, p1: onLine(k, hi, k.angle + Math.PI / 2) }];
+      faces = [t < Math.PI ? faces[0]! : faces[1]!];
+    }
+    faces = faces.filter(([r]) => Math.abs(Math.sin(r.angle - k.angle)) > 0.1);
+    const stop = (u: number): Point2 | null => {
+      const ps = faces.map(([r, v]) => meet(k, u, r, v)).filter((x): x is Point2 => !!x);
+      if (!ps.length) return null;
+      return ps.reduce((m, x) => (w <= Math.PI + STRAIGHT === far(k, x) > far(k, m) ? x : m));
+    };
+    const us = [lo, hi];
+    if (faces.length === 2 && Math.abs(w - Math.PI) > STRAIGHT) {
+      const o = meet(prev, uPrev, next, uNext);
+      const u = o && k.out * project(k.wall, o).o;
+      if (u !== null && u > lo + 0.01 && u < hi - 0.01) us.splice(1, 0, u);
+    }
+    const ps = us.map(stop);
+    if (ps.some((x) => !x)) return null;
+    return us.slice(1).map((u, n) => ({ u0: us[n]!, p0: ps[n]!, u1: u, p1: ps[n + 1]! }));
+  };
+  const around = (k: Ray, of: readonly Ray[]) => {
+    const list = of.filter((r) => r !== k).sort((a, b) => turn(k.angle, a.angle) - turn(k.angle, b.angle));
+    return { next: list[0]!, prev: list.at(-1)! };
+  };
+
+  // 3) 짝이 아닌 주인공의 구조는 짝의 구조면에서 멈춘다
+  for (const k of main) {
+    if (pair.includes(k)) continue;
+    const { prev, next } = around(k, pair);
+    const c = butt(k, ...k.core, prev, prev.core[1], next, next.core[0]);
+    if (!c) return null;
+    k.cut.push(...c);
+    const face = prev.strips.find((x) => Math.abs(x.o1 - prev.core[1]) < EPS);
+    for (const x of inside(k, ...k.core)) if (!x.gap && face && !face.gap && face.material === x.material && face.part === x.part) for (const s of clip(c, x.o0, x.o1)) addSeam(s.p0, s.p1, x.material, false);
+  }
+
+  // 4) 마감: 이웃한 주인공 사이의 쐐기마다
+  const keep: Solved['keep'] = new Map();
+  const ring = [...main].sort((a, b) => turn(0, a.angle) - turn(0, b.angle));
+  ring.forEach((a, n) => {
+    const b = ring[(n + 1) % ring.length]!;
+    const sameWall = a !== b && a.wall === b.wall;
+    if (sameWall && pair.includes(a)) {
+      const k = keep.get(a.wall.id) ?? { core: true, left: false, right: false, span: a.out > 0 ? a.core : ([-a.core[1], -a.core[0]] as const) };
+      keep.set(a.wall.id, { ...k, ...(a.out > 0 ? { left: true } : { right: true }) });
+      return;
+    }
+    const la = a.strips.filter((x) => x.o0 > a.core[1] - EPS);
+    const lb = b.strips.filter((x) => x.o1 < b.core[0] + EPS).reverse();
+    if (a === b) {
+      const d = a.angle + Math.PI / 2;
+      for (const x of [...la, ...lb]) a.cut.push({ u0: x.o0, p0: onLine(a, x.o0, d), u1: x.o1, p1: onLine(a, x.o1, d) });
+      return;
+    }
+    if (!la.length && !lb.length) return;
+    const r = joined(a, la, b, lb, a.core[1], b.core[0], turn(a.angle, b.angle));
+    if (!r) return;
+    a.cut.push(...r[0]);
+    b.cut.push(...r[1]);
+  });
+  if (i && j && i.wall === j.wall && !keep.has(i.wall.id)) keep.set(i.wall.id, { core: true, left: false, right: false, span: i.out > 0 ? i.core : [-i.core[1], -i.core[0]] });
+
+  // 5) 나머지는 주인공의 바깥면에서 멈춘다
+  for (const k of rays) {
+    if (main.includes(k)) continue;
+    const { prev, next } = around(k, main);
+    const c = butt(k, k.min, k.max, prev, prev.max, next, next.min);
+    if (!c) return null;
+    k.cut.push(...c);
+  }
+  const cuts: Solved['cuts'] = new Map();
+  for (const r of rays) {
+    r.cut.sort((a, b) => a.u0 - b.u0);
+    // 말이 안 되게 멀리 뻗는 모서리(아주 뾰족한 각)는 접합하지 않는다
+    const reach = 12 * Math.max(...rays.map((x) => x.max - x.min));
+    if (r.cut.some((c) => dist(c.p0, p) > reach || dist(c.p1, p) > reach)) return null;
+    cuts.set(`${r.wall.id}:${r.out}`, r.cut);
+  }
+  return { cuts, keep, seams };
+}
+
+/** 짝: 지나가는 벽(구조가 두꺼운 것 먼저), 없으면 가장 곧게 이어지는 둘 */
+function pickPair(rays: readonly Ray[]): Ray[] {
+  const width = (r: Ray) => r.core[1] - r.core[0];
+  const through = rays.filter((r) => r.through).sort((a, b) => width(b) - width(a) || (a.wall.id < b.wall.id ? -1 : 1));
+  if (through.length) return through.filter((r) => r.wall === through[0]!.wall);
+  if (rays.length < 2) return [...rays];
+  let best: Ray[] = [];
+  let score = Infinity;
+  for (const a of rays) {
+    for (const b of rays) {
+      if (a.wall.id >= b.wall.id) continue;
+      const s = Math.round(Math.cos(a.angle - b.angle) * 1e4) - (width(a) + width(b)) * 1e-3;
+      if (s < score - 1e-9) [best, score] = [[a, b], s];
+    }
+  }
+  return best;
+}
+
+interface Step {
+  readonly a0: number;
+  readonly a1: number;
+  readonly b0: number;
+  readonly b1: number;
+  /** 같은 재료끼리 만나는 층 */
+  readonly solid?: Strip;
+}
+/** 층 짝짓기: 구조 쪽과 바깥쪽에서부터 같은 층끼리, 남는 것은 한 덩어리로 비례해서 */
+function match(la: readonly Strip[], lb: readonly Strip[]): Step[] {
+  const same = (x: Strip, y: Strip) => x.part === y.part && x.material === y.material && x.gap === y.gap;
+  const n = Math.min(la.length, lb.length);
+  let k = 0;
+  while (k < n && same(la[k]!, lb[k]!)) k++;
+  let m = 0;
+  while (m < n - k && same(la[la.length - 1 - m]!, lb[lb.length - 1 - m]!)) m++;
+  const t = (l: readonly Strip[]) => l.reduce((s, x) => s + x.o1 - x.o0, 0);
+  const out: Step[] = [];
+  let [a, b] = [0, 0];
+  const push = (da: number, db: number, solid?: Strip) => {
+    if (da > EPS || db > EPS) out.push({ a0: a, a1: a + da, b0: b, b1: b + db, ...(solid && !solid.gap ? { solid } : {}) });
+    a += da;
+    b += db;
+  };
+  for (let i = 0; i < k; i++) push(t([la[i]!]), t([lb[i]!]), la[i]);
+  push(t(la.slice(k, la.length - m)), t(lb.slice(k, lb.length - m)));
+  for (let i = m; i > 0; i--) push(t([la[la.length - i]!]), t([lb[lb.length - i]!]), la[la.length - i]);
+  return out;
+}
+
+/** 꺾은선에서 [lo, hi] 구간 */
+function clip(cuts: readonly Cut[], lo: number, hi: number): Cut[] {
+  return cuts.flatMap((c) => {
+    const [u0, u1] = [Math.max(lo, c.u0), Math.min(hi, c.u1)];
+    if (u1 - u0 < EPS) return [];
+    const pt = (u: number): Point2 => {
+      const k = (u - c.u0) / (c.u1 - c.u0);
+      return k <= 0 ? c.p0 : k >= 1 ? c.p1 : [c.p0[0] + (c.p1[0] - c.p0[0]) * k, c.p0[1] + (c.p1[1] - c.p0[1]) * k];
+    };
+    return [{ u0, p0: pt(u0), u1, p1: pt(u1) }];
+  });
+}
+
+// ───────── 벽 하나의 형상 ─────────
+export interface WallSolid {
+  readonly part: PartRole;
+  readonly material: GlobalId | null;
+  readonly profile: Profile;
+  /** 벽 아래면에서 */
+  readonly z0: number;
+  readonly z1: number;
+}
+export interface WallShape {
+  readonly solids: readonly WallSolid[];
+  /** 벽 아래면에서의 높이 구간마다 */
+  readonly seams: readonly (Seam & { readonly z0: number; readonly z1: number; readonly caps: boolean })[];
+}
+interface Node {
+  readonly p: Point2;
+  readonly members: readonly Member[];
+  readonly solved: Map<string, Solved | null>;
+}
+
+/** 문서 하나의 벽 접합 전체. 문서는 바뀌지 않는 값이라 한 번만 푼다 */
+export class WallJoins {
+  private static readonly cache = new WeakMap<ModelDoc, WallJoins>();
+  static of(q: ModelQuery, registry: ParameterRegistry): WallJoins {
+    let j = this.cache.get(q.doc);
+    if (!j) this.cache.set(q.doc, (j = new WallJoins(q, registry)));
+    return j;
+  }
+  private readonly infos = new Map<GlobalId, Wall | null>();
+  private readonly nodesOf = new Map<GlobalId, Node[]>();
+  private readonly shapes = new Map<GlobalId, WallShape | null>();
+
+  private constructor(
+    private readonly q: ModelQuery,
+    private readonly registry: ParameterRegistry,
+  ) {
+    const all: Contact[] = [];
+    for (const r of q.all('relation')) {
+      if (r.relType !== 'joins') continue;
+      const [a, b] = [this.info(r.relating), this.info(r.related)];
+      if (a && b) all.push(...contacts(a, b));
+    }
+    for (const n of cluster(all)) for (const w of new Set(n.members.map((m) => m.wall.id))) this.nodesOf.set(w, [...(this.nodesOf.get(w) ?? []), n]);
+  }
+
+  private info(id: GlobalId): Wall | null {
+    let w = this.infos.get(id);
+    if (w === undefined) {
+      const el = this.q.get(id, 'element');
+      this.infos.set(id, (w = isWall(el) ? wallInfo(el, this.q, this.registry) : null));
+    }
+    return w;
+  }
+
+  /** 접합까지 푼 레이어 솔리드들. 벽을 만들 수 없으면 null */
+  shape(id: GlobalId): WallShape | null {
+    let s = this.shapes.get(id);
+    if (s === undefined) {
+      const w = this.info(id);
+      this.shapes.set(id, (s = w && this.build(w)));
+    }
+    return s;
+  }
+
+  /** 두 벽이 만나는 자리 (IFC 연결 종류) */
+  places(a: GlobalId, b: GlobalId): readonly [JoinPlace, JoinPlace] | null {
+    const [x, y] = [this.info(a), this.info(b)];
+    const c = x && y && contacts(x, y)[0];
+    return c ? [c.m[0].wall === x ? c.m[0].place : c.m[1].place, c.m[0].wall === x ? c.m[1].place : c.m[0].place] : null;
+  }
+
+  private build(w: Wall): WallShape {
+    const nodes = this.nodesOf.get(w.id) ?? [];
+    // 만나는 벽들의 위·아래에서 높이를 나눈다
+    const zs = [w.z0, w.z1, ...nodes.flatMap((n) => n.members.flatMap((m) => [m.wall.z0, m.wall.z1]))].filter((z) => z >= w.z0 && z <= w.z1).sort((a, b) => a - b);
+    const cutsAt = zs.filter((z, i) => !i || z - zs[i - 1]! > 0.01);
+    if (w.z1 - cutsAt.at(-1)! > EPS) cutsAt[cutsAt.length - 1] = w.z1;
+    const slabs = cutsAt.slice(1).map((z1, i) => ({ z0: cutsAt[i]!, z1 }));
+    const open = new Map<string, WallSolid>();
+    const solids: WallSolid[] = [];
+    const seams: (Seam & { z0: number; z1: number; caps: boolean })[] = [];
+    for (const { z0, z1 } of slabs) {
+      const mid = (z0 + z1) / 2;
+      const active = nodes.flatMap((n) => {
+        const members = n.members.filter((m) => m.wall.z0 < mid && m.wall.z1 > mid);
+        if (new Set(members.map((m) => m.wall.id)).size < 2) return [];
+        const key = members.map((m) => `${m.wall.id}${m.place}`).join();
+        let s = n.solved.get(key);
+        if (s === undefined) n.solved.set(key, (s = solveNode(n.p, members)));
+        const even = (k: 'z0' | 'z1') => members.every((m) => Math.abs(m.wall[k] - members[0]!.wall[k]) < 0.01);
+        return s ? [{ solved: s, me: members.filter((m) => m.wall === w), caps: even('z0') && even('z1') }] : [];
+      });
+      const pieces = layerPieces(w, active) ?? layerPieces(w, [])!;
+      const next = new Map<string, WallSolid>();
+      pieces.forEach(({ strip, profile }) => {
+        const key = `${w.strips.indexOf(strip)}:${JSON.stringify(profile)}`;
+        const below = open.get(key);
+        const s: WallSolid = { part: strip.part, material: strip.material, profile, z0: below ? below.z0 : z0 - w.z0, z1: z1 - w.z0 };
+        if (below) solids.splice(solids.indexOf(below), 1, s);
+        else solids.push(s);
+        next.set(key, s);
+      });
+      open.clear();
+      for (const [k, v] of next) open.set(k, v);
+      for (const a of active) for (const s of a.solved.seams) seams.push({ ...s, z0: z0 - w.z0, z1: z1 - w.z0, caps: a.caps });
+    }
+    return { solids, seams };
+  }
+}
+
+/** 이어진 만남들을 한 점으로 */
+function cluster(all: readonly Contact[]): Node[] {
+  const groups: { p: Point2; members: Member[] }[] = [];
+  const same = (a: Member, b: Member) => a.wall === b.wall && a.place === b.place && Math.abs(a.s - b.s) <= TOUCH;
+  for (const c of all) {
+    const hit = groups.filter((g) => c.m.some((m) => g.members.some((x) => same(x, m))));
+    const g = hit[0] ?? { p: c.p, members: [] };
+    if (!hit.length) groups.push(g);
+    for (const o of hit.slice(1)) {
+      for (const m of o.members) if (!g.members.some((x) => same(x, m))) g.members.push(m);
+      groups.splice(groups.indexOf(o), 1);
+    }
+    for (const m of c.m) if (!g.members.some((x) => same(x, m))) g.members.push(m);
+  }
+  // 어느 벽에서 봐도 같은 차례로 (같은 답이 나오게)
+  const key = (m: Member) => `${m.wall.id}${m.place}${m.s.toFixed(3)}`;
+  return groups.map((g) => ({ p: g.p, members: g.members.sort((a, b) => (key(a) < key(b) ? -1 : 1)), solved: new Map() }));
+}
+
+interface Active {
+  readonly solved: Solved;
+  readonly me: readonly Member[];
+}
+
+/** 레이어마다의 평면 도형 조각들. 도형이 깨지면 null */
+function layerPieces(w: Wall, nodes: readonly Active[]): { strip: Strip; profile: Profile }[] | null {
+  const cutOf = (n: Active | undefined, out: 1 | -1) => n?.solved.cuts.get(`${w.id}:${out}`);
+  const atEnd = (place: JoinPlace) => nodes.find((n) => n.me.some((m) => m.place === place));
+  const mids = nodes.flatMap((n) => n.me.filter((m) => m.place === 'mid').map((m) => ({ n, s: m.s }))).sort((a, b) => a.s - b.s);
+  /** 자르는 점들을 o가 작은 것부터 */
+  const pts = (cuts: readonly Cut[] | undefined, out: 1 | -1, x: Strip, s: number): Point2[] => {
+    const c = cuts && clip(cuts, out > 0 ? x.o0 : -x.o1, out > 0 ? x.o1 : -x.o0);
+    if (!c?.length) return [at(w, s, x.o0), at(w, s, x.o1)];
+    const list = [c[0]!.p0, ...c.flatMap((k, i) => (i && dist(k.p0, c[i - 1]!.p1) > 1e-3 ? [k.p0, k.p1] : [k.p1]))];
+    return out > 0 ? list : list.reverse();
+  };
+  const out: { strip: Strip; profile: Profile }[] = [];
+  for (const x of w.inward) {
+    if (x.gap) continue;
+    let from = pts(cutOf(atEnd('a'), 1), 1, x, 0);
+    const close = (to: Point2[]): boolean => {
+      const profile = piece(w, from, to);
+      if (profile === undefined) return false;
+      if (profile) out.push({ strip: x, profile });
+      return true;
+    };
+    for (const { n, s } of mids) {
+      const k = n.solved.keep.get(w.id);
+      if (k && (x.o0 > k.span[1] - EPS ? k.left : x.o1 < k.span[0] + EPS ? k.right : k.core)) continue;
+      if (!close(pts(cutOf(n, -1), -1, x, s))) return null;
+      from = pts(cutOf(n, 1), 1, x, s);
+    }
+    if (!close(pts(cutOf(atEnd('b'), -1), -1, x, w.L))) return null;
+  }
+  return out;
+}
+
+/** 두 끝 사이의 도형. null = 남는 것이 없음, undefined = 깨짐 */
+function piece(w: Wall, a: readonly Point2[], b: readonly Point2[]): Profile | null | undefined {
+  const run = (p: Point2, r: Point2) => project(w, r).s - project(w, p).s;
+  const [d0, d1] = [run(a[0]!, b[0]!), run(a.at(-1)!, b.at(-1)!)];
+  if (d0 < 0.05 && d1 < 0.05) return null;
+  if (d0 < -0.05 || d1 < -0.05) return undefined;
+  const c = w.curve;
+  const bulge = (d: number) => (c.arc ? c.sgn * Math.tan(d / c.R / 4) : 0);
+  const raw: LoopVertex[] = [
+    [a[0]![0], a[0]![1], bulge(d0)],
+    ...b.map((p, i): LoopVertex => (i === b.length - 1 ? [p[0], p[1], -bulge(d1)] : [p[0], p[1]])),
+    ...a.slice(1).reverse().map((p): LoopVertex => [p[0], p[1]]),
+  ];
+  const loop = raw.filter((p, i) => dist([p[0], p[1]], [raw[(i + 1) % raw.length]![0], raw[(i + 1) % raw.length]![1]]) > 1e-3);
+  if (loop.length < 3 || !isSimpleLoop(loop)) return undefined;
+  const area = loopArea(loop);
+  if (Math.abs(area) < 1) return null;
+  return loopToProfile(area < 0 ? reverseLoop(loop) : loop);
+}
+
+// ───────── 관계 맞추기 ─────────
+/** 명령이 건드린 벽들의 접합 관계를 실제로 만나는 벽에 맞춘다. 명령 실행기가 명령마다 부른다 */
+export function syncWallJoins(tx: Transaction, registry: ParameterRegistry, newId: IdSource): void {
+  const patches = tx.patches();
+  if (!patches.length) return;
+  const q = tx.query();
+  const touched = new Set<GlobalId>();
+  for (const p of patches) {
+    const e = p.after ?? p.before!;
+    if (e.kind === 'element' && p.after) touched.add(e.id);
+    else if (e.kind === 'relation' && (e.relType === 'contains' || e.relType === 'definesByType')) touched.add(e.related);
+    else if (e.kind === 'type') for (const el of q.instancesOf(e.id)) touched.add(el.id);
+    else if (e.kind === 'level') {
+      for (const el of q.elementsOn(e.id)) touched.add(el.id);
+      for (const el of q.all('element')) if (el.params.topLevel === e.id) touched.add(el.id);
+    }
+  }
+  const mine = [...touched].filter((id) => isWall(q.get(id, 'element')));
+  if (!mine.length) return;
+  for (const c of joinChanges(q, registry, mine)) {
+    if ('remove' in c) tx.remove(c.remove);
+    else tx.add(relation('joins', c.add[0], c.add[1], newId));
+  }
+}
+
+function joinChanges(q: ModelQuery, registry: ParameterRegistry, mine: readonly GlobalId[]): ({ remove: GlobalId } | { add: [GlobalId, GlobalId] })[] {
+  const infos = q.all('element').filter(isWall).flatMap((el) => {
+    const w = wallInfo(el, q, registry);
+    if (!w) return [];
+    const m = Math.max(w.max, -w.min) + TOUCH;
+    const ps = [at(w, 0), at(w, w.L), ...(w.curve.arc ? Array.from({ length: 15 }, (_, i) => at(w, (w.L * (i + 1)) / 16)) : [])];
+    const pad = m + (w.curve.arc ? w.L / 16 : 0);
+    const [xs, ys] = [ps.map((p) => p[0]), ps.map((p) => p[1])];
+    return [{ w, x0: Math.min(...xs) - pad, x1: Math.max(...xs) + pad, y0: Math.min(...ys) - pad, y1: Math.max(...ys) + pad }];
+  });
+  const byId = new Map(infos.map((i) => [i.w.id, i]));
+  const key = (a: GlobalId, b: GlobalId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+  const want = new Map<string, [GlobalId, GlobalId]>();
+  for (const id of mine) {
+    const a = byId.get(id);
+    if (!a) continue;
+    for (const b of infos) {
+      if (b === a || a.x1 < b.x0 || b.x1 < a.x0 || a.y1 < b.y0 || b.y1 < a.y0) continue;
+      const k = key(id, b.w.id);
+      if (!want.has(k) && contacts(a.w, b.w).length) want.set(k, id < b.w.id ? [id, b.w.id] : [b.w.id, id]);
+    }
+  }
+  const set = new Set(mine);
+  const out: ({ remove: GlobalId } | { add: [GlobalId, GlobalId] })[] = [];
+  for (const r of q.all('relation')) {
+    if (r.relType !== 'joins' || !(set.has(r.relating) || set.has(r.related))) continue;
+    if (!want.delete(key(r.relating, r.related))) out.push({ remove: r.id });
+  }
+  return [...out, ...[...want.values()].map((add) => ({ add }))];
+}
+
+/** 관계가 없던 옛 문서의 벽들을 한꺼번에 잇는다 */
+export function withWallJoins(doc: ModelDoc, registry: ParameterRegistry): ModelDoc {
+  const q = new ModelQuery(doc);
+  const added = joinChanges(q, registry, q.all('element').filter(isWall).map((e) => e.id)).flatMap((c) => ('add' in c ? [relation('joins', c.add[0], c.add[1])] : []));
+  return added.length ? { ...doc, entities: { ...doc.entities, ...Object.fromEntries(added.map((r) => [r.id, r])) } } : doc;
+}

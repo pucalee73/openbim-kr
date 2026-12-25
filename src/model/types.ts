@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 6;
+export const MODEL_VERSION = 7;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -249,14 +249,16 @@ export interface ElementType extends EntityBase {
  * - aggregates: 공간 구조 분해 (프로젝트 → 대지 → 건물 → 레벨). IfcRelAggregates
  * - contains: 요소가 레벨에 속함. IfcRelContainedInSpatialStructure
  * - definesByType: 요소에 유형 지정. IfcRelDefinesByType
- * 이후 단계: hosts(문 → 벽), connects(벽 접합), voids(자르기)
+ * - joins: 벽과 벽의 접합 (명령이 끝날 때 자동으로 맞춘다, src/model/wallJoin.ts). IfcRelConnectsPathElements
+ * 이후 단계: hosts(문 → 벽), voids(자르기)
  */
-export type RelationType = 'aggregates' | 'contains' | 'definesByType';
+export type RelationType = 'aggregates' | 'contains' | 'definesByType' | 'joins';
 
 export const RELATION_IFC_CLASS = {
   aggregates: 'IfcRelAggregates',
   contains: 'IfcRelContainedInSpatialStructure',
   definesByType: 'IfcRelDefinesByType',
+  joins: 'IfcRelConnectsPathElements',
 } as const satisfies Record<RelationType, string>;
 
 export interface Relation {

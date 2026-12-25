@@ -114,6 +114,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   out.push(row(`${t('param.baseOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));
   out.push(row(t('param.topLevel'), topSelect(q, base, top, (id) => act.setParam(el.id, 'topLevel', id))));
   if (top) out.push(row(`${t('param.topOffset')} (mm)`, numberInput(Number(val('topOffset')), (v) => act.setParam(el.id, 'topOffset', v), 'prop-topOffset')));
+  for (const [key, id] of [['noJoinStart', 'opt-join-start'], ['noJoinEnd', 'opt-join-end']] as const) out.push(checkbox(t(`wall.${key}`), val(key) !== true, (v) => act.setParam(el.id, key, v ? null : true), id));
   const height = wallHeight(el, q, registry);
   out.push(top ? row(`${t('param.height')} (mm)`, ro(fmtS(height)), 'prop-height') : row(`${t('param.height')} (mm)`, numberInput(height, (v) => act.setParam(el.id, 'height', v), 'prop-height')));
   out.push(sec(t('group.dimensions')));

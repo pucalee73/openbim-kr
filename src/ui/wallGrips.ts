@@ -14,6 +14,8 @@ export interface WallGripTarget {
   readonly line: WallLine;
   /** 벽 아래면의 높이 */
   readonly z: number;
+  /** 접합을 끈 끝 */
+  readonly off: { readonly a: boolean; readonly b: boolean };
 }
 
 export interface WallGripHost {
@@ -24,6 +26,8 @@ export interface WallGripHost {
   preview(id: GlobalId, line: WallLine | null): void;
   commit(id: GlobalId, line: WallLine): void;
   labels(specs: LabelSpec[]): void;
+  /** 우클릭: 그 끝의 접합 켜기·끄기 */
+  toggleJoin(id: GlobalId, end: 'a' | 'b'): void;
 }
 
 const SNAP_PX = 10;
@@ -50,10 +54,15 @@ export class WallGrips {
     if (!target) return;
     for (const end of ['a', 'b'] as const) {
       const el = document.createElement('div');
-      el.className = 'wall-grip';
+      el.className = target.off[end] ? 'wall-grip off' : 'wall-grip';
       el.dataset.end = end;
       el.dataset.testid = `wall-grip-${end}`;
-      el.title = t('wall.grip');
+      el.title = `${t(end === 'a' ? 'wall.grip.start' : 'wall.grip.end')} · ${t('wall.grip')}`;
+      el.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.host.toggleJoin(target.id, end);
+      });
       el.addEventListener('pointerdown', (e) => this.start(e, end));
       el.addEventListener('wheel', (e) => this.host.vp.forwardWheel(e), { passive: false });
       this.layer.append(el);

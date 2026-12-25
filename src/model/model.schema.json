@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 6 },
+    "version": { "const": 7 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -414,7 +414,7 @@
       "properties": {
         "kind": true,
         "id": { "$ref": "#/$defs/globalId" },
-        "relType": { "enum": ["aggregates", "contains", "definesByType"] },
+        "relType": { "enum": ["aggregates", "contains", "definesByType", "joins"] },
         "relating": { "$ref": "#/$defs/globalId" },
         "related": { "$ref": "#/$defs/globalId" }
       }

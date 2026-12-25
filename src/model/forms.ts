@@ -20,7 +20,8 @@ import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profi
 import type { ModelQuery } from './query';
 import type { GlobalId } from './globalId';
 import { roundInput } from './units';
-import { isWall, wallBands, wallHeight, wallPlan } from './wall';
+import { isWall } from './wall';
+import { WallJoins } from './wallJoin';
 
 export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQuery): SolidForm[] {
   const r = el.recipe;
@@ -46,13 +47,12 @@ export const elementMaterial = (el: Element, registry: ParameterRegistry, q: Mod
 /** 요소 → 구분·재료마다의 형상. 하나뿐이면 묶음 하나(elementForms와 같음) */
 export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQuery): PartJob[] {
   if (isWall(el)) {
-    // 벽: 레이어마다 압출 하나 (서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
-    const bands = wallBands(wallPlan(el, q, registry)) ?? [];
-    const z1 = wallHeight(el, q, registry);
-    return grouped(bands.map((b) => ({ part: b.part, material: b.material ?? q.defaultMaterial(b.part), of: b }))).map((g) => ({
+    // 벽: 레이어마다 압출 (접합에서 나뉘면 여러 개. 서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
+    const solids = WallJoins.of(q, registry).shape(el.id)?.solids ?? [];
+    return grouped(solids.map((b) => ({ part: b.part, material: b.material, of: b }))).map((g) => ({
       part: g.part,
       material: g.material,
-      forms: g.items.map((b): SolidForm => ({ void: false, profile: b.profile, z0: 0, z1 })),
+      forms: g.items.map((b): SolidForm => ({ void: false, profile: b.profile, z0: b.z0, z1: b.z1 })),
     }));
   }
   const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), defaults: (p) => q.defaultMaterial(p) };

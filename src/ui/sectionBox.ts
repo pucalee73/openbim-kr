@@ -9,7 +9,8 @@
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
 import type { GlobalId } from '../model/globalId';
-import type { CutRange, ExtrusionShape } from './modelView';
+import { withoutSeams, withoutSplits } from '../geometry/seams';
+import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
@@ -241,7 +242,16 @@ export class SectionBox {
     const pos = geo.getAttribute('position').array;
     const index = geo.getIndex()?.array ?? null;
     const all: CutRange[] = geo.userData.cuts ?? [{ material: null, start: 0, count: index ? index.length : pos.length / 3 }];
-    return all.map((r) => ({ material: r.material, segs: cutSegments(pos, index, o, n, constant, r.start, r.count) }));
+    const seams: readonly WallSeam[] = geo.userData.seams ?? [];
+    const splits: readonly number[] = geo.userData.splits ?? [];
+    // 재료마다 모은 뒤에 지운다: 위아래로 나뉜 조각은 서로 다른 구간에 들어 있다
+    const byMaterial = new Map<GlobalId | null, number[]>();
+    for (const r of all) byMaterial.set(r.material, [...(byMaterial.get(r.material) ?? []), ...cutSegments(pos, index, o, n, constant, r.start, r.count)]);
+    return [...byMaterial].map(([material, segs]) => {
+      const mine = seams.filter((s) => s.material === material);
+      const clean = mine.length ? withoutSeams(segs, mine, 'cut') : segs;
+      return { material, segs: splits.length ? withoutSplits(clean, splits) : clean };
+    });
   }
 
   /** 테두리 선 위인가 (화면 거리) */

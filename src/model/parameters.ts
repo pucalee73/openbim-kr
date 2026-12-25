@@ -141,6 +141,10 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     appliesTo: [WALL],
     defaultValue: false,
   },
+  // 벽 끝마다 접합 끄기 (레빗 "접합 금지")
+  ...(['noJoinStart', 'noJoinEnd'] as const).map(
+    (key): ParameterDef => ({ key, termKey: `param.${key}`, dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false }),
+  ),
   {
     key: 'part',
     termKey: 'param.part',

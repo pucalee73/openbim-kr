@@ -272,3 +272,6 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .mt-head { font-weight: 600; margin: 16px 0 6px; }
 .mt-default { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; padding: 2px 0; }
 .mt-note { color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+
+/* 접합을 끈 벽 끝 */
+.wall-grip.off { border-radius: 2px; background: #fff; border-color: #1f6fd1; }

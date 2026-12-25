@@ -329,6 +329,11 @@ export class App {
         if (isWall(el)) this.modelView.ghost(line && bandShapes({ ...wallPlan(el, q, this.registry), line }, q.baseZ(el, this.registry), wallHeight(el, q, this.registry)));
       },
       commit: (elementId, line) => void this.run({ command: 'wall.edit', args: { elementId, line } }),
+      toggleJoin: (id, end) => {
+        const key = end === 'a' ? 'noJoinStart' : 'noJoinEnd';
+        const off = this.store.query().get(id, 'element')?.params[key] === true;
+        if (this.run({ command: 'params.set', args: { id, params: { [key]: off ? null : true } } }).ok) this.toast(t(off ? 'msg.joinOn' : 'msg.joinOff'));
+      },
       labels: (specs) => this.overlays.set(specs, null),
     });
     this.sectionBox = new SectionBox(this.viewport);
@@ -1005,7 +1010,7 @@ export class App {
     this.boxGrips.show(sb.enabled && sb.selected && !this.sketch && !this.op ? { id: 'sectionBox' as GlobalId, shape: sb.shape() } : null);
     // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
     const wall = !this.sketch && !this.op && !this.inPlace && this.selected ? this.store.query().get(this.selected, 'element') : undefined;
-    this.wallGrips.show(isWall(wall) && this.modelView.isShown(wall.id) ? { id: wall.id, line: wall.recipe.line, z: this.store.query().baseZ(wall, this.registry) } : null);
+    this.wallGrips.show(isWall(wall) && this.modelView.isShown(wall.id) ? { id: wall.id, line: wall.recipe.line, z: this.store.query().baseZ(wall, this.registry), off: { a: wall.params.noJoinStart === true, b: wall.params.noJoinEnd === true } } : null);
     if (this.sketch || this.op) return this.grips.show(null);
     const ip = this.inPlace;
     if (ip) {

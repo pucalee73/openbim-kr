@@ -91,6 +91,16 @@ export interface ExportOptions {
   timestamp?: string;
   /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
   levels?: readonly ExportLevel[];
+  joins?: readonly ExportJoin[];
+}
+
+/** 벽과 벽의 접합 */
+export interface ExportJoin {
+  id: GlobalId;
+  relating: GlobalId;
+  related: GlobalId;
+  /** relating·related의 어디가 만나는가 */
+  at: readonly ['a' | 'b' | 'mid', 'a' | 'b' | 'mid'];
 }
 
 export interface ExportLevel {
@@ -269,6 +279,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   };
   /** 재료 → 그 재료의 부재들. 벽 자체는 레이어 묶음(IfcMaterialLayerSetUsage)을 쓴다 */
   const made = new Map<string, string[]>();
+  const wallRefs = new Map<GlobalId, string>();
   const useMaterial = (ref: string, name?: string) => {
     if (name) made.set(name, [...(made.get(name) ?? []), ref]);
   };
@@ -322,6 +333,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const proxyOf = (shape: string) => {
       if (!w) return E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);
       const ref = E(`IFCWALL(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.NOTDEFINED.)`);
+      if (el.globalId) wallRefs.set(el.globalId, ref);
       useWallType(ref, w);
       wallQuantities(ref, w, el.volume ?? 0);
       return ref;
@@ -362,6 +374,11 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     compose(proxy, el.part);
     useMaterial(proxy, el.material);
     st.products.push(proxy);
+  }
+  const place = { a: '.ATSTART.', b: '.ATEND.', mid: '.ATPATH.' };
+  for (const x of options.joins ?? []) {
+    const [a, b] = [wallRefs.get(x.relating), wallRefs.get(x.related)];
+    if (a && b) E(`IFCRELCONNECTSPATHELEMENTS(${G(x.id)},$,$,$,$,${a},${b},(),(),${place[x.at[1]]},${place[x.at[0]]})`);
   }
   for (const [name, refs] of made) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${refs.join(',')}),${material(name)})`);
   for (const ty of wallTypes.values()) {
