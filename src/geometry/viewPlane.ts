@@ -35,12 +35,11 @@ export const cameraTheta = (f: SideFrame): number => Math.atan2(-f.look[1], -f.l
  * 삼각형 메시를 평면 n·p + c = 0으로 자른 선분들 (두 점씩 XYZ). 잘린 면의 외곽선이 된다.
  * 면이 평면에 딱 놓이면 평면 위의 점은 앞쪽으로 본다.
  */
-export function cutSegments(pos: ArrayLike<number>, index: ArrayLike<number> | null, offset: readonly [number, number, number], n: readonly [number, number, number], c: number): number[] {
+export function cutSegments(pos: ArrayLike<number>, index: ArrayLike<number> | null, offset: readonly [number, number, number], n: readonly [number, number, number], c: number, start = 0, count = (index ? index.length : pos.length / 3) - start): number[] {
   const out: number[] = [];
-  const count = index ? index.length : pos.length / 3;
   const p = new Float64Array(9);
   const d = new Float64Array(3);
-  for (let i = 0; i < count; i += 3) {
+  for (let i = start; i < start + count; i += 3) {
     let front = 0;
     for (let k = 0; k < 3; k++) {
       const v = (index ? index[i + k]! : i + k) * 3;

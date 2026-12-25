@@ -33,7 +33,8 @@ it('외벽·내벽·칸막이·곡면 벽', () => {
   const count = (re: RegExp) => ifc.match(re)?.length ?? 0;
   expect(count(/IFCWALL\(/g)).toBe(5);
   expect(count(/IFCWALLTYPE\(/g)).toBe(3);
-  expect(count(/IFCBUILDINGELEMENTPART\(/g)).toBe(3 * 3 + 2); // 외벽 셋 × 구성 셋, 내벽 둘. 칸막이는 구성 하나라 벽에 바로
+  expect(count(/IFCBUILDINGELEMENTPART\(/g)).toBe(3 * 4 + 2); // 외벽 셋 × (콘크리트·석고보드·벽돌·단열재), 내벽 둘. 칸막이는 석고보드뿐이라 벽에 바로
+  expect(count(/IFCMATERIAL\(/g)).toBe(7); // 쓰는 재료만 (일반석재는 안 씀)
   expect(count(/IFCMATERIALLAYERSETUSAGE\(/g)).toBe(4);
   expect(count(/IFCBOOLEANRESULT\(/g)).toBe(0);
   mkdirSync(outDir, { recursive: true });

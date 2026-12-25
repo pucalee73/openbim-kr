@@ -1,5 +1,6 @@
 // 벽: 위치선 + 유형의 레이어(바깥 → 안) → 레이어마다의 평면 도형. 형상은 저장하지 않는다 (결정사항 2026-12-25 (2)).
 // 바깥쪽 = 그린 방향의 왼쪽(레빗과 같음: 왼쪽에서 오른쪽으로 그리면 위가 바깥). flipped면 오른쪽.
+import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, arcMid, bulgeOf, bulgeThrough, loopArea, loopToProfile, reverseLoop, type Loop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
@@ -13,11 +14,13 @@ export type WallLocation = (typeof WALL_LOCATIONS)[number];
 export type WallElement = Element & { readonly recipe: WallRecipe };
 export const isWall = (el: Element | undefined): el is WallElement => el?.recipe.kind === 'wall';
 
-const thick = (layers: readonly WallLayer[]) => layers.reduce((n, l) => n + l.thickness, 0);
-export const wallWidth = (layers: readonly WallLayer[]): number => thick(layers);
+/** 치수 계산에 필요한 것만 */
+type Sized = Pick<WallLayer, 'thickness' | 'part'>;
+const thick = (layers: readonly Pick<WallLayer, 'thickness'>[]) => layers.reduce((n, l) => n + l.thickness, 0);
+export const wallWidth = (layers: readonly Pick<WallLayer, 'thickness'>[]): number => thick(layers);
 
 /** 구조의 범위 (바깥면에서 잰 거리). 구조가 없으면 벽 전체 */
-export function coreSpan(layers: readonly WallLayer[]): readonly [number, number] {
+export function coreSpan(layers: readonly Sized[]): readonly [number, number] {
   const first = layers.findIndex((l) => l.part === 'structure');
   if (first < 0) return [0, thick(layers)];
   const last = layers.length - 1 - [...layers].reverse().findIndex((l) => l.part === 'structure');
@@ -25,7 +28,7 @@ export function coreSpan(layers: readonly WallLayer[]): readonly [number, number
 }
 
 /** 위치선이 바깥면에서 얼마나 안쪽인가 */
-export function locationDepth(layers: readonly WallLayer[], at: WallLocation): number {
+export function locationDepth(layers: readonly Sized[], at: WallLocation): number {
   const w = thick(layers);
   const [c0, c1] = coreSpan(layers);
   return { coreCenter: (c0 + c1) / 2, wallCenter: w / 2, finishExterior: 0, finishInterior: w, coreExterior: c0, coreInterior: c1 }[at];
@@ -82,6 +85,8 @@ export function wallEdge(w: WallPlan, d: number): Loop | null {
 
 export interface WallBand {
   readonly part: PartRole;
+  /** 레이어에 정한 재료 (없으면 기본 재료) */
+  readonly material?: GlobalId;
   readonly profile: Profile;
 }
 
@@ -93,7 +98,7 @@ export function wallBands(w: WallPlan): WallBand[] | null {
     if (!l.gap) {
       const profile = wallBand(w, d, d + l.thickness);
       if (!profile) return null;
-      out.push({ part: l.part, profile });
+      out.push({ part: l.part, ...(l.material ? { material: l.material } : {}), profile });
     }
     d += l.thickness;
   }
@@ -138,20 +143,26 @@ export const roundLine = (l: WallLine): WallLine => {
   return { a: r(l.a), b: r(l.b), ...(l.mid ? { mid: l.mid } : {}) };
 };
 
+/** 처음 들어 있는 재료: 이름과 잘린 선 굵기 (출력 mm, 12-25 콜리) */
+export const MATERIAL_PRESETS = { 콘크리트: 0.25, 벽돌: 0.15, 일반석재: 0.15, 단열재: 0.1, 석고보드: 0.1, 각상: 0.1, 스터드: 0.1, 공기층: 0.1 } as const;
+export type MaterialPreset = keyof typeof MATERIAL_PRESETS;
+/** 구조·마감 구분의 기본 재료 (12-25 콜리) */
+export const DEFAULT_MATERIALS = { structure: '콘크리트', exterior: '일반석재', interior: '석고보드' } as const satisfies Partial<Record<PartRole, MaterialPreset>>;
+
 /** 처음 들어 있는 벽 유형 (12-25 콜리: 외벽 벽돌 90 + 공기층 30 + 단열재 100, 콘크리트에서 내부 마감면까지 50) */
 export interface WallTypePreset {
   readonly name: string;
-  readonly layers: readonly WallLayer[];
+  readonly layers: readonly (Omit<WallLayer, 'material'> & { readonly material: MaterialPreset })[];
 }
-const board: WallLayer = { name: '석고보드 9.5', thickness: 9.5, part: 'interior' };
-const batten: WallLayer = { name: '각상', thickness: 31, part: 'interior', gap: true };
-const concrete: WallLayer = { name: '콘크리트', thickness: 200, part: 'structure' };
+type PresetLayer = WallTypePreset['layers'][number];
+const board: PresetLayer = { material: '석고보드', thickness: 9.5, part: 'interior' };
+const batten: PresetLayer = { material: '각상', thickness: 31, part: 'interior', gap: true };
+const concrete: PresetLayer = { material: '콘크리트', thickness: 200, part: 'structure' };
 export const WALL_PRESETS: readonly WallTypePreset[] = [
   {
     name: '외벽 - 벽돌 90 + 단열재 100 + 콘크리트 200',
-    layers: [{ name: '벽돌', thickness: 90, part: 'exterior' }, { name: '공기층', thickness: 30, part: 'exterior', gap: true }, { name: '단열재', thickness: 100, part: 'exterior' }, concrete, batten, board, board],
+    layers: [{ material: '벽돌', thickness: 90, part: 'exterior' }, { material: '공기층', thickness: 30, part: 'exterior', gap: true }, { material: '단열재', thickness: 100, part: 'exterior' }, concrete, batten, board, board],
   },
   { name: '내벽 - 콘크리트 200', layers: [board, board, batten, concrete, batten, board, board] },
-  { name: '칸막이 - 경량 스터드 65', layers: [board, board, { name: '스터드 65', thickness: 65, part: 'interior', gap: true }, board, board] },
+  { name: '칸막이 - 경량 스터드 65', layers: [board, board, { material: '스터드', thickness: 65, part: 'interior', gap: true }, board, board] },
 ];
-

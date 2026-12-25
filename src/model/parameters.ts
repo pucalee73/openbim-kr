@@ -153,6 +153,16 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Composition' },
   },
   {
+    // 없으면 구조·마감 구분의 기본 재료를 따른다. IFC에는 IfcMaterial로
+    key: 'material',
+    termKey: 'param.material',
+    dataType: 'elementRef',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: null,
+  },
+  {
     key: 'height',
     termKey: 'param.height',
     dataType: 'length',

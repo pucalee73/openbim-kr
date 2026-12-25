@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
-import { migrateModel } from '../../src/io/obm';
+import { migrateModel, readModel } from '../../src/io/obm';
 import { createEmptyModel } from '../../src/model/factory';
 import { elementParts } from '../../src/model/forms';
 import type { GlobalId } from '../../src/model/globalId';
@@ -48,7 +48,7 @@ describe('레이어', () => {
     const id = s.draw(X);
     expect(s.ys(id)).toEqual([-150, 320]);
     const parts = elementParts(s.el(id), s.registry, s.q());
-    expect(parts.map((p) => [p.part, p.forms.length])).toEqual([['structure', 1], ['interior', 2], ['exterior', 2]]);
+    expect(parts.map((p) => [p.part, p.forms.length])).toEqual([['structure', 1], ['interior', 2], ['exterior', 1], ['exterior', 1]]);
     s.run('wall.flip', { ids: [id] });
     expect(s.ys(id)).toEqual([-320, 150]);
     // 체적: (90 + 100 + 200 + 19) × 4000 × 3000
@@ -117,13 +117,13 @@ describe('편집', () => {
     const id = s.draw(X);
     s.run('wall.setType', { ids: [id], typeId: s.type(2) });
     expect(s.ys(id)).toEqual([-51.5, 51.5]);
-    const { typeId } = s.run('wallType.create', { name: '옹벽', layers: [{ name: '콘크리트', thickness: 300, part: 'structure' }] });
+    const { typeId } = s.run('wallType.create', { name: '옹벽', layers: [{ thickness: 300, part: 'structure' }] });
     s.run('wall.setType', { ids: [id], typeId });
-    s.run('wallType.edit', { typeId, layers: [{ name: '콘크리트', thickness: 400, part: 'structure' }] });
+    s.run('wallType.edit', { typeId, layers: [{ thickness: 400, part: 'structure' }] });
     expect(s.ys(id)).toEqual([-200, 200]);
     expect(() => s.run('wallType.delete', { typeId })).toThrow();
-    expect(() => s.run('wallType.create', { name: '옹벽', layers: [{ name: 'a', thickness: 1, part: 'none' }] })).toThrow();
-    expect(() => s.run('wallType.create', { name: '빈 벽', layers: [{ name: '공기층', thickness: 30, part: 'none', gap: true }] })).toThrow();
+    expect(() => s.run('wallType.create', { name: '옹벽', layers: [{ thickness: 1, part: 'none' }] })).toThrow();
+    expect(() => s.run('wallType.create', { name: '빈 벽', layers: [{ thickness: 30, part: 'none', gap: true }] })).toThrow();
     expect(() => s.run('elements.setPart', { ids: [id], part: 'structure' })).toThrow();
     s.run('elements.delete', { ids: [id] });
     s.run('wallType.delete', { typeId });
@@ -133,8 +133,10 @@ describe('편집', () => {
 
 it('버전 5 문서를 열면 벽 유형 셋이 생긴다', () => {
   const doc = createEmptyModel();
-  const entities = Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => !(e.kind === 'type' && e.ifcClass === 'IfcWallType')));
+  const entities = Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => !(e.kind === 'type' && e.ifcClass === 'IfcWallType') && e.kind !== 'material'));
   const up = migrateModel({ ...doc, version: 5, entities }) as any;
   expect(up.version).toBe(MODEL_VERSION);
   expect(Object.values(up.entities).filter((e: any) => e.ifcClass === 'IfcWallType')).toHaveLength(3);
+  expect(up.entities[up.entities[doc.projectId].defaultMaterials.structure].name).toBe('콘크리트');
+  expect(readModel({ ...doc, version: 5, entities }).version).toBe(MODEL_VERSION);
 });

@@ -106,7 +106,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc('element.wall')}` })];
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
   out.push(row(t('props.type'), typeSelect(q, type.id, (id) => wa.setType([el.id], id))), row('', button(t('wallType.edit'), 'wall-edit-type', () => wa.editType(type.id))));
-  out.push(row(t('param.part'), ro(elementParts(el, registry, q).map((p) => t(`part.${p.part}`)).join(' · ')), 'prop-wall-parts'));
+  out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => t(`part.${p.part}`)))].join(' · ')), 'prop-wall-parts'));
   out.push(sec(t('group.constraints')));
   out.push(row(t('param.locationLine'), locationSelect(val('locationLine') as WallLocation, (v) => wa.setLocation(el.id, v))));
   out.push(row('', button(t('wall.flip'), 'wall-flip', () => wa.flip([el.id]))));
@@ -119,7 +119,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   out.push(sec(t('group.dimensions')));
   out.push(row(t('wall.length'), ro(`${fmtS(lineLength(el.recipe.line))} mm`), 'prop-wall-length'));
   out.push(row(t('wall.width'), ro(`${fmtS(wallWidth(typeLayers(type)))} mm`), 'prop-wall-width'));
-  out.push(row(t('param.volume'), ro(`${((info?.volume ?? 0) / 1e9).toFixed(4)} m³`), 'prop-volume'), ...partVolumeRows(info?.parts, 'prop-volume'));
+  out.push(row(t('param.volume'), ro(`${((info?.volume ?? 0) / 1e9).toFixed(4)} m³`), 'prop-volume'), ...partVolumeRows(info?.parts, 'prop-volume', q));
   out.push(sec(t('group.identity')));
   for (const key of ['mark', 'comments'] as const) out.push(row(t(`param.${key}`), textInput(String(val(key) ?? ''), (v) => act.setParam(el.id, key, v), `prop-${key}`)));
   out.push(help(t('help.wall.selected')));

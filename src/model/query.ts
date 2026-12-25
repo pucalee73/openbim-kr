@@ -19,6 +19,8 @@ import type {
   View,
   RefPlane,
   Underlay,
+  Material,
+  PartRole,
 } from './types';
 
 type ByKind = {
@@ -32,6 +34,7 @@ type ByKind = {
   view: View;
   refPlane: RefPlane;
   underlay: Underlay;
+  material: Material;
 };
 
 export class ModelQuery {
@@ -88,6 +91,16 @@ export class ModelQuery {
   /** 참조 평면 (이름순) */
   refPlanes(): RefPlane[] {
     return this.all('refPlane').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 재료 (이름순) */
+  materials(): Material[] {
+    return this.all('material').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 구조·마감 구분의 기본 재료 */
+  defaultMaterial(part: PartRole): GlobalId | null {
+    return this.project().defaultMaterials?.[part] ?? null;
   }
 
   project(): Project {

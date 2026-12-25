@@ -21,7 +21,7 @@ import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog, safeName } from './ifcDialog';
 import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
-import { SectionBox, type ClipState } from './sectionBox';
+import { NO_MATERIAL_WEIGHT, SectionBox, type ClipState } from './sectionBox';
 import { Dock } from './dock';
 import { ProjectBrowser } from './projectBrowser';
 import { InPlaceEditor, type DraftForm, type FormChange, type NewForm } from './inPlace/inPlaceEditor';
@@ -32,6 +32,7 @@ import type { WallLine } from '../model/types';
 import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
+import { openMaterialDialog } from './materialDialog';
 import { openWallTypeDialog } from './wallTypeDialog';
 import { checkRevolve, elementForms, elementPart, elementParts, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
@@ -858,6 +859,7 @@ export class App {
       editLevel: (id, change) => this.run({ command: 'level.edit', args: { levelId: id, ...change } }),
       deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
       setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
+      setMaterial: (ids, materialId) => this.run({ command: 'elements.setMaterial', args: { ids, materialId } }),
       setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
       activeView: this.shownView(),
@@ -885,7 +887,7 @@ export class App {
       : this.sectionBox.selected
         ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
-        ? inPlaceEditorProps(this.inPlace, act)
+        ? inPlaceEditorProps(this.inPlace, q, act)
         : this.underSel
         ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.underlayActions(this.underSel))
         : this.refSel
@@ -895,7 +897,7 @@ export class App {
         : el
         ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry, q))
         : this.selection.length > 1
-          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : [])
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : [])
           : projectProps(q, act);
     if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
@@ -1154,6 +1156,11 @@ export class App {
     editType: (id) => this.editWallType(id),
   };
 
+  /** 재료 창. 바꿀 때마다 명령 1회 */
+  private openMaterials(done?: () => void): void {
+    openMaterialDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ materialId?: GlobalId }>({ command, args }), closed: done });
+  }
+
   private editWallType(typeId: GlobalId): void {
     const q = this.store.query();
     const type = q.get(typeId, 'type');
@@ -1162,6 +1169,8 @@ export class App {
       type,
       names: wallTypes(q).filter((x) => x.id !== typeId).map((x) => x.name),
       used: q.instancesOf(typeId).length,
+      query: () => this.store.query(),
+      materials: (done) => this.openMaterials(done),
       save: (name, layers, asNew) => {
         if (!asNew) return this.run({ command: 'wallType.edit', args: { typeId, name, layers } }).ok && (this.sketch?.redraw(), true);
         const r = this.run<{ typeId: GlobalId }>({ command: 'wallType.create', args: { name, layers } });
@@ -1343,12 +1352,12 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
-    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
+    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), defaultMaterial: (p) => this.store.query().defaultMaterial(p), changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,
       baseZ: level.elevation + baseOffset,
       baseOffset,
-      ...(el ? { part: elementPart(el, this.registry) } : {}),
+      ...(el ? { part: elementPart(el, this.registry), material: this.registry.valueOf(el.params, 'material') as GlobalId | null } : {}),
       editing: el && el.recipe.kind === 'inPlace' ? { id: el.id, name: el.name, forms: el.recipe.forms } : undefined,
     });
     if (el) this.modelView.setVisible(el.id, false);
@@ -2475,6 +2484,8 @@ export class App {
         return this.startForm('extrude', false); // 메인에서는 모델 인플레이스로
       case 'wall':
         return this.startWall();
+      case 'materials':
+        return this.openMaterials();
       case 'inPlace':
         return this.enterInPlace();
       case 'sectionBox':
@@ -2833,7 +2844,8 @@ export class App {
     this.inPlace?.setClipping(planes);
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], [...this.modelView.drawnMeshes(), ...extra]);
+    const q = this.store.query();
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], [...this.modelView.drawnMeshes(), ...extra], (id) => (id && q.get(id, 'material')?.cutWeight) || NO_MATERIAL_WEIGHT);
   }
 
   private deleteForm(): void {
@@ -3094,7 +3106,7 @@ const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly 
 const kernelInfo = (rs: readonly PartResult[]): KernelInfo => ({
   volume: rs.reduce((n, r) => n + r.result.volume, 0),
   solids: rs.reduce((n, r) => n + r.result.solids, 0),
-  parts: rs.map((r) => ({ part: r.part, volume: r.result.volume })),
+  parts: rs.map((r) => ({ part: r.part, material: r.material, volume: r.result.volume })),
 });
 
 /** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
@@ -3102,6 +3114,7 @@ function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): K
   if (needsKernel(el)) return null;
   const parts = elementParts(el, registry, q).map((p) => ({
     part: p.part,
+    material: p.material,
     volume: p.forms.reduce((n, f) => n + (f.kind === undefined ? Math.abs(profileArea(f.profile)) * (f.z1 - f.z0) : 0), 0),
   }));
   return { volume: parts.reduce((n, p) => n + p.volume, 0), solids: 1, parts };

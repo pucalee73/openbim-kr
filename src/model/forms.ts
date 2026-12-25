@@ -18,6 +18,7 @@ import {
 import { PART_ROLES, type PartRole } from './types';
 import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import type { ModelQuery } from './query';
+import type { GlobalId } from './globalId';
 import { roundInput } from './units';
 import { isWall, wallBands, wallHeight, wallPlan } from './wall';
 
@@ -29,43 +30,64 @@ export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQ
   return r.forms.map(solidForm);
 }
 
-/** 한 요소 안에서 같은 구성끼리 묶은 형상 */
+/** 한 요소 안에서 구조·마감 구분과 재료가 같은 것끼리 묶은 형상 */
 export interface PartJob {
   readonly part: PartRole;
+  readonly material: GlobalId | null;
   readonly forms: readonly SolidForm[];
 }
 
 export const elementPart = (el: Element, registry: ParameterRegistry): PartRole => registry.valueOf(el.params, 'part') as PartRole;
 
-/** 요소 → 구성마다의 형상. 구성이 하나뿐이면 묶음 하나(elementForms와 같음) */
+/** 요소의 재료: 직접 정한 것, 없으면 구분의 기본 재료 (벽은 레이어마다라 쓰지 않는다) */
+export const elementMaterial = (el: Element, registry: ParameterRegistry, q: ModelQuery): GlobalId | null =>
+  (registry.valueOf(el.params, 'material') as GlobalId | null) ?? q.defaultMaterial(elementPart(el, registry));
+
+/** 요소 → 구분·재료마다의 형상. 하나뿐이면 묶음 하나(elementForms와 같음) */
 export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQuery): PartJob[] {
   if (isWall(el)) {
     // 벽: 레이어마다 압출 하나 (서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
     const bands = wallBands(wallPlan(el, q, registry)) ?? [];
     const z1 = wallHeight(el, q, registry);
-    return PART_ROLES.flatMap((part) => {
-      const forms = bands.filter((b) => b.part === part).map((b): SolidForm => ({ void: false, profile: b.profile, z0: 0, z1 }));
-      return forms.length ? [{ part, forms }] : [];
-    });
+    return grouped(bands.map((b) => ({ part: b.part, material: b.material ?? q.defaultMaterial(b.part), of: b }))).map((g) => ({
+      part: g.part,
+      material: g.material,
+      forms: g.items.map((b): SolidForm => ({ void: false, profile: b.profile, z0: 0, z1 })),
+    }));
   }
-  const part = elementPart(el, registry);
-  return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, part) : [{ part, forms: elementForms(el, registry, q) }];
+  const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), defaults: (p) => q.defaultMaterial(p) };
+  return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, base) : [{ part: base.part, material: base.material, forms: elementForms(el, registry, q) }];
 }
 
+/** 구분 순서(구조 먼저), 같은 구분 안에서는 나온 순서로 묶는다 */
+function grouped<T>(list: readonly { part: PartRole; material: GlobalId | null; of: T }[]): { part: PartRole; material: GlobalId | null; items: T[] }[] {
+  return PART_ROLES.flatMap((part) => {
+    const own = list.filter((x) => x.part === part);
+    return [...new Set(own.map((x) => x.material))].map((material) => ({ part, material, items: own.filter((x) => x.material === material).map((x) => x.of) }));
+  });
+}
+
+/** 솔리드가 따를 요소의 값 */
+export interface PartBase {
+  readonly part: PartRole;
+  readonly material: GlobalId | null;
+  defaults(part: PartRole): GlobalId | null;
+}
+
+export const formMaterial = (f: InPlaceForm, base: PartBase): GlobalId | null => f.material ?? (f.part && f.part !== base.part ? base.defaults(f.part) : base.material);
+
 /**
- * 인플레이스 형상들을 구성별로 나눈다. base = 요소의 구성.
- * - 보이드는 모든 구성을 자른다. 구성을 정한 보이드는 그 구성만.
- * - 구성이 다른 솔리드가 겹치면 앞선 구성(구조 > 내부마감 > 외부마감 > 구분없음)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
+ * 인플레이스 형상들을 구분과 재료별로 나눈다.
+ * - 보이드는 모두 자른다. 구분을 정한 보이드는 그 구분만.
+ * - 다른 묶음의 솔리드와 겹치면 앞선 것(구조 > 내부마감 > 외부마감 > 구분없음, 같은 구분이면 먼저 그린 재료)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
  */
-export function partJobs(forms: readonly InPlaceForm[], base: PartRole): PartJob[] {
-  const partOf = (f: InPlaceForm) => f.part ?? base;
-  const solids = forms.filter((f) => !f.void);
-  const roles = PART_ROLES.filter((r) => solids.some((f) => partOf(f) === r));
-  return roles.map((part, i) => {
-    const own = forms.filter((f) => (f.void ? !f.part || f.part === part : partOf(f) === part)).map(solidForm);
-    const winners = solids.filter((f) => roles.indexOf(partOf(f)) < i).map(solidForm);
+export function partJobs(forms: readonly InPlaceForm[], base: PartBase): PartJob[] {
+  const groups = grouped(forms.filter((f) => !f.void).map((f) => ({ part: f.part ?? base.part, material: formMaterial(f, base), of: f })));
+  return groups.map(({ part, material, items }, i) => {
+    const own = forms.filter((f) => (f.void ? !f.part || f.part === part : items.includes(f))).map(solidForm);
+    const winners = groups.slice(0, i).flatMap((g) => g.items).map(solidForm);
     const cut = winners.filter((w) => own.some((o) => !o.void && mayOverlap(o, w))).map((w) => ({ ...w, void: true }));
-    return { part, forms: [...own, ...cut] };
+    return { part, material, forms: [...own, ...cut] };
   });
 }
 

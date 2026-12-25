@@ -85,7 +85,7 @@ export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 
    - 압출: { profile, start, end } (요소 기준면에서의 높이)
    - 회전: kind "revolve", 스윕: kind "sweep"(평면 경로) · "sweep3d"(높이가 바뀌는 경로 — 난간)
    - 옆에서 본 단면(계단, 경사판)은 그 단면을 수평 경로를 따라 스윕한다. 단면의 x = 진행 방향의 오른쪽, y = 위, 원점 = 경로 시작점.
-3. 벽은 wall_create로. 방을 시계 방향으로 돌며 선을 넣으면 바깥이 밖이 된다. 유형은 model_overview의 types 가운데 wallLayers가 있는 것. 구조·마감을 한 번에 만들므로 층마다 따로 그리지 않는다. 다른 구성이 필요하면 wallType_create.
+3. 벽은 wall_create로. 방을 시계 방향으로 돌며 선을 넣으면 바깥이 밖이 된다. 유형은 model_overview의 types 가운데 wallLayers가 있는 것. 구조·마감을 한 번에 만들므로 층마다 따로 그리지 않는다. 다른 층 구성이 필요하면 wallType_create(재료 id는 model_overview의 materials).
 4. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점

@@ -116,7 +116,7 @@ export class ToolHost {
         ...base,
         ...(r.positions.length ? { bbox: { min: at(lo), max: at(hi) } } : {}),
         volumeM3: m3(r.volume),
-        ...(parts.length > 1 ? { volumeM3ByPart: Object.fromEntries(parts.map((p, i) => [p.part, m3(rs[i]!.volume)])) } : {}),
+        ...(parts.length > 1 ? { volumes: parts.map((p, i) => ({ part: p.part, material: p.material ? q.get(p.material, 'material')?.name : null, m3: m3(rs[i]!.volume) })) } : {}),
         ...(r.solids !== 1 && el.recipe.kind !== 'wall' ? { separateSolids: r.solids } : {}),
         ...(r.valid ? {} : { warning: '형상이 스스로 교차함. 단면을 줄이거나 경로를 고칠 것' }),
       };
@@ -134,6 +134,8 @@ export class ToolHost {
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
       types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.layers ? { wallLayers: x.layers } : {}) })),
+      materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight })),
+      defaultMaterials: q.project().defaultMaterials ?? {},
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
       links: q.underlays().map((u) => ({ id: u.id, name: u.name, fileName: u.fileName, status: app.underlayStatus(u.id), levelId: u.levelId, origin: u.origin, angle: u.angle, unit: u.unit })),
       views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.id === app.activeView()?.id ? { open: true } : {}) })),

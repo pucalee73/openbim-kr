@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane", "underlay"] }
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane", "underlay", "material"] }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
@@ -81,6 +81,7 @@
         { "if": { "properties": { "kind": { "const": "type" } } }, "then": { "$ref": "#/$defs/type" } },
         { "if": { "properties": { "kind": { "const": "refPlane" } } }, "then": { "$ref": "#/$defs/refPlane" } },
         { "if": { "properties": { "kind": { "const": "underlay" } } }, "then": { "$ref": "#/$defs/underlay" } },
+        { "if": { "properties": { "kind": { "const": "material" } } }, "then": { "$ref": "#/$defs/material" } },
         { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } },
         { "if": { "properties": { "kind": { "const": "view" } } }, "then": { "$ref": "#/$defs/view" } }
       ]
@@ -144,7 +145,23 @@
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
         "ifcClass": { "const": "IfcProject" },
-        "lengthUnit": { "const": "mm" }
+        "lengthUnit": { "const": "mm" },
+        "defaultMaterials": {
+          "type": "object",
+          "description": "구조·마감 구분마다의 기본 재료",
+          "additionalProperties": false,
+          "properties": { "structure": { "$ref": "#/$defs/globalId" }, "interior": { "$ref": "#/$defs/globalId" }, "exterior": { "$ref": "#/$defs/globalId" }, "none": { "$ref": "#/$defs/globalId" } }
+        }
+      },
+      "unevaluatedProperties": false
+    },
+    "material": {
+      "$ref": "#/$defs/base",
+      "required": ["cutWeight"],
+      "properties": {
+        "kind": true, "id": true, "name": true, "description": true,
+        "ifcClass": { "const": "IfcMaterial" },
+        "cutWeight": { "type": "number", "exclusiveMinimum": 0, "description": "잘린 면 외곽선 굵기 (출력 mm)" }
       },
       "unevaluatedProperties": false
     },
@@ -375,10 +392,10 @@
           "description": "벽 유형: 바깥 → 안 순서의 레이어. gap = 속이 빈 자리(공기층·각상)",
           "items": {
             "type": "object",
-            "required": ["name", "thickness", "part"],
+            "required": ["thickness", "part"],
             "additionalProperties": false,
             "properties": {
-              "name": { "$ref": "#/$defs/name" },
+              "material": { "$ref": "#/$defs/globalId" },
               "thickness": { "type": "number", "exclusiveMinimum": 0 },
               "part": { "$ref": "#/$defs/partRole" },
               "gap": { "const": true }

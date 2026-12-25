@@ -187,7 +187,7 @@ describe('파라미터 레지스트리', () => {
   });
   it('클래스·범위별 목록과 기본값', () => {
     expect(registry.forClass('IfcBuildingElementProxy', 'instance').map((d) => d.key)).toEqual([
-      'baseOffset', 'part', 'height', 'footprintArea', 'volume', 'mark', 'comments',
+      'baseOffset', 'part', 'material', 'height', 'footprintArea', 'volume', 'mark', 'comments',
     ]);
     expect(registry.forClass('IfcBuildingElementProxyType', 'type').map((d) => d.key)).toEqual(['typeComments']);
     expect(registry.valueOf({}, 'baseOffset')).toBe(0);

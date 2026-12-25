@@ -28,7 +28,7 @@ export interface BodyInput {
 
 /** 벽 (IfcWall). 형상은 forms(구성 하나) 또는 parts(여럿)에, 벽의 좌표계로 */
 export interface WallInput {
-  readonly type: { readonly id: GlobalId; readonly name: string; readonly layers: readonly WallLayer[] };
+  readonly type: { readonly id: GlobalId; readonly name: string; readonly layers: readonly (WallLayer & { readonly name: string })[] };
   /** 벽 좌표계의 원점과 X 방향 (평면) */
   readonly origin: Point2;
   readonly dir: Point2;
@@ -42,6 +42,8 @@ export interface WallInput {
 }
 
 export interface ExtrusionInput {
+  /** 재료 이름 (IfcMaterial) */
+  material?: string;
   wall?: WallInput;
   globalId?: GlobalId;
   name: string;
@@ -51,7 +53,7 @@ export interface ExtrusionInput {
    * 구성이 섞인 모델 인플레이스: 구성마다 IfcBuildingElementPart로 쓰고 요소가 그것을 모은다(IfcRelAggregates).
    * 있으면 요소 자체의 형상은 쓰지 않는다
    */
-  parts?: readonly (BodyInput & { readonly part: PartRole })[];
+  parts?: readonly (BodyInput & { readonly part: PartRole; readonly material?: string; /** 같은 구분에 재료가 여럿일 때 GlobalId를 나누는 값 */ readonly key?: string })[];
   /** 반시계 방향 닫힌 프로파일 꼭짓점 (마지막 점은 첫 점과 다르게) */
   profile: readonly Point2[];
   /** 호 변 (시작·중간·끝 세 점). 있으면 IfcIndexedPolyCurve로 쓴다 */
@@ -265,6 +267,11 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (!materials.has(name)) materials.set(name, E(`IFCMATERIAL(${stepString(name)},$,$)`));
     return materials.get(name)!;
   };
+  /** 재료 → 그 재료의 부재들. 벽 자체는 레이어 묶음(IfcMaterialLayerSetUsage)을 쓴다 */
+  const made = new Map<string, string[]>();
+  const useMaterial = (ref: string, name?: string) => {
+    if (name) made.set(name, [...(made.get(name) ?? []), ref]);
+  };
   const wallTypes = new Map<GlobalId, { ref: string; set: string; walls: string[]; usages: Map<string, { ref: string; walls: string[] }> }>();
   const wallTypeOf = (ty: WallInput['type']) => {
     let rec = wallTypes.get(ty.id);
@@ -328,11 +335,12 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (el.parts) {
       const proxy = proxyOf(w ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${wallAxis(w.line)}))`) : '$');
       const parts = el.parts.map((p) => {
-        const name = `${el.name} - ${t(`part.${p.part}`)}`;
-        const id = el.globalId ? derivedGlobalId(el.globalId, p.part) : undefined;
+        const name = `${el.name} - ${t(`part.${p.part}`)}${p.key && p.material ? ` - ${p.material}` : ''}`;
+        const id = el.globalId ? derivedGlobalId(el.globalId, p.part, ...(p.key ? [p.key] : [])) : undefined;
         const ref = E(`IFCBUILDINGELEMENTPART(${G(id)},$,${stepString(name)},$,${stepString(t(`part.${p.part}`))},${placement(elPl)},${bodyShape(p, name)},$,.USERDEFINED.)`);
         quantitySet(ref, bodyQuantities(p));
         compose(ref, p.part);
+        useMaterial(ref, p.material);
         return ref;
       });
       E(`IFCRELAGGREGATES(${G()},$,$,$,${proxy},(${parts.join(',')}))`);
@@ -352,8 +360,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       ]);
     }
     compose(proxy, el.part);
+    useMaterial(proxy, el.material);
     st.products.push(proxy);
   }
+  for (const [name, refs] of made) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${refs.join(',')}),${material(name)})`);
   for (const ty of wallTypes.values()) {
     E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.walls.join(',')}),${ty.ref})`);
     for (const u of ty.usages.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${u.walls.join(',')}),${u.ref})`);

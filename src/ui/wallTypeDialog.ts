@@ -2,7 +2,10 @@
 import { t, tf } from '../i18n';
 import { PART_ROLES, type ElementType, type PartRole, type WallLayer } from '../model/types';
 import { wallWidth } from '../model/wall';
+import type { GlobalId } from '../model/globalId';
+import type { ModelQuery } from '../model/query';
 import { h } from './dom';
+import { materialSelect } from './propsPanel';
 import { fmtS } from './format';
 
 export interface WallTypeHost {
@@ -14,17 +17,21 @@ export interface WallTypeHost {
   /** 되면 true (안 되면 창을 열어 둔다) */
   save(name: string, layers: WallLayer[], asNew: boolean): boolean;
   remove(): boolean;
+  query(): ModelQuery;
+  /** 재료 창 열기 */
+  materials(done: () => void): void;
 }
 
 interface Draft {
-  name: string;
+  /** null = 자동 (구분의 기본 재료) */
+  material: GlobalId | null;
   thickness: number;
   part: PartRole;
   gap: boolean;
 }
 
 export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void {
-  const rows: Draft[] = host.type.layers!.map((l) => ({ name: l.name, thickness: l.thickness, part: l.part, gap: !!l.gap }));
+  const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, thickness: l.thickness, part: l.part, gap: !!l.gap }));
   let asNew = false;
   const name = h('input', { value: host.type.name, 'data-testid': 'wt-name' });
   const list = h('div', { class: 'wt-list' });
@@ -33,7 +40,10 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     window.removeEventListener('keydown', key, true);
     el.remove();
   };
+  /** 재료 창이 위에 열려 있으면 키는 그 창의 것 */
+  let covered = false;
   const key = (e: KeyboardEvent) => {
+    if (covered) return;
     e.stopPropagation(); // 뒤의 편집기 단축키가 먹지 않게
     if (e.key === 'Escape') close();
   };
@@ -42,12 +52,12 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     if (!n) return t('wallType.err.name');
     if ((asNew ? [...host.names, host.type.name] : host.names).includes(n)) return t('wallType.err.taken');
     if (!rows.length || rows.every((r) => r.gap)) return t('wallType.err.empty');
-    if (rows.some((r) => !(r.thickness > 0) || !r.name.trim())) return t('wallType.err.layer');
+    if (rows.some((r) => !(r.thickness > 0))) return t('wallType.err.layer');
     return null;
   };
   const status = () => {
     const bad = problem();
-    info.textContent = bad ?? tf(asNew ? 'wallType.infoNew' : 'wallType.info', { w: fmtS(wallWidth(rows.map(({ gap: _g, ...r }) => r))), n: host.used });
+    info.textContent = bad ?? tf(asNew ? 'wallType.infoNew' : 'wallType.info', { w: fmtS(wallWidth(rows)), n: host.used });
     ok.disabled = !!bad;
   };
   const ibtn = (text: string, title: string, id: string, run: () => void, disabled = false) => {
@@ -57,21 +67,21 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   };
   const draw = () => {
     list.replaceChildren(
-      h('div', { class: 'wt-row head' }, ...(['name', 'thickness', 'part', 'gap'] as const).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
+      h('div', { class: 'wt-row head' }, ...(['part', 'material', 'thickness', 'gap'] as const).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
       h('div', { class: 'wt-side', text: t('wallType.outside') }),
       ...rows.map((r, i) => {
-        const nm = h('input', { value: r.name, 'data-testid': `wt-name-${i}` });
-        nm.addEventListener('input', () => ((r.name = nm.value), status()));
+        const q = host.query();
+        const mt = materialSelect(q, r.material, q.defaultMaterial(r.part), (m) => (r.material = m), `wt-material-${i}`);
         const th = h('input', { type: 'number', step: '0.01', value: String(r.thickness), 'data-testid': `wt-thickness-${i}` });
         th.addEventListener('input', () => ((r.thickness = parseFloat(th.value)), status()));
         const pt = h('select', { 'data-testid': `wt-part-${i}` });
         for (const p of PART_ROLES) pt.append(h('option', { value: p, text: t(`part.${p}`), selected: p === r.part }));
-        pt.addEventListener('change', () => (r.part = pt.value as PartRole));
+        pt.addEventListener('change', () => ((r.part = pt.value as PartRole), draw())); // 자동 재료가 따라 바뀐다
         const gp = h('input', { type: 'checkbox', title: t('wallType.gap.title'), 'data-testid': `wt-gap-${i}` });
         gp.checked = r.gap;
         gp.addEventListener('change', () => ((r.gap = gp.checked), status()));
         const swap = (k: number) => () => void ([rows[i], rows[k]] = [rows[k]!, rows[i]!]);
-        return h('div', { class: 'wt-row' }, nm, th, pt, gp,
+        return h('div', { class: 'wt-row' }, pt, mt, th, gp,
           ibtn('↑', t('wallType.up'), `wt-up-${i}`, swap(i - 1), i === 0),
           ibtn('↓', t('wallType.down'), `wt-down-${i}`, swap(i + 1), i === rows.length - 1),
           ibtn('×', t('wallType.removeLayer'), `wt-remove-${i}`, () => rows.splice(i, 1), rows.length === 1));
@@ -85,7 +95,15 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     b.addEventListener('click', run);
     return b;
   };
-  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ name: t('wallType.newLayer'), thickness: 10, part: rows.at(-1)?.part ?? 'interior', gap: false }), draw()));
+  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ material: null, thickness: 10, part: rows.at(-1)?.part ?? 'interior', gap: false }), draw()));
+  const mats = pbtn(t('wallType.materials'), 'wt-materials', () => {
+    covered = true;
+    host.materials(() => {
+      covered = false;
+      for (const r of rows) if (r.material && !host.query().get(r.material, 'material')) r.material = null;
+      draw();
+    });
+  });
   const dup = pbtn(t('wallType.duplicate'), 'wt-duplicate', () => {
     asNew = true;
     let n = tf('wallType.copyName', { name: host.type.name });
@@ -100,7 +118,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   del.title = host.used ? tf('wallType.inUse', { n: host.used }) : '';
   const ok = pbtn(t('wallType.ok'), 'wt-ok', () => {
     if (problem()) return;
-    const layers = rows.map((r): WallLayer => ({ name: r.name, thickness: r.thickness, part: r.part, ...(r.gap ? { gap: true } : {}) }));
+    const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), thickness: r.thickness, part: r.part, ...(r.gap ? { gap: true } : {}) }));
     if (host.save(name.value.trim(), layers, asNew)) close();
   }, 'pbtn primary');
   name.addEventListener('input', status);
@@ -109,7 +127,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
       h('header', { text: t('wallType.title') }),
       h('div', { class: 'row' }, h('label', { text: t('props.name') }), name),
       list,
-      h('div', { class: 'row wt-tools' }, add, dup, del),
+      h('div', { class: 'row wt-tools' }, add, mats, dup, del),
       h('footer', {}, info, ok, pbtn(t('wallType.cancel'), 'wt-cancel', close))));
   draw();
   window.addEventListener('keydown', key, true);
