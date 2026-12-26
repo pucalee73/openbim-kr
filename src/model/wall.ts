@@ -154,6 +154,11 @@ export const MATERIAL_PRESETS = { 콘크리트: 0.25, 벽돌: 0.15, 일반석재
 export type MaterialPreset = keyof typeof MATERIAL_PRESETS;
 /** 처음부터 투명한 재료 (%) */
 export const PRESET_TRANSPARENCY: Partial<Record<MaterialPreset, number>> = { 유리: 70 };
+/** 재료의 기본색 (루시가 정한 값). 공기층은 보이지 않는다 */
+export const PRESET_COLORS: Partial<Record<MaterialPreset, string>> = {
+  콘크리트: '#b9b8b3', 벽돌: '#a65a42', 일반석재: '#cbc5b8', 단열재: '#ecd9a6', 석고보드: '#f0eee9', 각상: '#d3b58d', 스터드: '#b4bac0', 경량기포: '#d8d5cd',
+  '시멘트몰탈(온수난방)': '#a8a6a1', 지정마루: '#bb8e62', 'PVC 창틀': '#f2f2ef', 유리: '#b9d6df', 목재: '#ae7c50', 철재: '#5c6167',
+};
 /** 구조·마감 구분의 기본 재료 (12-25 콜리) */
 export const DEFAULT_MATERIALS = { structure: '콘크리트', exterior: '일반석재', interior: '석고보드' } as const satisfies Partial<Record<PartRole, MaterialPreset>>;
 

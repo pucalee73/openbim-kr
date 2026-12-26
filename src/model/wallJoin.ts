@@ -34,6 +34,7 @@ interface Strip {
   readonly o1: number;
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly gap: boolean;
 }
 
@@ -80,7 +81,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
   const strips = w.layers.map((l): Strip => {
     const [p, r] = [side * (ref - d), side * (ref - d - l.thickness)];
     d += l.thickness;
-    return { o0: Math.min(p, r), o1: Math.max(p, r), part: l.part, material: l.material ?? q.defaultMaterial(l.part), gap: !!l.gap };
+    return { o0: Math.min(p, r), o1: Math.max(p, r), part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.finish ? { finish: l.finish } : {}), gap: !!l.gap };
   });
   const inward = strips.slice();
   strips.sort((x, y) => x.o0 - y.o0);
@@ -409,7 +410,7 @@ function solveNode(p: Point2, members: readonly Member[]): Solved | null {
     if (!c) return null;
     k.cut.push(...c);
     const face = prev.strips.find((x) => Math.abs(x.o1 - prev.core[1]) < EPS);
-    for (const x of inside(k, ...k.core)) if (!x.gap && face && !face.gap && face.material === x.material && face.part === x.part) for (const s of clip(c, x.o0, x.o1)) addSeam(s.p0, s.p1, x.material, false);
+    for (const x of inside(k, ...k.core)) if (!x.gap && face && !face.gap && face.material === x.material && face.finish === x.finish && face.part === x.part) for (const s of clip(c, x.o0, x.o1)) addSeam(s.p0, s.p1, x.material, false);
   }
 
   // 4) 마감: 이웃한 주인공 사이의 쐐기마다
@@ -526,7 +527,7 @@ interface Step {
   readonly a1: number;
   readonly b0: number;
   readonly b1: number;
-  /** 같은 재료끼리 만나는 층 */
+  /** 재료와 색이 같은 것끼리 만나는 층 */
   readonly solid?: Strip;
 }
 /** 층 짝짓기: 구조 쪽과 바깥쪽에서부터 같은 층끼리, 남는 것은 한 덩어리로 비례해서 */
@@ -540,14 +541,15 @@ function match(la: readonly Strip[], lb: readonly Strip[]): Step[] {
   const t = (l: readonly Strip[]) => l.reduce((s, x) => s + x.o1 - x.o0, 0);
   const out: Step[] = [];
   let [a, b] = [0, 0];
-  const push = (da: number, db: number, solid?: Strip) => {
+  const push = (da: number, db: number, x?: Strip, y?: Strip) => {
+    const solid = x && x.finish === y?.finish ? x : undefined; // 색이 다르면 사이의 선을 남긴다
     if (da > EPS || db > EPS) out.push({ a0: a, a1: a + da, b0: b, b1: b + db, ...(solid && !solid.gap ? { solid } : {}) });
     a += da;
     b += db;
   };
-  for (let i = 0; i < k; i++) push(t([la[i]!]), t([lb[i]!]), la[i]);
+  for (let i = 0; i < k; i++) push(t([la[i]!]), t([lb[i]!]), la[i], lb[i]);
   push(t(la.slice(k, la.length - m)), t(lb.slice(k, lb.length - m)));
-  for (let i = m; i > 0; i--) push(t([la[la.length - i]!]), t([lb[lb.length - i]!]), la[la.length - i]);
+  for (let i = m; i > 0; i--) push(t([la[la.length - i]!]), t([lb[lb.length - i]!]), la[la.length - i], lb[lb.length - i]);
   return out;
 }
 
@@ -568,6 +570,7 @@ function clip(cuts: readonly Cut[], lo: number, hi: number): Cut[] {
 export interface WallSolid {
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly profile: Profile;
   /** 벽 아래면에서 */
   readonly z0: number;
@@ -662,7 +665,7 @@ export class WallJoins {
       pieces.forEach(({ strip, profile }) => {
         const key = `${w.strips.indexOf(strip)}:${JSON.stringify(profile)}`;
         const below = open.get(key);
-        const s: WallSolid = { part: strip.part, material: strip.material, profile, z0: below ? below.z0 : z0 - w.z0, z1: z1 - w.z0 };
+        const s: WallSolid = { part: strip.part, material: strip.material, ...(strip.finish ? { finish: strip.finish } : {}), profile, z0: below ? below.z0 : z0 - w.z0, z1: z1 - w.z0 };
         if (below) solids.splice(solids.indexOf(below), 1, s);
         else solids.push(s);
         next.set(key, s);

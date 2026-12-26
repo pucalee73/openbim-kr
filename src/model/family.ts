@@ -134,6 +134,7 @@ export interface FamilySolid {
   readonly id: GlobalId;
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly solid: SolidForm;
 }
 export interface FamilyShape {
@@ -189,7 +190,8 @@ export function buildFamily(family: Pick<Family, 'params' | 'forms' | 'symbol'>,
       const outer = ring(f.outer);
       const holes = (f.holes ?? []).map(ring);
       const material = f.material ? (get(f.material) as GlobalId | null) : null;
-      const base = { id: f.id, part: f.part ?? ('none' as const), material };
+      const finish = f.finish ? (get(f.finish) as GlobalId | null) : null;
+      const base = { id: f.id, part: f.part ?? ('none' as const), material, ...(finish ? { finish } : {}) };
       const make = (map: (p: Point2) => Point2): Profile => {
         const turn = (pts: readonly Point2[]) => {
           const l = pts.map(map) as LoopVertex[];
@@ -320,7 +322,7 @@ export function familyProblem(f: Pick<Family, 'params' | 'forms' | 'symbol'>): s
     keys.add(p.key);
     names.add(p.name);
     if (!fitsType(p, p.value)) return `${p.name}: 값이 자료형과 맞지 않음`;
-    if (p.formula && p.dataType === 'material') return `${p.name}: 재료에는 수식을 쓸 수 없음`;
+    if (p.formula && (p.dataType === 'material' || p.dataType === 'finish')) return `${p.name}: 재료와 마감색에는 수식을 쓸 수 없음`;
   }
   for (const k of SIZE_KEYS) if (f.params.find((p) => p.key === k)?.dataType !== 'length') return `길이 파라미터 ${k}가 있어야 함`;
   const ids = new Set<string>();
@@ -329,6 +331,7 @@ export function familyProblem(f: Pick<Family, 'params' | 'forms' | 'symbol'>): s
     ids.add(x.id);
     if (!x.name.trim()) return '형상 이름이 비어 있음';
     if (x.material && f.params.find((p) => p.key === x.material)?.dataType !== 'material') return `${x.name}: 없는 재료 파라미터: ${x.material}`;
+    if (x.finish && f.params.find((p) => p.key === x.finish)?.dataType !== 'finish') return `${x.name}: 없는 마감색 파라미터: ${x.finish}`;
   }
   // 꺼져 있는 형상의 수식도 읽을 수 있어야 한다
   const known = (e: Expr | undefined, label: string): string | null => {
@@ -362,9 +365,11 @@ export function valuesProblem(f: Pick<Family, 'params'>, values: FamilyValues, s
 export const keepValues = (f: Pick<Family, 'params'>, values: FamilyValues | undefined, scope: 'type' | 'instance'): FamilyValues =>
   Object.fromEntries(Object.entries(values ?? {}).filter(([k, v]) => !valuesProblem(f, { [k]: v }, scope)));
 
-/** 패밀리와 유형이 가리키는 재료들 */
-export const familyMaterials = (f: Pick<Family, 'params'>, values: FamilyValues = {}): GlobalId[] =>
-  f.params.filter((p) => p.dataType === 'material').flatMap((p) => [p.value, values[p.key]]).filter((v): v is GlobalId => typeof v === 'string');
+/** 패밀리와 유형이 가리키는 재료들, 마감색들 */
+export const familyMaterials = (f: Pick<Family, 'params'>, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'material');
+export const familyFinishes = (f: Pick<Family, 'params'>, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'finish');
+const refs = (f: Pick<Family, 'params'>, values: FamilyValues, dataType: 'material' | 'finish'): GlobalId[] =>
+  f.params.filter((p) => p.dataType === dataType).flatMap((p) => [p.value, values[p.key]]).filter((v): v is GlobalId => typeof v === 'string');
 
 // ───────── 처음 들어 있는 패밀리 (치수는 루시가 정한 기본값) ─────────
 type PresetMaterial = 'PVC 창틀' | '유리' | '목재' | '철재';
@@ -379,11 +384,12 @@ interface FamilyPreset {
 }
 const len = (key: string, name: string, value: number, more: Partial<FamilyParam> = {}): FamilyParam => ({ key, name, dataType: 'length', scope: 'type', value, ...more });
 const mat = (key: string, name: string, value: PresetMaterial): FamilyParam => ({ key, name, dataType: 'material', scope: 'type', value });
+const fin = (key: string, name: string): FamilyParam => ({ key, name, dataType: 'finish', scope: 'type', value: null });
 const WINDOW_PARAMS = (w: number, h: number): FamilyParam[] => [
   len('W', '폭', w), len('H', '높이', h),
   len('frame', '틀 폭', 60), len('depth', '틀 깊이', 100), len('pos', '틀 위치', 0), len('glassT', '유리 두께', 24),
   { key: 'sill', name: '외부 창대', dataType: 'boolean', scope: 'type', value: true }, len('sillOut', '창대 내밀기', 30),
-  mat('frameMat', '창틀 재료', 'PVC 창틀'), mat('glassMat', '유리 재료', '유리'), mat('sillMat', '창대 재료', '철재'),
+  mat('frameMat', '창틀 재료', 'PVC 창틀'), fin('frameFin', '창틀 마감색'), mat('glassMat', '유리 재료', '유리'), mat('sillMat', '창대 재료', '철재'),
 ];
 const SILL: Omit<FamilyForm, 'id'> = { name: '외부 창대', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 20] }, from: 'pos + depth/2', to: 'wallOut + sillOut', material: 'sillMat', when: 'sill and wallOut + sillOut > pos + depth/2' };
 const glass = (name: string, rect: readonly [Expr, Expr, Expr, Expr]): Omit<FamilyForm, 'id'> => ({ name, plane: 'front', outer: { rect }, from: 'pos - glassT/2', to: 'pos + glassT/2', material: 'glassMat' });
@@ -393,7 +399,7 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
   {
     name: '고정창', category: 'window', params: WINDOW_PARAMS(1200, 1500),
     forms: [
-      { name: '창틀', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, holes: [{ rect: ['-W/2 + frame', 'frame', 'W/2 - frame', 'H - frame'] }], from: 'pos - depth/2', to: 'pos + depth/2', material: 'frameMat' },
+      { name: '창틀', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, holes: [{ rect: ['-W/2 + frame', 'frame', 'W/2 - frame', 'H - frame'] }], from: 'pos - depth/2', to: 'pos + depth/2', material: 'frameMat', finish: 'frameFin' },
       glass('유리', ['-W/2 + frame', 'frame', 'W/2 - frame', 'H - frame']), SILL,
     ],
     types: [size(1200, 1500), size(600, 600), size(1800, 1500)],
@@ -402,7 +408,7 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     name: '두 칸 창', category: 'window', params: [...WINDOW_PARAMS(1800, 1500), len('split', '왼쪽 칸 폭', 600)],
     forms: [
       {
-        name: '창틀', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, from: 'pos - depth/2', to: 'pos + depth/2', material: 'frameMat',
+        name: '창틀', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, from: 'pos - depth/2', to: 'pos + depth/2', material: 'frameMat', finish: 'frameFin',
         holes: [{ rect: ['-W/2 + frame', 'frame', '-W/2 + split - frame/2', 'H - frame'] }, { rect: ['-W/2 + split + frame/2', 'frame', 'W/2 - frame', 'H - frame'] }],
       },
       glass('왼쪽 유리', ['-W/2 + frame', 'frame', '-W/2 + split - frame/2', 'H - frame']),
@@ -415,11 +421,11 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     params: [
       len('W', '폭', 900), len('H', '높이', 2100), len('frame', '문틀 폭', 40), len('depth', '문틀 깊이', 0, { formula: 'wallOut - wallIn' }), len('leaf', '문짝 두께', 40),
       { key: 'swing', name: '열린 모습 (평면)', dataType: 'boolean', scope: 'instance', value: true },
-      mat('frameMat', '문틀 재료', '목재'), mat('leafMat', '문짝 재료', '목재'),
+      mat('frameMat', '문틀 재료', '목재'), fin('frameFin', '문틀 마감색'), mat('leafMat', '문짝 재료', '목재'), fin('leafFin', '문짝 마감색'),
     ],
     forms: [
-      { name: '문틀', plane: 'front', outer: { points: [['-W/2', 0], ['-W/2 + frame', 0], ['-W/2 + frame', 'H - frame'], ['W/2 - frame', 'H - frame'], ['W/2 - frame', 0], ['W/2', 0], ['W/2', 'H'], ['-W/2', 'H']] }, from: 'wallIn', to: 'wallIn + depth', material: 'frameMat' },
-      { name: '문짝', plane: 'front', outer: { rect: ['-W/2 + frame', 5, 'W/2 - frame', 'H - frame'] }, from: 'wallIn', to: 'wallIn + leaf', material: 'leafMat' },
+      { name: '문틀', plane: 'front', outer: { points: [['-W/2', 0], ['-W/2 + frame', 0], ['-W/2 + frame', 'H - frame'], ['W/2 - frame', 'H - frame'], ['W/2 - frame', 0], ['W/2', 0], ['W/2', 'H'], ['-W/2', 'H']] }, from: 'wallIn', to: 'wallIn + depth', material: 'frameMat', finish: 'frameFin' },
+      { name: '문짝', plane: 'front', outer: { rect: ['-W/2 + frame', 5, 'W/2 - frame', 'H - frame'] }, from: 'wallIn', to: 'wallIn + leaf', material: 'leafMat', finish: 'leafFin' },
     ],
     // 문은 실내로, 실내에서 볼 때 왼쪽에 경첩
     symbol: [

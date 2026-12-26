@@ -1,9 +1,9 @@
 // 패밀리 파일 .obf (JSON): 패밀리 하나와 그 유형들, 쓰는 재료. 프로젝트(.obm)에는 복사본이 들어가고 저절로 갱신되지 않는다 (결정사항 2026-12-24).
 import type { FamilySaveArgs } from '../commands/families';
-import { CLASS_OF, familyMaterials, keepValues } from '../model/family';
+import { CLASS_OF, familyFinishes, familyMaterials, keepValues } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
-import type { ElementType, Family, Material } from '../model/types';
+import type { ElementType, Family, Finish, Material } from '../model/types';
 
 export const OBF_FORMAT = 'openbim-kr/family';
 export const OBF_VERSION = 1;
@@ -15,12 +15,19 @@ export class ObfError extends Error {
   }
 }
 
-const plain = ({ id, name, cutWeight, transparency }: Material) => ({ id, name, cutWeight, ...(transparency ? { transparency } : {}) });
+const plain = ({ id, name, cutWeight, transparency, color }: Material) => ({ id, name, cutWeight, ...(transparency ? { transparency } : {}), ...(color ? { color } : {}) });
+const plainFinish = ({ id, name, color }: Finish) => ({ id, name, color });
 
 /** 패밀리와 유형이 쓰는 재료들 */
 export const usedMaterials = (q: ModelQuery, f: Family, types: readonly ElementType[]): NonNullable<FamilySaveArgs['materials']> => {
   const ids = new Set([...familyMaterials(f), ...types.flatMap((x) => familyMaterials(f, x.values))]);
   return q.materials().filter((m) => ids.has(m.id)).map(plain);
+};
+
+/** 패밀리와 유형이 쓰는 마감색들 */
+const usedFinishes = (q: ModelQuery, f: Family, types: readonly ElementType[]): NonNullable<FamilySaveArgs['finishes']> => {
+  const ids = new Set([...familyFinishes(f), ...types.flatMap((x) => familyFinishes(f, x.values))]);
+  return q.finishes().filter((x) => ids.has(x.id)).map(plainFinish);
 };
 
 const bare = ({ kind: _k, ...f }: Family) => ({ ...f, params: [...f.params], forms: [...f.forms], ...(f.symbol ? { symbol: [...f.symbol] } : {}) });
@@ -29,7 +36,7 @@ export function packFamily(q: ModelQuery, familyId: GlobalId): string {
   const f = q.get(familyId, 'family')!;
   const types = q.familyTypes(f.id);
   const { id, sourceId, ...family } = bare(f);
-  return JSON.stringify({ format: OBF_FORMAT, version: OBF_VERSION, family: { ...family, id: sourceId ?? id }, types: types.map((x) => ({ name: x.name, values: x.values ?? {} })), materials: usedMaterials(q, f, types) }, null, 1);
+  return JSON.stringify({ format: OBF_FORMAT, version: OBF_VERSION, family: { ...family, id: sourceId ?? id }, types: types.map((x) => ({ name: x.name, values: x.values ?? {} })), materials: usedMaterials(q, f, types), finishes: usedFinishes(q, f, types) }, null, 1);
 }
 
 /**
@@ -37,7 +44,7 @@ export function packFamily(q: ModelQuery, familyId: GlobalId): string {
  * 다른 패밀리가 같은 이름을 쓰면 freeName으로 새 이름을 짓는다
  */
 export function unpackFamily(text: string, q: ModelQuery, freeName: (name: string) => string): { args: FamilySaveArgs; replaced: boolean } {
-  let raw: { format?: unknown; version?: unknown; family?: Family; types?: FamilySaveArgs['types']; materials?: FamilySaveArgs['materials'] };
+  let raw: { format?: unknown; version?: unknown; family?: Family; types?: FamilySaveArgs['types']; materials?: FamilySaveArgs['materials']; finishes?: FamilySaveArgs['finishes'] };
   try {
     raw = JSON.parse(text);
   } catch {
@@ -58,7 +65,7 @@ export function unpackFamily(text: string, q: ModelQuery, freeName: (name: strin
   while (taken(name)) name = freeName(name);
   const { sourceId: _s, ...rest } = family;
   return {
-    args: { family: { ...bare(rest as Family), name, ...(old ? { id: old.id } : {}), ...(sourceId && sourceId !== old?.id ? { sourceId } : {}) } as FamilySaveArgs['family'], types, ...(raw.materials ? { materials: raw.materials } : {}) },
+    args: { family: { ...bare(rest as Family), name, ...(old ? { id: old.id } : {}), ...(sourceId && sourceId !== old?.id ? { sourceId } : {}) } as FamilySaveArgs['family'], types, ...(raw.materials ? { materials: raw.materials } : {}), ...(raw.finishes ? { finishes: raw.finishes } : {}) },
     replaced: !!old,
   };
 }
@@ -73,12 +80,18 @@ export function familySaveArgs(from: ModelQuery, familyId: GlobalId, to: ModelQu
   const used = usedMaterials(from, f, types);
   const edited = from.materials().filter((m) => {
     const was = to.get(m.id, 'material');
-    return was && (was.name !== m.name || was.cutWeight !== m.cutWeight || was.transparency !== m.transparency) && !used.some((x) => x.id === m.id);
+    return was && (was.name !== m.name || was.cutWeight !== m.cutWeight || was.transparency !== m.transparency || was.color !== m.color) && !used.some((x) => x.id === m.id);
+  });
+  const colors = usedFinishes(from, f, types);
+  const recolored = from.finishes().filter((x) => {
+    const was = to.get(x.id, 'finish');
+    return was && (was.name !== x.name || was.color !== x.color) && !colors.some((c) => c.id === x.id);
   });
   return {
     family: { ...rest, ...(known ? { id } : {}) },
     types: types.map((x) => ({ name: x.name, values: x.values ?? {}, ...(known && to.get(x.id, 'type')?.ifcClass === `${CLASS_OF[f.category]}Type` ? { id: x.id } : {}) })),
     materials: [...used, ...edited.map(plain)],
+    finishes: [...colors, ...recolored.map(plainFinish)],
     updateMaterials: true,
   };
 }

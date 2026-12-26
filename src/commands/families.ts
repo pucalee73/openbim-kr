@@ -1,7 +1,8 @@
 // 패밀리(문·창) 명령: 패밀리 저장·삭제, 유형, 벽에 놓기·고치기. 목록과 인자는 docs/명령.md 참조.
-import { newMaterial, relation } from '../model/factory';
+import { COLOR_PATTERN } from '../model/materials';
+import { newFinish, newMaterial, relation } from '../model/factory';
 import { t } from '../i18n';
-import { CLASS_OF, DEFAULT_SILL, familyMaterials, familyProblem, isFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
+import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import type { ParameterRegistry } from '../model/parameters';
@@ -46,7 +47,7 @@ const familySchema: JsonSchema = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' } },
+        properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, finish: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' } },
         required: ['name', 'plane', 'outer', 'from', 'to'],
         additionalProperties: false,
       },
@@ -71,7 +72,8 @@ export interface FamilyInput {
 export interface FamilySaveArgs {
   family: FamilyInput;
   types: readonly { id?: GlobalId; name: string; values?: FamilyValues }[];
-  materials?: readonly { id: GlobalId; name: string; cutWeight: number; transparency?: number }[];
+  materials?: readonly { id: GlobalId; name: string; cutWeight: number; transparency?: number; color?: string }[];
+  finishes?: readonly { id: GlobalId; name: string; color: string }[];
   /** materials의 id가 이 문서의 재료면 그 재료도 이 값으로 바꾼다 (패밀리 편집기에서 재료를 고쳤을 때) */
   updateMaterials?: boolean;
 }
@@ -106,16 +108,17 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
   termKey: 'command.family.save',
   description:
     '문·창 패밀리와 그 유형들을 한 번에 저장한다. family.id가 있으면 그 패밀리를 통째로 바꾸고(놓은 문·창이 따라 바뀐다), 없으면 새로 만든다. 패밀리 편집기의 [완료]와 패밀리 파일 불러오기가 쓴다. '
-    + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material, scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
-    + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, when은 보이는 조건. '
+    + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material·finish(마감색 id, null = 재료의 기본색), scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
+    + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
     + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
-    + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. updateMaterials가 true면 id가 같은 재료의 이름·굵기·투명도도 바꾼다.',
+    + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. finishes(마감색)도 같다. updateMaterials가 true면 id가 같은 재료와 마감색의 내용도 바꾼다.',
   argsSchema: {
     type: 'object',
     properties: {
       family: familySchema,
       types: { type: 'array', minItems: 1, items: { type: 'object', properties: { id: globalId, name: nonBlank, values }, required: ['name'], additionalProperties: false } },
-      materials: { type: 'array', items: { type: 'object', properties: { id: globalId, name: nonBlank, cutWeight: { type: 'number', exclusiveMinimum: 0 }, transparency: { type: 'number', minimum: 0, maximum: 100 } }, required: ['id', 'name', 'cutWeight'], additionalProperties: false } },
+      materials: { type: 'array', items: { type: 'object', properties: { id: globalId, name: nonBlank, cutWeight: { type: 'number', exclusiveMinimum: 0 }, transparency: { type: 'number', minimum: 0, maximum: 100 }, color: { type: 'string', pattern: COLOR_PATTERN } }, required: ['id', 'name', 'cutWeight'], additionalProperties: false } },
+      finishes: { type: 'array', items: { type: 'object', properties: { id: globalId, name: nonBlank, color: { type: 'string', pattern: COLOR_PATTERN } }, required: ['id', 'name', 'color'], additionalProperties: false } },
       updateMaterials: { type: 'boolean' },
     },
     required: ['family', 'types'],
@@ -141,22 +144,40 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
       }
       if (!used.has(m.id)) continue;
       if (!known.has(name)) {
-        const made = newMaterial({ name, cutWeight: m.cutWeight, transparency: m.transparency }, newId);
+        const made = newMaterial({ name, cutWeight: m.cutWeight, transparency: m.transparency, color: m.color }, newId);
         tx.add(made);
         known.set(name, made.id);
       }
       swap.set(m.id, known.get(name)!);
     }
-    const mat = (p: FamilyParam | undefined, v: ParamValue): ParamValue => (p?.dataType === 'material' && typeof v === 'string' ? (swap.get(v) ?? v) : v);
+    const colors = new Map(q.finishes().map((f) => [f.name, f.id]));
+    const usedColors = new Set([...familyFinishes(input), ...args.types.flatMap((x) => familyFinishes(input, x.values))]);
+    for (const f of args.finishes ?? []) {
+      const name = f.name.trim();
+      const mine = args.updateMaterials ? q.get(f.id, 'finish') : undefined;
+      if (mine) {
+        if (name !== mine.name && colors.has(name)) throw new CommandError('finish.nameTaken', `같은 이름의 마감색이 있음: ${name}`);
+        tx.put(newFinish(f, () => mine.id));
+        continue;
+      }
+      if (!usedColors.has(f.id)) continue;
+      if (!colors.has(name)) {
+        const made = newFinish(f, newId);
+        tx.add(made);
+        colors.set(name, made.id);
+      }
+      swap.set(f.id, colors.get(name)!);
+    }
+    const mat = (p: FamilyParam | undefined, v: ParamValue): ParamValue => ((p?.dataType === 'material' || p?.dataType === 'finish') && typeof v === 'string' ? (swap.get(v) ?? v) : v);
     const params = input.params.map((p): FamilyParam => {
       const { formula, ...rest } = p;
       return { ...rest, key: p.key.trim(), name: p.name.trim(), value: p.dataType === 'length' && typeof p.value === 'number' ? roundInput(p.value) : mat(p, p.value), ...(formula?.trim() ? { formula: formula.trim() } : {}) };
     });
     const forms = input.forms.map((f): FamilyForm => {
-      const { holes, material, when, part, ...rest } = f;
+      const { holes, material, finish, when, part, ...rest } = f;
       return {
         ...rest, id: f.id ?? newId(), name: f.name.trim(), outer: roundRing(f.outer), from: roundE(f.from), to: roundE(f.to),
-        ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
+        ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
       };
     });
     const symbol = (input.symbol ?? []).map((l): FamilyLine => ({ a: roundP(l.a), b: roundP(l.b), ...(l.mid ? { mid: roundP(l.mid) } : {}), ...(l.when?.trim() ? { when: l.when.trim() } : {}) }));

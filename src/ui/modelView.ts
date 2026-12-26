@@ -7,10 +7,11 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
 import { faceEdges, prismTriangles, visibleEdges } from '../geometry/prism';
-import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces } from '../geometry/flush';
+import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces, type HiddenSeams } from '../geometry/flush';
 import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
 import { isLayered } from '../model/floor';
-import { FloorJoins } from '../model/floorJoin';
+import { FloorJoins, surfaceKey } from '../model/floorJoin';
+import { surfaceColor } from '../model/materials';
 import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
@@ -25,6 +26,7 @@ import { extrusionEdges, extrusionModelEdges, silhouetteCandidates } from './edg
 /** 구성 하나의 커널 결과 */
 export interface PartResult {
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly part: PartRole;
   readonly result: SolidResult;
 }
@@ -33,6 +35,8 @@ export interface PartResult {
 export interface ExtrusionShape {
   /** 재료 (절단선 굵기) */
   readonly material?: GlobalId | null;
+  /** 마감색 */
+  readonly finish?: GlobalId;
   readonly loop: Loop;
   /** 구멍 (반시계). 면 그립은 바깥 경계만 바꾸고 구멍은 그대로 둔다 */
   readonly holes: readonly Loop[];
@@ -87,7 +91,10 @@ export class ModelView {
       before.apply(vp.scene, a);
       this.settleEdges();
     };
-    this.draw = new BatchDraw(vp.scene, false, (id) => (id && store.query().get(id, 'material')?.transparency) || 0);
+    this.draw = new BatchDraw(vp.scene, false, (material, finish) => {
+      const q = store.query();
+      return { transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
+    });
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
@@ -99,8 +106,8 @@ export class ModelView {
         this.off.delete(id);
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
-      // 재료의 투명도는 형상을 다시 계산하지 않고 그리기만 다시
-      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? e.transparency : undefined);
+      // 재료의 투명도와 색은 형상을 다시 계산하지 않고 그리기만 다시
+      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? `${e.transparency}|${e.color}` : e?.kind === 'finish' ? e.color : undefined);
       if (ev.change?.patches.some((p) => clear(p.before) !== clear(p.after))) this.draw.refresh();
       vp.requestRender();
       this.onMeshesChanged?.();
@@ -119,6 +126,16 @@ export class ModelView {
     this.vp.requestRender();
     this.onMeshesChanged?.();
     return true;
+  }
+
+  private colored = false;
+  /** 재료의 색으로 그리기. 끄면 회색 */
+  setColored(on: boolean): void {
+    if (this.colored === on) return;
+    this.colored = on;
+    this.vp.setColorLight(on);
+    this.draw.refresh();
+    this.vp.requestRender();
   }
 
   shows(part: PartRole): boolean {
@@ -240,7 +257,7 @@ export class ModelView {
     // 불리언 요소: 결과가 올 때까지 솔리드 형상들을 합쳐 보여 주고(compose), 커널에 계산을 맡긴다
     const key = JSON.stringify(parts);
     this.pending.set(id, key);
-    Promise.all(parts.map(async (p): Promise<PartResult> => ({ part: p.part, material: p.material, result: await this.kernel.build({ forms: p.forms }) }))).then(
+    Promise.all(parts.map(async (p): Promise<PartResult> => ({ part: p.part, material: p.material, ...(p.finish ? { finish: p.finish } : {}), result: await this.kernel.build({ forms: p.forms }) }))).then(
       (r) => {
         if (this.pending.get(id) !== key) return; // 그사이 바뀜
         this.pending.delete(id);
@@ -306,13 +323,13 @@ export class ModelView {
     const joins = FloorJoins.of(this.store.query(), this.store.registry);
     const near = joins.partners(id).map((x) => joins.prisms(x, want));
     const [positions, normals, edges]: [number[], number[], number[]] = [[], [], []];
-    const cuts: { material: GlobalId | null; count: number }[] = [];
-    for (const [material, ps] of joins.prisms(id, want)) {
+    const cuts: { material: GlobalId | null; finish?: GlobalId; count: number }[] = [];
+    for (const [key, { material, finish, prisms: ps }] of joins.prisms(id, want)) {
       const t = prismTriangles(ps);
       for (const v of t.positions) positions.push(v);
       for (const v of t.normals) normals.push(v);
-      for (const v of visibleEdges(faceEdges(ps), material ? near.flatMap((m) => faceEdges(m.get(material) ?? [])) : [])) edges.push(v);
-      cuts.push({ material, count: t.positions.length / 3 });
+      for (const v of visibleEdges(faceEdges(ps), material ? near.flatMap((m) => faceEdges(m.get(key)?.prisms ?? [])) : [])) edges.push(v);
+      cuts.push({ material, ...(finish ? { finish } : {}), count: t.positions.length / 3 });
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -329,7 +346,7 @@ export class ModelView {
     const baseZ = q.baseZ(el, this.store.registry);
     return elementParts(el, this.store.registry, q)
       .filter((p) => want(p.part))
-      .flatMap((p) => p.forms.filter(isExtrusionSolid).filter((f) => !f.void).map((f) => ({ ...formShape(f.profile, baseZ + f.z0, f.z1 - f.z0), material: p.material })));
+      .flatMap((p) => p.forms.filter(isExtrusionSolid).filter((f) => !f.void).map((f) => ({ ...formShape(f.profile, baseZ + f.z0, f.z1 - f.z0), material: p.material, ...(p.finish ? { finish: p.finish } : {}) })));
   }
 
   /** 높이가 다른 벽과 만나 위아래로 나뉜 자리 (절대 높이) */
@@ -372,7 +389,8 @@ export class ModelView {
     const pos = m.geometry.getAttribute('position');
     const cuts = m.geometry.userData.cuts as readonly CutRange[] | undefined;
     if (!pos || !cuts?.some((c) => c.material)) return;
-    const f = flatFaces(pos.array, m.geometry.getIndex()?.array ?? null, cuts, m.position.z);
+    // 재료가 같아도 색이 다르면 사이의 선이 보여야 한다
+    const f = flatFaces(pos.array, m.geometry.getIndex()?.array ?? null, cuts.map((c) => ({ ...c, material: c.material && surfaceKey(c) })), m.position.z);
     if (!f.planes.length) return;
     this.flat.set(id, f);
     for (const k of cellsOf(f.box) ?? [FAR]) {
@@ -407,7 +425,11 @@ export class ModelView {
       if (!m?.visible || !e) continue;
       const own = this.flat.get(id)!;
       const near = this.around(own.box).filter((x) => x !== id && this.meshes.get(x)?.visible).map((x) => this.flat.get(x)!);
-      m.userData.shownEdges = new THREE.BufferAttribute(withoutFlush(e.array, m.position.z, own, near), 3);
+      const raw = m.userData.rawEdges as ArrayLike<number> | undefined;
+      const hidden: HiddenSeams = { segs: [], normals: [], materials: [] };
+      m.userData.shownEdges = new THREE.BufferAttribute(withoutFlush(e.array, m.position.z, own, near, raw ? undefined : hidden), 3);
+      if (raw) withoutFlush(raw, m.position.z, own, near, hidden);
+      m.userData.hiddenSeams = hidden.segs.length ? hidden : undefined;
       this.draw.touch(id);
     }
   }
@@ -557,18 +579,19 @@ export function kernelMesh(r: SolidResult): THREE.Mesh {
 /** 메시의 어느 삼각형들이 어느 재료인가 (절단선 굵기용). start·count는 정점(색인이 있으면 색인) 수 */
 export interface CutRange {
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly start: number;
   readonly count: number;
 }
-const setCuts = (geo: THREE.BufferGeometry, list: readonly { material: GlobalId | null; count: number }[]): void => {
+const setCuts = (geo: THREE.BufferGeometry, list: readonly { material: GlobalId | null; finish?: GlobalId | undefined; count: number }[]): void => {
   let start = 0;
-  geo.userData.cuts = list.map(({ material, count }): CutRange => ({ material, start: (start += count) - count, count }));
+  geo.userData.cuts = list.map(({ material, finish, count }): CutRange => ({ material, ...(finish ? { finish } : {}), start: (start += count) - count, count }));
 };
 
 /** 구분·재료마다의 커널 결과를 나란히 담은 메시 */
-export function resultMesh(rs: readonly Pick<PartResult, 'material' | 'result'>[]): THREE.Mesh {
+export function resultMesh(rs: readonly Pick<PartResult, 'material' | 'finish' | 'result'>[]): THREE.Mesh {
   const m = kernelMesh(mergeResults(rs.map((r) => r.result)));
-  setCuts(m.geometry, rs.map((r) => ({ material: r.material, count: r.result.indices.length })));
+  setCuts(m.geometry, rs.map((r) => ({ material: r.material, finish: r.finish, count: r.result.indices.length })));
   return m;
 }
 
@@ -581,26 +604,31 @@ function hideSeams(m: THREE.Mesh, seams: readonly WallSeam[], splits: readonly n
   Object.assign(m.geometry.userData, { seams, splits });
   const e = (m.children[0] as THREE.LineSegments).geometry;
   const pos = e.getAttribute('position');
+  if (pos) m.userData.rawEdges ??= pos.array; // 접합이 먼저 지운 선의 자리도 메워야 한다
   if (pos) e.setAttribute('position', new THREE.Float32BufferAttribute(withoutSplits(withoutSeams(pos.array, seams, 'edge'), splits), 3));
 }
 
 /** 형상 여러 개를 메시 하나로 (커널 결과 전 임시 표시, 위치는 각 형상의 절대 Z를 정점에 넣음) */
-function mergedMesh(shapes: readonly ExtrusionShape[], shared?: ReadonlyMap<GlobalId, readonly number[]>): THREE.Mesh {
+function mergedMesh(shapes: readonly ExtrusionShape[], shared?: ReadonlyMap<string, readonly number[]>): THREE.Mesh {
   const parts = shapes.map(buildMesh);
   const geos: THREE.BufferGeometry[] = [];
   const edges: THREE.BufferGeometry[] = [];
+  /** 지우기 전의 모서리 */
+  const raw: number[] = [];
   parts.forEach((m, i) => {
     m.updateMatrix();
     geos.push(m.geometry.clone().applyMatrix4(m.matrix).toNonIndexed());
     const e = (m.children[0] as THREE.LineSegments).geometry.clone().applyMatrix4(m.matrix);
-    const other = shared?.get(shapes[i]!.material ?? ('' as GlobalId));
+    const other = shared?.get(surfaceKey(shapes[i]!));
+    if (shared) raw.push(...e.getAttribute('position').array);
     if (other) e.setAttribute('position', new THREE.Float32BufferAttribute(withoutShared(e.getAttribute('position').array, [other]), 3));
     edges.push(e);
     dispose(m);
   });
   const geo = geos.length ? mergeGeometries(geos.map((g) => (g.deleteAttribute('uv'), g))) : new THREE.BufferGeometry();
-  setCuts(geo, shapes.map((s, i) => ({ material: s.material ?? null, count: geos[i]!.getAttribute('position').count })));
+  setCuts(geo, shapes.map((s, i) => ({ material: s.material ?? null, finish: s.finish, count: geos[i]!.getAttribute('position').count })));
   const mesh = new THREE.Mesh(geo, pickMat);
+  if (raw.length) mesh.userData.rawEdges = raw;
   mesh.add(new THREE.LineSegments(edges.length ? mergeGeometries(edges) : new THREE.BufferGeometry(), edgeMat));
   return mesh;
 }
@@ -610,7 +638,7 @@ function buildMesh(shape: ExtrusionShape): THREE.Mesh {
   const outline = new THREE.Shape(v2(shape.loop));
   for (const h of shape.holes) outline.holes.push(new THREE.Path(v2(h))); // 방향은 three.js가 맞춘다
   const geo = new THREE.ExtrudeGeometry(outline, { depth: shape.height, bevelEnabled: false, steps: 1 });
-  setCuts(geo, [{ material: shape.material ?? null, count: geo.getAttribute('position').count }]);
+  setCuts(geo, [{ material: shape.material ?? null, finish: shape.finish, count: geo.getAttribute('position').count }]);
   const mesh = new THREE.Mesh(geo, pickMat);
   mesh.position.z = shape.baseZ;
   // 꺾인 모서리만 (직선·호가 접선으로 이어지는 자리엔 수직선 없음)

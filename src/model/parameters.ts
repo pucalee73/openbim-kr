@@ -181,6 +181,16 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     defaultValue: null,
   },
   {
+    // 마감색. 없으면 재료의 기본색. IFC에는 IfcSurfaceStyle로
+    key: 'finish',
+    termKey: 'param.finish',
+    dataType: 'elementRef',
+    scope: 'instance',
+    group: 'identity',
+    appliesTo: [PROXY],
+    defaultValue: null,
+  },
+  {
     key: 'height',
     termKey: 'param.height',
     dataType: 'length',

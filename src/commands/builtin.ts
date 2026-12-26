@@ -1,11 +1,11 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { transformForm } from '../model/forms';
 import { tf } from '../i18n';
-import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements } from '../model/explode';
-import { materialUse } from '../model/materials';
+import { finishUse, materialUse } from '../model/materials';
 import { isFloor, isLayered } from '../model/floor';
 import { ModelQuery } from '../model/query';
 import { transformShape, withProfile } from '../model/floorShape';
@@ -14,7 +14,7 @@ import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
-import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Material, WallLayer, WallLine } from '../model/types';
+import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
 import { isFamily, onLine } from '../model/family';
 import { FAMILY_COMMANDS, withHosted } from './families';
@@ -289,12 +289,13 @@ const materialNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
 };
 const cutWeight: JsonSchema = { type: 'number', minimum: 0.01, maximum: 5 };
 const transparency: JsonSchema = { type: 'number', minimum: 0, maximum: 100 };
+const color: JsonSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
 
-export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number }, { materialId: GlobalId }>({
+export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string }, { materialId: GlobalId }>({
   name: 'material.create',
   termKey: 'command.material.create',
-  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70).',
-  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency }, required: ['name', 'cutWeight'], additionalProperties: false },
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색).',
+  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color }, required: ['name', 'cutWeight'], additionalProperties: false },
   run(args, { tx, newId }) {
     materialNameFree(tx, args.name.trim());
     const m = newMaterial(args, newId);
@@ -303,18 +304,19 @@ export const materialCreate = defineCommand<{ name: string; cutWeight: number; t
   },
 });
 
-export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number }, null>({
+export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number; color?: string | null }, null>({
   name: 'material.edit',
   termKey: 'command.material.edit',
-  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명)를 바꾼다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
-  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency }, required: ['materialId'], minProperties: 2, additionalProperties: false },
+  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명), 기본색(color, #rrggbb, null = 회색)을 바꾼다. 색만 다른 같은 자재는 재료를 새로 만들지 말고 마감색(finish.create)을 쓴다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency, color: { oneOf: [{ type: 'null' }, color] } }, required: ['materialId'], minProperties: 2, additionalProperties: false },
   run(args, { tx }) {
     const m = materialOf(tx, args.materialId);
     const name = args.name?.trim() ?? m.name;
     materialNameFree(tx, name, m.id);
-    const { transparency: was, ...rest } = m;
+    const { transparency: was, color: oldColor, ...rest } = m;
+    const c = args.color === undefined ? oldColor : args.color?.toLowerCase();
     const clear = args.transparency === undefined ? was : roundInput(args.transparency);
-    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}) });
+    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}), ...(c ? { color: c } : {}) });
     return null;
   },
 });
@@ -330,6 +332,74 @@ export const materialDelete = defineCommand<{ materialId: GlobalId }, null>({
     if (where.length) throw new CommandError('material.inUse', `쓰고 있는 재료: ${where.slice(0, 3).join(', ')}${where.length > 3 ? ` 외 ${where.length - 3}곳` : ''}`);
     tx.remove(m.id);
     return null;
+  },
+});
+
+// ── 마감색 (재료와 따로 정하는 이름 있는 색) ──
+const finishOf = (tx: Transaction, id: GlobalId): Finish => {
+  const f = tx.get(id, 'finish');
+  if (!f) throw new CommandError('finish.notFound', `없는 마감색: ${id}`);
+  return f;
+};
+const finishNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
+  if (tx.query().all('finish').some((f) => f.id !== except && f.name === name)) throw new CommandError('finish.nameTaken', `같은 이름의 마감색이 있음: ${name}`);
+};
+
+export const finishCreate = defineCommand<{ name: string; color: string }, { finishId: GlobalId }>({
+  name: 'finish.create',
+  termKey: 'command.finish.create',
+  description: '마감색을 만든다. 자재는 같고 색만 다른 곳에 쓰는 이름 있는 색(예: "외벽 백색" #f5f5f2). 벽·바닥 유형의 레이어(layers[].finish), 솔리드(forms[].finish), 요소(elements.setFinish), 문·창의 마감색 파라미터에 준다. 주지 않으면 재료의 기본색.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, color }, required: ['name', 'color'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    finishNameFree(tx, args.name.trim());
+    const f = newFinish(args, newId);
+    tx.add(f);
+    return { finishId: f.id };
+  },
+});
+
+export const finishEdit = defineCommand<{ finishId: GlobalId; name?: string; color?: string }, null>({
+  name: 'finish.edit',
+  termKey: 'command.finish.edit',
+  description: '마감색의 이름이나 색을 바꾼다. 그 마감색을 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { finishId: globalId, name: nonBlank, color }, required: ['finishId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const f = finishOf(tx, args.finishId);
+    const name = args.name?.trim() ?? f.name;
+    finishNameFree(tx, name, f.id);
+    tx.put({ ...f, name, color: args.color?.toLowerCase() ?? f.color });
+    return null;
+  },
+});
+
+export const finishDelete = defineCommand<{ finishId: GlobalId }, null>({
+  name: 'finish.delete',
+  termKey: 'command.finish.delete',
+  description: '마감색을 지운다. 쓰고 있으면 거부한다.',
+  argsSchema: { type: 'object', properties: { finishId: globalId }, required: ['finishId'], additionalProperties: false },
+  run(args, { tx }) {
+    const f = finishOf(tx, args.finishId);
+    const where = finishUse(tx.query(), f.id);
+    if (where.length) throw new CommandError('finish.inUse', `쓰고 있는 마감색: ${where.slice(0, 3).join(', ')}${where.length > 3 ? ` 외 ${where.length - 3}곳` : ''}`);
+    tx.remove(f.id);
+    return null;
+  },
+});
+
+export const elementsSetFinish = defineCommand<{ ids: GlobalId[]; finishId: GlobalId | null }, { elementIds: GlobalId[] }>({
+  name: 'elements.setFinish',
+  termKey: 'command.elements.setFinish',
+  description: '요소들의 마감색을 정한다. null이면 재료의 기본색. 벽과 바닥은 유형의 레이어마다, 문·창은 유형의 마감색 파라미터로 정하므로 거부한다.',
+  argsSchema: { type: 'object', properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, finishId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['ids', 'finishId'], additionalProperties: false },
+  run(args, { tx }) {
+    if (args.finishId) finishOf(tx, args.finishId);
+    for (const el of elementsOf(tx, args.ids)) {
+      if (isFamily(el)) throw new CommandError('family.part', '문·창의 마감색은 유형의 마감색 파라미터로 정한다 (familyType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 마감색은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
+      const { finish: _old, ...params } = el.params;
+      tx.put({ ...el, params: args.finishId ? { ...params, finish: args.finishId } : params });
+    }
+    return { elementIds: args.ids };
   },
 });
 
@@ -350,15 +420,16 @@ export const projectSetDefaultMaterial = defineCommand<{ part: PartRole; materia
 export const elementsSetMaterial = defineCommand<{ ids: GlobalId[]; materialId: GlobalId | null }, { elementIds: GlobalId[] }>({
   name: 'elements.setMaterial',
   termKey: 'command.elements.setMaterial',
-  description: '요소들의 재료를 정한다. null이면 구조·마감 구분의 기본 재료를 따른다. 벽은 유형의 레이어마다 정하므로 거부한다. 모델 인플레이스의 솔리드마다는 inPlace.edit의 forms[].material.',
+  description: '요소들의 재료를 정한다. null이면 구조·마감 구분의 기본 재료를 따른다. 재료가 바뀌면 마감색은 지워진다. 벽은 유형의 레이어마다 정하므로 거부한다. 모델 인플레이스의 솔리드마다는 inPlace.edit의 forms[].material.',
   argsSchema: { type: 'object', properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, materialId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['ids', 'materialId'], additionalProperties: false },
   run(args, { tx }) {
     if (args.materialId) materialOf(tx, args.materialId);
     for (const el of elementsOf(tx, args.ids)) {
       if (isFamily(el)) throw new CommandError('family.part', '문·창의 재료는 유형의 재료 파라미터로 정한다 (familyType.edit)');
       if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 재료는 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
-      const { material: _old, ...params } = el.params;
-      tx.put({ ...el, params: args.materialId ? { ...params, material: args.materialId } : params });
+      const { material: was, finish, ...params } = el.params;
+      // 마감색은 그 재료에 준 것이라 재료가 바뀌면 함께 지운다
+      tx.put({ ...el, params: { ...params, ...(args.materialId ? { material: args.materialId } : {}), ...(finish && (was ?? null) === args.materialId ? { finish } : {}) } });
     }
     return { elementIds: args.ids };
   },
@@ -673,7 +744,7 @@ const path3d: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
-const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, profile, arcs, holes };
+const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, finish: globalId, profile, arcs, holes };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,
@@ -705,7 +776,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 구조·마감 구분이나 재료가 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구분, forms[].part: 그 형상만 다르게, forms[].material: 재료 id — 빼면 구분의 기본 재료. 겹치면 구조가 이김. 보이드의 part는 그것만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 구조·마감 구분이나 재료가 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구분, forms[].part: 그 형상만 다르게, forms[].material: 재료 id — 빼면 구분의 기본 재료, forms[].finish: 마감색 id — 빼면 재료의 기본색. 겹치면 구조가 이김. 보이드의 part는 그것만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank, part },
@@ -1028,6 +1099,8 @@ export interface ViewEditArgs {
   showParts?: PartRole[] | null;
   /** 필터로 끈 구성을 흐리게 */
   dimOthers?: boolean;
+  /** 재료의 색으로 그리기 */
+  colored?: boolean;
 }
 
 /** 구성 필터 바꾸기. 모두 보이면 필터가 없는 것 */
@@ -1044,7 +1117,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구조·마감 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구조·마감 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1058,6 +1131,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       angle: { type: 'number' },
       showParts: { oneOf: [{ type: 'null' }, { type: 'array', items: part }] },
       dimOthers: { type: 'boolean' },
+      colored: { type: 'boolean' },
     },
     required: ['viewId'],
     minProperties: 2,
@@ -1066,7 +1140,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const v = withFilter(old, args);
+    const v: View = { ...withFilter(old, args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
@@ -1200,7 +1274,7 @@ const wallLine: JsonSchema = { type: 'object', properties: { a: point2, b: point
 const wallLayers: JsonSchema = {
   type: 'array',
   minItems: 1,
-  items: { type: 'object', properties: { material: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
+  items: { type: 'object', properties: { material: globalId, finish: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
 };
 const locationLine: JsonSchema = { enum: WALL_LOCATIONS };
 
@@ -1593,6 +1667,10 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   materialCreate,
   materialEdit,
   materialDelete,
+  finishCreate,
+  finishEdit,
+  finishDelete,
+  elementsSetFinish,
   projectSetDefaultMaterial,
   elementsSetMaterial,
   floorCreate,

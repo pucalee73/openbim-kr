@@ -39,6 +39,7 @@ import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallE
 import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
+import { isColored } from '../model/materials';
 import { openMaterialDialog } from './materialDialog';
 import { openWallTypeDialog } from './wallTypeDialog';
 import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
@@ -909,7 +910,11 @@ export class App {
       editLevel: (id, change) => this.run({ command: 'level.edit', args: { levelId: id, ...change } }),
       deleteLevel: (id) => this.run({ command: 'level.delete', args: { levelId: id } }),
       setElementLevel: (ids, levelId) => this.setElementLevel(ids, levelId),
-      setMaterial: (ids, materialId) => this.run({ command: 'elements.setMaterial', args: { ids, materialId } }),
+      setMaterial: (ids, materialId) => {
+        const had = ids.some((id) => this.store.query().get(id, 'element')?.params.finish);
+        if (this.run({ command: 'elements.setMaterial', args: { ids, materialId } }).ok && had && !ids.some((id) => this.store.query().get(id, 'element')?.params.finish)) this.toast(t('msg.finishCleared'));
+      },
+      setFinish: (ids, finishId) => this.run({ command: 'elements.setFinish', args: { ids, finishId } }),
       setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
       activeView: this.shownView(),
@@ -1674,7 +1679,7 @@ export class App {
       levelName: level.name,
       baseZ: level.elevation + baseOffset,
       baseOffset,
-      ...(el ? { part: elementPart(el, this.registry), material: this.registry.valueOf(el.params, 'material') as GlobalId | null } : {}),
+      ...(el ? { part: elementPart(el, this.registry), material: this.registry.valueOf(el.params, 'material') as GlobalId | null, finish: this.registry.valueOf(el.params, 'finish') as GlobalId | null } : {}),
       editing: el && el.recipe.kind === 'inPlace' ? { id: el.id, name: el.name, forms: el.recipe.forms } : undefined,
     });
     if (el) this.modelView.setVisible(el.id, false);
@@ -2532,9 +2537,11 @@ export class App {
     const ip = this.inPlace;
     if (!ip?.selected) return;
     const nums = Object.entries(change).filter((e): e is [string, number] => typeof e[1] === 'number');
+    const hadFinish = !!ip.form(ip.selected)?.finish;
     const c: FormChange = { ...change, ...Object.fromEntries(nums.map(([k, v]) => [k, roundTo(v, 0)])) };
     if (nums.some(([, v]) => !Number.isFinite(v))) this.toast(t('msg.needNumber'));
     else if (!ip.setForm(ip.selected, c)) this.toast(t(ip.form(ip.selected)?.kind === 'revolve' ? 'msg.revolveAngle' : 'msg.inPlaceRange'));
+    else if (hadFinish && change.finish === undefined && !ip.form(ip.selected)?.finish) this.toast(t('msg.finishCleared'));
     (document.activeElement as HTMLElement | null)?.blur();
     this.refresh();
     this.renderPropsForce();
@@ -3075,6 +3082,7 @@ export class App {
   /** 열린 뷰의 구성 필터: 가려진 요소는 고른 것에서 뺀다 */
   private applyPartFilter(v: View | undefined): void {
     this.partBar.sync(v);
+    this.modelView.setColored(isColored(v));
     if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
     const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
     if (!hidden.length) return;
@@ -3495,7 +3503,7 @@ const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly 
 const kernelInfo = (rs: readonly PartResult[]): KernelInfo => ({
   volume: rs.reduce((n, r) => n + r.result.volume, 0),
   solids: rs.reduce((n, r) => n + r.result.solids, 0),
-  parts: rs.map((r) => ({ part: r.part, material: r.material, volume: r.result.volume })),
+  parts: rs.map((r) => ({ part: r.part, material: r.material, ...(r.finish ? { finish: r.finish } : {}), volume: r.result.volume })),
 });
 
 /** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
@@ -3504,6 +3512,7 @@ function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): K
   const parts = elementParts(el, registry, q).map((p) => ({
     part: p.part,
     material: p.material,
+    ...(p.finish ? { finish: p.finish } : {}),
     volume: p.forms.reduce((n, f) => n + simpleVolume(f), 0),
   }));
   return { volume: parts.reduce((n, p) => n + p.volume, 0), solids: 1, parts };

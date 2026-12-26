@@ -36,10 +36,12 @@ export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQ
   return r.forms.map(solidForm);
 }
 
-/** 한 요소 안에서 구조·마감 구분과 재료가 같은 것끼리 묶은 형상 */
+/** 한 요소 안에서 구조·마감 구분, 재료, 마감색이 같은 것끼리 묶은 형상 */
 export interface PartJob {
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  /** 마감색. 없으면 재료의 기본색 */
+  readonly finish?: GlobalId;
   readonly forms: readonly SolidForm[];
 }
 
@@ -54,22 +56,30 @@ export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQ
   if (isLayered(el)) {
     // 벽과 바닥: 레이어마다 압출 (접합에서 나뉘면 여러 개. 서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
     const solids = FloorJoins.of(q, registry).shape(el.id)?.solids ?? [];
-    return grouped(solids.map((b) => ({ part: b.part, material: b.material, of: b }))).map((g) => ({
-      part: g.part,
-      material: g.material,
+    return grouped(solids.map((b) => ({ part: b.part, material: b.material, finish: b.finish, of: b }))).map((g) => ({
+      ...keyOf(g),
       forms: g.items.map((b): SolidForm => (b.lo && b.hi ? { void: false, kind: 'prism', profile: b.profile, lo: b.lo, hi: b.hi } : { void: false, profile: b.profile, z0: b.z0, z1: b.z1 })),
     }));
   }
-  if (isFamily(el)) return grouped((Families.of(q, registry).shape(el)?.solids ?? []).map((s) => ({ part: s.part, material: s.material ?? q.defaultMaterial(s.part), of: s.solid }))).map((g) => ({ part: g.part, material: g.material, forms: g.items }));
-  const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), defaults: (p) => q.defaultMaterial(p) };
-  return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, base) : [{ part: base.part, material: base.material, forms: elementForms(el, registry, q) }];
+  if (isFamily(el)) return grouped((Families.of(q, registry).shape(el)?.solids ?? []).map((s) => ({ part: s.part, material: s.material ?? q.defaultMaterial(s.part), finish: s.finish, of: s.solid }))).map((g) => ({ ...keyOf(g), forms: g.items }));
+  const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), ...withFinish(registry.valueOf(el.params, 'finish') as GlobalId | null), defaults: (p) => q.defaultMaterial(p) };
+  return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, base) : [{ ...keyOf(base), forms: elementForms(el, registry, q) }];
 }
 
 /** 구분 순서(구조 먼저), 같은 구분 안에서는 나온 순서로 묶는다 */
-function grouped<T>(list: readonly { part: PartRole; material: GlobalId | null; of: T }[]): { part: PartRole; material: GlobalId | null; items: T[] }[] {
+type Key = Pick<PartJob, 'part' | 'material' | 'finish'>;
+const withFinish = (finish: GlobalId | null | undefined): Pick<PartJob, 'finish'> => (finish ? { finish } : {});
+const keyOf = (x: Key): Key => ({ part: x.part, material: x.material, ...withFinish(x.finish) });
+function grouped<T>(list: readonly { part: PartRole; material: GlobalId | null; finish?: GlobalId | undefined; of: T }[]): (Key & { items: T[] })[] {
   return PART_ROLES.flatMap((part) => {
     const own = list.filter((x) => x.part === part);
-    return [...new Set(own.map((x) => x.material))].map((material) => ({ part, material, items: own.filter((x) => x.material === material).map((x) => x.of) }));
+    const out: (Key & { items: T[] })[] = [];
+    for (const x of own) {
+      const g = out.find((o) => o.material === x.material && o.finish === x.finish);
+      if (g) g.items.push(x.of);
+      else out.push({ part, material: x.material, ...withFinish(x.finish), items: [x.of] });
+    }
+    return out;
   });
 }
 
@@ -77,23 +87,27 @@ function grouped<T>(list: readonly { part: PartRole; material: GlobalId | null; 
 export interface PartBase {
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   defaults(part: PartRole): GlobalId | null;
 }
 
 export const formMaterial = (f: InPlaceForm, base: PartBase): GlobalId | null => f.material ?? (f.part && f.part !== base.part ? base.defaults(f.part) : base.material);
+/** 솔리드의 마감색: 재료까지 요소를 따를 때만 요소의 마감색을 따른다 */
+export const formFinish = (f: InPlaceForm, base: PartBase): GlobalId | undefined => f.finish ?? (f.material || (f.part && f.part !== base.part) ? undefined : base.finish);
 
 /**
- * 인플레이스 형상들을 구분과 재료별로 나눈다.
+ * 인플레이스 형상들을 구분·재료·마감색별로 나눈다.
  * - 보이드는 모두 자른다. 구분을 정한 보이드는 그 구분만.
  * - 다른 묶음의 솔리드와 겹치면 앞선 것(구조 > 내부마감 > 외부마감 > 구분없음, 같은 구분이면 먼저 그린 재료)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
  */
 export function partJobs(forms: readonly InPlaceForm[], base: PartBase): PartJob[] {
-  const groups = grouped(forms.filter((f) => !f.void).map((f) => ({ part: f.part ?? base.part, material: formMaterial(f, base), of: f })));
-  return groups.map(({ part, material, items }, i) => {
+  const groups = grouped(forms.filter((f) => !f.void).map((f) => ({ part: f.part ?? base.part, material: formMaterial(f, base), finish: formFinish(f, base), of: f })));
+  return groups.map((g, i) => {
+    const { part, items } = g;
     const own = forms.filter((f) => (f.void ? !f.part || f.part === part : items.includes(f))).map(solidForm);
     const winners = groups.slice(0, i).flatMap((g) => g.items).map(solidForm);
     const cut = winners.filter((w) => own.some((o) => !o.void && mayOverlap(o, w))).map((w) => ({ ...w, void: true }));
-    return { part, material, forms: [...own, ...cut] };
+    return { ...keyOf(g), forms: [...own, ...cut] };
   });
 }
 

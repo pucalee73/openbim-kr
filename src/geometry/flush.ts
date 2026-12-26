@@ -68,8 +68,17 @@ export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | nul
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
+/** 숨긴 선의 자리: 그 면의 법선과 재료. 면과 같은 색으로 메워 틈이 비치지 않게 한다 */
+export interface HiddenSeams {
+  /** 여섯 수씩 */
+  readonly segs: number[];
+  /** 선분마다: 법선 */
+  readonly normals: V3[];
+  readonly materials: string[];
+}
+
 /** 선분들(여섯 수씩, 절대 좌표)에서 이어진 면 위의 부분을 뺀다. near = 맞닿거나 겹칠 수 있는 다른 요소들 */
-export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces, near: readonly FlatFaces[]): Float32Array {
+export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces, near: readonly FlatFaces[], hidden?: HiddenSeams): Float32Array {
   const out: number[] = [];
   const all = [own, ...near].flatMap((f) => f.planes);
   for (let i = 0; i < segs.length; i += 6) {
@@ -81,6 +90,7 @@ export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces,
     // 한 선에 두 재료의 모서리가 겹쳐 있으면 누구의 것인지 알 수 없으므로 모두 숨을 때만 숨긴다
     const hides = new Map<string, Span[]>();
     const edges = new Map<string, Span[]>();
+    const flat: [Plane, Span[]][] = [];
     const add = (to: Map<string, Span[]>, k: string, v: readonly Span[]) => v.length && to.set(k, [...(to.get(k) ?? []), ...v]);
     for (const p of own.planes) {
       if (Math.abs(dot(p.n, a) - p.d) > FLAT || Math.abs(dot(p.n, b) - p.d) > FLAT) continue;
@@ -106,12 +116,30 @@ export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces,
         hide = minus(hide, foot);
       }
       add(hides, p.material, hide);
+      flat.push([p, hide]);
     }
     const kept = [...edges].flatMap(([k, v]) => minus(union(v), hides.get(k) ?? []));
     const gone = minus(union([...hides.values()].flat()), kept);
+    const put = (to: number[], s: number, e: number) => {
+      for (const t of [s, e]) for (let k = 0; k < 3; k++) to.push(a[k]! + u[k]! * t - (k === 2 ? z : 0));
+    };
+    if (hidden) {
+      for (const [p, hide] of flat) {
+        // 다른 것에 덮인 면(벽 속의 단열재)은 보이지 않으므로 메우지 않는다
+        const side: V3 = [p.n[1] * u[2] - p.n[2] * u[1], p.n[2] * u[0] - p.n[0] * u[2], p.n[0] * u[1] - p.n[1] * u[0]];
+        const over = all.filter((q) => dot(q.n, p.n) < -PARALLEL && Math.abs(dot(q.n, a) - q.d) <= FLAT);
+        const under = (off: number) => union(over.flatMap((q) => crossings(q.tris, a, u, side, off, L)));
+        const buried = over.length ? both(under(BESIDE), under(-BESIDE)) : [];
+        for (const [s, e] of minus(both(hide, gone), buried)) {
+          put(hidden.segs, s, e);
+          hidden.normals.push(p.n);
+          hidden.materials.push(p.material);
+        }
+      }
+    }
     for (const [s, e] of minus([[0, L]], gone)) {
       if (e - s < Math.min(TINY, L * 0.5)) continue;
-      for (const t of [s, e]) for (let k = 0; k < 3; k++) out.push(a[k]! + u[k]! * t - (k === 2 ? z : 0));
+      put(out, s, e);
     }
   }
   return new Float32Array(out);

@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 12;
+export const MODEL_VERSION = 13;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -36,7 +36,7 @@ export interface Project extends EntityBase {
   readonly defaultMaterials?: Readonly<Partial<Record<PartRole, GlobalId>>>;
 }
 
-/** 재료 (결정사항 2026-12-25 (3)). 색·해치는 나중에 여기에 */
+/** 재료 (결정사항 2026-12-25 (3), 색은 2026-12-26 (9)). 해치는 나중에 여기에 */
 export interface Material extends EntityBase {
   readonly kind: 'material';
   readonly ifcClass: 'IfcMaterial';
@@ -44,6 +44,15 @@ export interface Material extends EntityBase {
   readonly cutWeight: number;
   /** 투명도 (%, 0보다 크고 100까지). 없으면 불투명. 화면의 3D·입면·단면과 IFC에 */
   readonly transparency?: number;
+  /** 기본색 (#rrggbb). 없으면 회색 */
+  readonly color?: string;
+}
+
+/** 마감색: 재료와 따로 정하는 이름 있는 색. 색만 다르고 자재가 같은 곳에 쓴다 (결정사항 2026-12-26 (9)) */
+export interface Finish extends EntityBase {
+  readonly kind: 'finish';
+  readonly ifcClass: 'IfcSurfaceStyle';
+  readonly color: string;
 }
 
 export interface Site extends EntityBase {
@@ -100,6 +109,8 @@ export type PartRole = (typeof PART_ROLES)[number];
 export interface WallLayer {
   /** 재료. 없으면 구조·마감 구분의 기본 재료를 따른다 */
   readonly material?: GlobalId;
+  /** 마감색. 없으면 재료의 기본색 */
+  readonly finish?: GlobalId;
   readonly thickness: number;
   readonly part: PartRole;
   readonly gap?: true;
@@ -163,6 +174,8 @@ interface FormBase {
   readonly part?: PartRole;
   /** 재료 (솔리드). 없으면 구분을 따로 정한 솔리드는 그 구분의 기본 재료, 아니면 요소의 재료 */
   readonly material?: GlobalId;
+  /** 마감색 (솔리드). 없으면 재료의 기본색 (재료도 요소를 따르면 요소의 마감색) */
+  readonly finish?: GlobalId;
   readonly profile: Profile;
 }
 
@@ -249,7 +262,7 @@ export interface InPlaceRecipe {
 /** 숫자 또는 수식("W/2 - 틀폭"). 수식은 src/model/expr.ts */
 export type Expr = number | string;
 export type FamilyCategory = 'window' | 'door';
-export const FAMILY_DATA_TYPES = ['length', 'number', 'boolean', 'text', 'material'] as const;
+export const FAMILY_DATA_TYPES = ['length', 'number', 'boolean', 'text', 'material', 'finish'] as const;
 export type FamilyDataType = (typeof FAMILY_DATA_TYPES)[number];
 
 /** 패밀리 파라미터. 값은 유형마다(type) 또는 놓은 것마다(instance) 다르게 준다 */
@@ -260,7 +273,7 @@ export interface FamilyParam {
   readonly name: string;
   readonly dataType: FamilyDataType;
   readonly scope: 'type' | 'instance';
-  /** 정하지 않았을 때의 값. 재료는 재료 GlobalId */
+  /** 정하지 않았을 때의 값. 재료·마감색은 그 GlobalId (마감색의 null = 재료의 기본색) */
   readonly value: ParamValue;
   /** 있으면 값 대신 이 수식의 결과 (유형이나 인스턴스에서 바꿀 수 없음) */
   readonly formula?: string;
@@ -284,6 +297,8 @@ export interface FamilyForm {
   readonly to: Expr;
   /** 재료 파라미터의 key */
   readonly material?: string;
+  /** 마감색 파라미터의 key */
+  readonly finish?: string;
   readonly part?: PartRole;
   /** 이 식이 참일 때만 만든다 */
   readonly when?: string;
@@ -393,6 +408,8 @@ interface ViewBase {
   readonly showParts?: readonly PartRole[];
   /** 필터로 끈 구성을 숨기지 않고 흐리게 */
   readonly dimOthers?: true;
+  /** 재료의 색으로 그리기. 없으면 3D 뷰는 색, 도면 뷰는 회색 */
+  readonly colored?: boolean;
 }
 
 /** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */
@@ -488,7 +505,7 @@ export interface Underlay {
 }
 
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Family;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {
