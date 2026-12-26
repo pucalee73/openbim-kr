@@ -8,7 +8,7 @@ import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../m
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
-import { VOID_PARTS, Families, isFamily, type FamilyElement } from '../model/family';
+import { openingsArea, VOID_PARTS, Families, isFamily, type FamilyElement } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
@@ -164,7 +164,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
   const type = q.typeOf(el.id)!;
   const length = lineLength(lineOf(wallEdge(local, width / 2)!));
   const z = q.baseZ(el, registry);
-  const holes = Families.of(q, registry).openings(el.id).reduce((n, o) => n + o.width * Math.max(0, Math.min(o.z1, z + height) - Math.max(o.z0, z)), 0);
+  const holes = openingsArea(Families.of(q, registry).openings(el.id), [z, z + height]);
   return {
     wall: {
       type: { id: type.id, name: type.name, layers: w.layers.map((l) => ({ ...l, name: layerName(l, q) })) },

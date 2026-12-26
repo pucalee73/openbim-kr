@@ -5,7 +5,7 @@ import { CommandExecutor } from '../../src/commands/executor';
 import { packFamily, unpackFamily } from '../../src/io/familyFile';
 import { packObm, unpackObm } from '../../src/io/obm';
 import { createEmptyModel } from '../../src/model/factory';
-import { Families, withVoids, type FamilyShape } from '../../src/model/family';
+import { Families, openingsArea, withVoids, type FamilyShape } from '../../src/model/family';
 import { FloorJoins } from '../../src/model/floorJoin';
 import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
@@ -178,6 +178,29 @@ describe('보이드 셋', () => {
     bad([f.voids![0]!, f.voids![0]!], '같은 구분');
     const other = setup();
     expect(unpackFamily(packFamily(q(), f.id), other.q(), (n) => `${n}2`).args.family.voids).toEqual(f.voids);
+  });
+});
+
+describe('문 자리를 비운 창에 문을 끼우기 (콜리)', () => {
+  it('벽은 한 번만 뚫리고, 벽면에서 빼는 넓이도 한 번만 센다', () => {
+    const { wall, win, run, type, hole, q, registry, store } = setup();
+    const w = wall('외벽');
+    win(w);
+    const z = [0, 3000] as const;
+    const area = () => openingsArea(Families.of(q(), registry).openings(w), z);
+    const [one, before] = [area(), hole(w, 'structure')];
+    expect(one).toBeCloseTo(1200 * 1500);
+    // 창 안에 쏙 들어가는 것
+    const small = run('opening.place', { hostId: w, typeId: type('고정창', '600'), at: [3100, 0], sill: 1000 }).elementId;
+    expect(area()).toBeCloseTo(one);
+    expect(hole(w, 'structure')).toEqual(before);
+    // 반쯤 걸친 것은 나간 만큼만
+    run('opening.edit', { elementId: small, at: [3600, 0] });
+    expect(area()).toBeCloseTo(one + 300 * 600);
+    // 떨어진 것, 벽 위로 나간 것
+    run('opening.edit', { elementId: small, at: [5000, 0], sill: 2700 });
+    expect(area()).toBeCloseTo(one + 600 * 300);
+    expect(store.issues.filter((i) => i.severity === 'error')).toEqual([]);
   });
 });
 
