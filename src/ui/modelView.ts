@@ -125,7 +125,7 @@ export class ModelView {
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
     if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
-    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
+    if (!this.show || el.recipe.kind === 'extrusion' || el.recipe.kind === 'family') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];
     return el.recipe.forms.filter((f) => (f.void && !f.part) || this.shows(f.part ?? base)).map(solidForm);

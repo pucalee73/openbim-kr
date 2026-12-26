@@ -37,7 +37,7 @@ describe('새 모델', () => {
     const q = new ModelQuery(doc);
     expect(q.project().name).toBe('새 프로젝트');
     expect(q.levels().map((l) => [l.name, l.elevation])).toEqual([['레벨 1', 0]]);
-    expect(q.all('type').map((x) => x.ifcClass)).toEqual(['IfcBuildingElementProxyType', 'IfcWallType', 'IfcWallType', 'IfcWallType', 'IfcSlabType', 'IfcSlabType']);
+    expect(q.all('type').map((x) => x.ifcClass)).toEqual(['IfcBuildingElementProxyType', 'IfcWallType', 'IfcWallType', 'IfcWallType', 'IfcSlabType', 'IfcSlabType', 'IfcWindowType', 'IfcWindowType', 'IfcWindowType', 'IfcWindowType', 'IfcWindowType', 'IfcDoorType', 'IfcDoorType', 'IfcDoorType']);
     expect(validateModel(doc, registry)).toEqual([]);
     expect(schemaValid(doc), JSON.stringify(schemaValid.errors)).toBe(true);
   });

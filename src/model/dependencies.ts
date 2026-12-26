@@ -7,11 +7,14 @@
 // - contains / definesByType 관계가 생기거나 없어짐 → 그 관계의 요소
 // - 프로젝트의 기본 재료가 바뀜 → 모든 요소 (재료 자체의 이름·굵기는 형상과 무관)
 // - 벽이 바뀌거나 joins 관계가 바뀜 → 접합한 벽들도 (모서리). 벽과 바닥이 만나면 서로
+// - 문·창과 붙은 벽은 서로 (벽을 뚫고, 벽을 따라간다). 익스플로드한 벽은 맞붙은 조각까지. 패밀리가 바뀜 → 그 유형들의 문·창 전부
 // - aggregates 관계 → 형상 영향 없음
 // 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
 import type { GlobalId } from './globalId';
+import type { ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
 import type { Entity, ModelDoc } from './types';
+import { WallJoins } from './wallJoin';
 
 export interface EntityPatch {
   readonly id: string;
@@ -28,7 +31,7 @@ export interface AffectedSet {
   readonly removed: Set<GlobalId>;
 }
 
-export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patches: readonly EntityPatch[]): AffectedSet {
+export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patches: readonly EntityPatch[], registry: ParameterRegistry): AffectedSet {
   const qb = ModelQuery.of(beforeDoc);
   const qa = ModelQuery.of(afterDoc);
   const hit = new Set<GlobalId>();
@@ -46,12 +49,15 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
       case 'type':
         for (const el of q.instancesOf(e.id)) hit.add(el.id);
         break;
+      case 'family':
+        for (const type of q.familyTypes(e.id)) for (const el of q.instancesOf(type.id)) hit.add(el.id);
+        break;
       case 'project': // 기본 재료가 바뀌면 재료를 따로 정하지 않은 곳이 모두 바뀐다
         for (const el of q.all('element')) hit.add(el.id);
         break;
       case 'relation':
         if (e.relType === 'contains' || e.relType === 'definesByType') hit.add(e.related);
-        if (e.relType === 'joins') hit.add(e.relating), hit.add(e.related);
+        if (e.relType === 'joins' || e.relType === 'hosts') hit.add(e.relating), hit.add(e.related);
         break;
       default:
         break;
@@ -70,6 +76,18 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
     let edge = [...hit].filter((id) => kind(id) === 'wall' || kind(id) === 'floor');
     for (let k = 0; k < 2; k++) edge = edge.flatMap(near).filter((id) => kind(id) === 'wall' && !hit.has(id) && hit.add(id));
     for (const id of [...hit]) if (kind(id) === 'wall') for (const f of near(id)) if (kind(f) === 'floor') hit.add(f);
+  }
+
+  for (const q of [qb, qa]) {
+    if (!q.all('element').some((e) => e.recipe.kind === 'family')) continue;
+    const joins = WallJoins.of(q, registry);
+    const pieces = (w: GlobalId) => [w, ...joins.mates(w).map((m) => m.id)];
+    const now = [...hit];
+    for (const id of now) {
+      const kind = q.get(id, 'element')?.recipe.kind;
+      if (kind === 'wall') for (const w of pieces(id)) for (const x of q.relatedOf('hosts', w)) hit.add(x);
+      if (kind === 'family') for (const host of q.relatingOf('hosts', id)) for (const w of pieces(host)) hit.add(w);
+    }
   }
 
   const regenerate = new Set<GlobalId>();

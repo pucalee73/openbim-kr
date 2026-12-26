@@ -126,7 +126,7 @@ describe('단면도 · 입면도', () => {
     const { store } = setup();
     const old: any = { ...store.doc, version: 1, entities: Object.fromEntries(Object.entries(store.doc.entities).filter(([, e]) => !(e.kind === 'view' && e.viewType === 'elevation'))) };
     const doc = readModel(old);
-    expect(doc.version).toBe(11);
+    expect(doc.version).toBe(12);
     expect(Object.values(doc.entities).flatMap((e) => (e.kind === 'view' && e.viewType === 'elevation' ? [e.name] : []))).toEqual(SIDES);
   });
 });

@@ -92,6 +92,8 @@ const WALL: ElementClass = 'IfcWall';
 const WALL_TYPE: TypeClass = 'IfcWallType';
 const SLAB: ElementClass = 'IfcSlab';
 const SLAB_TYPE: TypeClass = 'IfcSlabType';
+const OPENINGS: readonly ElementClass[] = ['IfcWindow', 'IfcDoor'];
+const OPENING_TYPES: readonly TypeClass[] = ['IfcWindowType', 'IfcDoorType'];
 
 /** 기본 제공 파라미터 */
 export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
@@ -101,7 +103,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'length',
     scope: 'instance',
     group: 'constraints',
-    appliesTo: [PROXY, WALL, SLAB],
+    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
     defaultValue: 0,
     ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
   },
@@ -219,7 +221,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL, SLAB],
+    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
     defaultValue: '',
     ifc: { kind: 'attribute', name: 'Tag' },
   },
@@ -229,7 +231,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL, SLAB],
+    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Comments' },
   },
@@ -239,7 +241,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'type',
     group: 'identity',
-    appliesTo: [PROXY_TYPE, WALL_TYPE, SLAB_TYPE],
+    appliesTo: [PROXY_TYPE, WALL_TYPE, SLAB_TYPE, ...OPENING_TYPES],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'TypeComments' },
   },

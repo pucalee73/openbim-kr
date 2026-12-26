@@ -16,6 +16,8 @@ import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
 import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
+import { isFamily, onLine } from '../model/family';
+import { FAMILY_COMMANDS, withHosted } from './families';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
 
@@ -267,6 +269,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   },
   run(args, { tx }) {
     for (const el of elementsOf(tx, args.ids)) {
+      if (isFamily(el)) throw new CommandError('family.part', '문·창의 구조·마감 구분은 패밀리의 형상마다 정한다 (family.save)');
       if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
       const { part: _old, ...params } = el.params;
       tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
@@ -349,6 +352,7 @@ export const elementsSetMaterial = defineCommand<{ ids: GlobalId[]; materialId: 
   run(args, { tx }) {
     if (args.materialId) materialOf(tx, args.materialId);
     for (const el of elementsOf(tx, args.ids)) {
+      if (isFamily(el)) throw new CommandError('family.part', '문·창의 재료는 유형의 재료 파라미터로 정한다 (familyType.edit)');
       if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 재료는 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
       const { material: _old, ...params } = el.params;
       tx.put({ ...el, params: args.materialId ? { ...params, material: args.materialId } : params });
@@ -389,7 +393,7 @@ export interface ElementsDeleteArgs {
 export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
   name: 'elements.delete',
   termKey: 'command.elements.delete',
-  description: '요소를 삭제한다. 요소에 걸린 관계(레벨 포함, 유형 지정)도 함께 지운다.',
+  description: '요소를 삭제한다. 요소에 걸린 관계(레벨 포함, 유형 지정)도 함께 지운다. 벽을 지우면 그 벽의 문·창도 함께 지운다.',
   argsSchema: {
     type: 'object',
     properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true } },
@@ -397,8 +401,8 @@ export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
     additionalProperties: false,
   },
   run(args, { tx }) {
-    for (const id of args.ids) {
-      if (!tx.get(id, 'element')) throw new CommandError('element.notFound', `없는 요소: ${id}`);
+    elementsOf(tx, args.ids);
+    for (const id of withHosted(tx, args.ids)) {
       tx.remove(id, { withRelations: true });
     }
     return null;
@@ -419,7 +423,46 @@ function transformed(el: Element, T: PlaneTransform): Element {
     const moved: Element = { ...el, recipe: { kind: 'wall', line } };
     return T.kind === 'mirror' ? flippedWall(moved) : moved; // 대칭하면 그린 방향의 왼쪽·오른쪽이 바뀐다
   }
+  if (r.kind === 'family') {
+    // 붙은 벽과 함께 간다. 대칭하면 좌우가 바뀐다 (안팎은 벽을 따라간다)
+    const [x, y] = transformPoint(r.at, T);
+    const { handFlipped, ...rest } = r;
+    const hand = T.kind === 'mirror' ? !handFlipped : handFlipped;
+    return { ...el, recipe: { ...rest, at: [roundInput(x), roundInput(y)], ...(hand ? { handFlipped: true as const } : {}) } };
+  }
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
+}
+
+/** 요소를 변환한 값. 벽은 두고 문·창만 대칭하거나 돌리면 그 벽 안에서 안팎까지 맞춘다 */
+function transformedIn(tx: Transaction, el: Element, T: PlaneTransform, all: readonly GlobalId[]): Element {
+  const next = transformed(el, T);
+  const q = tx.query();
+  const wallId = isFamily(el) ? q.relatingOf('hosts', el.id)[0] : undefined;
+  if (!isFamily(next) || !isFamily(el) || !wallId || all.includes(wallId) || T.kind === 'move') return next;
+  const wall = q.get(wallId, 'element') as WallElement;
+  let turn: boolean;
+  if (T.kind === 'rotate') {
+    const a = ((T.angle % 360) + 360) % 360;
+    if (Math.min(Math.abs(a - 180), a, 360 - a) > 0.01) throw new CommandError('opening.rotate', '문·창은 벽을 따라서만 놓인다. 벽과 함께 돌리거나 180도로 돌릴 수 있음');
+    turn = Math.abs(a - 180) < 1;
+  } else {
+    const n = onLine(wall.recipe.line, el.recipe.at).left;
+    const [dx, dy] = [T.b[0] - T.a[0], T.b[1] - T.a[1]];
+    turn = Math.abs(dx * n[0] + dy * n[1]) < Math.hypot(dx, dy) * 0.7; // 벽과 나란한 축
+  }
+  const { faceFlipped, ...rest } = next.recipe;
+  return { ...next, recipe: { ...rest, at: rest.at, ...(!!faceFlipped !== turn ? { faceFlipped: true as const } : {}) } };
+}
+
+/** 여러 요소를 복사한다. 벽에 붙은 문·창은 벽과 함께, 문·창만 고르면 같은 벽에 */
+function copyAll(tx: Transaction, list: readonly GlobalId[], place: (el: Element) => Element, newId: () => GlobalId): GlobalId[] {
+  const els = elementsOf(tx, withHosted(tx, list));
+  const q = tx.query();
+  const made = new Map<GlobalId, GlobalId>();
+  const placed = els.map((el) => [el, place(el)] as const);
+  for (const [el, next] of placed) made.set(el.id, copyElement(tx, el, next, newId));
+  for (const el of els) for (const host of q.relatingOf('hosts', el.id)) tx.add(relation('hosts', made.get(host) ?? host, made.get(el.id)!, newId));
+  return list.map((id) => made.get(id)!);
 }
 
 /** 요소를 placed 값(변환한 것)으로 복사한다: 새 GlobalId, 같은 레벨 포함 관계, 같은 유형 지정 관계 */
@@ -468,7 +511,7 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
   name: 'elements.move',
   termKey: 'command.elements.move',
   description:
-    '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다. 벽에 붙은(접합한) 벽은 방향을 그대로 둔 채 길이가 바뀌어 따라오고, 벽 면에 맞춘 바닥 경계도 따라온다. detach가 true면 붙은 벽을 떼고 그 요소만 옮긴다(기본 false).',
+    '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다. 벽에 붙은(접합한) 벽은 방향을 그대로 둔 채 길이가 바뀌어 따라오고, 벽 면에 맞춘 바닥 경계와 벽의 문·창도 따라온다. 문·창만 옮기면 벽을 따라 미끄러진다(dz는 씰 높이). detach가 true면 붙은 벽을 떼고 그 요소만 옮긴다(기본 false).',
   argsSchema: {
     type: 'object',
     properties: { ids, delta: moveDelta, detach: { type: 'boolean' } },
@@ -482,7 +525,18 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
     const before = els.some(isWall) ? new ModelQuery({ ...now.doc, entities: { ...now.doc.entities } }) : now; // 옮기기 전 그대로 (tx는 제자리에서 바뀐다)
     const follow = !args.detach && (dx || dy) && els.some(isWall) ? movedWalls(before, registry, args.ids, [dx, dy]) : null;
     if (follow?.held && !dz && els.every(isWall)) throw new CommandError('move.held', '벽의 양 끝이 다른 벽에 붙어 있어 길이 방향으로는 움직이지 않습니다. 떼고 옮기려면 [붙은 벽과 분리]를 켜 주세요');
-    for (const el of els) tx.put(movedBy(el, args.delta));
+    for (const el of elementsOf(tx, withHosted(tx, args.ids))) {
+      // 양 끝이 물린 벽은 직각 방향으로만 움직인다. 붙은 문·창도 그만큼만
+      const wall = follow && isFamily(el) && !args.ids.includes(el.id) ? before.get(before.relatingOf('hosts', el.id)[0]!, 'element') : undefined;
+      const line = isWall(wall) && !wall.recipe.line.mid ? follow!.lines.get(wall.id) : undefined;
+      let d: MoveDelta = args.delta;
+      if (isWall(wall) && line && Math.hypot(line.a[0] - wall.recipe.line.a[0] - dx, line.a[1] - wall.recipe.line.a[1] - dy) > 0.02 && Math.hypot(line.b[0] - wall.recipe.line.b[0] - dx, line.b[1] - wall.recipe.line.b[1] - dy) > 0.02) {
+        const n = onLine(wall.recipe.line, el.recipe.kind === 'family' ? el.recipe.at : [0, 0]).left;
+        const k = dx * n[0] + dy * n[1];
+        d = [n[0] * k, n[1] * k, dz];
+      }
+      tx.put(movedBy(el, d));
+    }
     // 옮긴 벽의 끝은 상대 벽을 계속 물고, 붙은 벽은 길이가 바뀐다
     if (follow) {
       for (const el of els) {
@@ -516,11 +570,9 @@ export const elementsCopy = defineCommand<ElementsCopyArgs, { elementIds: Global
     additionalProperties: false,
   },
   run(args, { tx, newId }) {
-    const els = elementsOf(tx, args.ids);
+    elementsOf(tx, args.ids);
     const out: GlobalId[] = [];
-    for (let k = 1; k <= (args.count ?? 1); k++) {
-      for (const el of els) out.push(copyElement(tx, el, movedBy(el, args.delta, k), newId));
-    }
+    for (let k = 1; k <= (args.count ?? 1); k++) out.push(...copyAll(tx, args.ids, (el) => movedBy(el, args.delta, k), newId));
     return { elementIds: out };
   },
 });
@@ -548,12 +600,14 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
     const [a, b] = args.axis;
     if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 0.01) throw new CommandError('mirror.axis', '대칭축의 두 점이 같음');
     const T: PlaneTransform = { kind: 'mirror', a, b };
-    const els = elementsOf(tx, args.ids);
+    elementsOf(tx, args.ids);
+    const all = withHosted(tx, args.ids);
+    const place = (el: Element) => transformedIn(tx, el, T, all);
     if (args.copy === false) {
-      for (const el of els) tx.put(transformed(el, T));
+      for (const el of elementsOf(tx, all).map(place)) tx.put(el);
       return { elementIds: args.ids };
     }
-    return { elementIds: els.map((el) => copyElement(tx, el, transformed(el, T), newId)) };
+    return { elementIds: copyAll(tx, args.ids, place, newId) };
   },
 });
 
@@ -580,9 +634,11 @@ export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: Gl
   run(args, { tx, newId }) {
     if (Math.abs(args.angle % 360) < 1e-6) throw new CommandError('rotate.angle', '회전 각도가 0');
     const T: PlaneTransform = { kind: 'rotate', c: args.center, angle: args.angle };
-    const els = elementsOf(tx, args.ids);
-    if (args.copy) return { elementIds: els.map((el) => copyElement(tx, el, transformed(el, T), newId)) };
-    for (const el of els) tx.put(transformed(el, T));
+    elementsOf(tx, args.ids);
+    const all = withHosted(tx, args.ids);
+    const place = (el: Element) => transformedIn(tx, el, T, all);
+    if (args.copy) return { elementIds: copyAll(tx, args.ids, place, newId) };
+    for (const el of elementsOf(tx, all).map(place)) tx.put(el);
     return { elementIds: args.ids };
   },
 });
@@ -804,7 +860,8 @@ export const elementsSetLevel = defineCommand<ElementsSetLevelArgs, { elementIds
   run(args, { tx, newId, registry }) {
     const target = tx.get(args.levelId, 'level');
     if (!target) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
-    for (const el of elementsOf(tx, args.ids)) {
+    elementsOf(tx, args.ids);
+    for (const el of elementsOf(tx, withHosted(tx, args.ids))) {
       const q = tx.query();
       const from = q.levelOf(el.id);
       if (!from) throw new CommandError('element.noLevel', `레벨에 속하지 않은 요소: ${el.id}`);
@@ -1543,6 +1600,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   floorTypeCreate,
   floorTypeEdit,
   floorTypeDelete,
+  ...FAMILY_COMMANDS,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

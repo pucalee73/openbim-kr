@@ -25,11 +25,13 @@ import type { GlobalId } from './globalId';
 import { roundInput } from './units';
 import { isLayered } from './floor';
 import { FloorJoins } from './floorJoin';
+import { Families, isFamily } from './family';
 
 export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQuery): SolidForm[] {
   const r = el.recipe;
   if (isLayered(el)) return elementParts(el, registry, q).flatMap((p) => p.forms);
   if (r.kind === 'wall' || r.kind === 'floor') return [];
+  if (r.kind === 'family') return elementParts(el, registry, q).flatMap((p) => p.forms);
   if (r.kind === 'extrusion') return [{ void: false, profile: r.profile, z0: 0, z1: Number(registry.valueOf(el.params, 'height')) }];
   return r.forms.map(solidForm);
 }
@@ -58,6 +60,7 @@ export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQ
       forms: g.items.map((b): SolidForm => (b.lo && b.hi ? { void: false, kind: 'prism', profile: b.profile, lo: b.lo, hi: b.hi } : { void: false, profile: b.profile, z0: b.z0, z1: b.z1 })),
     }));
   }
+  if (isFamily(el)) return grouped((Families.of(q, registry).shape(el)?.solids ?? []).map((s) => ({ part: s.part, material: s.material ?? q.defaultMaterial(s.part), of: s.solid }))).map((g) => ({ part: g.part, material: g.material, forms: g.items }));
   const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), defaults: (p) => q.defaultMaterial(p) };
   return el.recipe.kind === 'inPlace' ? partJobs(el.recipe.forms, base) : [{ part: base.part, material: base.material, forms: elementForms(el, registry, q) }];
 }
@@ -122,9 +125,10 @@ export function solidForm(f: InPlaceForm): SolidForm {
 /** 형상의 아래·위 높이: 끝이 시작보다 낮으면(아래로 압출) 뒤집어서 */
 export const formSpan = (f: { readonly start: number; readonly end: number }): { z0: number; z1: number } => ({ z0: Math.min(f.start, f.end), z1: Math.max(f.start, f.end) });
 
-/** 형상 커널을 거쳐야 하는가 (불리언, 회전, 스윕) */
+/** 형상 커널을 거쳐야 하는가 (불리언, 회전, 스윕, 문·창) */
 export const needsKernel = (el: Element): boolean =>
-  el.recipe.kind === 'inPlace' && (el.recipe.forms.length > 1 || !!el.recipe.forms[0]?.void || el.recipe.forms.some((f) => !isExtrusionForm(f)));
+  el.recipe.kind === 'family' ||
+  (el.recipe.kind === 'inPlace' && (el.recipe.forms.length > 1 || !!el.recipe.forms[0]?.void || el.recipe.forms.some((f) => !isExtrusionForm(f))));
 
 /** 회전·스윕의 스냅용 3D 점 (요소 기준면 좌표): 단면 꼭짓점, 회전축 양 끝, 경로 점 */
 export function formKeyPoints(f: SolidForm): Vec3[] {

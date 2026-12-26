@@ -6,10 +6,12 @@
 import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
-import { defaultElevations, defaultLibrary } from '../model/factory';
+import { defaultElevations, defaultLibrary, newMaterial } from '../model/factory';
+import { presetFamilies } from '../model/family';
 import { createDefaultRegistry } from '../model/parameters';
-import type { GlobalId } from '../model/globalId';
-import { MODEL_VERSION, type ElementType, type Material, type ModelDoc } from '../model/types';
+import { newGlobalId, type GlobalId } from '../model/globalId';
+import { MODEL_VERSION, type ElementType, type Entity, type Material, type ModelDoc } from '../model/types';
+import { MATERIAL_PRESETS, type MaterialPreset } from '../model/wall';
 import { withWallJoins } from '../model/wallJoin';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
@@ -77,6 +79,23 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     } catch {
       return doc; // 깨진 문서는 뒤의 구조 검사가 알린다
     }
+  },
+  // 12: 문·창 패밀리가 생김 → 기본 패밀리와 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
+  11: (doc) => {
+    const entities = doc.entities as Record<string, Entity>;
+    if (Object.values(entities).some((e) => e?.kind === 'family')) return doc;
+    const mine = new Map(Object.values(entities).flatMap((e) => (e?.kind === 'material' ? [[e.name, e.id] as const] : [])));
+    const added: Entity[] = [];
+    const materialOf = (name: string): GlobalId => {
+      if (!mine.has(name)) {
+        const m = newMaterial({ name, cutWeight: MATERIAL_PRESETS[name as MaterialPreset] });
+        added.push(m);
+        mine.set(name, m.id);
+      }
+      return mine.get(name)!;
+    };
+    added.push(...presetFamilies(materialOf, newGlobalId));
+    return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
   // 11: 익스플로드한 벽 조각의 위치선 간격 (선택이라 고칠 것이 없다)
   10: (doc) => doc,

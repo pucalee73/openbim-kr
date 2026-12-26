@@ -34,6 +34,7 @@ import {
   type WallLine,
 } from './types';
 import { FLOOR_PRESETS } from './floor';
+import { presetFamilies } from './family';
 import { DEFAULT_MATERIALS, MATERIAL_PRESETS, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
 
@@ -109,7 +110,7 @@ export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entit
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
   types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
-  return { entities: [...materials, ...types], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
+  return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
 export const newMaterial = (input: { name: string; cutWeight: number }, newId: IdSource = newGlobalId): Material => ({

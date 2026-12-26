@@ -7,6 +7,7 @@ import { arcInfo, profileArea, profileHoleLoops, profileToLoop, type Loop } from
 import { isFloor, type FloorElement } from '../model/floor';
 import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
+import { Families, isFamily, type FamilyElement } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
@@ -35,6 +36,7 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
       }
       if (isWall(el)) return { ...base, profile: [], height: 0, ...wallInput(el, q, registry) };
       if (isFloor(el)) return { ...base, profile: [], height: 0, ...floorInput(el, q, registry) };
+      if (isFamily(el)) return { ...base, profile: [], height: 0, ...openingInput(el, q, registry) };
       if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
       return { ...base, material: nameOf(elementMaterial(el, registry, q)), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }),
@@ -59,6 +61,35 @@ const layerBodies = (el: Element, q: ModelQuery, registry: ParameterRegistry, ma
     separate: true as const,
     volume: p.forms.reduce((n, f) => n + simpleVolume(f), 0),
   }));
+
+/** 문·창 → 자기 좌표계의 솔리드들과 값 */
+function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'opening' | 'forms'> {
+  const all = Families.of(q, registry);
+  const frame = all.frame(el)!;
+  const s = all.build(el, true);
+  const type = q.typeOf(el.id)!;
+  const family = q.get(type.family!, 'family')!;
+  const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
+  return {
+    forms: s.solids.map((x) => x.solid),
+    opening: {
+      category: family.category,
+      type: { id: type.id, name: `${family.name} : ${type.name}` },
+      hostId: all.host(el.id)!.id,
+      origin: frame.origin,
+      dir: frame.x,
+      width: s.width,
+      height: s.height,
+      through: [frame.wallIn, frame.wallOut],
+      materials: [...new Set(s.solids.flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
+      props: family.params.flatMap((p) => {
+        const v = s.get(p.key);
+        const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : v;
+        return value === undefined || value === null || value === '' ? [] : [{ name: p.name, kind: p.dataType === 'material' ? ('text' as const) : p.dataType, value }];
+      }),
+    },
+  };
+}
 
 /** 바닥 → 레이어 솔리드들과 치수. 윗면이 자기 좌표계의 Z = 0 */
 function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'volume'> {
@@ -110,6 +141,9 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
   const width = wallWidth(w.layers);
   const ref = lineDepth(w);
   const type = q.typeOf(el.id)!;
+  const length = lineLength(lineOf(wallEdge(local, width / 2)!));
+  const z = q.baseZ(el, registry);
+  const holes = Families.of(q, registry).openings(el.id).reduce((n, o) => n + o.width * Math.max(0, Math.min(o.z1, z + height) - Math.max(o.z0, z)), 0);
   return {
     wall: {
       type: { id: type.id, name: type.name, layers: w.layers.map((l) => ({ ...l, name: layerName(l, q) })) },
@@ -119,9 +153,10 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       // 레이어는 바깥 → 안. 뒤집지 않았으면 바깥이 +Y쪽이라 −Y로 쌓는다
       offset: w.flipped ? -ref : ref,
       sense: w.flipped ? 'POSITIVE' : 'NEGATIVE',
-      length: lineLength(lineOf(wallEdge(local, width / 2)!)),
+      length,
       width,
       height,
+      netSide: Math.max(0, length * height - holes),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
     ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
