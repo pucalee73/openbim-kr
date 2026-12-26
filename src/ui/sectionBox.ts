@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
 import type { GlobalId } from '../model/globalId';
+import { outlineOf, type CutLoop } from '../geometry/flush';
 import { withoutPairs, withoutSeams, withoutShared, withoutSplits } from '../geometry/seams';
 import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
@@ -39,6 +40,8 @@ const PLAN_DEPTH_EPS = 1;
 /** 메시 하나를 자른 선: 재료마다 */
 interface CutPart {
   readonly material: GlobalId | null;
+  /** 다듬기 전의 닫힌 윤곽 (안팎을 가릴 때) */
+  readonly whole: readonly number[];
   readonly segs: readonly number[];
 }
 
@@ -222,6 +225,12 @@ export class SectionBox {
     const { normal: n, constant } = this.planes[this.cutIndex]!;
     /** 굵기 → 선분들 */
     const segs = new Map<number, number[]>();
+    const draw = (material: GlobalId | null, more: readonly number[]) => {
+      const w = weightOf(material);
+      let list = segs.get(w);
+      if (!list) segs.set(w, (list = []));
+      for (const v of more) list.push(v);
+    };
     const all: { mesh: THREE.Mesh; parts: readonly CutPart[] }[] = [];
     const byOwner = new Map<GlobalId, readonly CutPart[]>();
     for (const m of meshes) {
@@ -235,18 +244,23 @@ export class SectionBox {
       all.push({ mesh: m, parts: c.parts });
       if (m.geometry.userData.owner) byOwner.set(m.geometry.userData.owner as GlobalId, c.parts);
     }
+    /** 재료마다: 여러 요소의 잘린 면을 한 덩어리로 보고 윤곽만 (문·창은 저마다) */
+    const joined = new Map<GlobalId, CutLoop[]>();
     for (const { mesh, parts } of all) {
       // 벽과 바닥이 만난 자리: 같은 재료끼리 맞닿은 선은 어느 쪽도 그리지 않는다
       const partners = ((mesh.geometry.userData.partners ?? []) as GlobalId[]).flatMap((id) => byOwner.get(id) ?? []);
       for (const p of parts) {
         if (!p.segs.length) continue;
-        const w = weightOf(p.material);
-        let list = segs.get(w);
-        if (!list) segs.set(w, (list = []));
         const same = p.material ? partners.filter((x) => x.material === p.material).map((x) => x.segs) : [];
-        for (const v of same.length ? withoutShared(p.segs, same) : p.segs) list.push(v);
+        const mine = same.length ? withoutShared(p.segs, same) : p.segs;
+        if (p.material && !mesh.geometry.userData.apart) {
+          let list = joined.get(p.material);
+          if (!list) joined.set(p.material, (list = []));
+          list.push({ whole: p.whole, segs: mine });
+        } else draw(p.material, mine);
       }
     }
+    for (const [material, list] of joined) draw(material, outlineOf(list, [n.x, n.y, n.z]));
     // 가는 것부터: 두 재료가 맞닿은 선은 굵은 쪽이 덮는다
     const planes = this.planes.filter((_, i) => i !== this.cutIndex);
     [...segs].sort((a, b) => a[0] - b[0]).forEach(([w, list], i) => addFatSegments(this.outline, list, OUTLINE_COLOR, Math.max(MIN_PX, w * PX_PER_MM), this.vp, 19 + i / 100, planes));
@@ -265,7 +279,7 @@ export class SectionBox {
     return [...byMaterial].map(([material, segs]) => {
       const mine = seams.filter((s) => s.material === material);
       const clean = mine.length ? withoutSeams(segs, mine, 'cut') : segs;
-      return { material, segs: geo.userData.pieces ? withoutPairs(clean) : splits.length ? withoutSplits(clean, splits) : clean };
+      return { material, whole: segs, segs: geo.userData.pieces ? withoutPairs(clean) : splits.length ? withoutSplits(clean, splits) : clean };
     });
   }
 
