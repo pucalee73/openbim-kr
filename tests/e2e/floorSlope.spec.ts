@@ -144,7 +144,9 @@ test('높이 점: 찍고 숫자로 내리고, 접는 선을 긋고, 지운다', 
   // 점을 지우면 그 접는 선도 없어진다
   const g = page.getByTestId('floor-point-0');
   await g.click();
+  await expect(page.getByTestId('num-input')).toBeVisible(); // 누른 다음에 열린다
   await page.getByTestId('num-input').press('Escape');
+  await expect(page.getByTestId('num-input')).toBeHidden();
   await page.keyboard.press('Delete');
   const r = await recipe(page);
   expect(r.points.some((p: any) => p.z === -30)).toBe(false);
