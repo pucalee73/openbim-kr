@@ -6,6 +6,7 @@
 //   2) 이웃한 두 벽 사이의 쐐기마다 마주 보는 마감끼리 맞물린다 (같은 층은 같은 층끼리)
 //   3) 구조가 없는 벽(칸막이)은 다른 벽의 마감면에서 멈춘다
 // - 높이가 다른 벽은 높이 구간마다 따로 풀어, 만나는 구간만 맞물린다.
+import type { SlopePlane } from '../geometry/prism';
 import type { Transaction } from './store';
 import { relation, type IdSource } from './factory';
 import type { GlobalId } from './globalId';
@@ -471,6 +472,9 @@ export interface WallSolid {
   /** 벽 아래면에서 */
   readonly z0: number;
   readonly z1: number;
+  /** 경사 바닥과 맞물려 기운 아랫면·윗면 (같은 기준 높이에서) */
+  readonly lo?: SlopePlane;
+  readonly hi?: SlopePlane;
 }
 export interface WallShape {
   readonly solids: readonly WallSolid[];

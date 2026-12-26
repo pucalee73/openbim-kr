@@ -1,12 +1,15 @@
 // 요소 → 커널 형상 목록 (요소 기준면 = 레벨 + 기준 간격띄우기에서 높이 mm).
 // 일반 익스트루전은 솔리드 하나, 모델 인플레이스는 익스트루전·회전·스윕의 솔리드·보이드 여러 개. 화면·스냅·IFC·커널이 함께 쓴다.
-import type { ExtrusionSolid, SolidForm } from '../geometry/kernel';
+import { regionOf } from '../geometry/clip';
+import type { ExtrusionSolid, PrismSolid, SolidForm, SolidResult } from '../geometry/kernel';
+import { level, prismResult, prismVolume, zAt, type Prism } from '../geometry/prism';
 import { path3dStartFrame, pathEdges } from '../geometry/path3d';
 import { cross3, dot3, pathLoop, planeFrame, sweepProfileFrame, toWorld, type Vec3 } from '../geometry/workPlane';
 import type { ParameterRegistry } from './parameters';
 import {
   bulgeOf,
   canCloseLoop,
+  profileArea,
   profileHoleLoops,
   profileToLoop,
   tessellateLoop,
@@ -52,7 +55,7 @@ export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQ
     return grouped(solids.map((b) => ({ part: b.part, material: b.material, of: b }))).map((g) => ({
       part: g.part,
       material: g.material,
-      forms: g.items.map((b): SolidForm => ({ void: false, profile: b.profile, z0: b.z0, z1: b.z1 })),
+      forms: g.items.map((b): SolidForm => (b.lo && b.hi ? { void: false, kind: 'prism', profile: b.profile, lo: b.lo, hi: b.hi } : { void: false, profile: b.profile, z0: b.z0, z1: b.z1 })),
     }));
   }
   const base: PartBase = { part: elementPart(el, registry), material: elementMaterial(el, registry, q), defaults: (p) => q.defaultMaterial(p) };
@@ -126,6 +129,7 @@ export const needsKernel = (el: Element): boolean =>
 /** 회전·스윕의 스냅용 3D 점 (요소 기준면 좌표): 단면 꼭짓점, 회전축 양 끝, 경로 점 */
 export function formKeyPoints(f: SolidForm): Vec3[] {
   if (isExtrusionSolid(f)) return [];
+  if (f.kind === 'prism') return [f.lo, f.hi].flatMap((h) => regionPoints(f.profile).map((p): Vec3 => [p[0], p[1], zAt(h, p[0], p[1])]));
   const profile = [profileToLoop(f.profile), ...profileHoleLoops(f.profile)].flat();
   if (f.kind === 'sweep3d') {
     const sf = path3dStartFrame(f.path);
@@ -286,3 +290,15 @@ export function checkPath3d(path: Path3D): ProfileProblem | null {
   if (e.some((x, i) => (path.closed || i < n - 1) && dot3(x.t1, e[(i + 1) % n]!.t0) < -0.999)) return ['sweep.reverse', '경로가 왔던 길로 되돌아감'];
   return null;
 }
+
+const regionPoints = (p: Profile): Point2[] => [profileToLoop(p), ...profileHoleLoops(p)].flat().map((v) => [v[0], v[1]]);
+
+/** 형상 하나의 체적: 압출과 기둥 조각. 나머지는 형상 커널이 계산한다(0) */
+export function simpleVolume(f: SolidForm): number {
+  if (isExtrusionSolid(f)) return Math.abs(profileArea(f.profile)) * (f.z1 - f.z0);
+  return f.kind === 'prism' ? prismVolume(formPrism(f)) : 0;
+}
+export const formPrism = (f: PrismSolid | ExtrusionSolid): Prism => (f.kind === 'prism' ? { region: regionOf(f.profile), lo: f.lo, hi: f.hi } : { region: regionOf(f.profile), lo: level(f.z0), hi: level(f.z1) });
+/** 커널이 다루지 않는 기운 조각들이면 바로 만든 결과, 아니면 null */
+export const prismForms = (forms: readonly SolidForm[]): SolidResult | null =>
+  forms.some((f) => f.kind === 'prism') ? prismResult(forms.filter((f): f is PrismSolid | ExtrusionSolid => f.kind === 'prism' || f.kind === undefined).map(formPrism)) : null;

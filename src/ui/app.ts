@@ -12,7 +12,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
@@ -30,7 +30,10 @@ import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
 import { isFloor, type FloorElement } from '../model/floor';
-import { wallOutlines } from '../model/floorJoin';
+import { FloorJoins, wallOutlines } from '../model/floorJoin';
+import { allPoints, FloorGrips } from './floorGrips';
+import { floorFacets, heightAt, SAME } from '../model/floorShape';
+import { zAt } from '../geometry/prism';
 import { currentFloorType, floorMultiRows, floorProps, floorSketchRows, floorTypes, type FloorActions } from './floorPanel';
 import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
 import { movedWalls } from '../model/wallJoin';
@@ -38,7 +41,7 @@ import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings,
 import { WallGrips } from './wallGrips';
 import { openMaterialDialog } from './materialDialog';
 import { openWallTypeDialog } from './wallTypeDialog';
-import { checkRevolve, elementForms, elementPart, elementParts, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
+import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
@@ -132,6 +135,7 @@ export class App {
   readonly numInput: NumberInput;
   private readonly grips: Grips;
   private readonly wallGrips: WallGrips;
+  private readonly floorGrips: FloorGrips;
   /** 단면 상자·평면도 뷰 범위 (뷰가 정함) */
   readonly sectionBox: SectionBox;
   /** 지금 열린 뷰 (앱 상태). 없거나 지워졌으면 첫 뷰(3D) */
@@ -339,6 +343,23 @@ export class App {
         if (this.run({ command: 'params.set', args: { id, params: { [key]: off ? null : true } } }).ok) this.toast(t(off ? 'msg.joinOn' : 'msg.joinOff'));
       },
       labels: (specs) => this.overlays.set(specs, null),
+    });
+    this.floorGrips = new FloorGrips({
+      vp: this.viewport,
+      numInput: this.numInput,
+      snapPoints: (id) => [...this.elementSnapPoints(id), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])],
+      snapIncrement: () => this.snapInc,
+      preview: (id, recipe) => {
+        const el = this.store.query().get(id, 'element');
+        if (!recipe || !el) return this.modelView.ghost(null);
+        const z = this.store.query().baseZ(el, this.registry);
+        const segs = floorFacets(recipe).flatMap((f) => [f.region.outer, ...f.region.holes].flatMap((r) => r.flatMap((p, i) => [p, r[(i + 1) % r.length]!].flatMap((v) => [v[0], v[1], z + zAt(f.h, v[0], v[1])]))));
+        this.modelView.ghost([], [new Float32Array(segs)]);
+      },
+      commitPoints: (id, points, folds) => this.setFloorPoints(id, points, folds),
+      commitSlope: (elementId, slope) => void this.run({ command: 'floor.setSlope', args: { elementId, slope } }),
+      selected: () => this.refresh(),
+      toast: (m) => this.toast(m),
     });
     this.sectionBox = new SectionBox(this.viewport);
     this.modelView.onMeshesChanged = () => this.updateSectionCaps();
@@ -909,7 +930,7 @@ export class App {
         : isWall(el)
         ? wallProps(el, q, this.registry, act, this.wallActions, simpleSolid(el, this.registry, q))
         : isFloor(el)
-        ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q))
+        ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q), this.floorEditing === el.id)
         : el
         ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry, q))
         : this.selection.length > 1
@@ -1022,6 +1043,10 @@ export class App {
     // 스케치 중·이동/복사/대칭 중에는 그립을 숨긴다 (그립이 클릭을 가로채지 않게)
     const wall = !this.sketch && !this.op && !this.inPlace && this.selected ? this.store.query().get(this.selected, 'element') : undefined;
     this.wallGrips.show(isWall(wall) && this.modelView.isShown(wall.id) ? { id: wall.id, line: wall.recipe.line, z: this.store.query().baseZ(wall, this.registry), off: { a: wall.params.noJoinStart === true, b: wall.params.noJoinEnd === true } } : null);
+    const fl = !this.sketch && !this.inPlace && this.selected ? this.store.query().get(this.selected, 'element') : undefined;
+    const tool = this.op?.op.startsWith('floor') ?? false;
+    if (this.floorEditing && this.floorEditing !== this.selected) this.floorEditing = null;
+    this.floorGrips.show(isFloor(fl) && (!this.op || tool) && this.modelView.isShown(fl.id) ? { id: fl.id, recipe: fl.recipe, z: this.store.query().baseZ(fl, this.registry), points: !!fl.recipe.points || this.floorEditing === fl.id, passive: tool } : null);
     if (this.sketch || this.op) return this.grips.show(null);
     const ip = this.inPlace;
     if (ip) {
@@ -1194,7 +1219,88 @@ export class App {
       sk.addLoops(loops);
     },
     editSketch: (id) => this.enterSketch(id),
+    drawSlope: (id) => this.startFloorOp(id, 'floorSlope'),
+    setSlope: (elementId, slope) => {
+      if (!slope) this.floorEditing = null;
+      if (!this.run({ command: 'floor.setSlope', args: { elementId, slope } }).ok) this.renderPropsForce();
+      else this.refresh();
+    },
+    editPoints: (id) => {
+      this.floorEditing = id;
+      this.refresh();
+    },
+    addPoints: (id) => this.startFloorOp(id, 'floorPoint'),
+    addFolds: (id) => this.startFloorOp(id, 'floorFold'),
+    picked: () => this.floorGrips.picked,
+    setHeight: (i, z) => this.floorGrips.setHeight(i, z),
+    removePicked: () => void this.floorGrips.removePicked(),
   };
+  /** 아직 높이 점이 없어도 꼭짓점을 보여 주는 바닥 ([높이 점 편집]을 누름) */
+  private floorEditing: GlobalId | null = null;
+
+  private setFloorPoints(elementId: GlobalId, points: readonly FloorPoint[], folds: readonly (readonly [number, number])[]): boolean {
+    this.floorEditing = elementId;
+    const ok = this.run({ command: 'floor.setPoints', args: { elementId, points: points.map((p) => ({ at: [...p.at], z: p.z })), folds: folds.map((f) => [...f]) } }).ok;
+    this.refresh();
+    return ok;
+  }
+
+  /** 경사 화살표 그리기, 높이 점 찍기, 접는 선 긋기 */
+  private startFloorOp(id: GlobalId, op: 'floorSlope' | 'floorFold' | 'floorPoint'): void {
+    const get = () => this.store.query().get(id, 'element');
+    const el = get();
+    if (this.sketch || this.inPlace || !isFloor(el)) return;
+    if (this.sideFrame()) return this.toast(t('msg.floorPlanOnly'));
+    this.endOp();
+    this.select(id);
+    this.floorEditing = id;
+    const z = this.store.query().baseZ(el, this.registry);
+    const now = () => allPoints((get() as FloorElement).recipe);
+    this.op = new TransformTool(
+      {
+        ...this.viewOpHost(),
+        planeZ: () => z,
+        snapPoints: () => (op === 'floorFold' ? now().map((p) => [p.at[0], p.at[1], z + p.z] as const) : [...this.elementSnapPoints(null), ...this.underlayPoints()].map((p) => [p[0]!, p[1]!, z] as const)),
+        axisEdges: () => [],
+        preview: () => {},
+        commit: (T) => {
+          const cur = get();
+          if (!isFloor(cur)) return false;
+          if (T.kind === 'mirror' && op === 'floorSlope') {
+            const L = Math.hypot(T.b[0] - T.a[0], T.b[1] - T.a[1]);
+            return this.run({ command: 'floor.setSlope', args: { elementId: id, slope: { a: [...T.a], b: [...T.b], za: 0, zb: -L / 100 } } }).ok;
+          }
+          const { points = [], folds = [] } = cur.recipe;
+          if (T.kind === 'move') {
+            if (points.length + folds.length === 0 && cur.recipe.slope) this.toast(t('msg.floorSlopeGone'));
+            if (now().some((p) => Math.hypot(p.at[0] - T.d[0], p.at[1] - T.d[1]) < SAME)) return this.toast(t('msg.floorPointSame')), false;
+            const h = heightAt({ ...cur.recipe, slope: undefined }, T.d);
+            if (h === null) return this.toast(t('msg.floorPointOut')), false;
+            if (!this.setFloorPoints(id, [...points, { at: T.d, z: roundTo(h, 0) }], folds)) return false;
+            setTimeout(() => this.op?.op === 'floorPoint' && this.floorGrips.askHeight(points.length)); // 클릭이 지나간 뒤에
+            return true;
+          }
+          if (T.kind !== 'mirror') return false;
+          // 높이를 정하지 않은 꼭짓점도 접는 선의 끝이 될 수 있다: 높이 0인 점으로 더한다
+          const all = now();
+          const next = [...points];
+          const at = (p: Point2): number => {
+            const i = all.findIndex((x) => Math.hypot(x.at[0] - p[0], x.at[1] - p[1]) < 1);
+            if (i < points.length) return i;
+            next.push(all[i]!);
+            return next.length - 1;
+          };
+          const [a, b] = [at(T.a), at(T.b)];
+          if (a < 0 || b < 0) return this.toast(t('msg.floorFoldEnds')), false;
+          return this.setFloorPoints(id, next, [...folds, [a, b]]);
+        },
+        done: () => this.endOp(),
+      },
+      op,
+      this.opOptions,
+    );
+    this.refresh();
+  }
 
   /** 재료 창. 바꿀 때마다 명령 1회 */
   private openMaterials(done?: () => void): void {
@@ -2751,7 +2857,7 @@ export class App {
     let state: ClipState = { kind: 'off' };
     if (v?.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
-      if (level) state = { kind: 'plan', z0: level.elevation + v.viewDepth, z1: level.elevation + v.cutHeight };
+      if (level) state = { kind: 'plan', z0: Math.min(level.elevation + v.viewDepth, FloorJoins.of(q, this.registry).lowestTop(level.id, level.elevation - FLOOR_VIEW_DEPTH)), z1: level.elevation + v.cutHeight };
     } else if (v?.viewType === 'section') {
       state = { kind: 'section', line: v.line, depth: v.depth };
     } else if (v?.viewType === '3d' && v.sectionBox && !this.boxGrips?.dragging) {
@@ -2931,6 +3037,7 @@ export class App {
   }
 
   deleteSelected(): void {
+    if (!this.sketch && !this.inPlace && this.floorGrips.removePicked()) return;
     if (!this.selection.length) return;
     const r = this.run({ command: 'elements.delete', args: { ids: this.selection } });
     if (r.ok) {
@@ -3050,6 +3157,7 @@ export class App {
       return;
     }
     if (this.wallGrips.dragging && e.key === 'Escape') return void this.wallGrips.cancel();
+    if (this.floorGrips.dragging && e.key === 'Escape') return void this.floorGrips.cancel();
     // 저장·열기는 입력창 안에서도 (브라우저의 페이지 저장·열기를 막음)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && ['s', 'o'].includes(e.key.toLowerCase())) {
       e.preventDefault();
@@ -3114,6 +3222,7 @@ export class App {
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
       if (e.key === 'Escape') {
         if (this.notes.dragging) return this.notes.cancel();
+        if (this.floorGrips.clearPick()) return; // 고른 높이 점부터 놓는다
         this.sectionBox.select(false);
         return this.select(null);
       }
@@ -3147,7 +3256,9 @@ export class App {
 }
 
 /** 벽 검증 오류의 알림 문구 */
-const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 'wall.height': 'msg.wallHeight', 'wall.line': 'msg.wallShort' };
+/** 평면도에서 그 층의 바닥은 뷰 깊이보다 이만큼 낮아도 보인다 (레빗과 같은 4피트) */
+const FLOOR_VIEW_DEPTH = 1220;
+const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 'wall.height': 'msg.wallHeight', 'wall.line': 'msg.wallShort', 'floor.thin': 'msg.floorThin', 'floor.fold': 'msg.floorFold' };
 
 /** 벽 그리기에서 안 쓰는 스케치 버튼 */
 const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk-path3d', 'tool-offset', 'tool-fillet', 'tool-trim', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-mirrorPick', 'sk-op-mirrorDraw', 'sk-clear', 'cancel'];
@@ -3155,7 +3266,7 @@ const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk
 /** 벽의 레이어마다 화면 형상 */
 const bandShapes = (w: WallPlan, z: number, height: number): ExtrusionShape[] => (wallBands(w) ?? []).map((b) => ({ loop: profileToLoop(b.profile), holes: [], baseZ: z, height }));
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane' | 'op.calibrate'> = { calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane' | 'op.calibrate' | 'op.floorSlope' | 'op.floorFold' | 'op.floorPoint'> = { floorSlope: 'op.floorSlope', floorFold: 'op.floorFold', floorPoint: 'op.floorPoint', calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 /** 망가진 초안이면 빈 목록 */
 const linkedFilesSafe = (doc: ModelDoc): string[] => (doc?.entities ? linkedFiles(doc) : []);
@@ -3191,7 +3302,7 @@ function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): K
   const parts = elementParts(el, registry, q).map((p) => ({
     part: p.part,
     material: p.material,
-    volume: p.forms.reduce((n, f) => n + (f.kind === undefined ? Math.abs(profileArea(f.profile)) * (f.z1 - f.z0) : 0), 0),
+    volume: p.forms.reduce((n, f) => n + simpleVolume(f), 0),
   }));
   return { volume: parts.reduce((n, p) => n + p.volume, 0), solids: 1, parts };
 }

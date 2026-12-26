@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
 import { mergeResults } from '../../geometry/kernel';
-import { elementPart, elementParts } from '../../model/forms';
+import { elementPart, elementParts, prismForms } from '../../model/forms';
 import { isLayered } from '../../model/floor';
 import type { GlobalId } from '../../model/globalId';
 import type { Element } from '../../model/types';
@@ -102,7 +102,7 @@ export class ToolHost {
     const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
     try {
       const parts = elementParts(el, registry, q);
-      const rs = await Promise.all(parts.map((p) => this.app.kernel.build({ forms: p.forms })));
+      const rs = await Promise.all(parts.map((p) => prismForms(p.forms) ?? this.app.kernel.build({ forms: p.forms })));
       const r = mergeResults(rs);
       const m3 = (v: number) => Math.round(v / 1e3) / 1e6;
       const lo = [Infinity, Infinity, Infinity];

@@ -120,6 +120,7 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
     const h = f.z1 - f.z0;
     return k.extrude(profileFace(k, f.profile, { ...pf, o: toWorld(pf, [0, 0], f.z0) }), pf.w[0] * h, pf.w[1] * h, pf.w[2] * h);
   }
+  if (f.kind === 'prism') throw new Error('기운 기둥 조각은 prism.ts가 만든다');
   return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
 }
 
