@@ -245,6 +245,17 @@ export class UnderlayView {
         m.needsUpdate = true;
       }
     }
+    // 평면도·입면도·단면도에서 그림은 바탕: 높이와 관계없이 모델보다 먼저 그린다 (낮춘 바닥을 가리지 않게).
+    // three.js는 불투명한 것부터 그리므로 transparent를 끄고 섞기만 직접 한다
+    const back = !!this.view && this.view.viewType !== '3d';
+    const im = it.image?.material as THREE.MeshBasicMaterial | undefined;
+    if (im && im.transparent === back) {
+      im.transparent = im.depthTest = !back;
+      im.blending = back ? THREE.CustomBlending : THREE.NormalBlending;
+      im.blendSrcAlpha = back ? THREE.OneFactor : null;
+      im.blendDstAlpha = back ? THREE.OneMinusSrcAlphaFactor : null;
+      im.needsUpdate = true;
+    }
     const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}`;
     if (it.look !== look) {
       it.look = look;

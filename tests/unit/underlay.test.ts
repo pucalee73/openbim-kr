@@ -146,6 +146,24 @@ describe('명령과 저장', () => {
     expect(u()).toBeDefined();
   });
 
+  it('고정하면 자리·크기를 못 바꾸고 못 지운다. 보이기·색은 되고, 풀면서 옮길 수 있다', () => {
+    const { store, levelId, run } = setup();
+    const id = run('underlay.create', { format: 'image', fileName: 'a.png', fileId: id64, levelId, unit: 5 } as any) as any;
+    const underlayId = id.result.underlayId as GlobalId;
+    const u = () => store.query().get(underlayId, 'underlay') as Underlay;
+    const edit = (a: object) => run('underlay.edit', { underlayId, ...a });
+    expect(edit({ pinned: true }).ok).toBe(true);
+    const before = u();
+    for (const a of [{ unit: 6 }, { origin: [1, 0, 0] }, { angle: 90 }, { base: [1, 0, 0] }, { upright: true }]) expect(edit(a)).toMatchObject({ ok: false, code: 'underlay.pinned' });
+    expect(run('underlay.delete', { underlayId })).toMatchObject({ ok: false, code: 'underlay.pinned' });
+    expect(u()).toEqual(before);
+    expect(edit({ colored: true, hidden: true, name: '1층', unit: 5 }).ok).toBe(true);
+    expect(edit({ pinned: false, origin: [10, 0, 0] }).ok).toBe(true);
+    expect(u()).toMatchObject({ origin: [10, 0, 0], unit: 5, name: '1층' });
+    expect(u()).not.toHaveProperty('pinned');
+    expect(run('underlay.delete', { underlayId }).ok).toBe(true);
+  });
+
   it('.obm에 파일 내용을 담고, 문서가 가리키지 않는 것은 뺀다. 버전 3 문서도 열린다', async () => {
     const { store, levelId, run } = setup();
     run('underlay.create', { format: 'dxf', fileName: 'a.dxf', fileId: id64, levelId });
@@ -155,6 +173,6 @@ describe('명령과 저장', () => {
     expect(back.doc).toEqual(store.doc);
     expect([...back.files.keys()]).toEqual([id64]);
     expect(back.files.get(id64)).toEqual(bytes);
-    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(9);
+    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(10);
   });
 });

@@ -47,7 +47,8 @@ export class ProjectBrowser {
       for (const u of links) {
         const st = linkStatus(u.id);
         const mark = st === 'missing' || st === 'failed' ? ' ⚠' : st === 'loading' ? ' …' : '';
-        const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t('browser.link'), text: u.name + mark });
+        const pin = u.pinned ? '📌 ' : '';
+        const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t('browser.link'), text: pin + u.name + mark });
         item.addEventListener('click', () => this.pickLink(u.id));
         root.append(item);
       }

@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 9 },
+    "version": { "const": 10 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -317,7 +317,8 @@
         "page": { "type": "integer", "minimum": 2 },
         "hiddenLayers": { "type": "array", "items": { "type": "string" } },
         "hidden": { "const": true },
-        "colored": { "const": true }
+        "colored": { "const": true },
+        "pinned": { "const": true }
       }
     },
     "refPlane": {

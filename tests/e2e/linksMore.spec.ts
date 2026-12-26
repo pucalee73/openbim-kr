@@ -164,3 +164,68 @@ test('OBJ·glTF·SKP: Y축이 위인 파일은 세워지고, 모서리를 따온
   await expect(page.getByTestId('link-edges')).toContainText('4');
   await page.screenshot({ path: 'test-results/link-mesh.png' });
 });
+
+test('이미지를 고정하면 옮기기·축척·지우기가 막히고, 저장해도 남고, 풀면 다시 된다', async ({ page }) => {
+  await page.getByTestId('browser-view-레벨 1').click();
+  await link(page, '배경.png', file('scan.png'));
+  await page.getByTestId('link-calibrate').click();
+  await click(page, 2000, 1000);
+  await click(page, 6000, 1000);
+  await expect(page.getByTestId('num-input')).toBeVisible();
+  await page.keyboard.type('8000');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('toast')).toContainText('고정');
+  await page.getByTestId('link-pin').click();
+  await expect(page.getByTestId('link-pinned')).toBeVisible();
+  await expect(page.getByTestId('browser-link-배경.png')).toContainText('📌');
+  const pinned = await under(page);
+  expect(pinned.pinned).toBe(true);
+  for (const id of ['link-move', 'link-rotate', 'link-calibrate', 'link-x', 'link-level', 'link-unit', 'link-scale', 'link-upright', 'link-delete', 'rb-op-move', 'rb-op-rotate']) await expect(page.getByTestId(id)).toBeDisabled();
+  await page.screenshot({ path: 'test-results/link-pinned.png' });
+  // 단축키로도 안 된다
+  await page.keyboard.press('m');
+  await page.keyboard.press('v');
+  await expect(page.getByTestId('toast')).toContainText('먼저 고정을 해제');
+  await page.keyboard.press('Delete');
+  expect(await under(page)).toEqual(pinned);
+  // 저장했다 열어도 고정
+  const back = await page.evaluate(async () => {
+    const { app, store } = (window as any).__openbim;
+    let bytes: Uint8Array | null = null;
+    app.files.save = async (name: string, _as: boolean, make: () => Promise<Uint8Array>) => ((bytes = await make()), name);
+    await app.saveFile();
+    await app.openFile(async () => ({ name: 't.obm', bytes: bytes!.buffer, handle: null }));
+    return store.query().underlays()[0].pinned;
+  });
+  expect(back).toBe(true);
+  // UP으로 풀고 지우기, 실행 취소
+  await page.getByTestId('browser-link-배경.png').click();
+  await page.keyboard.press('u');
+  await page.keyboard.press('p');
+  await expect(page.getByTestId('link-move')).toBeEnabled();
+  await page.keyboard.press('p');
+  await page.keyboard.press('n');
+  expect((await under(page)).pinned).toBe(true);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Delete');
+  expect(await page.evaluate(() => (window as any).__openbim.store.query().underlays().length)).toBe(0);
+});
+
+test('평면도에서 그림은 모델 뒤에: 레벨보다 낮춘 바닥도 가리지 않는다. 3D 뷰에서는 제 높이에', async ({ page }) => {
+  await page.getByTestId('browser-view-레벨 1').click();
+  await link(page, '배경.png', file('scan.png'));
+  expect(await pixel(page, 100, 2000)).toBeLessThan(60); // 그림의 검은 가장자리
+  await page.evaluate(() => {
+    const { store, executor } = (window as any).__openbim;
+    const q = store.query();
+    const typeId = q.all('type').find((t: any) => t.ifcClass === 'IfcSlabType').id;
+    const r = executor.execute({ command: 'floor.create', args: { levelId: q.levels()[0].id, typeId, baseOffset: -100, profiles: [{ profile: [[-1000, 1000], [3000, 1000], [3000, 3000], [-1000, 3000]] }] } });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+  });
+  await page.evaluate(() => (window as any).__openbim.app.whenDrawn(10_000));
+  await expect.poll(() => pixel(page, 100, 2000)).toBeGreaterThan(150);
+  expect(await pixel(page, 100, 4000)).toBeLessThan(60); // 바닥 밖은 그대로
+  await page.screenshot({ path: 'test-results/link-backdrop.png' });
+  await page.getByTestId('browser-view-3D 뷰').click();
+  await expect.poll(() => pixel(page, 110, 1700)).toBeLessThan(90); // 위에 있는 그림이 보인다
+});
