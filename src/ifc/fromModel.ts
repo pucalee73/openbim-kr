@@ -14,7 +14,8 @@ import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '..
 import { t } from '../i18n';
 import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
-import type { ExportJoin, ExportLevel, ExtrusionInput } from './exportExtrusions';
+import { surfaceColor } from '../model/materials';
+import type { ExportJoin, ExportLevel, ExtrusionInput, SurfaceStyle } from './exportExtrusions';
 
 /**
  * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
@@ -30,22 +31,31 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
         const parts = elementParts(el, registry, q);
         const { parts: ps, ...whole }: Partial<ElementSolids> = solids?.get(el.id) ?? {};
         const empty = { ...base, profile: [], height: 0 };
-        if (parts.length === 1) return { ...empty, part: parts[0]!.part, material: nameOf(parts[0]!.material), forms: parts[0]!.forms, ...whole };
+        if (parts.length === 1) return { ...empty, part: parts[0]!.part, material: nameOf(parts[0]!.material), ...lookOf(q, parts[0]!), forms: parts[0]!.forms, ...whole };
         // 다 잘려 나간 구성은 쓸 형상이 없다
-        return { ...empty, parts: withKeys(parts).map((p, i) => ({ ...p, material: nameOf(p.material), ...ps?.[i] })).filter((p) => p.volume === undefined || p.volume > 0), volume: ps ? whole.volume : undefined };
+        return { ...empty, parts: withKeys(parts).map((p, i) => ({ ...p, material: nameOf(p.material), ...lookOf(q, p), ...ps?.[i] })).filter((p) => p.volume === undefined || p.volume > 0), volume: ps ? whole.volume : undefined };
       }
       if (isWall(el)) return { ...base, profile: [], height: 0, ...wallInput(el, q, registry) };
       if (isFloor(el)) return { ...base, profile: [], height: 0, ...floorInput(el, q, registry) };
       if (isFamily(el)) return { ...base, profile: [], height: 0, ...openingInput(el, q, registry) };
       if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
-      return { ...base, material: nameOf(elementMaterial(el, registry, q)), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
+      return { ...base, material: nameOf(elementMaterial(el, registry, q)), ...lookOf(q, elementParts(el, registry, q)[0]!), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }),
   );
 }
 
-/** 같은 구분에 재료가 여럿이면 재료 id로 부분을 가린다 (하나뿐이면 예전과 같은 GlobalId) */
+/** 겉모습: 색은 마감색, 없으면 재료의 기본색 */
+function lookOf(q: ModelQuery, p: { readonly material: GlobalId | null; readonly finish?: GlobalId }): { style?: SurfaceStyle; finish?: string } {
+  const m = p.material ? q.get(p.material, 'material') : undefined;
+  const f = p.finish ? q.get(p.finish, 'finish') : undefined;
+  if (!m && !f) return { finish: undefined };
+  const color = surfaceColor(q, p.material, p.finish);
+  return { style: { name: [m?.name, f?.name].filter(Boolean).join(' - '), ...(color ? { color } : {}), ...(m?.transparency ? { transparency: m.transparency } : {}) }, finish: f?.name };
+}
+
+/** 같은 구분에 재료나 마감색이 여럿이면 그 id로 부분을 가린다 (하나뿐이면 예전과 같은 GlobalId) */
 const withKeys = (parts: readonly PartJob[]): (PartJob & { key?: string })[] =>
-  parts.map((p) => (parts.filter((x) => x.part === p.part).length > 1 ? { ...p, key: p.material ?? 'none' } : p));
+  parts.map((p) => (parts.filter((x) => x.part === p.part).length > 1 ? { ...p, key: `${p.material ?? 'none'}${p.finish ? `:${p.finish}` : ''}` } : p));
 
 const layerName = (l: WallLayer, q: ModelQuery): string => {
   const id = l.material ?? q.defaultMaterial(l.part);
@@ -58,6 +68,7 @@ const layerBodies = (el: Element, q: ModelQuery, registry: ParameterRegistry, ma
     ...p,
     forms: p.forms.map(map),
     material: p.material ? q.get(p.material, 'material')?.name : undefined,
+    ...lookOf(q, p),
     separate: true as const,
     volume: p.forms.reduce((n, f) => n + simpleVolume(f), 0),
   }));
@@ -81,19 +92,19 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
       width: s.width,
       height: s.height,
       through: [frame.wallIn, frame.wallOut],
-      formMaterials: s.solids.map((x) => nameOf(x.material ?? q.defaultMaterial(x.part))),
+      formStyles: s.solids.map((x) => lookOf(q, { material: x.material ?? q.defaultMaterial(x.part), ...(x.finish ? { finish: x.finish } : {}) }).style),
       materials: [...new Set(s.solids.flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
       props: family.params.flatMap((p) => {
         const v = s.get(p.key);
-        const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : v;
-        return value === undefined || value === null || value === '' ? [] : [{ name: p.name, kind: p.dataType === 'material' ? ('text' as const) : p.dataType, value }];
+        const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : p.dataType === 'finish' ? (v ? q.get(String(v), 'finish')?.name : undefined) : v;
+        return value === undefined || value === null || value === '' ? [] : [{ name: p.name, kind: p.dataType === 'material' || p.dataType === 'finish' ? ('text' as const) : p.dataType, value }];
       }),
     },
   };
 }
 
 /** 바닥 → 레이어 솔리드들과 치수. 윗면이 자기 좌표계의 Z = 0 */
-function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'material' | 'volume'> {
+function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'material' | 'style' | 'finish' | 'volume'> {
   const type = q.typeOf(el.id)!;
   const p = el.recipe.profile;
   const bodies = layerBodies(el, q, registry);
@@ -107,7 +118,7 @@ function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry
       grossVolume: FloorJoins.of(q, registry).grossVolume(el.id),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, forms: bodies[0]?.forms ?? [] }),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, style: bodies[0]?.style, finish: bodies[0]?.finish, forms: bodies[0]?.forms ?? [] }),
   };
 }
 
@@ -119,7 +130,7 @@ const loopLength = (l: Loop): number =>
   }, 0);
 
 /** 벽 → 자기 좌표계(원점 = 선의 시작, X = 시작 → 끝)의 레이어 띠와 치수 */
-function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'material' | 'volume'> {
+function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'material' | 'style' | 'finish' | 'volume'> {
   const w = wallPlan(el, q, registry);
   const { a, b, mid } = w.line;
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -160,7 +171,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       netSide: Math.max(0, length * height - holes),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, style: bodies[0]?.style, finish: bodies[0]?.finish, forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
   };
 }
 
@@ -174,9 +185,6 @@ export function joinsFromModel(doc: ModelDoc, registry: ParameterRegistry): Expo
     return at ? [{ id: r.id, relating: r.relating, related: r.related, at }] : [];
   });
 }
-
-/** 투명한 재료들 → IFC 내보내기 옵션 */
-export const transparencyFromModel = (doc: ModelDoc): Map<string, number> => new Map(ModelQuery.of(doc).materials().flatMap((m) => (m.transparency ? [[m.name, m.transparency] as const] : [])));
 
 /** 레벨 목록 → IFC 내보내기 옵션 */
 export function levelsFromModel(doc: ModelDoc): ExportLevel[] {

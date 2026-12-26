@@ -36,6 +36,7 @@ export interface InPlaceSetup {
   readonly part?: PartRole;
   /** 고치는 요소에 직접 정한 재료 */
   readonly material?: GlobalId | null;
+  readonly finish?: GlobalId | null;
   /** 기존 요소를 고치면 그 요소 */
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly forms: readonly InPlaceForm[] };
 }
@@ -59,6 +60,7 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   ...(f.void ? { void: true } : {}),
   ...(f.part ? { part: f.part } : {}),
   ...(f.material ? { material: f.material } : {}),
+  ...(f.finish ? { finish: f.finish } : {}),
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
   ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
@@ -88,10 +90,13 @@ export interface FormChange {
   part?: PartRole | null;
   /** null = 자동 (구분의 기본 재료나 요소의 재료) */
   material?: GlobalId | null;
+  /** null = 재료의 기본색 */
+  finish?: GlobalId | null;
 }
 
 export interface PartVolume {
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly part: PartRole;
   readonly volume: number;
 }
@@ -143,7 +148,7 @@ export class InPlaceEditor {
   /** 솔리드가 따를 요소의 구분과 재료 */
   get base(): PartBase {
     const defaults = (p: PartRole) => this.host.defaultMaterial(p);
-    return { part: this.part, material: this.setup.material ?? defaults(this.part), defaults };
+    return { part: this.part, material: this.setup.material ?? defaults(this.part), ...(this.setup.finish ? { finish: this.setup.finish } : {}), defaults };
   }
   get part(): PartRole {
     return this.setup.part ?? this.host.newPart() ?? 'none';
@@ -275,10 +280,12 @@ export class InPlaceEditor {
   setForm(id: GlobalId, change: FormChange): boolean {
     const f = this.form(id);
     if (!f) return false;
-    const { void: wasVoid, part: wasPart, material: wasMaterial, ...rest } = f;
+    const { void: wasVoid, part: wasPart, material: wasMaterial, finish: wasFinish, ...rest } = f;
     const part = change.part === undefined ? wasPart : change.part;
     const material = change.material === undefined ? wasMaterial : change.material;
-    const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}), ...(material ? { material } : {}) };
+    // 재료가 바뀌면 그 재료에 준 마감색도 지운다
+    const finish = change.finish !== undefined ? change.finish : material === wasMaterial ? wasFinish : null;
+    const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}) };
     let next: DraftForm;
     if (isExtrusionForm(f)) {
       const start = change.start ?? f.start;
@@ -482,7 +489,7 @@ export class InPlaceEditor {
   /** 솔리드 합치기 − 보이드 빼기 결과를 커널에 맡긴다 (구성마다 따로, 같은 내용이면 다시 안 함) */
   private updateResult(forms: readonly DraftForm[]): void {
     const jobs = partJobs(forms, this.base).map((j) => ({ ...j, shown: this.host.shows(j.part) }));
-    const key = JSON.stringify(jobs.map((j) => [j.part, j.material, j.forms, j.shown]));
+    const key = JSON.stringify(jobs.map((j) => [j.part, j.material, j.finish, j.forms, j.shown]));
     if (key === this.resultKey) return;
     this.resultKey = key;
     if (!jobs.length) {
@@ -497,14 +504,14 @@ export class InPlaceEditor {
       (rs) => {
         if (this.resultKey !== key || !this.group.parent) return;
         const seen = rs.filter((_, i) => jobs[i]!.shown);
-        const m = seen.length ? resultMesh(jobs.flatMap((j, i) => (j.shown ? [{ material: j.material, result: rs[i]! }] : []))) : null;
+        const m = seen.length ? resultMesh(jobs.flatMap((j, i) => (j.shown ? [{ material: j.material, ...(j.finish ? { finish: j.finish } : {}), result: rs[i]! }] : []))) : null;
         if (m) m.position.z = this.setup.baseZ;
         this.setResult(m);
         this.applyClip();
         this.resultCurves = seen.flatMap((r) => r.curves);
         this.volume = rs.reduce((n, r) => n + r.volume, 0);
         this.solids = rs.reduce((n, r) => n + r.solids, 0);
-        this.partVolumes = rs.map((r, i) => ({ part: jobs[i]!.part, material: jobs[i]!.material, volume: r.volume }));
+        this.partVolumes = rs.map((r, i) => ({ part: jobs[i]!.part, material: jobs[i]!.material, ...(jobs[i]!.finish ? { finish: jobs[i]!.finish! } : {}), volume: r.volume }));
         this.host.vp.requestRender();
         this.host.changed();
       },

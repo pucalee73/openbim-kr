@@ -23,7 +23,7 @@ import { openMaterialDialog } from '../materialDialog';
 import { ICONS } from '../icons';
 import { ModelView } from '../modelView';
 import { NumberInput, Overlays } from '../overlays';
-import { materialSelect } from '../propsPanel';
+import { finishSelect, materialSelect } from '../propsPanel';
 import { ViewCube } from '../viewCube';
 import { Viewport } from '../viewport';
 import { draftArgs, familyDoc, previewDoc } from './familyDoc';
@@ -285,6 +285,7 @@ export class FamilyEditor {
     else {
       this.preview = new ModelStore(doc, this.host.registry);
       this.view = new ModelView(this.viewport, this.preview, this.host.kernel);
+      this.view.setColored(true);
     }
     const pq = this.preview.query();
     const el = pq.get(elementId, 'element');
@@ -435,6 +436,7 @@ export class FamilyEditor {
       box.addEventListener('change', () => (box.blur(), this.setValue(p, box.checked)));
       cell = box;
     } else if (p.dataType === 'material') cell = h('div', { class: 'fe-mat' }, materialSelect(q, v as GlobalId | null, null, (m) => this.setValue(p, m), id), this.button('…', `fe-mats-${p.key}`, () => this.materials(), 'ibtn', { title: t('wallType.materials') }));
+    else if (p.dataType === 'finish') cell = h('div', { class: 'fe-mat' }, finishSelect(q, v as GlobalId | null, (m) => this.setValue(p, m), id), this.button('…', `fe-mats-${p.key}`, () => this.materials(), 'ibtn', { title: t('wallType.materials') }));
     else if (p.dataType === 'text') cell = this.text(String(v ?? ''), id, (s, el) => this.setValue(p, s, el));
     else cell = this.text(fmtS(Number(v)), id, (s, el) => this.setValue(p, s.trim() ? Number(s) : NaN, el), { class: 'num' });
     const fixed = (SIZE_KEYS as readonly string[]).includes(p.key);
@@ -448,7 +450,7 @@ export class FamilyEditor {
       h('code', { text: p.key, title: t(`family.dataType.${p.dataType}`) }),
       this.select([['type', t('family.scope.type')], ['instance', t('family.scope.instance')]] as const, p.scope, `fe-s-${p.key}`, (s) => set({ scope: s, value: v })),
       cell,
-      p.dataType === 'material' ? h('span') : this.text(p.formula ?? '', `fe-f-${p.key}`, (s, el) => set({ formula: s.trim(), value: v }, el), { class: 'fx', placeholder: '=', title: p.formula ?? '' }),
+      p.dataType === 'material' || p.dataType === 'finish' ? h('span') : this.text(p.formula ?? '', `fe-f-${p.key}`, (s, el) => set({ formula: s.trim(), value: v }, el), { class: 'fx', placeholder: '=', title: p.formula ?? '' }),
       this.button('×', `fe-x-${p.key}`, () => this.edit((a) => {
         a.family.params = a.family.params.filter((x) => x.key !== p.key);
         for (const ty of a.types) if (ty.values) delete ty.values[p.key];
@@ -469,7 +471,7 @@ export class FamilyEditor {
         name.classList.add('bad');
         return this.say(t('family.err.name'), true);
       }
-      const value: ParamValue = { length: 100, number: 1, boolean: true, text: '', material: this.store.query().materials()[0]?.id ?? null }[n.dataType];
+      const value: ParamValue = { length: 100, number: 1, boolean: true, text: '', material: this.store.query().materials()[0]?.id ?? null, finish: null }[n.dataType];
       if (this.edit((a) => (a.family.params = [...a.family.params, { key, name: label, dataType: n.dataType, scope: n.scope, value }]), name)) {
         n.name = '';
         this.refresh();
@@ -543,10 +545,12 @@ export class FamilyEditor {
     const line = (label: string, ...v: Node[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
     const [ax, ay, ad] = AXES[f.plane].map((k) => t(k)) as [string, string, string];
     const mats = family.params.filter((p) => p.dataType === 'material');
+    const fins = family.params.filter((p) => p.dataType === 'finish');
     return [
       line(t('props.name'), this.text(f.name, 'fe-f-name', (v, el) => set((x) => (x.name = v), el))),
       line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p)))),
       line(t('param.material'), this.select([['', t('material.none')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.material ?? '', 'fe-f-material', (v) => set((x) => (x.material = v)))),
+      ...(fins.length ? [line(t('param.finish'), this.select([['', t('finish.none')] as const, ...fins.map((m) => [m.key, m.name] as const)], f.finish ?? '', 'fe-f-finish', (v) => set((x) => (x.finish = v))))] : []),
       line(t('param.part'), this.select(PART_ROLES.map((p) => [p, t(`part.${p}`)] as const), (f.part ?? 'none') as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
       ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (r, el) => set((x) => (x.outer = r), el)),
       ...(f.holes ?? []).flatMap((r, i) => this.ringFields(r, tf('family.form.hole', { n: i + 1 }), ax, ay, `fe-h${i}`, (y, el) => set((x) => (x.holes[i] = y), el), () => set((x) => x.holes.splice(i, 1)))),

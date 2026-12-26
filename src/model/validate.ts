@@ -2,8 +2,9 @@
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
-import { CLASS_OF, familyMaterials, familyProblem, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
+import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
+import { COLOR_PATTERN } from './materials';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
@@ -15,6 +16,7 @@ import {
   MODEL_VERSION,
   PART_ROLES,
   type Element,
+  type FamilyRecipe,
   type InPlaceRecipe,
   type Profile,
   type ElementType,
@@ -153,6 +155,17 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     if (m.transparency !== undefined && !(m.transparency > 0 && m.transparency <= 100)) err('material.transparency', '투명도는 0보다 크고 100까지', m.id);
     if (!Number.isFinite(m.cutWeight) || !(m.cutWeight > 0)) err('material.cutWeight', '선 굵기가 0보다 커야 함', m.id);
   }
+  const finishNames = new Set<string>();
+  for (const f of q.all('finish')) {
+    if (finishNames.has(f.name)) err('finish.nameTaken', `같은 이름의 마감색: ${f.name}`, f.id);
+    finishNames.add(f.name);
+  }
+  for (const c of [...q.all('material'), ...q.all('finish')]) if (c.color !== undefined && !new RegExp(COLOR_PATTERN).test(c.color)) err('color', `색은 #rrggbb: ${c.color}`, c.id);
+  for (const el of q.all('element')) {
+    const f = el.recipe?.kind === 'family' ? q.get(q.typeOf(el.id)?.family ?? '', 'family') : undefined;
+    const used = [el.params?.finish, ...(el.recipe?.kind === 'inPlace' && Array.isArray(el.recipe.forms) ? el.recipe.forms.map((x) => x.finish) : []), ...(f && el.recipe.kind === 'family' ? f.params.filter((p) => p.dataType === 'finish').map((p) => (el.recipe as FamilyRecipe).values?.[p.key]) : [])];
+    for (const id of used) if (id && !q.get(String(id), 'finish')) err('finish.missing', `없는 마감색: ${String(id)}`, el.id);
+  }
   for (const [part, id] of Object.entries(projects[0]?.defaultMaterials ?? {})) if (!q.get(id!, 'material')) err('material.missing', `${part}의 기본 재료가 없음: ${id}`, projects[0]!.id);
   for (const el of q.all('element')) {
     const used = [el.params?.material, ...(el.recipe?.kind === 'inPlace' && Array.isArray(el.recipe.forms) ? el.recipe.forms.map((f) => f.material) : [])];
@@ -203,6 +216,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     familyNames.add(key);
     const bad = familyProblem(f);
     if (bad) err('family.invalid', `${f.name} - ${bad}`, f.id);
+    for (const m of familyFinishes(f)) if (!q.get(m, 'finish')) err('finish.missing', `없는 마감색: ${m}`, f.id);
     for (const m of familyMaterials(f)) if (!q.get(m, 'material')) err('material.missing', `없는 재료: ${m}`, f.id);
   }
   const wallTypeNames = new Set<string>();
@@ -237,6 +251,7 @@ function checkFamilyType(type: ElementType, q: ModelQuery, err: Err) {
   if (familyProblem(f)) return; // 패밀리에서 이미 알렸다
   const bad = valuesProblem(f, type.values ?? {}, 'type');
   if (bad) return err('family.values', `${f.name} ${type.name} - ${bad}`, type.id);
+  for (const m of familyFinishes(f, type.values)) if (!q.get(m, 'finish')) return err('finish.missing', `없는 마감색: ${m}`, type.id);
   for (const m of familyMaterials(f, type.values)) if (!q.get(m, 'material')) return err('material.missing', `없는 재료: ${m}`, type.id);
   try {
     buildFamily(f, type.values ?? {}, {}, sampleFrame());
@@ -286,6 +301,7 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
   const ls = type.layers;
   if (!Array.isArray(ls) || !ls.length) return err('wallType.layers', '유형에 레이어가 없음', type.id);
   ls.forEach((l, i) => {
+    if (l.finish && !q.get(l.finish, 'finish')) err('finish.missing', `레이어 ${i + 1}: 없는 마감색: ${l.finish}`, type.id);
     if (l.material && !q.get(l.material, 'material')) err('material.missing', `레이어 ${i + 1}: 없는 재료: ${l.material}`, type.id);
     if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
     if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);

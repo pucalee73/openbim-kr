@@ -23,6 +23,7 @@ import type {
   View,
   RefPlane,
   Underlay,
+  Finish,
   Material,
   Family,
   PartRole,
@@ -40,6 +41,7 @@ type ByKind = {
   refPlane: RefPlane;
   underlay: Underlay;
   material: Material;
+  finish: Finish;
   family: Family;
 };
 
@@ -102,6 +104,11 @@ export class ModelQuery {
   /** 재료 (이름순) */
   materials(): Material[] {
     return this.all('material').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 마감색 (이름순) */
+  finishes(): Finish[] {
+    return this.all('finish').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
   /** 패밀리 (이름순) */

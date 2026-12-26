@@ -44,7 +44,7 @@ describe('묶어 그리기', () => {
 
   it('투명한 재료의 삼각형만 따로, 투명도가 바뀌면 다시 나눈다', () => {
     let t = 70;
-    const d = new BatchDraw(new THREE.Scene(), false, (m) => (m === '유리' ? t : 0));
+    const d = new BatchDraw(new THREE.Scene(), false, (m) => ({ transparency: m === '유리' ? t : 0 }));
     const m = box(0);
     m.geometry.userData.cuts = [{ material: '틀', start: 0, count: 24 }, { material: '유리', start: 24, count: 12 }];
     d.set('a', m, false);

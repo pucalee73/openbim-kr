@@ -30,12 +30,13 @@ import {
   type Site,
   type PartRole,
   type WallLayer,
+  type Finish,
   type Material,
   type WallLine,
 } from './types';
 import { FLOOR_PRESETS } from './floor';
 import { presetFamilies } from './family';
-import { DEFAULT_MATERIALS, MATERIAL_PRESETS, PRESET_TRANSPARENCY, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
+import { DEFAULT_MATERIALS, MATERIAL_PRESETS, PRESET_COLORS, PRESET_TRANSPARENCY, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
 
 /** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
@@ -106,28 +107,31 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
 
 /** 처음 들어 있는 재료·벽 유형·기본 재료 */
 export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<PartRole, GlobalId>> } {
-  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name] }, newId));
+  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name], color: PRESET_COLORS[name] }, newId));
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
   types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
   return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
-export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number }, newId: IdSource = newGlobalId): Material => ({
+export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number; color?: string }, newId: IdSource = newGlobalId): Material => ({
   kind: 'material',
   ifcClass: 'IfcMaterial',
   id: newId(),
   name: input.name.trim(),
   cutWeight: roundInput(input.cutWeight),
   ...(input.transparency ? { transparency: roundInput(input.transparency) } : {}),
+  ...(input.color ? { color: input.color.toLowerCase() } : {}),
 });
+
+export const newFinish = (input: { name: string; color: string }, newId: IdSource = newGlobalId): Finish => ({ kind: 'finish', ifcClass: 'IfcSurfaceStyle', id: newId(), name: input.name.trim(), color: input.color.toLowerCase() });
 
 export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId, ifcClass: 'IfcWallType' | 'IfcSlabType' = 'IfcWallType'): ElementType {
   return { kind: 'type', ifcClass, id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
 }
 
 export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
-  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : {}), ...(l.variable ? { variable: true as const } : {}) }));
+  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), ...(l.finish && !l.gap ? { finish: l.finish } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : {}), ...(l.variable ? { variable: true as const } : {}) }));
 
 export interface NewWallInput {
   levelId: GlobalId;
@@ -278,6 +282,7 @@ interface FormInputBase {
   part?: PartRole;
   /** 재료. 빼면 구분의 기본 재료나 요소의 재료 */
   material?: GlobalId;
+  finish?: GlobalId;
   profile: readonly Point2[];
   arcs?: readonly ProfileArc[];
   holes?: readonly HoleInput[];
@@ -344,7 +349,7 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
-    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);
       const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];

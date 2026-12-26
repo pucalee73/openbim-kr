@@ -2,6 +2,7 @@
 // 요소마다의 메시(ModelView가 가진다)는 화면에 직접 올리지 않고 고르기·스냅·범위 계산에만 쓴다.
 // 요소가 바뀌면 그 요소가 든 묶음에 표시만 해 두고, 화면을 그리기 직전에 표시된 묶음만 다시 만든다.
 import * as THREE from 'three';
+import type { HiddenSeams } from '../geometry/flush';
 
 export const COLOR = 0xd6d6d6;
 const COLOR_SELECTED = 0xa9c8f5;
@@ -12,7 +13,14 @@ const EDGE_SELECTED = 0x1f6fd1;
 const MAX_ITEMS = 200;
 const MAX_VERTS = 60_000;
 
-/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.silCands = 곡면 윤곽선 후보 */
+/** 면을 어떻게 칠하나: 투명도(%)와 색(#rrggbb, 없으면 회색) */
+export interface Paint {
+  readonly transparency?: number;
+  readonly color?: string | null;
+}
+type PaintOf = (material: string | null, finish?: string) => Paint;
+
+/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
 interface Item {
   mesh: THREE.Mesh;
   selected: boolean;
@@ -28,6 +36,8 @@ interface Batch {
   /** 투명한 재료의 면 */
   readonly glass: THREE.Mesh;
   readonly edges: THREE.LineSegments;
+  /** 숨긴 선의 자리를 면과 같은 색으로 메우는 띠: 뒤의 면이 한 픽셀쯤 비치는 것을 막는다 */
+  readonly seams: THREE.Mesh;
   readonly outline: THREE.LineSegments;
 }
 
@@ -38,14 +48,16 @@ export class BatchDraw {
   private readonly faceMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   /** 투명한 면: 뒤를 가리지 않고, 정점 색의 넷째 값이 불투명도 */
   private readonly glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  private readonly screenH = { value: 1000 };
+  private readonly seamMat = seamMaterial(this.screenH);
   private readonly edgeMat = new THREE.LineBasicMaterial({ vertexColors: true });
   private readonly outlineMat = silhouetteMaterial();
 
   /**
    * @param faded 흐리게: 구성 필터로 끈 것. 다른 요소를 가리지 않는다
-   * @param transparencyOf 재료의 투명도 (%)
+   * @param paintOf 재료와 마감색 → 투명도와 색
    */
-  constructor(scene: THREE.Scene, private readonly faded = false, private readonly transparencyOf: (material: string | null) => number = () => 0) {
+  constructor(scene: THREE.Scene, private readonly faded = false, private readonly paintOf: PaintOf = () => ({})) {
     scene.add(this.group);
     if (faded) {
       for (const [m, opacity] of [[this.faceMat, 0.1], [this.edgeMat, 0.22], [this.outlineMat, 0.22]] as const) Object.assign(m, { transparent: true, opacity, depthWrite: false });
@@ -54,6 +66,7 @@ export class BatchDraw {
     const before = scene.onBeforeRender;
     scene.onBeforeRender = (...a) => {
       before.apply(scene, a);
+      this.screenH.value = a[0]?.domElement?.height || 1000;
       this.flush();
     };
   }
@@ -91,13 +104,13 @@ export class BatchDraw {
     if (it) it.batch.dirty = true;
   }
 
-  /** 재료의 투명도가 바뀌었다 */
+  /** 재료의 투명도나 색이 바뀌었다 */
   refresh(): void {
     for (const b of this.batches) b.dirty = true;
   }
 
   setClipping(planes: THREE.Plane[] | null): void {
-    for (const m of [this.faceMat, this.glassMat, this.edgeMat, this.outlineMat]) {
+    for (const m of [this.faceMat, this.glassMat, this.seamMat, this.edgeMat, this.outlineMat]) {
       if (m.clippingPlanes === planes) continue;
       m.clippingPlanes = planes;
       m.needsUpdate = true;
@@ -117,11 +130,13 @@ export class BatchDraw {
       dirty: true,
       faces: new THREE.Mesh(new THREE.BufferGeometry(), this.faceMat),
       glass: new THREE.Mesh(new THREE.BufferGeometry(), this.glassMat),
+      seams: new THREE.Mesh(new THREE.BufferGeometry(), this.seamMat),
       edges: new THREE.LineSegments(new THREE.BufferGeometry(), this.edgeMat),
       outline: new THREE.LineSegments(new THREE.BufferGeometry(), this.outlineMat),
     };
     this.batches.push(b);
-    this.group.add(b.faces, b.glass, b.edges, b.outline);
+    b.seams.renderOrder = -1; // 모서리선보다 먼저
+    this.group.add(b.faces, b.glass, b.seams, b.edges, b.outline);
     return b;
   }
 
@@ -130,12 +145,12 @@ export class BatchDraw {
     for (const b of this.batches) {
       if (!b.dirty) continue;
       b.dirty = false;
-      build(b, this.faded, this.transparencyOf);
+      build(b, this.faded, this.paintOf);
     }
   }
 }
 
-function build(b: Batch, faded: boolean, transparencyOf: (material: string | null) => number): void {
+function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
   const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts);
   const edgeOf = (it: Item) => (!it.selected && (it.mesh.userData.shownEdges as THREE.BufferAttribute | undefined)) || (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => it.mesh.userData.silCands as Float32Array | undefined;
@@ -169,10 +184,22 @@ function build(b: Batch, faded: boolean, transparencyOf: (material: string | nul
     const gi = g.getIndex()?.array;
     const n = gi?.length ?? it.verts;
     // 재료마다의 삼각형 구간 (modelView의 setCuts). 흐린 묶음은 이미 비친다
-    const cuts = faded ? [] : ((g.userData.cuts ?? []) as readonly { material: string | null; start: number; count: number }[]).map((c) => ({ ...c, t: transparencyOf(c.material) })).filter((c) => c.t > 0);
+    const cuts = faded ? [] : ((g.userData.cuts ?? []) as readonly { material: string | null; finish?: string; start: number; count: number }[]).map((c) => {
+      const p = paintOf(c.material, c.finish);
+      return { ...c, t: p.transparency ?? 0, color: p.color };
+    });
+    if (!it.selected) {
+      for (const c of cuts) {
+        if (!c.color) continue;
+        const hex = parseInt(c.color.slice(1), 16);
+        if (!gi) fill(col, v + c.start, c.count, hex);
+        else for (let k = c.start; k < c.start + c.count; k++) fill(col, v + gi[k]!, 1, hex);
+      }
+    }
+    const clear = cuts.filter((c) => c.t > 0);
     for (let k = 0; k < n; k++) {
       const at = v + (gi ? gi[k]! : k);
-      const c = cuts.length ? cuts.find((x) => k >= x.start && k < x.start + x.count) : undefined;
+      const c = clear.length ? clear.find((x) => k >= x.start && k < x.start + x.count) : undefined;
       if (!c) idx[i++] = at;
       else {
         gidx.push(at);
@@ -204,7 +231,7 @@ function build(b: Batch, faded: boolean, transparencyOf: (material: string | nul
   }
   const attr = (a: Float32Array | Uint16Array) => new THREE.BufferAttribute(a, 3, a instanceof Uint16Array);
   // 옛 버퍼를 그래픽 메모리에서 먼저 지운다 (geometry 객체는 그대로 다시 쓴다)
-  for (const o of [b.faces, b.glass, b.edges, b.outline]) o.geometry.dispose();
+  for (const o of [b.faces, b.glass, b.seams, b.edges, b.outline]) o.geometry.dispose();
   const f = b.faces.geometry;
   f.setAttribute('position', attr(pos)).setAttribute('normal', attr(nor)).setAttribute('color', attr(col));
   f.setIndex(new THREE.BufferAttribute(i < idx.length ? idx.slice(0, i) : idx, 1));
@@ -223,10 +250,67 @@ function build(b: Batch, faded: boolean, transparencyOf: (material: string | nul
   b.glass.visible = gidx.length > 0;
   b.edges.geometry.setAttribute('position', attr(epos)).setAttribute('color', attr(ecol));
   b.outline.geometry.setAttribute('position', attr(spos)).setAttribute('color', attr(scol)).setAttribute('n1', attr(n1)).setAttribute('n2', attr(n2));
-  for (const o of [b.faces, b.edges, b.outline]) o.geometry.computeBoundingSphere();
+  const bands = seamBands(faded ? [] : list, paintOf);
+  b.seams.geometry.setAttribute('position', attr(bands.pos)).setAttribute('normal', attr(bands.nor)).setAttribute('side', attr(bands.side)).setAttribute('color', attr(bands.col));
+  b.seams.geometry.setIndex(new THREE.BufferAttribute(bands.idx, 1));
+  b.seams.visible = bands.idx.length > 0;
+  for (const o of [b.faces, b.seams, b.edges, b.outline]) o.geometry.computeBoundingSphere();
   b.faces.visible = i > 0;
   b.edges.visible = ne > 0;
   b.outline.visible = ns > 0;
+}
+
+/** 숨긴 선의 자리마다 면 위의 얇은 띠 (네 점). 투명한 재료와 고른 요소(윤곽을 다 그린다)는 뺀다 */
+function seamBands(list: readonly Item[], paintOf: PaintOf): { pos: Float32Array; nor: Float32Array; side: Float32Array; col: Uint16Array; idx: Uint32Array } {
+  const [pos, nor, side, hex]: [number[], number[], number[], number[]] = [[], [], [], []];
+  for (const it of list) {
+    const s = it.mesh.userData.hiddenSeams as HiddenSeams | undefined;
+    if (!s || it.selected) continue;
+    const z = it.mesh.position.z;
+    s.materials.forEach((key, i) => {
+      const [material, finish] = key.split('|');
+      const p = paintOf(material!, finish || undefined);
+      if (p.transparency) return;
+      const [ax, ay, az, bx, by, bz] = s.segs.slice(i * 6, i * 6 + 6) as [number, number, number, number, number, number];
+      const n = s.normals[i]!;
+      const L = Math.hypot(bx - ax, by - ay, bz - az) || 1;
+      const u = [(bx - ax) / L, (by - ay) / L, (bz - az) / L] as const;
+      const w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]] as const;
+      pos.push(ax, ay, az + z, bx, by, bz + z, bx, by, bz + z, ax, ay, az + z);
+      // 끝은 안쪽으로 조금 줄여 그 자리의 모서리선을 가리지 않는다
+      for (const [k, d] of [[-1, 1], [-1, -1], [1, -1], [1, 1]] as const) {
+        nor.push(...n);
+        side.push(w[0] * k + u[0] * d, w[1] * k + u[1] * d, w[2] * k + u[2] * d);
+      }
+      hex.push(p.color ? parseInt(p.color.slice(1), 16) : COLOR);
+    });
+  }
+  const col = new Uint16Array(hex.length * 12);
+  const idx = new Uint32Array(hex.length * 6);
+  hex.forEach((h, i) => {
+    fill(col, i * 4, 4, h);
+    idx.set([0, 1, 2, 0, 2, 3].map((k) => i * 4 + k), i * 6);
+  });
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), side: new Float32Array(side), col, idx };
+}
+
+/** 띠의 폭은 화면에서 정한다: 양쪽으로 SEAM_PX 픽셀 (비스듬히 보는 면은 그만큼 넓게). 가까이 볼수록 실제 폭은 줄어 이웃한 모서리를 덮지 않는다 */
+const SEAM_PX = 1.5;
+function seamMaterial(height: { value: number }): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: 1 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.screenH = height;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute vec3 side;\nuniform float screenH;')
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float seamW = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).w;
+        float seamPx = 2.0 * seamW / (projectionMatrix[1][1] * screenH);
+        transformed += side * seamPx * ${SEAM_PX.toFixed(1)} / max(abs((normalMatrix * normal).z), 0.2);`,
+      );
+  };
+  return m;
 }
 
 function copyUp(to: Float32Array, at: number, from: ArrayLike<number>, count: number, z: number): void {

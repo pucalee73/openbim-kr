@@ -30,6 +30,9 @@ const TAU = Math.PI * 2;
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
+  private readonly ambient = new THREE.AmbientLight(0xffffff);
+  private readonly sun = new THREE.DirectionalLight(0xffffff);
+  private readonly fill = new THREE.DirectionalLight(0xffffff);
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
   readonly view: ViewState = {
     target: new THREE.Vector3(),
@@ -149,12 +152,17 @@ export class Viewport {
     return this.grid?.position.z ?? 0;
   }
 
+  /** 조명. 색으로 볼 때는 흰 벽이 희게 보이도록 밝고 고르게 */
+  setColorLight(on: boolean): void {
+    [this.ambient.intensity, this.sun.intensity, this.fill.intensity] = on ? [2.05, 1.05, 0.55] : [1.5, 1.7, 0.55];
+  }
+
   private setupScene(): void {
-    this.scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-    const sun = new THREE.DirectionalLight(0xffffff, 1.7);
+    this.setColorLight(false);
+    this.scene.add(this.ambient);
+    const { sun, fill } = this;
     sun.position.set(0.45, -0.7, 1);
     this.scene.add(sun);
-    const fill = new THREE.DirectionalLight(0xffffff, 0.55);
     fill.position.set(-0.6, 0.5, 0.3);
     this.scene.add(fill);
     const grid = new THREE.GridHelper(100_000, 100, 0xd3d8dd, 0xebeef0);

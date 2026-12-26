@@ -10,9 +10,9 @@ import { t } from '../../i18n';
 /** 처음 들어 있는 재료·유형·패밀리를 빼고 프로젝트의 재료와 벽 유형을 넣은 빈 문서 */
 function blank(q: ModelQuery): ModelDoc {
   const doc = createEmptyModel();
-  const keep = Object.values(doc.entities).filter((e) => e.kind !== 'material' && e.kind !== 'type' && e.kind !== 'family');
+  const keep = Object.values(doc.entities).filter((e) => e.kind !== 'material' && e.kind !== 'finish' && e.kind !== 'type' && e.kind !== 'family');
   const base: ModelDoc = { ...doc, entities: Object.fromEntries(keep.map((e): [string, Entity] => [e.id, e.kind === 'project' ? { ...e, defaultMaterials: q.project().defaultMaterials } : e])) };
-  return addEntities(base, [...q.materials(), ...q.all('type').filter((x) => x.ifcClass === 'IfcWallType')]);
+  return addEntities(base, [...q.materials(), ...q.finishes(), ...q.all('type').filter((x) => x.ifcClass === 'IfcWallType')]);
 }
 
 /** 있는 패밀리 고치기, 또는 있는 패밀리를 본떠 새로 만들기(copyName) */

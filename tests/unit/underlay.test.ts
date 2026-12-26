@@ -173,6 +173,6 @@ describe('명령과 저장', () => {
     expect(back.doc).toEqual(store.doc);
     expect([...back.files.keys()]).toEqual([id64]);
     expect(back.files.get(id64)).toEqual(bytes);
-    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(12);
+    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(13);
   });
 });

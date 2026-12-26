@@ -38,12 +38,12 @@ export function layerGroups(layers: readonly WallLayer[]): (readonly [number, nu
 function typeFor(tx: Transaction, layers: readonly WallLayer[], ifcClass: ElementType['ifcClass'], newId: IdSource): GlobalId {
   const q = tx.query();
   const types = q.all('type').filter((x) => x.ifcClass === ifcClass);
-  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.thickness, l.part, !!l.gap, !!l.variable]));
+  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.finish ?? null, l.thickness, l.part, !!l.gap, !!l.variable]));
   const hit = types.find((x) => x.layers && key(x.layers) === key(layers));
   if (hit) return hit.id;
   const label = (l: WallLayer) => {
     const m = l.material ?? q.defaultMaterial(l.part);
-    return `${(m && q.get(m, 'material')?.name) ?? t(`part.${l.part}`)} ${l.thickness}`;
+    return `${(m && q.get(m, 'material')?.name) ?? t(`part.${l.part}`)}${l.finish ? ` ${q.get(l.finish, 'finish')?.name ?? ''}` : ''} ${l.thickness}`;
   };
   const name = `${t(`part.${layers.find((l) => !l.gap)!.part}`)} - ${layers.filter((l) => !l.gap).map(label).join(' + ')}`;
   const type = newWallType({ name, layers: [...layers] }, newId, ifcClass as 'IfcWallType' | 'IfcSlabType');

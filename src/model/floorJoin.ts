@@ -29,6 +29,7 @@ const TOUCH = 1;
 interface Solid {
   readonly part: PartRole;
   readonly material: GlobalId | null;
+  readonly finish?: GlobalId;
   readonly profile: Profile;
   /** 절대 높이 */
   readonly z0: number;
@@ -64,7 +65,7 @@ const flat = (r: Region, p: Pick<Prism, 'lo' | 'hi'>): Pick<Solid, 'z0' | 'z1' |
   return isLevel(p.lo) && isLevel(p.hi) ? { z0, z1 } : { z0, z1, lo: p.lo, hi: p.hi };
 };
 const asPrism = (s: Pick<Solid, 'profile' | 'z0' | 'z1' | 'lo' | 'hi'>): Prism => ({ region: regionOf(s.profile), lo: s.lo ?? level(s.z0), hi: s.hi ?? level(s.z1) });
-const asSolid = (s: Solid, p: Prism): Solid => ({ part: s.part, material: s.material, profile: profileOf(p.region), ...flat(p.region, p) });
+const asSolid = (s: Solid, p: Prism): Solid => ({ part: s.part, material: s.material, ...(s.finish ? { finish: s.finish } : {}), profile: profileOf(p.region), ...flat(p.region, p) });
 /** 솔리드에서 조각들을 뺀다. 안 닿으면 그대로 */
 function carvePrisms(s: Solid, cuts: readonly Prism[]): Solid[] {
   const own = asPrism(s);
@@ -85,7 +86,7 @@ function floorInfo(id: GlobalId, q: ModelQuery, registry: ParameterRegistry): Fl
   const bottom = top - depth.at(-1)!;
   const [s0, s1] = [list.findIndex((l) => l.part === 'structure'), list.map((l) => l.part).lastIndexOf('structure')];
   const slab = s0 < 0 ? null : ([top - depth[s1 + 1]!, top - depth[s0]!] as const);
-  const of = (l: WallLayer) => ({ part: l.part, material: l.material ?? q.defaultMaterial(l.part) });
+  const of = (l: WallLayer) => ({ part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.finish ? { finish: l.finish } : {}) });
   if (!isShaped(el.recipe)) {
     const layers = list.flatMap((l, i): Solid[] => (l.gap ? [] : [{ ...of(l), profile, z0: top - depth[i + 1]!, z1: top - depth[i]! }]));
     return { profile, region, layers, top, bottom, slab, facets: null, max: top, min: bottom };
@@ -124,12 +125,15 @@ function carve(s: Solid, regions: readonly Region[], z0: number, z1: number): So
   ];
 }
 
+/** 재료와 마감색이 모두 같아야 이어진 면이다 */
+export const surfaceKey = (s: { readonly material?: GlobalId | null; readonly finish?: GlobalId | undefined }): string => `${s.material ?? ''}|${s.finish ?? ''}`;
+
 const lifted = <T extends WallSolid>(s: T, dz: number): T => ({ ...s, z0: s.z0 + dz, z1: s.z1 + dz, ...(s.lo && s.hi ? { lo: raised(s.lo, dz), hi: raised(s.hi, dz) } : {}) });
 
 /** 위아래로 맞닿은 같은 도형은 하나로 */
 function merged(list: readonly Solid[]): Solid[] {
   const out: Solid[] = [];
-  const key = (s: Solid) => `${s.part}|${s.material}|${JSON.stringify(s.profile)}`;
+  const key = (s: Solid) => `${s.part}|${s.material}|${s.finish ?? ''}|${JSON.stringify(s.profile)}`;
   for (const s of list) {
     const k = key(s);
     const i = out.findIndex((o) => !o.lo && !s.lo && (Math.abs(o.z1 - s.z0) < TOL || Math.abs(o.z0 - s.z1) < TOL) && key(o) === k);
@@ -349,23 +353,29 @@ export class FloorJoins {
     return f.facets.reduce((n, c) => n + prismVolume({ region: c.region, lo: c.bottom, hi: c.top }), 0) + (all - net) * (f.top - f.bottom);
   }
 
-  /** 조각들 (절대 높이, 재료마다). 필터에 보이는 구분만 */
-  prisms(id: GlobalId, want: (p: PartRole) => boolean = () => true): Map<GlobalId | null, Prism[]> {
+  /** 조각들 (절대 높이, 재료와 마감색마다. 열쇠 = surfaceKey). 필터에 보이는 구분만 */
+  prisms(id: GlobalId, want: (p: PartRole) => boolean = () => true): Map<string, { readonly material: GlobalId | null; readonly finish?: GlobalId; readonly prisms: Prism[] }> {
     const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
-    const out = new Map<GlobalId | null, Prism[]>();
-    for (const s of this.shape(id)?.solids ?? []) if (want(s.part)) out.set(s.material, [...(out.get(s.material) ?? []), asPrism(lifted(s, base))]);
+    const out: ReturnType<FloorJoins['prisms']> = new Map();
+    for (const s of this.shape(id)?.solids ?? []) {
+      if (!want(s.part)) continue;
+      const k = surfaceKey(s);
+      const g = out.get(k) ?? { material: s.material, ...(s.finish ? { finish: s.finish } : {}), prisms: [] };
+      out.set(k, g);
+      g.prisms.push(asPrism(lifted(s, base)));
+    }
     return out;
   }
 
-  /** 맞물린 상대의 가로 모서리들 (재료 → 선분들, 절대 좌표): 같은 재료의 모서리가 겹친 자리는 이어진 면이라 그리지 않는다 */
-  partnerEdges(id: GlobalId): Map<GlobalId, number[]> {
-    const out = new Map<GlobalId, number[]>();
+  /** 맞물린 상대의 가로 모서리들 (재료와 마감색(surfaceKey) → 선분들, 절대 좌표): 같은 재료·색의 모서리가 겹친 자리는 이어진 면이라 그리지 않는다 */
+  partnerEdges(id: GlobalId): Map<string, number[]> {
+    const out = new Map<string, number[]>();
     for (const x of this.partners(id)) {
       const base = this.q.baseZ(this.q.get(x, 'element')!, this.registry);
       for (const s of this.shape(x)?.solids ?? []) {
         if (!s.material) continue;
-        const list = out.get(s.material) ?? [];
-        out.set(s.material, list);
+        const list = out.get(surfaceKey(s)) ?? [];
+        out.set(surfaceKey(s), list);
         const r = regionOf(s.profile);
         for (const ring of [r.outer, ...r.holes]) ring.forEach((p, i) => [s.z0 + base, s.z1 + base].forEach((z) => list.push(p[0], p[1], z, ...ring[(i + 1) % ring.length]!, z)));
       }

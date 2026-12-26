@@ -41,6 +41,7 @@ export interface PropsActions {
   setElementLevel(ids: GlobalId[], levelId: GlobalId): void;
   setPart(ids: GlobalId[], part: PartRole): void;
   setMaterial(ids: GlobalId[], materialId: GlobalId | null): void;
+  setFinish(ids: GlobalId[], finishId: GlobalId | null): void;
   /** 뷰 */
   readonly activeView: View | undefined;
   editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number }): void;
@@ -72,7 +73,7 @@ const kernelVolumeText = (k: KernelInfo | null | undefined): string =>
 export const partVolumeRows = (parts: readonly PartVolume[] | undefined, id: string, q: ModelQuery): HTMLElement[] =>
   (parts?.length ?? 0) > 1
     ? parts!.map((p, i) => {
-        const m = p.material ? q.get(p.material, 'material')?.name : null;
+        const m = [p.material && q.get(p.material, 'material')?.name, p.finish && q.get(p.finish, 'finish')?.name].filter(Boolean).join(' ') || null;
         const again = parts!.findIndex((x) => x.part === p.part) < i; // 같은 구분의 둘째 재료부터
         return row(`　${tf('part.volumeOf', { name: m ? `${t(`part.${p.part}`)} · ${m}` : t(`part.${p.part}`) })}`, ro(`${(p.volume / 1e9).toFixed(4)} m³`), `${id}-${p.part}${again ? `-${m ?? 'none'}` : ''}`);
       })
@@ -85,6 +86,16 @@ export function materialSelect(q: ModelQuery, value: GlobalId | null, auto: Glob
   const name = auto && q.get(auto, 'material')?.name;
   el.append(h('option', { value: '', text: name ? tf('material.auto', { name }) : t('material.none'), selected: !mixed && !value }));
   for (const m of q.materials()) el.append(h('option', { value: m.id, text: m.name, selected: !mixed && m.id === value }));
+  el.addEventListener('change', () => (el.blur(), onChange((el.value || null) as GlobalId | null)));
+  return el;
+}
+
+/** 마감색 고르기. null = 재료의 기본색 */
+export function finishSelect(q: ModelQuery, value: GlobalId | null, onChange: (id: GlobalId | null) => void, testid: string, mixed = false): HTMLSelectElement {
+  const el = h('select', { class: 'lsel', 'data-testid': testid });
+  if (mixed) el.append(h('option', { value: 'mixed', text: t('part.mixed'), selected: true, disabled: true }));
+  el.append(h('option', { value: '', text: t('finish.none'), selected: !mixed && !value }));
+  for (const f of q.finishes()) el.append(h('option', { value: f.id, text: f.name, selected: !mixed && f.id === value }));
   el.addEventListener('change', () => (el.blur(), onChange((el.value || null) as GlobalId | null)));
   return el;
 }
@@ -127,7 +138,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
     out.push(row(t('props.formKind'), kind));
     const all = f.void ? t('part.voidAll') : tf('part.follow', { name: t(`part.${ip.part}`) });
     out.push(row(t('param.part'), partSelect(f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: t(`part.${p}`) }) : undefined)));
-    if (!f.void) out.push(row(t('param.material'), materialSelect(q, f.material ?? null, formMaterial({ ...f, material: undefined } as typeof f, ip.base), (material) => act.formParam({ material }), 'prop-form-material')));
+    if (!f.void) out.push(row(t('param.material'), materialSelect(q, f.material ?? null, formMaterial({ ...f, material: undefined } as typeof f, ip.base), (material) => act.formParam({ material }), 'prop-form-material')), row(t('param.finish'), finishSelect(q, f.finish ?? null, (finish) => act.formParam({ finish }), 'prop-form-finish')));
     out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined || f.kind === 'extrude') {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
@@ -309,11 +320,12 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
   out.push(row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)?.id ?? null, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(t('param.part'), partSelect(elementPart(el, registry), (p) => p && act.setPart([el.id], p), 'prop-part')));
   out.push(row(t('param.material'), materialSelect(q, registry.valueOf(el.params, 'material') as GlobalId | null, q.defaultMaterial(elementPart(el, registry)), (m) => act.setMaterial([el.id], m), 'prop-material')));
+  out.push(row(t('param.finish'), finishSelect(q, registry.valueOf(el.params, 'finish') as GlobalId | null, (f) => act.setFinish([el.id], f), 'prop-finish')));
   if (r.kind === 'inPlace' && r.forms.some((f) => f.part)) out.push(help(t('help.part.mixed')));
   const derived = q.derived(el, registry);
   const groups: ParamGroup[] = ['constraints', 'dimensions', 'identity'];
   for (const g of groups) {
-    const defs = registry.forClass(el.ifcClass, 'instance', r.kind).filter((d) => d.group === g && d.key !== 'part' && d.key !== 'material'); // 구분과 재료는 위에
+    const defs = registry.forClass(el.ifcClass, 'instance', r.kind).filter((d) => d.group === g && d.key !== 'part' && d.key !== 'material' && d.key !== 'finish'); // 구분과 재료는 위에
     if (!defs.length) continue;
     out.push(sec(t(`group.${g}` as TermKey)));
     for (const d of defs) {
@@ -448,6 +460,8 @@ export function multiProps(els: readonly Element[], q: ModelQuery, registry: Par
   if (!walls) {
     const own = new Set(els.map((e) => registry.valueOf(e.params, 'material') as GlobalId | null));
     out.push(row(t('param.material'), materialSelect(q, own.size === 1 ? [...own][0]! : null, one ? q.defaultMaterial(one) : null, (m) => act.setMaterial(els.map((e) => e.id), m), 'prop-material', own.size > 1)));
+    const fins = new Set(els.map((e) => registry.valueOf(e.params, 'finish') as GlobalId | null));
+    out.push(row(t('param.finish'), finishSelect(q, fins.size === 1 ? [...fins][0]! : null, (f) => act.setFinish(els.map((e) => e.id), f), 'prop-finish', fins.size > 1)));
   }
   els.slice(0, 12).forEach((e, i) => out.push(row(String(i + 1), ro(e.name))));
   if (els.length > 12) out.push(row('…', ro(tf('props.count', { n: els.length - 12 }))));

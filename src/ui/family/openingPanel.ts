@@ -7,7 +7,7 @@ import type { ModelQuery } from '../../model/query';
 import type { ElementType, Family, FamilyCategory, FamilyParam, FamilyValues, ParamValue } from '../../model/types';
 import { h } from '../dom';
 import { fmtS } from '../format';
-import { checkbox, help, levelSelect, materialSelect, numberInput, ro, row, sec, textInput, type PropsActions } from '../propsPanel';
+import { checkbox, finishSelect, help, levelSelect, materialSelect, numberInput, ro, row, sec, textInput, type PropsActions } from '../propsPanel';
 
 export interface OpeningActions {
   setType(ids: GlobalId[], typeId: GlobalId): void;
@@ -44,6 +44,7 @@ export function valueRow(p: FamilyParam, v: ParamValue, q: ModelQuery, act: Pick
   }
   if (p.dataType === 'boolean') return checkbox(label, v === true, set, id);
   if (p.dataType === 'material') return row(label, materialSelect(q, v as GlobalId | null, null, set, id));
+  if (p.dataType === 'finish') return row(label, finishSelect(q, v as GlobalId | null, set, id));
   if (p.dataType === 'text') return row(label, textInput(String(v ?? ''), set, id));
   return row(label, numberInput(Number(v), (n) => (Number.isFinite(n) ? set(n) : act.toast(t('msg.needNumber'))), id));
 }
