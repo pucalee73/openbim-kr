@@ -1,4 +1,4 @@
-// 프로젝트 탐색기 (레빗 "프로젝트 탐색기"): 뷰 목록 — 3D 뷰, 평면도(레벨 높이순). 클릭하면 그 뷰를 연다.
+// 프로젝트 탐색기 (레빗 "프로젝트 탐색기"): 뷰 목록 — 3D 뷰, 투시 뷰, 평면도(레벨 높이순). 클릭하면 그 뷰를 연다.
 import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
@@ -17,7 +17,8 @@ export class ProjectBrowser {
   render(q: ModelQuery, activeViewId: GlobalId | null, linkStatus: (id: GlobalId) => UnderlayStatus): void {
     const views = q.views();
     const groups: { key: string; label: string; items: typeof views }[] = [
-      { key: '3d', label: t('browser.views3d'), items: views.filter((v) => v.viewType === '3d') },
+      { key: '3d', label: t('browser.views3d'), items: views.filter((v) => v.viewType === '3d' && !v.camera) },
+      { key: 'camera', label: t('browser.cameras'), items: views.filter((v) => v.viewType === '3d' && v.camera) },
       { key: 'plan', label: t('browser.plans'), items: views.filter((v) => v.viewType === 'plan') },
       { key: 'elevation', label: t('browser.elevations'), items: views.filter((v) => v.viewType === 'elevation') },
       { key: 'section', label: t('browser.sections'), items: views.filter((v) => v.viewType === 'section') },

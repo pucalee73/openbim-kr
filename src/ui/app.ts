@@ -39,6 +39,7 @@ import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallE
 import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
+import { DEFAULT_LENS, EYE_HEIGHT } from '../geometry/camera';
 import { isColored } from '../model/materials';
 import { openMaterialDialog } from './materialDialog';
 import { openWallTypeDialog } from './wallTypeDialog';
@@ -153,6 +154,9 @@ export class App {
   /** 뷰마다 마지막 카메라 (파일에는 저장하지 않음) */
   private readonly cams = new Map<GlobalId, Cam>();
   private notes!: ViewNotes;
+  private cameraBar!: HTMLElement;
+  /** 화면에 옮겨 놓은 저장된 시점 (뷰와 눈·볼 곳) */
+  private shownCam: { readonly id: GlobalId; readonly key: string } | null = null;
   /** 평면도에서 고른 단면선 */
   private sectionSel: GlobalId | null = null;
   /** 고른 참조 평면 */
@@ -416,6 +420,23 @@ export class App {
         const q = this.store.query();
         return this.activeView()?.viewType === 'plan' ? q.views().filter((v) => v.viewType === 'section') : [];
       },
+      cameras: () => {
+        const v = this.activeView();
+        const q = this.store.query();
+        if (v?.viewType !== 'plan') return [];
+        // 눈이 이 층(다음 레벨 아래)에 있는 것. 맨 아래층에는 그보다 낮은 것도
+        const levels = q.levels();
+        const i = levels.findIndex((l) => l.id === v.levelId);
+        const [lo, hi] = [i > 0 ? levels[i]!.elevation : -Infinity, levels[i + 1]?.elevation ?? Infinity];
+        return q.views().flatMap((x) => (x.viewType === '3d' && x.camera && x.camera.eye[2] >= lo && x.camera.eye[2] < hi ? [{ ...x, camera: x.camera }] : []));
+      },
+      commitCamera: (id, camera) => {
+        const c = this.store.query().get(id, 'view');
+        const now = c?.viewType === '3d' ? c.camera : undefined;
+        const [eye, target] = [camera.eye ?? now?.eye, camera.target ?? now?.target];
+        if (eye && target && Math.hypot(eye[0] - target[0], eye[1] - target[1], eye[2] - target[2]) < 1) return this.toast(t('msg.cameraNear'));
+        this.run({ command: 'view.edit', args: { viewId: id, camera } });
+      },
       levels: () => {
         const r = this.sideRange;
         return r && this.sideFrame() ? { ...r, list: this.store.query().levels() } : null;
@@ -440,6 +461,17 @@ export class App {
         }),
     });
     this.box = new BoxSelect(this.viewport);
+    // 투시 뷰: 저장한 시점에서 움직이면 저장·되돌리기 단추
+    const camButton = (text: string, id: string, run: () => void) => {
+      const b = h('button', { class: 'lv-add', text, 'data-testid': id });
+      b.addEventListener('click', () => (b.blur(), run()));
+      return b;
+    };
+    this.cameraBar = h('div', { class: 'camera-bar', 'data-testid': 'camera-bar' }, camButton(t('camera.save'), 'camera-save', () => this.saveCamera()), camButton(t('camera.back'), 'camera-back', () => ((this.shownCam = null), this.applyCamera(this.activeView()))));
+    this.vpHost.append(this.cameraBar);
+    this.viewport.onCamera(() => this.syncCameraBar());
+    window.addEventListener('keyup', (e) => this.viewport.walkKey(e.key, false));
+    window.addEventListener('blur', () => this.viewport.stopWalking());
     this.store.subscribe(() => {
       const q = this.store.query();
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
@@ -744,6 +776,8 @@ export class App {
     this.store.reset(doc);
     const vw = this.viewport.view;
     this.viewport.stopAnimation();
+    this.viewport.setLens(null);
+    this.shownCam = null;
     vw.theta = HOME_VIEW.theta;
     vw.phi = HOME_VIEW.phi;
     this.viewport.fit();
@@ -762,7 +796,7 @@ export class App {
     const mode = sk ? 'sketch' : ip ? 'inPlace' : 'idle';
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
-    if (this.op?.op === 'section' || this.op?.op === 'elevation') on.push(`view-${this.op.op}`);
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
     if (this.op instanceof OpeningTool) on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
@@ -920,6 +954,7 @@ export class App {
       activeView: this.shownView(),
       openView: this.sectionSel ? () => this.openView(this.sectionSel!) : null,
       deleteView: () => this.deleteView(this.shownView()?.id ?? null),
+      makeCamera: () => this.makeCamera(),
       editView: (change) => {
         const v = this.shownView();
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...change } });
@@ -2461,7 +2496,7 @@ export class App {
     if (!this.viewBefore && cur) {
       const viewId = cur.id;
       if (cur.viewType !== '3d') {
-        const v3 = this.store.query().views().find((v) => v.viewType === '3d');
+        const v3 = this.store.query().views().find((v) => v.viewType === '3d' && !v.camera);
         if (v3) this.openView(v3.id);
       }
       this.viewBefore = { viewId, cam: this.camNow() };
@@ -2914,7 +2949,8 @@ export class App {
         return this.startRefPlane();
       case 'view-section':
       case 'view-elevation':
-        return this.startViewTool(id === 'view-section' ? 'section' : 'elevation');
+      case 'view-camera':
+        return this.startViewTool(id === 'view-section' ? 'section' : id === 'view-camera' ? 'camera' : 'elevation');
       case 'ifc':
         return this.ifcDialog.open();
       case 'sk-undo':
@@ -3007,7 +3043,7 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'refPlane') this.endOp();
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane') this.endOp();
     this.sectionSel = this.refSel = this.underSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
@@ -3015,8 +3051,13 @@ export class App {
       if (level && !this.sketch?.editingId) this.activeLevelId = level.id;
       if (level && this.sketch && !this.sketch.editingId && !this.sketch.setup.form) this.sketch.setWorkLevel(level);
     }
+    this.viewport.stopWalking();
+    this.shownCam = null;
+    const camera = v.viewType === '3d' ? v.camera : undefined;
+    if (!camera) this.viewport.setLens(null);
     const saved = this.cams.get(id);
-    if (saved) {
+    if (camera) this.applyCamera(v); // 투시 뷰는 늘 저장한 시점에서 시작한다
+    else if (saved) {
       vw.theta = saved.theta;
       vw.phi = saved.phi;
       vw.target.copy(saved.target);
@@ -3062,6 +3103,7 @@ export class App {
         this.viewport.updateCamera();
       }
     }
+    this.applyCamera(v);
     this.sideRange = this.measureSide(side);
     // 참조 평면을 보여 줄 범위 (모델 + 레벨)
     this.refRange = null;
@@ -3154,8 +3196,53 @@ export class App {
     if (this.run({ command: 'view.delete', args: { viewId: id } }).ok) this.toast(tf('msg.viewDeleted', { name }));
   }
 
-  /** 단면도·입면도 만들기: 평면도나 3D 뷰에서 두 점 */
-  startViewTool(kind: 'section' | 'elevation'): void {
+  // ───────── 투시 뷰 ─────────
+  /** 열린 뷰의 렌즈를 맞추고, 저장된 눈이나 볼 곳이 바뀌었으면 그리로 옮긴다. 둘러보던 중에 렌즈만 바꾸면 눈은 그대로 */
+  private applyCamera(v: View | undefined): void {
+    const c = v?.viewType === '3d' ? v.camera : undefined;
+    this.viewport.setLens(c ? { lens: c.lens, upright: !!c.upright } : null);
+    if (!v || !c) this.shownCam = null;
+    else {
+      const key = JSON.stringify([c.eye, c.target]);
+      if (this.shownCam?.id !== v.id || this.shownCam.key !== key) {
+        this.shownCam = { id: v.id, key };
+        this.viewport.setEye(c.eye, c.target);
+      }
+    }
+    this.syncCameraBar();
+  }
+
+  private syncCameraBar(): void {
+    const v = this.activeView();
+    const c = v?.viewType === '3d' && this.shownCam?.id === v.id ? v.camera : undefined;
+    let moved = false;
+    if (c) {
+      const now = this.viewport.eyeTarget();
+      moved = [...now.eye, ...now.target].some((x, i) => Math.abs(x - [...c.eye, ...c.target][i]!) > 1);
+    }
+    this.cameraBar.classList.toggle('show', moved);
+  }
+
+  /** 지금 시점을 열린 투시 뷰에 저장 */
+  private saveCamera(): void {
+    const v = this.activeView();
+    if (v?.viewType !== '3d' || !v.camera) return;
+    const at = this.viewport.eyeTarget();
+    if (this.run({ command: 'view.edit', args: { viewId: v.id, camera: at } }).ok) this.toast(t('msg.cameraSaved'));
+  }
+
+  /** 보고 있는 3D 화면을 투시 뷰로 */
+  private makeCamera(): void {
+    const v = this.activeView();
+    if (v?.viewType !== '3d' || v.camera) return;
+    const r = this.run<{ viewId: GlobalId }>({ command: 'view.create', args: { viewType: '3d', camera: { ...this.viewport.eyeTarget(DEFAULT_LENS), lens: DEFAULT_LENS } } });
+    if (!r.ok) return;
+    this.openView(r.result.viewId);
+    this.toast(tf('msg.viewMade', { name: this.store.query().get(r.result.viewId, 'view')!.name }));
+  }
+
+  /** 단면도·입면도·투시 뷰 만들기: 평면도나 3D 뷰에서 두 점 */
+  startViewTool(kind: 'section' | 'elevation' | 'camera'): void {
     if (this.sketch || this.inPlace) return;
     if (this.sideFrame()) return this.toast(t('msg.viewToolPlan'));
     this.endOp();
@@ -3172,7 +3259,7 @@ export class App {
         commit: (T) => {
           if (T.kind !== 'mirror') return false;
           const line: [Point2, Point2] = [T.a, T.b];
-          const args = kind === 'section' ? { viewType: kind, line, depth: this.depthFor(line) } : { viewType: kind, angle: lookAngle(line) };
+          const args = kind === 'section' ? { viewType: kind, line, depth: this.depthFor(line) } : kind === 'camera' ? { viewType: '3d', camera: { eye: [...T.a, z + EYE_HEIGHT], target: [...T.b, z + EYE_HEIGHT] } } : { viewType: kind, angle: lookAngle(line) };
           const r = this.run<{ viewId: GlobalId }>({ command: 'view.create', args });
           if (r.ok) made = r.result.viewId;
           return r.ok;
@@ -3381,6 +3468,11 @@ export class App {
       e.preventDefault();
       return;
     }
+    // 투시 뷰에서 걷기
+    if (!mod && !e.altKey && this.viewport.walkKey(e.key, true, e.shiftKey)) {
+      e.preventDefault();
+      return;
+    }
     if (this.sketch) {
       if (this.sketch.keyDown(e)) {
         e.preventDefault();
@@ -3476,7 +3568,7 @@ const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk
 /** 벽의 레이어마다 화면 형상 */
 const bandShapes = (w: WallPlan, z: number, height: number): ExtrusionShape[] => (wallBands(w) ?? []).map((b) => ({ loop: profileToLoop(b.profile), holes: [], baseZ: z, height }));
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.refPlane' | 'op.calibrate' | 'op.floorSlope' | 'op.floorFold' | 'op.floorPoint'> = { floorSlope: 'op.floorSlope', floorFold: 'op.floorFold', floorPoint: 'op.floorPoint', calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.camera' | 'op.refPlane' | 'op.calibrate' | 'op.floorSlope' | 'op.floorFold' | 'op.floorPoint'> = { floorSlope: 'op.floorSlope', floorFold: 'op.floorFold', floorPoint: 'op.floorPoint', calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', camera: 'op.camera', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 /** 망가진 초안이면 빈 목록 */
 const linkedFilesSafe = (doc: ModelDoc): string[] => (doc?.entities ? linkedFiles(doc) : []);

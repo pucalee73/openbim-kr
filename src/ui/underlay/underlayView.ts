@@ -320,8 +320,9 @@ export class UnderlayView {
   /** 마우스에서 60 px 안의 모든 모서리. 마우스가 한 번 움직일 때 여러 도구가 부르므로 같은 자리면 다시 쓴다 */
   private scan(m: { x: number; y: number }): { it: Item; i: number; d: number }[] {
     const px = 60;
+    if (this.vp.isPerspective) return []; // 아래 셈은 직교 투영에서만 맞다. 투시 뷰에서는 밑그림에 스냅하지 않는다
     const cam = this.vp.camera;
-    const key = [m.x, m.y, this.version, this.vp.width, this.vp.height, ...cam.matrixWorld.elements, cam.top, cam.right].join();
+    const key = [m.x, m.y, this.version, this.vp.width, this.vp.height, ...cam.matrixWorld.elements, ...cam.projectionMatrix.elements].join();
     if (this.scanned?.key === key) return this.scanned.found;
     const found: { it: Item; i: number; d: number }[] = [];
     const { camera } = this.vp;
@@ -496,6 +497,7 @@ export class UnderlayView {
       };
       for (const x of it.g!.texts) {
         if (!it.on[x.layer]) continue;
+        if (vp.isPerspective && M.elements[3]! * x.p[0] + M.elements[7]! * x.p[1] + M.elements[11]! * x.p[2] + M.elements[15]! < 1) continue; // 눈 뒤
         const o = scr(x.p, null, 0);
         const v = scr(x.p, x.v, x.h);
         const hp = Math.hypot(v[0] - o[0], v[1] - o[1]);

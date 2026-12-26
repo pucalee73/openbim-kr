@@ -1,4 +1,5 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
+import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { transformForm } from '../model/forms';
 import { tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
@@ -14,7 +15,7 @@ import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
-import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Finish, Material, WallLayer, WallLine } from '../model/types';
+import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
 import { isFamily, onLine } from '../model/family';
 import { FAMILY_COMMANDS, withHosted } from './families';
@@ -1023,9 +1024,31 @@ export const refPlaneDelete = defineCommand<{ refPlaneId: GlobalId }, null>({
   },
 });
 
+/** 투시 카메라. 고칠 때는 넣은 것만 바뀐다 */
+export interface CameraArgs {
+  /** 눈의 자리 (절대 좌표 mm) */
+  eye?: Point3;
+  /** 화면 가운데에 오는 점 */
+  target?: Point3;
+  /** 렌즈 (mm, 기본 28) */
+  lens?: number;
+  /** 수직선 세우기 */
+  upright?: boolean;
+}
+const cameraSchema: JsonSchema = { type: 'object', properties: { eye: point3, target: point3, lens: { type: 'number', minimum: LENS_RANGE[0], maximum: LENS_RANGE[1] }, upright: { type: 'boolean' } }, minProperties: 1, additionalProperties: false };
+function withCamera(old: ViewCamera | undefined, args: CameraArgs): ViewCamera {
+  const [eye, target] = [args.eye ?? old?.eye, args.target ?? old?.target];
+  if (!eye || !target) throw new CommandError('view.camera', '투시 뷰에는 camera의 eye와 target이 있어야 함');
+  const at = (p: Point3): Point3 => [roundInput(p[0]), roundInput(p[1]), roundInput(p[2])];
+  if (Math.hypot(...eye.map((e, i) => e - target[i]!)) < 1) throw new CommandError('view.camera', '눈과 볼 곳이 너무 가까움');
+  return { eye: at(eye), target: at(target), lens: roundInput(args.lens ?? old?.lens ?? DEFAULT_LENS), ...((args.upright ?? old?.upright) ? { upright: true as const } : {}) };
+}
+
 export interface ViewCreateArgs {
-  viewType: 'section' | 'elevation';
-  /** 빼면 자리(단면도)나 방향(입면도)으로 짓는다 */
+  viewType: 'section' | 'elevation' | '3d';
+  /** 투시 뷰(3d) */
+  camera?: CameraArgs;
+  /** 빼면 자리(단면도)나 방향(입면도), 층(투시 뷰)으로 짓는다 */
   name?: string;
   /** 단면도: 화면 왼쪽 끝 → 오른쪽 끝. 이 방향의 왼쪽(위에서 볼 때)을 바라본다 */
   line?: [Point2, Point2];
@@ -1039,10 +1062,10 @@ export const viewCreate = defineCommand<ViewCreateArgs, { viewId: GlobalId }>({
   name: 'view.create',
   termKey: 'command.view.create',
   description:
-    '단면도·입면도를 만든다. 단면도(section): line([[x,y],[x,y]] 화면 왼쪽 끝 → 오른쪽 끝, 진행 방향의 왼쪽을 바라봄. 예: [[0,1000],[5000,1000]]은 +Y를 봄)과 depth(뷰 깊이 mm, 기본 10000). 입면도(elevation): angle(바라보는 방향, 도, 90 = 정면도). 이름을 빼면 자리나 방향으로 짓는다.',
+    '단면도·입면도·투시 뷰를 만든다. 투시 뷰(3d): camera({ eye 눈의 자리 [x,y,z], target 화면 가운데에 올 점 [x,y,z], lens 렌즈 mm(기본 28, 작을수록 넓게), upright 수직선 세우기 }). 사람 눈높이는 바닥에서 1600. 단면도(section): line([[x,y],[x,y]] 화면 왼쪽 끝 → 오른쪽 끝, 진행 방향의 왼쪽을 바라봄. 예: [[0,1000],[5000,1000]]은 +Y를 봄)과 depth(뷰 깊이 mm, 기본 10000). 입면도(elevation): angle(바라보는 방향, 도, 90 = 정면도). 이름을 빼면 자리나 방향으로 짓는다.',
   argsSchema: {
     type: 'object',
-    properties: { viewType: { enum: ['section', 'elevation'] }, name: nonBlank, line: twoPoints, depth: { type: 'number' }, angle: { type: 'number' } },
+    properties: { viewType: { enum: ['section', 'elevation', '3d'] }, name: nonBlank, camera: cameraSchema, line: twoPoints, depth: { type: 'number' }, angle: { type: 'number' } },
     required: ['viewType'],
     additionalProperties: false,
   },
@@ -1053,7 +1076,15 @@ export const viewCreate = defineCommand<ViewCreateArgs, { viewId: GlobalId }>({
     if (given && taken(given)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${given}`);
     // 지은 이름이 겹치면 GlobalId 앞부분을 붙인다 (순번을 만들지 않음)
     const named = (base: string) => given ?? (taken(base) ? `${base} · ${id.slice(0, 4)}` : base);
-    if (args.viewType === 'section') {
+    if (args.viewType !== '3d' && args.camera) throw new CommandError('view.wrongType', 'camera는 투시 뷰(3d)에만');
+    if (args.viewType === '3d') {
+      if (!args.camera || args.line || args.angle !== undefined || args.depth !== undefined) throw new CommandError('view.wrongType', '투시 뷰에는 camera만');
+      const camera = withCamera(undefined, args.camera);
+      // 눈이 있는 층의 이름으로
+      const levels = tx.query().levels();
+      const level = levels.filter((l) => l.elevation <= camera.eye[2]).at(-1) ?? levels[0];
+      tx.add({ kind: 'view', viewType: '3d', id, name: named(tf('view.cameraName', { level: level?.name ?? '' })), camera });
+    } else if (args.viewType === 'section') {
       if (!args.line || args.angle !== undefined) throw new CommandError('view.wrongType', '단면도에는 line이 있어야 하고 angle은 쓰지 않음');
       const line = roundLine(args.line);
       tx.add({ kind: 'view', viewType: 'section', id, name: named(defaultSectionName(line)), line, depth: roundInput(args.depth ?? 10_000) });
@@ -1069,12 +1100,12 @@ export const viewCreate = defineCommand<ViewCreateArgs, { viewId: GlobalId }>({
 export const viewDelete = defineCommand<{ viewId: GlobalId }, null>({
   name: 'view.delete',
   termKey: 'command.view.delete',
-  description: '단면도·입면도를 지운다. 3D 뷰와 레벨 평면도는 지우지 않는다(평면도는 레벨을 지우면 함께 지워짐).',
+  description: '단면도·입면도·투시 뷰를 지운다. 3D 뷰와 레벨 평면도는 지우지 않는다(평면도는 레벨을 지우면 함께 지워짐).',
   argsSchema: { type: 'object', properties: { viewId: globalId }, required: ['viewId'], additionalProperties: false },
   run(args, { tx }) {
     const v = tx.get(args.viewId, 'view');
     if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    if (v.viewType !== 'section' && v.viewType !== 'elevation') throw new CommandError('view.cannotDelete', '3D 뷰와 평면도는 지울 수 없음');
+    if (v.viewType !== 'section' && v.viewType !== 'elevation' && !(v.viewType === '3d' && v.camera)) throw new CommandError('view.cannotDelete', '3D 뷰와 평면도는 지울 수 없음');
     tx.remove(v.id);
     return null;
   },
@@ -1089,6 +1120,8 @@ export interface ViewEditArgs {
   viewDepth?: number;
   /** 3D 뷰: 단면 상자 범위, null이면 끔 */
   sectionBox?: { min: [number, number, number]; max: [number, number, number] } | null;
+  /** 투시 뷰: 바꿀 것만 */
+  camera?: CameraArgs;
   /** 단면도: 단면선 [왼쪽 끝, 오른쪽 끝]. 두 점을 바꾸면 반대쪽을 본다 */
   line?: [Point2, Point2];
   /** 단면도: 뷰 깊이 (mm, 단면선에서) */
@@ -1117,7 +1150,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구조·마감 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(구조·마감 필터 — structure 구조, interior 내부마감, exterior 외부마감, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1126,6 +1159,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       cutHeight: { type: 'number' },
       viewDepth: { type: 'number' },
       sectionBox: { oneOf: [{ type: 'null' }, { type: 'object', properties: { min: point3, max: point3 }, required: ['min', 'max'], additionalProperties: false }] },
+      camera: cameraSchema,
       line: twoPoints,
       depth: { type: 'number' },
       angle: { type: 'number' },
@@ -1144,8 +1178,8 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
-    const allowed: Record<typeof v.viewType, readonly string[]> = { plan: ['cutHeight', 'viewDepth'], '3d': ['sectionBox'], section: ['line', 'depth'], elevation: ['angle'] };
-    const extra = (['sectionBox', 'cutHeight', 'viewDepth', 'line', 'depth', 'angle'] as const).find((k) => args[k] !== undefined && !allowed[v.viewType].includes(k));
+    const allowed: Record<typeof v.viewType, readonly string[]> = { plan: ['cutHeight', 'viewDepth'], '3d': v.viewType === '3d' && v.camera ? ['sectionBox', 'camera'] : ['sectionBox'], section: ['line', 'depth'], elevation: ['angle'] };
+    const extra = (['camera', 'sectionBox', 'cutHeight', 'viewDepth', 'line', 'depth', 'angle'] as const).find((k) => args[k] !== undefined && !allowed[v.viewType].includes(k));
     if (extra) throw new CommandError(extra === 'sectionBox' ? 'view.notThreeD' : extra === 'cutHeight' || extra === 'viewDepth' ? 'view.notPlan' : 'view.wrongType', `이 종류의 뷰(${v.viewType})에는 없는 속성: ${extra}`);
     if (v.viewType === 'section') {
       tx.put({ ...v, name, line: args.line ? roundLine(args.line) : v.line, depth: args.depth === undefined ? v.depth : roundInput(args.depth) });
@@ -1159,7 +1193,8 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
         viewDepth: args.viewDepth === undefined ? v.viewDepth : roundInput(args.viewDepth),
       });
     } else {
-      const { sectionBox: _drop, ...rest } = v;
+      const { sectionBox: _drop, ...keep } = v;
+      const rest = args.camera ? { ...keep, camera: withCamera(v.camera, args.camera) } : keep;
       const box = args.sectionBox === undefined ? v.sectionBox : args.sectionBox;
       tx.put(
         box

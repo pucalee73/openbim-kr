@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 13 },
+    "version": { "const": 14 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -113,6 +113,13 @@
           "if": { "properties": { "viewType": { "const": "3d" } } },
           "then": {
             "properties": {
+              "camera": {
+                "type": "object",
+                "description": "투시 카메라 (있으면 투시 뷰, 결정사항 2026-12-26 (10))",
+                "required": ["eye", "target", "lens"],
+                "additionalProperties": false,
+                "properties": { "eye": { "$ref": "#/$defs/point3" }, "target": { "$ref": "#/$defs/point3" }, "lens": { "type": "number" }, "upright": { "const": true } }
+              },
               "sectionBox": {
                 "type": "object",
                 "required": ["min", "max"],
