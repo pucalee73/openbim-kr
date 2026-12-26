@@ -69,6 +69,15 @@ import { UnderlayView, type UnderlayStatus } from './underlay/underlayView';
 import { defaultBase } from '../underlay/place';
 import { UnderlayError, type UnderlayGeometry } from '../underlay/types';
 import { FacePicker } from './facePicker';
+import { ObfError, OBF_EXT, packFamily, unpackFamily } from '../io/familyFile';
+import { Families, isFamily, pointOnLine, type FamilyElement } from '../model/family';
+import type { FamilyCategory } from '../model/types';
+import { FamilyEditor } from './family/familyEditor';
+import { openFamilyDialog } from './family/familyDialog';
+import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions, type OpeningSettings } from './family/openingPanel';
+import { gapLabels, OpeningTool } from './family/openingTool';
+import { OpeningSymbols } from './family/shapeLines';
+import { pickFile } from './pickFile';
 import { PartBar } from './partBar';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
@@ -79,7 +88,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', WN: 'window', DR: 'door', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -193,7 +202,10 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | null = null;
+  /** 패밀리 편집기 (처음 열 때 만든다) */
+  familyEditor: FamilyEditor | null = null;
+  private symbols!: OpeningSymbols;
   readonly opOptions: TransformOptions = { mirrorCopy: true, multiple: false, rotateCopy: false, detach: false };
   private box!: BoxSelect;
   ortho = true;
@@ -282,6 +294,7 @@ export class App {
       if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
     });
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
+    this.symbols = new OpeningSymbols(this.viewport);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
     this.under.onChange = (id) => {
       if (this.under.status(id) === 'failed') this.toast(tf('underlay.msg.failed', { name: this.store.query().get(id, 'underlay')?.name ?? '' }));
@@ -445,7 +458,7 @@ export class App {
     window.addEventListener('keydown', (e) => this.onKey(e));
     // 저장 안 한 변경이 있으면 탭을 닫거나 새로고침할 때 브라우저가 묻는다
     window.addEventListener('beforeunload', (e) => {
-      if (this.dirty || this.sketch || this.inPlace) e.preventDefault();
+      if (this.dirty || this.sketch || this.inPlace || this.familyEditor?.changed) e.preventDefault();
     });
     this.autosave = new Autosave(this.drafts, {
       stamp: () => {
@@ -583,7 +596,8 @@ export class App {
   /** 명령 실행. 실패하면 알림 */
   run<R = unknown>(call: CommandCall): CommandResult<R> {
     const r = this.executor.execute<R>(call);
-    if (!r.ok) this.toast(r.reason === 'invalidModel' ? t(WALL_ERRORS[r.issues.find((i) => i.severity === 'error')?.code ?? ''] ?? 'msg.invalidModel') : r.reason === 'invalidArgs' ? t('msg.invalidArgs') : r.message);
+    const bad = !r.ok && r.reason === 'invalidModel' ? r.issues.find((i) => i.severity === 'error') : undefined;
+    if (!r.ok) this.toast(r.reason === 'invalidModel' ? (/^(family|opening)\./.test(bad?.code ?? '') ? bad!.message : t(WALL_ERRORS[bad?.code ?? ''] ?? 'msg.invalidModel')) : r.reason === 'invalidArgs' ? t('msg.invalidArgs') : r.message);
     return r;
   }
 
@@ -748,6 +762,7 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation') on.push(`view-${this.op.op}`);
+    if (this.op instanceof OpeningTool) on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
@@ -912,6 +927,7 @@ export class App {
       },
       planeZ: this.formJob && 'z' in this.formJob.plane ? this.formJob.plane.z : null,
     };
+    if (this.op instanceof OpeningTool) return this.props.replaceChildren(...openingPlaceProps(this.opening, this.op.op, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
     const walls = this.selectedWalls();
@@ -933,10 +949,12 @@ export class App {
         ? wallProps(el, q, this.registry, act, this.wallActions, simpleSolid(el, this.registry, q))
         : isFloor(el)
         ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q), this.floorEditing === el.id)
+        : isFamily(el)
+        ? openingProps(el, q, this.registry, act, this.openingActions)
         : el
         ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry, q))
         : this.selection.length > 1
-          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : [])
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : picked.every(isFamily) ? openingMultiRows(picked as FamilyElement[], q, this.openingActions) : [])
           : projectProps(q, act);
     if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
@@ -1039,6 +1057,7 @@ export class App {
   }
 
   private updateGrips(): void {
+    this.showGaps();
     // 단면 상자 그립: 상자를 골랐을 때만 (레빗처럼)
     const sb = this.sectionBox;
     this.boxGrips.show(sb.enabled && sb.selected && !this.sketch && !this.op ? { id: 'sectionBox' as GlobalId, shape: sb.shape() } : null);
@@ -1199,6 +1218,144 @@ export class App {
     editType: (id) => this.editLayers(id),
   };
 
+  // ───────── 문 · 창 · 패밀리 ─────────
+  private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0 }, faceFlipped: false, handFlipped: false };
+  private startOpening(category: FamilyCategory): void {
+    if (this.sketch || this.inPlace) return;
+    const again = this.op instanceof OpeningTool && this.op.op === category;
+    this.endOp();
+    if (again) return;
+    this.select(null);
+    this.op = new OpeningTool(
+      {
+        vp: this.viewport,
+        registry: this.registry,
+        query: () => this.store.query(),
+        meshes: () => this.modelView.visibleMeshes(),
+        levelId: () => this.activeLevel()?.id ?? null,
+        snapIncrement: () => this.snapInc,
+        settings: this.opening,
+        labels: (specs) => this.overlays.set(specs, null),
+        ghost: (segs) => this.modelView.ghost([], segs),
+        place: (args) => this.run({ command: 'opening.place', args }).ok,
+        toast: (m) => this.toast(m),
+        done: () => this.endOp(),
+        changed: () => {
+          this.hintEl.textContent = this.op?.hint() ?? '';
+        },
+      },
+      category,
+    );
+    this.refresh();
+  }
+
+  private readonly openingActions: OpeningActions = {
+    setType: (ids, typeId) => void (this.run({ command: 'opening.setType', args: { ids, typeId } }).ok || this.renderPropsForce()),
+    setTypeValue: (typeId, key, v) => {
+      if (!this.run({ command: 'familyType.edit', args: { typeId, values: { [key]: v } } }).ok) this.renderPropsForce();
+      this.op?.redraw();
+    },
+    newType: (typeId, ids) => {
+      const q = this.store.query();
+      const type = q.get(typeId, 'type')!;
+      let name = tf('wallType.copyName', { name: type.name });
+      while (q.familyTypes(type.family!).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+      const r = this.run<{ typeId: GlobalId }>({ command: 'familyType.create', args: { familyId: type.family!, name, values: type.values ?? {} } });
+      if (!r.ok) return;
+      if (ids.length) this.run({ command: 'opening.setType', args: { ids, typeId: r.result.typeId } });
+      else if (this.op instanceof OpeningTool) this.opening.type[this.op.op] = r.result.typeId;
+      this.refresh();
+    },
+    edit: (elementId, change) => void (this.run({ command: 'opening.edit', args: { elementId, ...change } }).ok || this.renderPropsForce()),
+    editFamily: (familyId, typeId) => this.editFamily(familyId, typeId),
+  };
+
+  /** 고른 문·창 하나: 벽 끝에서의 거리. 눌러서 고친다 */
+  private gapsShown = false;
+  private showGaps(): void {
+    const q = this.store.query();
+    const el = !this.op && !this.sketch && !this.inPlace && this.selected ? q.get(this.selected, 'element') : undefined;
+    const all = Families.of(q, this.registry);
+    const shape = isFamily(el) && this.modelView.isShown(el.id) ? all.shape(el) : null;
+    if (!isFamily(el) || !shape) {
+      if (this.gapsShown) this.overlays.set([], null);
+      this.gapsShown = false;
+      return;
+    }
+    this.gapsShown = true;
+    const f = all.frame(el)!;
+    const wall = all.host(el.id)!;
+    this.overlays.set(gapLabels(f, wall, shape.width, q.baseZ(el, this.registry), (side, at) => {
+      const now = side === 'a' ? f.s - shape.width / 2 : f.length - f.s - shape.width / 2;
+      this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(roundTo(now, 0)), t('opening.gap.title'), (str) => {
+        const v = Number(str.trim());
+        if (!str.trim() || !Number.isFinite(v)) return this.toast(t('msg.needNumber'));
+        const s = side === 'a' ? v + shape.width / 2 : f.length - v - shape.width / 2;
+        this.run({ command: 'opening.edit', args: { elementId: el.id, at: pointOnLine(wall.recipe.line, s) } });
+      });
+    }), null);
+  }
+
+  /** 패밀리 편집기 열기. copyName이 있으면 본떠 새로 만든다 */
+  editFamily(familyId: GlobalId, typeId: GlobalId | null = null, copyName?: string): void {
+    if (this.sketch || this.inPlace) return;
+    this.endOp();
+    this.familyEditor ??= new FamilyEditor({
+      root: this.vpHost.parentElement!,
+      kernel: this.kernel,
+      registry: this.registry,
+      query: () => this.store.query(),
+      finish: (args) => {
+        const r = this.executor.execute({ command: 'family.save', args });
+        if (!r.ok) this.familyEditor!.say(r.reason === 'invalidModel' ? (r.issues.find((i) => i.severity === 'error')?.message ?? r.message) : r.message, true);
+        else this.toast(tf('msg.family.saved', { name: args.family.name }));
+        return r.ok;
+      },
+      closed: () => this.refresh(),
+    });
+    this.familyEditor.open(familyId, typeId, copyName);
+  }
+
+  private openFamilies(): void {
+    const free = (id: GlobalId) => {
+      const q = this.store.query();
+      const f = q.get(id, 'family')!;
+      let name = tf('wallType.copyName', { name: f.name });
+      while (q.families(f.category).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+      return name;
+    };
+    openFamilyDialog(this.vpHost.parentElement!, {
+      query: () => this.store.query(),
+      edit: (id) => this.editFamily(id),
+      copy: (id) => this.editFamily(id, null, free(id)),
+      save: (id) => {
+        const q = this.store.query();
+        const url = URL.createObjectURL(new Blob([packFamily(q, id)], { type: 'application/json' }));
+        h('a', { href: url, download: `${safeName(q.get(id, 'family')!.name)}${OBF_EXT}` }).click();
+        setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      },
+      load: async () => {
+        const f = await pickFile(OBF_EXT, 'family-file');
+        return !!f && this.loadFamily(await f.text());
+      },
+      remove: (familyId) => this.run({ command: 'family.delete', args: { familyId } }).ok,
+    });
+  }
+
+  /** 패밀리 파일 불러오기. 전에 같은 파일에서 온 것이 있으면 새 내용으로 바꾼다 */
+  loadFamily(text: string): boolean {
+    try {
+      const { args, replaced } = unpackFamily(text, this.store.query(), (name) => tf('wallType.copyName', { name }));
+      if (!this.run({ command: 'family.save', args }).ok) return false;
+      this.toast(tf(replaced ? 'msg.family.updated' : 'msg.family.loaded', { name: args.family.name }));
+      return true;
+    } catch (e) {
+      if (!(e instanceof ObfError)) throw e;
+      this.toast(t(`msg.family.${e.code}`));
+      return false;
+    }
+  }
+
   // ───────── 바닥 ─────────
   /** 새 바닥에 쓸 유형 (마지막에 고른 것) */
   private floorType: GlobalId | null = null;
@@ -1352,6 +1509,8 @@ export class App {
     const q = this.store.query();
     const el = editId ? q.get(editId, 'element') : undefined;
     if (el?.recipe.kind === 'inPlace') return this.enterInPlace(el.id);
+    const type0 = isFamily(el) ? q.typeOf(el.id) : undefined;
+    if (type0?.family) return this.editFamily(type0.family, type0.id);
     if (isWall(el)) return this.toast(t('msg.wallNoSketch'));
     const floor = newFloor || isFloor(el);
     if (floor && this.sideFrame()) return this.toast(t('msg.floorPlanOnly'));
@@ -2679,6 +2838,11 @@ export class App {
         return this.startWall();
       case 'floor':
         return this.startFloor();
+      case 'window':
+      case 'door':
+        return this.startOpening(id);
+      case 'family':
+        return this.openFamilies();
       case 'materials':
         return this.openMaterials();
       case 'inPlace':
@@ -2904,6 +3068,7 @@ export class App {
     this.viewport.setAxesVisible(!side);
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
+    this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null);
   }
 
@@ -3244,6 +3409,12 @@ export class App {
         e.preventDefault();
         return this.wallActions.flip([...this.selection]);
       }
+      const opening = this.selected ? this.store.query().get(this.selected, 'element') : undefined;
+      if (e.key === ' ' && isFamily(opening)) {
+        e.preventDefault();
+        const { handFlipped: hand, faceFlipped: face } = opening.recipe;
+        return this.openingActions.edit(opening.id, { handFlipped: !hand, ...(hand ? { faceFlipped: !face } : {}) });
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.underSel) return this.deleteUnderlay();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
@@ -3266,6 +3437,7 @@ export class App {
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);
       else if (cmd === 'wall') this.startWall();
       else if (cmd === 'floor') this.startFloor();
+      else if (cmd === 'window' || cmd === 'door') this.startOpening(cmd);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();

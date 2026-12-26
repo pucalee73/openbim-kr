@@ -2,6 +2,7 @@
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
+import { CLASS_OF, familyMaterials, familyProblem, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
@@ -42,6 +43,7 @@ const ALLOWED_PAIRS: Record<RelationType, ReadonlyArray<readonly [EntityKind, En
   contains: [['level', 'element']],
   definesByType: [['type', 'element']],
   joins: [['element', 'element']],
+  hosts: [['element', 'element']],
 };
 
 export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue[] {
@@ -90,6 +92,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       continue;
     }
     if (r.relType === 'joins' && !((isWall(a as Element) || isFloor(a as Element)) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 벽과 벽, 바닥과 벽 사이에만', r.id);
+    if (r.relType === 'hosts' && !(isWall(a as Element) && (b as Element).recipe?.kind === 'family')) err('host.wall', '문·창은 벽에만 붙는다', r.id);
     if (r.relType === 'definesByType') {
       const type = a as ElementType;
       const element = b as Element;
@@ -147,11 +150,16 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const m of q.all('material')) {
     if (materialNames.has(m.name)) err('material.nameTaken', `같은 이름의 재료: ${m.name}`, m.id);
     materialNames.add(m.name);
+    if (m.transparency !== undefined && !(m.transparency > 0 && m.transparency <= 100)) err('material.transparency', '투명도는 0보다 크고 100까지', m.id);
     if (!Number.isFinite(m.cutWeight) || !(m.cutWeight > 0)) err('material.cutWeight', '선 굵기가 0보다 커야 함', m.id);
   }
   for (const [part, id] of Object.entries(projects[0]?.defaultMaterials ?? {})) if (!q.get(id!, 'material')) err('material.missing', `${part}의 기본 재료가 없음: ${id}`, projects[0]!.id);
   for (const el of q.all('element')) {
     const used = [el.params?.material, ...(el.recipe?.kind === 'inPlace' && Array.isArray(el.recipe.forms) ? el.recipe.forms.map((f) => f.material) : [])];
+    if (el.recipe?.kind === 'family') {
+      const f = q.get(q.typeOf(el.id)?.family ?? '', 'family');
+      if (f) used.push(...Object.entries(el.recipe.values ?? {}).flatMap(([k, v]) => (f.params.some((p) => p.key === k && p.dataType === 'material') ? [v] : [])));
+    }
     for (const id of used) if (id && !q.get(String(id), 'material')) err('material.missing', `없는 재료: ${String(id)}`, el.id);
   }
 
@@ -184,18 +192,33 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (!q.typeOf(el.id)?.layers) err('floor.type', '바닥 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
       if (!issues.some((i) => i.severity === 'error')) checkShape(el as FloorElement, q, err);
+    } else if (el.recipe?.kind === 'family') {
+      if (q.relatingOf('hosts', el.id).length !== 1) err('family.host', '문·창은 벽 하나에 붙어 있어야 함', el.id);
     } else checkRecipe(el, err);
+  }
+  const familyNames = new Set<string>();
+  for (const f of q.all('family')) {
+    const key = `${f.category}|${f.name}`;
+    if (familyNames.has(key)) err('family.nameTaken', `같은 이름의 패밀리: ${f.name}`, f.id);
+    familyNames.add(key);
+    const bad = familyProblem(f);
+    if (bad) err('family.invalid', `${f.name} - ${bad}`, f.id);
+    for (const m of familyMaterials(f)) if (!q.get(m, 'material')) err('material.missing', `없는 재료: ${m}`, f.id);
   }
   const wallTypeNames = new Set<string>();
   for (const type of q.all('type')) {
     checkParams(type.params, type.ifcClass, 'type', type.id, registry, err);
     if (type.ifcClass !== 'IfcBuildingElementProxyType') {
-      const key = `${type.ifcClass}|${type.name}`;
+      const key = `${type.ifcClass}|${type.family ?? ''}|${type.name}`;
       if (wallTypeNames.has(key)) err('type.nameTaken', `같은 이름의 유형: ${type.name}`, type.id);
       wallTypeNames.add(key);
-      checkLayers(type, q, err);
+      if (type.ifcClass === 'IfcWindowType' || type.ifcClass === 'IfcDoorType') checkFamilyType(type, q, err);
+      else checkLayers(type, q, err);
     } else if (type.layers) err('type.layers', '레이어는 벽·바닥 유형에만', type.id);
   }
+
+  // 문·창을 실제로 만들어 본다. 다른 곳이 틀렸으면 그것부터
+  if (!issues.some((i) => i.severity === 'error')) for (const el of q.all('element')) if (el.recipe.kind === 'family') checkOpening(el as FamilyElement, q, registry, err);
 
   return issues;
 }
@@ -205,6 +228,41 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 }
 
 type Err = (code: string, message: string, id?: string) => void;
+
+/** 문·창 유형: 패밀리가 있고, 값이 맞고, 벽이 없어도 만들어진다 */
+function checkFamilyType(type: ElementType, q: ModelQuery, err: Err) {
+  const f = q.get(type.family ?? '', 'family');
+  if (!f) return err('family.missing', `유형의 패밀리가 없음: ${type.name}`, type.id);
+  if (type.layers || type.ifcClass !== `${CLASS_OF[f.category]}Type`) return err('family.typeClass', '문·창 유형의 클래스가 패밀리와 다름', type.id);
+  if (familyProblem(f)) return; // 패밀리에서 이미 알렸다
+  const bad = valuesProblem(f, type.values ?? {}, 'type');
+  if (bad) return err('family.values', `${f.name} ${type.name} - ${bad}`, type.id);
+  for (const m of familyMaterials(f, type.values)) if (!q.get(m, 'material')) return err('material.missing', `없는 재료: ${m}`, type.id);
+  try {
+    buildFamily(f, type.values ?? {}, {}, sampleFrame());
+  } catch (e) {
+    if (!(e instanceof FamilyError)) throw e;
+    err('family.build', `${f.name} ${type.name} - ${e.message}`, type.id);
+  }
+}
+
+/** 벽에 놓은 문·창: 값, 그 벽에서의 형상, 벽 길이 안에 드는가 */
+function checkOpening(el: FamilyElement, q: ModelQuery, registry: ParameterRegistry, err: Err) {
+  const f = q.get(q.typeOf(el.id)?.family ?? '', 'family');
+  if (!f) return err('family.type', '문·창의 유형이 지정되지 않음', el.id);
+  if (!el.recipe.at.every(Number.isFinite)) return err('family.at', '문·창의 자리가 유한한 숫자가 아님', el.id);
+  const bad = valuesProblem(f, el.recipe.values ?? {}, 'instance');
+  if (bad) return err('family.values', `${f.name} - ${bad}`, el.id);
+  const all = Families.of(q, registry);
+  try {
+    const { width } = all.build(el);
+    const { s, length } = all.frame(el)!;
+    if (s - width / 2 < -0.02 || s + width / 2 > length + 0.02) err('opening.outside', `${el.name}(폭 ${width})이 벽의 끝을 벗어남`, el.id);
+  } catch (e) {
+    if (!(e instanceof FamilyError)) throw e;
+    err('family.build', `${f.name} - ${e.message}`, el.id);
+  }
+}
 
 /** 바닥의 경사와 높이 점 */
 function checkShape(el: FloorElement, q: ModelQuery, err: Err) {

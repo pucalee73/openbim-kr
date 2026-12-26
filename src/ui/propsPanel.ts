@@ -16,6 +16,7 @@ import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
 import type { EdgePicker } from './edgePicker';
+import type { OpeningTool } from './family/openingTool';
 import type { FacePicker } from './facePicker';
 import { refPlaneToWork } from '../geometry/workPlane';
 import type { Path3DTool } from './path3dTool';
@@ -440,7 +441,7 @@ export function multiProps(els: readonly Element[], q: ModelQuery, registry: Par
   out.push(row(t('props.elementCount'), ro(tf('props.count', { n: els.length })), 'prop-selection-count'));
   out.push(...extra);
   // 벽과 바닥의 구성은 유형의 레이어마다 정하므로 섞이면 보이지 않는다
-  const walls = els.some((e) => isLayered(e));
+  const walls = els.some((e) => isLayered(e) || e.recipe.kind === 'family');
   const parts = new Set(els.map((e) => elementPart(e, registry)));
   const one = parts.size === 1 ? [...parts][0]! : null;
   if (!walls) out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
@@ -499,7 +500,7 @@ function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () 
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'move') out.push(checkbox(t('op.opt.detach'), opt.detach, (v) => ((opt.detach = v), changed()), 'opt-detach'));
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));

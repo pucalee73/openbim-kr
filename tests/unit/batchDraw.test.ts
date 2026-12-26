@@ -42,6 +42,23 @@ describe('묶어 그리기', () => {
     expect(tris(d)).toBe(0);
   });
 
+  it('투명한 재료의 삼각형만 따로, 투명도가 바뀌면 다시 나눈다', () => {
+    let t = 70;
+    const d = new BatchDraw(new THREE.Scene(), false, (m) => (m === '유리' ? t : 0));
+    const m = box(0);
+    m.geometry.userData.cuts = [{ material: '틀', start: 0, count: 24 }, { material: '유리', start: 24, count: 12 }];
+    d.set('a', m, false);
+    d.set('b', box(500), false);
+    const count = () => d.faceMeshes().map((x) => x.geometry.getIndex()!.count);
+    expect(count()).toEqual([24 + 36, 12]);
+    const color = d.faceMeshes()[1]!.geometry.getAttribute('color');
+    expect(color.itemSize).toBe(4);
+    expect(color.getW(d.faceMeshes()[1]!.geometry.getIndex()!.getX(0))).toBeCloseTo(0.3, 3);
+    t = 0;
+    d.refresh();
+    expect(count()).toEqual([72]);
+  });
+
   it('메시의 Z 위치와 고른 색이 정점에 들어간다', () => {
     const d = new BatchDraw(new THREE.Scene());
     d.set('a', box(0, 3000), false);

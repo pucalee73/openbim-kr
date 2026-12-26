@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 11;
+export const MODEL_VERSION = 12;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -42,6 +42,8 @@ export interface Material extends EntityBase {
   readonly ifcClass: 'IfcMaterial';
   /** 잘린 면 외곽선 굵기 (출력 mm) */
   readonly cutWeight: number;
+  /** 투명도 (%, 0보다 크고 100까지). 없으면 불투명. 화면의 3D·입면·단면과 IFC에 */
+  readonly transparency?: number;
 }
 
 export interface Site extends EntityBase {
@@ -243,11 +245,89 @@ export interface InPlaceRecipe {
   readonly forms: readonly InPlaceForm[];
 }
 
-export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe;
+// ───────── 패밀리 (문·창) — 결정사항 2026-12-26 (6), src/model/family.ts ─────────
+/** 숫자 또는 수식("W/2 - 틀폭"). 수식은 src/model/expr.ts */
+export type Expr = number | string;
+export type FamilyCategory = 'window' | 'door';
+export const FAMILY_DATA_TYPES = ['length', 'number', 'boolean', 'text', 'material'] as const;
+export type FamilyDataType = (typeof FAMILY_DATA_TYPES)[number];
+
+/** 패밀리 파라미터. 값은 유형마다(type) 또는 놓은 것마다(instance) 다르게 준다 */
+export interface FamilyParam {
+  /** 수식에서 쓰는 이름. 폭은 W, 높이는 H (벽을 뚫는 크기) */
+  readonly key: string;
+  /** 화면 이름 */
+  readonly name: string;
+  readonly dataType: FamilyDataType;
+  readonly scope: 'type' | 'instance';
+  /** 정하지 않았을 때의 값. 재료는 재료 GlobalId */
+  readonly value: ParamValue;
+  /** 있으면 값 대신 이 수식의 결과 (유형이나 인스턴스에서 바꿀 수 없음) */
+  readonly formula?: string;
+}
+
+/** 닫힌 선: 사각형 [왼쪽, 아래, 오른쪽, 위] 또는 점들 */
+export type FamilyRing = { readonly rect: readonly [Expr, Expr, Expr, Expr] } | { readonly points: readonly (readonly [Expr, Expr])[] };
+
+/**
+ * 패밀리 형상: 면에 그린 단면을 밀어낸 솔리드 하나. 좌표계 = 개구부 아래 가운데가 원점,
+ * x = 폭 방향(실외에서 보면 오른쪽에서 왼쪽), y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위.
+ * front: 단면 (x, z)를 y로, plan: 단면 (x, y)를 z로, side: 단면 (y, z)를 x로 from → to
+ */
+export interface FamilyForm {
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly plane: 'front' | 'plan' | 'side';
+  readonly outer: FamilyRing;
+  readonly holes?: readonly FamilyRing[];
+  readonly from: Expr;
+  readonly to: Expr;
+  /** 재료 파라미터의 key */
+  readonly material?: string;
+  readonly part?: PartRole;
+  /** 이 식이 참일 때만 만든다 */
+  readonly when?: string;
+}
+
+/** 평면 기호의 선 (x, y). mid가 있으면 그 점을 지나는 호. 문 열리는 표시 */
+export interface FamilyLine {
+  readonly a: readonly [Expr, Expr];
+  readonly b: readonly [Expr, Expr];
+  readonly mid?: readonly [Expr, Expr];
+  readonly when?: string;
+}
+
+/** 패밀리: 문·창의 형상을 파라미터로 정의한 것. IFC로는 유형(IfcWindowType·IfcDoorType)이 나간다 */
+export interface Family extends EntityBase {
+  readonly kind: 'family';
+  readonly category: FamilyCategory;
+  /** 파일에서 불러온 패밀리: 원래 패밀리의 id. 같은 파일을 다시 불러오면 이것으로 찾아 바꾼다 */
+  readonly sourceId?: GlobalId;
+  readonly params: readonly FamilyParam[];
+  readonly forms: readonly FamilyForm[];
+  readonly symbol?: readonly FamilyLine[];
+}
+
+export type FamilyValues = Readonly<Record<string, ParamValue>>;
+
+/** 벽에 놓은 문·창. 붙은 벽은 hosts 관계, 씰 높이는 baseOffset 파라미터 */
+export interface FamilyRecipe {
+  readonly kind: 'family';
+  /** 폭의 가운데 (레벨 평면). 벽의 선에 수직으로 내린 자리를 쓰므로 벽을 두께 방향으로 옮겨도 벽 안에 있다 */
+  readonly at: Point2;
+  /** 안팎을 뒤집음 */
+  readonly faceFlipped?: true;
+  /** 좌우를 뒤집음 */
+  readonly handFlipped?: true;
+  /** 인스턴스 파라미터 값 */
+  readonly values?: FamilyValues;
+}
+
+export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe | FamilyRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab';
-export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcWindow' | 'IfcDoor';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcWindowType' | 'IfcDoorType';
 
 export interface Element extends EntityBase {
   readonly kind: 'element';
@@ -264,6 +344,9 @@ export interface ElementType extends EntityBase {
   readonly ifcClass: TypeClass;
   /** 벽 유형: 바깥 → 안 순서의 레이어. 바닥 유형: 위 → 아래 */
   readonly layers?: readonly WallLayer[];
+  /** 문·창 유형: 어느 패밀리의 유형인가, 유형 파라미터 값(없는 것은 패밀리의 값) */
+  readonly family?: GlobalId;
+  readonly values?: FamilyValues;
   /** 파라미터 레지스트리에 등록된 유형 파라미터 값 */
   readonly params: ParamValues;
   readonly psets?: UserPsets;
@@ -275,15 +358,17 @@ export interface ElementType extends EntityBase {
  * - contains: 요소가 레벨에 속함. IfcRelContainedInSpatialStructure
  * - definesByType: 요소에 유형 지정. IfcRelDefinesByType
  * - joins: 벽과 벽의 접합, 바닥 → 벽의 맞물림(src/model/floorJoin.ts) (명령이 끝날 때 자동으로 맞춘다, src/model/wallJoin.ts). IfcRelConnectsPathElements
- * 이후 단계: hosts(문 → 벽), voids(자르기)
+ * - hosts: 벽 → 문·창. 벽을 뚫고 채운다. IfcRelVoidsElement + IfcRelFillsElement
+ * 이후 단계: voids(자르기)
  */
-export type RelationType = 'aggregates' | 'contains' | 'definesByType' | 'joins';
+export type RelationType = 'aggregates' | 'contains' | 'definesByType' | 'joins' | 'hosts';
 
 export const RELATION_IFC_CLASS = {
   aggregates: 'IfcRelAggregates',
   contains: 'IfcRelContainedInSpatialStructure',
   definesByType: 'IfcRelDefinesByType',
   joins: 'IfcRelConnectsPathElements',
+  hosts: 'IfcRelFillsElement',
 } as const satisfies Record<RelationType, string>;
 
 export interface Relation {
@@ -403,7 +488,7 @@ export interface Underlay {
 }
 
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Family;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

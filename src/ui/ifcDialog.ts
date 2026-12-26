@@ -2,7 +2,7 @@
 import type { GeometryKernel } from '../geometry/kernel';
 import { t, tf } from '../i18n';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
-import { extrusionInputsFromModel, joinsFromModel, levelsFromModel } from '../ifc/fromModel';
+import { extrusionInputsFromModel, joinsFromModel, transparencyFromModel, levelsFromModel } from '../ifc/fromModel';
 import { needsMesh, solidsOf, type ElementSolids } from '../ifc/kernelSolids';
 import { elementForms } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
@@ -121,6 +121,7 @@ export class IfcDialog {
       fileName,
       levels: levelsFromModel(this.store.doc),
       joins: joinsFromModel(this.store.doc, this.store.registry),
+      transparency: transparencyFromModel(this.store.doc),
     });
     this.text.value = txt;
     if (this.url) URL.revokeObjectURL(this.url);

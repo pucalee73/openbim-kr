@@ -34,7 +34,8 @@ import {
   type WallLine,
 } from './types';
 import { FLOOR_PRESETS } from './floor';
-import { DEFAULT_MATERIALS, MATERIAL_PRESETS, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
+import { presetFamilies } from './family';
+import { DEFAULT_MATERIALS, MATERIAL_PRESETS, PRESET_TRANSPARENCY, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
 
 /** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
@@ -105,19 +106,20 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
 
 /** 처음 들어 있는 재료·벽 유형·기본 재료 */
 export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<PartRole, GlobalId>> } {
-  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight }, newId));
+  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name] }, newId));
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
   types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
-  return { entities: [...materials, ...types], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
+  return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
-export const newMaterial = (input: { name: string; cutWeight: number }, newId: IdSource = newGlobalId): Material => ({
+export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number }, newId: IdSource = newGlobalId): Material => ({
   kind: 'material',
   ifcClass: 'IfcMaterial',
   id: newId(),
   name: input.name.trim(),
   cutWeight: roundInput(input.cutWeight),
+  ...(input.transparency ? { transparency: roundInput(input.transparency) } : {}),
 });
 
 export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId, ifcClass: 'IfcWallType' | 'IfcSlabType' = 'IfcWallType'): ElementType {

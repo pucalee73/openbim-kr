@@ -14,7 +14,7 @@ import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel,
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
-import type { Element, PartRole, Profile } from '../model/types';
+import type { Entity, Element, PartRole, Profile } from '../model/types';
 import { BatchDraw, COLOR, EDGE_COLOR } from './batchDraw';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
@@ -76,7 +76,7 @@ export class ModelView {
     private readonly store: ModelStore,
     private readonly kernel: GeometryKernel,
   ) {
-    this.draw = new BatchDraw(vp.scene);
+    this.draw = new BatchDraw(vp.scene, false, (id) => (id && store.query().get(id, 'material')?.transparency) || 0);
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
@@ -88,6 +88,9 @@ export class ModelView {
         this.off.delete(id);
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
+      // 재료의 투명도는 형상을 다시 계산하지 않고 그리기만 다시
+      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? e.transparency : undefined);
+      if (ev.change?.patches.some((p) => clear(p.before) !== clear(p.after))) this.draw.refresh();
       vp.requestRender();
       this.onMeshesChanged?.();
     });
@@ -125,7 +128,7 @@ export class ModelView {
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
     if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
-    if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
+    if (!this.show || el.recipe.kind === 'extrusion' || el.recipe.kind === 'family') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];
     return el.recipe.forms.filter((f) => (f.void && !f.part) || this.shows(f.part ?? base)).map(solidForm);

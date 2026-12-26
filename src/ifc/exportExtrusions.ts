@@ -41,6 +41,26 @@ export interface WallInput {
   readonly length: number;
   readonly width: number;
   readonly height: number;
+  /** 문·창 자리를 뺀 옆면 넓이 (mm²) */
+  readonly netSide: number;
+}
+
+/** 벽에 놓은 문·창. 형상은 forms에, 자기 좌표계(원점 = 개구부 아래 가운데, X = 폭, Y = 실외)로 */
+export interface OpeningInput {
+  readonly category: 'window' | 'door';
+  readonly type: { readonly id: GlobalId; readonly name: string };
+  readonly hostId: GlobalId;
+  readonly origin: Point2;
+  readonly dir: Point2;
+  readonly width: number;
+  readonly height: number;
+  /** 벽을 뚫는 범위 (Y) */
+  readonly through: readonly [number, number];
+  /** forms와 같은 순서의 재료 이름 */
+  readonly formMaterials: readonly (string | undefined)[];
+  /** 형상의 재료들 (이름) */
+  readonly materials: readonly string[];
+  readonly props: readonly { readonly name: string; readonly kind: 'length' | 'number' | 'boolean' | 'text'; readonly value: string | number | boolean }[];
 }
 
 /** 바닥 (IfcSlab). 형상은 forms 또는 parts에, 윗면이 Z = 0 */
@@ -60,6 +80,7 @@ export interface ExtrusionInput {
   material?: string;
   wall?: WallInput;
   floor?: FloorInput;
+  opening?: OpeningInput;
   globalId?: GlobalId;
   name: string;
   /** 구성 (OpenBIM_Identity.Composition). 구분없음이면 쓰지 않는다 */
@@ -107,6 +128,8 @@ export interface ExportOptions {
   /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
   levels?: readonly ExportLevel[];
   joins?: readonly ExportJoin[];
+  /** 투명한 재료: 이름 → 투명도 (%) */
+  transparency?: ReadonlyMap<string, number>;
 }
 
 /** 벽과 벽의 접합, 바닥과 벽의 맞물림 */
@@ -179,8 +202,14 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   E(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storeys.map((s) => s.ref).join(',')}))`);
 
   const colour = E('IFCCOLOURRGB($,0.82,0.82,0.82)');
-  const shading = E(`IFCSURFACESTYLESHADING(${colour},0.)`);
-  const style = E(`IFCSURFACESTYLE('Default',.BOTH.,(${shading}))`);
+  const styles = new Map<number, string>();
+  /** 재료의 투명도마다 표면 스타일 하나 */
+  const styleOf = (materialName?: string): string => {
+    const k = (materialName && options.transparency?.get(materialName)) || 0;
+    if (!styles.has(k)) styles.set(k, E(`IFCSURFACESTYLE('${k ? `Transparent ${k}` : 'Default'}',.BOTH.,(${E(`IFCSURFACESTYLESHADING(${colour},${stepReal(k / 100)})`)}))`));
+    return styles.get(k)!;
+  };
+  styleOf();
 
   let usesCsg = false;
   const profileDef = (p: Profile): string => {
@@ -274,7 +303,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   };
 
   /** 형상 한 벌 → IfcProductDefinitionShape */
-  const bodyShape = (el: BodyInput, name: string, reps: readonly string[] = []): string => {
+  const bodyShape = (el: BodyInput & { readonly material?: string; readonly formMaterials?: readonly (string | undefined)[] }, name: string, reps: readonly string[] = []): string => {
     const { forms } = el;
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
     const items = whole ? [] : forms.map((f, i) => {
@@ -290,7 +319,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const voids = items.filter((_, i) => forms[i]!.void);
     if (el.separate) {
       if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
-      for (const x of solids) E(`IFCSTYLEDITEM(${x},(${style}),$)`);
+      items.forEach((x, i) => !forms[i]!.void && E(`IFCSTYLEDITEM(${x},(${styleOf(el.formMaterials ? el.formMaterials[i] : el.material)}),$)`));
       const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
       return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${!breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
@@ -300,7 +329,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     for (const v of voids) item = E(`IFCBOOLEANRESULT(.DIFFERENCE.,${item},${v})`);
     const csg = item !== (whole ?? solids[0]);
     usesCsg ||= csg;
-    E(`IFCSTYLEDITEM(${item},(${style}),$)`);
+    E(`IFCSTYLEDITEM(${item},(${styleOf(el.material)}),$)`);
     const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
   };
@@ -393,16 +422,20 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(w.width)},$)`),
         E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(w.height)},$)`),
         E(`IFCQUANTITYAREA('GrossSideArea',$,$,${stepReal((w.length * w.height) / 1e6)},$)`),
+        ...(Math.abs(w.netSide - w.length * w.height) > 1 ? [E(`IFCQUANTITYAREA('NetSideArea',$,$,${stepReal(w.netSide / 1e6)},$)`)] : []),
         E(`IFCQUANTITYVOLUME('NetVolume',$,$,${stepReal(volume / 1e9)},$)`),
       ].join(',')}))`,
     );
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
   };
 
+  const hosts = new Map<GlobalId, { pl: string; el: ExtrusionInput }>();
   for (const el of elements) {
+    if (el.opening) continue; // 벽을 다 쓴 뒤에
     const st = storeyOf(el.levelId);
     const w = el.wall;
     const elPl = placement(st.pl, el.baseElevation - st.elevation, w?.origin, w?.dir); // 레벨 기준 = 기준 간격띄우기
+    if (w && el.globalId) hosts.set(el.globalId, { pl: elPl, el });
     const proxyOf = (shape: string) => {
       if (el.floor) {
         const ref = E(`IFCSLAB(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.FLOOR.)`);
@@ -419,7 +452,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       return ref;
     };
     if ((w || el.floor) && el.forms) {
-      const ref = proxyOf(bodyShape({ forms: el.forms, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
+      const ref = proxyOf(bodyShape({ forms: el.forms, material: el.material, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
       compose(ref, el.part);
       st.products.push(ref);
       continue;
@@ -455,6 +488,59 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     useMaterial(proxy, el.material);
     st.products.push(proxy);
   }
+  // ── 문·창: 벽 ←(IfcRelVoidsElement)— 개구부 ←(IfcRelFillsElement)— 문·창 ──
+  const openingTypes = new Map<GlobalId, { ref: string; items: string[] }>();
+  const constituents = new Map<string, { ref: string; items: string[] }>();
+  let referenceContext = '';
+  for (const el of elements) {
+    const o = el.opening;
+    const host = o && hosts.get(o.hostId);
+    if (!o || !host || !el.globalId) continue;
+    const w = host.el.wall!;
+    // 개구부는 벽의 좌표계에, 문·창은 개구부의 좌표계에 놓는다
+    const [dx, dy] = [o.origin[0] - w.origin[0], o.origin[1] - w.origin[1]];
+    const [c, s] = w.dir;
+    const holePl = placement(host.pl, el.baseElevation - host.el.baseElevation, [dx * c + dy * s, dy * c - dx * s], [o.dir[0] * c + o.dir[1] * s, o.dir[1] * c - o.dir[0] * s]);
+    // 벽의 형상은 이미 뚫려 있다 → 개구부의 형상은 Body가 아니라 Reference (IFC4 IfcOpeningElement)
+    referenceContext ||= E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Reference','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$)`);
+    const [y0, y1] = o.through;
+    const x = o.width / 2;
+    const box = extruded({ outer: [[-x, y0], [x, y0], [x, y1], [-x, y1]] }, 0, o.height);
+    const holeShape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${E(`IFCSHAPEREPRESENTATION(${referenceContext},'Reference','SweptSolid',(${box}))`)}))`);
+    const hole = E(`IFCOPENINGELEMENT(${G(derivedGlobalId(el.globalId, 'opening'))},$,${stepString(`${el.name} - ${t('ifc.opening')}`)},$,$,${holePl},${holeShape},$,.OPENING.)`);
+    E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId)!},${hole})`);
+    const door = o.category === 'door';
+    const shape = el.forms?.length ? bodyShape({ forms: el.forms, formMaterials: o.formMaterials, separate: true }, el.name) : '$';
+    const ref = E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${placement(holePl)},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
+    E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
+    storeyOf(el.levelId).products.push(ref);
+    let ty = openingTypes.get(o.type.id);
+    if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
+    ty.items.push(ref);
+    if (o.materials.length) {
+      const key = JSON.stringify(o.materials);
+      let set = constituents.get(key);
+      if (!set) constituents.set(key, (set = { ref: E(`IFCMATERIALCONSTITUENTSET(${stepString(o.materials.join(' + '))},$,(${o.materials.map((m) => E(`IFCMATERIALCONSTITUENT(${stepString(m)},$,${material(m)},$,$)`)).join(',')}))`), items: [] }));
+      set.items.push(ref);
+    }
+    const q = E(
+      `IFCELEMENTQUANTITY(${G()},$,'${door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
+        E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(o.width)},$)`),
+        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(o.height)},$)`),
+        E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(2 * (o.width + o.height))},$)`),
+        E(`IFCQUANTITYAREA('Area',$,$,${stepReal((o.width * o.height) / 1e6)},$)`),
+      ].join(',')}))`,
+    );
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+    const props = o.props.map((p) => {
+      const v = p.kind === 'length' ? `IFCLENGTHMEASURE(${stepLength(Number(p.value))})` : p.kind === 'number' ? `IFCREAL(${stepReal(Number(p.value))})` : p.kind === 'boolean' ? `IFCBOOLEAN(${p.value ? '.T.' : '.F.'})` : `IFCTEXT(${stepString(String(p.value))})`;
+      return E(`IFCPROPERTYSINGLEVALUE(${stepString(p.name)},$,${v},$)`);
+    });
+    if (props.length) E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Family',$,(${props.join(',')}))`)})`);
+  }
+  for (const ty of openingTypes.values()) E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.items.join(',')}),${ty.ref})`);
+  for (const set of constituents.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${set.items.join(',')}),${set.ref})`);
+
   const place = { a: '.ATSTART.', b: '.ATEND.', mid: '.ATPATH.' };
   for (const x of options.joins ?? []) {
     const [a, b] = [wallRefs.get(x.relating), wallRefs.get(x.related)];

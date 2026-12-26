@@ -264,7 +264,7 @@ export class ModelStore {
   }
 
   private emit(kind: StoreEventKind, change: Change, beforeDoc: ModelDoc) {
-    this.dispatch({ kind, change, affected: affectedElements(beforeDoc, this.current, change.patches) });
+    this.dispatch({ kind, change, affected: affectedElements(beforeDoc, this.current, change.patches, this.registry) });
   }
 
   private dispatch(event: StoreEvent) {

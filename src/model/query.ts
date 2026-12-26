@@ -24,6 +24,7 @@ import type {
   RefPlane,
   Underlay,
   Material,
+  Family,
   PartRole,
 } from './types';
 
@@ -39,6 +40,7 @@ type ByKind = {
   refPlane: RefPlane;
   underlay: Underlay;
   material: Material;
+  family: Family;
 };
 
 export class ModelQuery {
@@ -100,6 +102,16 @@ export class ModelQuery {
   /** 재료 (이름순) */
   materials(): Material[] {
     return this.all('material').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 패밀리 (이름순) */
+  families(category?: Family['category']): Family[] {
+    return this.all('family').filter((f) => !category || f.category === category).sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 패밀리의 유형들 (이름순) */
+  familyTypes(familyId: GlobalId): ElementType[] {
+    return this.all('type').filter((x) => x.family === familyId).sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
   /** 구조·마감 구분의 기본 재료 */

@@ -80,7 +80,7 @@ describe('재료', () => {
     for (const name of ['벽돌', '일반석재']) expect(() => run('material.delete', { materialId: mat(name) })).toThrow();
     expect(() => run('material.create', { name: '벽돌', cutWeight: 0.1 })).toThrow();
     expect(() => run('material.edit', { materialId: mat('벽돌'), cutWeight: 0 })).toThrow();
-    const id = run('material.create', { name: '목재', cutWeight: 0.1 }).materialId;
+    const id = run('material.create', { name: '원목', cutWeight: 0.1 }).materialId;
     run('material.delete', { materialId: id });
     expect(q().get(id, 'material')).toBeUndefined();
   });

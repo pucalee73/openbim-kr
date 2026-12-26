@@ -11,6 +11,7 @@ import { intersect, profileOf, regionArea, regionOf, subtract, unite, type Regio
 import { apart, between, boxOf, isLevel, level, raised, range, prismVolume, subtractPrism, type Prism, type SlopePlane } from '../geometry/prism';
 import { floorFacets, heightRange, isShaped, mapPoints, SAME } from './floorShape';
 import { relation, type IdSource } from './factory';
+import { Families } from './family';
 import { isFloor } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
@@ -217,7 +218,18 @@ export class FloorJoins {
     return s;
   }
 
+  /** 문·창 자리를 뚫는다 */
   private buildWall(id: GlobalId): WallShape | null {
+    const s = this.wallOnFloors(id);
+    const cuts = s ? Families.of(this.q, this.registry).openings(id) : [];
+    if (!s || !cuts.length) return s;
+    const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
+    let list: Solid[] = s.solids.map((x) => lifted(x, base));
+    for (const c of cuts) list = list.flatMap((x) => carve(x, [c.region], c.z0, c.z1));
+    return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
+  }
+
+  private wallOnFloors(id: GlobalId): WallShape | null {
     const raw = WallJoins.of(this.q, this.registry).shape(id);
     const floors = [...new Set(this.q.relatingOf('joins', id).filter((x) => isFloor(this.q.get(x, 'element'))).map((x) => this.stack(x)[0]!))].flatMap((x) => this.whole(x) ?? []);
     if (!raw || !floors.length) return raw;
