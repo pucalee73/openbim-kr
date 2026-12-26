@@ -50,7 +50,10 @@ export interface WallInput {
 export interface OpeningInput {
   readonly category: 'window' | 'door';
   readonly type: { readonly id: GlobalId; readonly name: string };
-  readonly hostId: GlobalId;
+  /** 붙은 벽. 벽 요소가 없는 곳에 놓았으면 없음 */
+  readonly hostId?: GlobalId;
+  /** 벽을 뚫은 네모 [왼쪽, 아래, 오른쪽, 위] (자기 좌표) */
+  readonly hole?: readonly [number, number, number, number];
   readonly origin: Point2;
   readonly dir: Point2;
   readonly width: number;
@@ -522,25 +525,30 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   let referenceContext = '';
   for (const el of elements) {
     const o = el.opening;
-    const host = o && hosts.get(o.hostId);
-    if (!o || !host || !el.globalId) continue;
-    const w = host.el.wall!;
-    // 개구부는 벽의 좌표계에, 문·창은 개구부의 좌표계에 놓는다
-    const [dx, dy] = [o.origin[0] - w.origin[0], o.origin[1] - w.origin[1]];
-    const [c, s] = w.dir;
-    const holePl = placement(host.pl, el.baseElevation - host.el.baseElevation, [dx * c + dy * s, dy * c - dx * s], [o.dir[0] * c + o.dir[1] * s, o.dir[1] * c - o.dir[0] * s]);
-    // 벽의 형상은 이미 뚫려 있다 → 개구부의 형상은 Body가 아니라 Reference (IFC4 IfcOpeningElement)
-    referenceContext ||= E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Reference','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$)`);
-    const [y0, y1] = o.through;
-    const x = o.width / 2;
-    const box = extruded({ outer: [[-x, y0], [x, y0], [x, y1], [-x, y1]] }, 0, o.height);
-    const holeShape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${E(`IFCSHAPEREPRESENTATION(${referenceContext},'Reference','SweptSolid',(${box}))`)}))`);
-    const hole = E(`IFCOPENINGELEMENT(${G(derivedGlobalId(el.globalId, 'opening'))},$,${stepString(`${el.name} - ${t('ifc.opening')}`)},$,$,${holePl},${holeShape},$,.OPENING.)`);
-    E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId)!},${hole})`);
+    const host = o?.hostId ? hosts.get(o.hostId) : undefined;
+    if (!o || (o.hostId && !host) || !el.globalId) continue;
+    let hole = '';
+    let own: string;
+    if (host) {
+      const w = host.el.wall!;
+      // 개구부는 벽의 좌표계에, 문·창은 개구부의 좌표계에 놓는다
+      const [dx, dy] = [o.origin[0] - w.origin[0], o.origin[1] - w.origin[1]];
+      const [c, s] = w.dir;
+      const holePl = placement(host.pl, el.baseElevation - host.el.baseElevation, [dx * c + dy * s, dy * c - dx * s], [o.dir[0] * c + o.dir[1] * s, o.dir[1] * c - o.dir[0] * s]);
+      // 벽의 형상은 이미 뚫려 있다 → 개구부의 형상은 Body가 아니라 Reference (IFC4 IfcOpeningElement)
+      referenceContext ||= E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Reference','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$)`);
+      const [y0, y1] = o.through;
+      const [x0, z0, x1, z1] = o.hole ?? [-o.width / 2, 0, o.width / 2, o.height];
+      const box = extruded({ outer: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, z0, z1);
+      const holeShape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${E(`IFCSHAPEREPRESENTATION(${referenceContext},'Reference','SweptSolid',(${box}))`)}))`);
+      hole = E(`IFCOPENINGELEMENT(${G(derivedGlobalId(el.globalId, 'opening'))},$,${stepString(`${el.name} - ${t('ifc.opening')}`)},$,$,${holePl},${holeShape},$,.OPENING.)`);
+      E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId!)!},${hole})`);
+      own = placement(holePl);
+    } else own = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
     const door = o.category === 'door';
     const shape = el.forms?.length ? bodyShape({ forms: el.forms, formStyles: o.formStyles, separate: true }, el.name) : '$';
-    const ref = E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${placement(holePl)},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
-    E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
+    const ref = E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
+    if (hole) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
     storeyOf(el.levelId).products.push(ref);
     let ty = openingTypes.get(o.type.id);
     if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));

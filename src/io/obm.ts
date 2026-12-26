@@ -111,6 +111,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 16: 문·창의 보이드 셋과 벽 없이 놓은 문·창이 생김 (선택이라 고칠 것이 없다)
+  15: (doc) => doc,
   // 15: 공기로 채운 레이어와 천장이 생김 → 벽의 빈 자리(공기층·각상)는 공기로 채우고, 천장 유형과 그 재료를 더한다
   14: (doc) => {
     const entities = Object.fromEntries(

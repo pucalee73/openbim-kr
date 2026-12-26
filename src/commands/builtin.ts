@@ -505,11 +505,20 @@ function transformed(el: Element, T: PlaneTransform): Element {
   if (r.kind === 'family') {
     // 붙은 벽과 함께 간다. 대칭하면 좌우가 바뀐다 (안팎은 벽을 따라간다)
     const [x, y] = transformPoint(r.at, T);
-    const { handFlipped, ...rest } = r;
+    const { handFlipped, free, ...rest } = r;
     const hand = T.kind === 'mirror' ? !handFlipped : handFlipped;
-    return { ...el, recipe: { ...rest, at: [roundInput(x), roundInput(y)], ...(hand ? { handFlipped: true as const } : {}) } };
+    return { ...el, recipe: { ...rest, at: [roundInput(x), roundInput(y)], ...(free ? { free: { ...free, angle: turned(free.angle, r.at, T) } } : {}), ...(hand ? { handFlipped: true as const } : {}) } };
   }
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
+}
+
+/** 방향(도)을 변환한 것 */
+function turned(angle: number, at: Point2, T: PlaneTransform): number {
+  if (T.kind === 'move') return angle;
+  const a = (angle * Math.PI) / 180;
+  const [p, q] = [transformPoint(at, T), transformPoint([at[0] + Math.cos(a) * 1000, at[1] + Math.sin(a) * 1000], T)];
+  const d = (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI;
+  return Math.round((((d % 360) + 360) % 360) * 1e6) / 1e6 % 360;
 }
 
 /** 요소를 변환한 값. 벽은 두고 문·창만 대칭하거나 돌리면 그 벽 안에서 안팎까지 맞춘다 */

@@ -8,7 +8,7 @@ import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../m
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
-import { Families, isFamily, type FamilyElement } from '../model/family';
+import { VOID_PARTS, Families, isFamily, type FamilyElement } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
@@ -80,6 +80,10 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   const all = Families.of(q, registry);
   const frame = all.frame(el)!;
   const s = all.build(el, true);
+  const host = all.host(el.id);
+  // 개구부의 크기: 벽의 모든 구분이 함께 뚫린 네모. 읽는 프로그램이 이것으로 벽의 부분들을 다시 뚫어도 더 깎이지 않는다
+  const parts = new Set(host ? wallPlan(host, q, registry).layers.map((l) => l.part) : []);
+  const cuts = VOID_PARTS.filter((p) => parts.has(p) || (p === 'structure' && parts.has('none'))).map((p) => s.voids[frame.swapped && p !== 'structure' ? (p === 'interior' ? 'exterior' : 'interior') : p]);
   const type = q.typeOf(el.id)!;
   const family = q.get(type.family!, 'family')!;
   const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
@@ -88,7 +92,7 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
     opening: {
       category: family.category,
       type: { id: type.id, name: `${family.name} : ${type.name}` },
-      hostId: all.host(el.id)!.id,
+      ...(host ? { hostId: host.id, hole: [Math.max(...cuts.map((v) => v[0])), Math.max(...cuts.map((v) => v[1])), Math.min(...cuts.map((v) => v[2])), Math.min(...cuts.map((v) => v[3]))] as const } : {}),
       origin: frame.origin,
       dir: frame.x,
       width: s.width,

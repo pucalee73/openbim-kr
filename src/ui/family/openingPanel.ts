@@ -14,7 +14,7 @@ export interface OpeningActions {
   /** 유형의 값 (그 유형의 문·창이 모두 바뀐다) */
   setTypeValue(typeId: GlobalId, key: string, v: ParamValue): void;
   newType(typeId: GlobalId, ids: GlobalId[]): void;
-  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; values?: FamilyValues }): void;
+  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
   editFamily(familyId: GlobalId, typeId: GlobalId): void;
 }
 
@@ -100,6 +100,13 @@ export function openingProps(el: FamilyElement, q: ModelQuery, registry: Paramet
   out.push(sec(t('group.constraints')));
   out.push(row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('param.sill')} (mm)`, numberInput(Number(val('baseOffset')), (v) => (Number.isFinite(v) ? oa.edit(el.id, { sill: v }) : act.toast(t('msg.needNumber'))), 'prop-sill')));
+  const free = el.recipe.free;
+  if (free) {
+    const put = (change: Partial<typeof free>) => (v: number) => (Number.isFinite(v) ? oa.edit(el.id, { free: { ...free, ...change, ...(change.angle === undefined ? { thickness: v } : { angle: v }) } }) : act.toast(t('msg.needNumber')));
+    out.push(row(`${t('opening.free.thickness')} (mm)`, numberInput(free.thickness, put({}), 'prop-free-thickness')));
+    out.push(row(t('opening.free.angle'), numberInput(free.angle, put({ angle: 0 }), 'prop-free-angle')));
+    out.push(help(t('help.opening.free')));
+  }
   out.push(row('', h('div', { class: 'btnpair' },
     button(t('opening.flipHand'), 'opening-flip-hand', () => oa.edit(el.id, { handFlipped: !el.recipe.handFlipped })),
     button(t('opening.flipFace'), 'opening-flip-face', () => oa.edit(el.id, { faceFlipped: !el.recipe.faceFlipped })))));

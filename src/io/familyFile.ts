@@ -30,7 +30,7 @@ const usedFinishes = (q: ModelQuery, f: Family, types: readonly ElementType[]): 
   return q.finishes().filter((x) => ids.has(x.id)).map(plainFinish);
 };
 
-const bare = ({ kind: _k, ...f }: Family) => ({ ...f, params: [...f.params], forms: [...f.forms], ...(f.symbol ? { symbol: [...f.symbol] } : {}) });
+const bare = ({ kind: _k, ...f }: Family) => ({ ...f, params: [...f.params], forms: [...f.forms], ...(f.voids ? { voids: [...f.voids] } : {}), ...(f.symbol ? { symbol: [...f.symbol] } : {}) });
 
 export function packFamily(q: ModelQuery, familyId: GlobalId): string {
   const f = q.get(familyId, 'family')!;
