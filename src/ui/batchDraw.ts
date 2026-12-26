@@ -305,9 +305,10 @@ function seamMaterial(height: { value: number }): THREE.MeshLambertMaterial {
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
-        float seamW = (projectionMatrix * modelViewMatrix * vec4(position, 1.0)).w;
-        float seamPx = 2.0 * seamW / (projectionMatrix[1][1] * screenH);
-        transformed += side * seamPx * ${SEAM_PX.toFixed(1)} / max(abs((normalMatrix * normal).z), 0.2);`,
+        vec4 seamAt = modelViewMatrix * vec4(position, 1.0);
+        float seamPx = 2.0 * (projectionMatrix * seamAt).w / (projectionMatrix[1][1] * screenH);
+        vec3 seamRay = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(seamAt.xyz);
+        transformed += side * seamPx * ${SEAM_PX.toFixed(1)} / max(abs(dot(normalMatrix * normal, seamRay)), 0.2);`,
       );
   };
   return m;
@@ -345,7 +346,7 @@ function silhouetteMaterial(): THREE.LineBasicMaterial {
       .replace(
         '#include <project_vertex>',
         `#include <project_vertex>
-        vec3 look = -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]);
+        vec3 look = isOrthographic ? -vec3(viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2]) : normalize(position - cameraPosition);
         float s1 = dot(n1, look);
         float s2 = dot(n2, look);
         if ((s1 < 0.0) == (s2 < 0.0) || max(abs(s1), abs(s2)) <= 1e-3) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);`,

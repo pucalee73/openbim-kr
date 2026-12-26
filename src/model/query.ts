@@ -77,14 +77,15 @@ export class ModelQuery {
     return (this.kinds.get(kind) ?? []).slice() as ByKind[K][];
   }
 
-  /** 뷰: 3D 뷰, 평면도(레벨 높이순), 입면도(정면·배면·좌측·우측 차례 = 만든 차례), 단면도(이름순) */
+  /** 뷰: 3D 뷰, 투시 뷰, 평면도(레벨 높이순), 입면도(정면·배면·좌측·우측 차례 = 만든 차례), 단면도(이름순) */
   views(): View[] {
     const levels = new Map(this.levels().map((l, i) => [l.id, i]));
     const all = this.all('view');
     const of = <T extends View['viewType']>(type: T) => all.filter((v): v is Extract<View, { viewType: T }> => v.viewType === type);
     const byName = (a: View, b: View) => a.name.localeCompare(b.name, 'ko', { numeric: true });
     return [
-      ...of('3d').sort(byName),
+      ...of('3d').filter((v) => !v.camera).sort(byName),
+      ...of('3d').filter((v) => v.camera).sort(byName),
       ...of('plan').sort((a, b) => (levels.get(a.levelId) ?? 0) - (levels.get(b.levelId) ?? 0)),
       ...of('elevation'),
       ...of('section').sort(byName),

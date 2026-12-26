@@ -97,6 +97,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 14: 투시 뷰가 생김 (선택이라 고칠 것이 없다)
+  13: (doc) => doc,
   // 13: 재료의 색과 마감색이 생김 → 처음부터 있던 이름의 재료에 기본색을 준다
   12: (doc) => {
     const color = (e: Entity) => (e?.kind === 'material' && !e.color ? PRESET_COLORS[e.name as MaterialPreset] : undefined);

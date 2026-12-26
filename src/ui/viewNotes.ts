@@ -1,5 +1,6 @@
 // 뷰 기호 (결정사항 2026-12-23 (9)). 모델이 아니라 화면 위에 그린다(SVG).
 // - 평면도: 단면선 — 클릭해 고르고, 끌어서 옮기고, 끝점·뷰 깊이 손잡이로 고치고, 더블클릭해 단면도를 연다
+// - 평면도: 그 층에 선 투시 카메라 — 고르기, 옮기기, 고르면 화각과 두 점(설 자리, 볼 곳) 손잡이, 더블클릭해 투시 뷰를 연다
 // - 모든 뷰: 옆에서 보여 선이 되는 참조 평면 — 고르기, 옮기기, (그은 뷰와 같은 방향이면) 끝점 손잡이. 작업면을 고를 때는 3D 뷰에서도 네모로
 // - 단면도·입면도: 레벨선 — 높이 숫자를 클릭하면 레벨 높이를 고친다
 import * as THREE from 'three';
@@ -7,7 +8,7 @@ import { sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import { refPlaneNormal, type Vec3 } from '../geometry/workPlane';
-import type { Level, Point2, Point3, RefPlane, SectionView } from '../model/types';
+import type { Level, Point2, Point3, RefPlane, SectionView, View3D, ViewCamera } from '../model/types';
 import { fmtS, roundTo } from './format';
 import type { Viewport } from './viewport';
 
@@ -17,6 +18,9 @@ export interface ViewNotesHost {
   readonly vp: Viewport;
   /** 평면도면 단면선들, 아니면 빈 목록 */
   sections(): readonly SectionView[];
+  /** 평면도면 그 층의 투시 뷰들 */
+  cameras(): readonly (View3D & { readonly camera: ViewCamera })[];
+  commitCamera(id: GlobalId, change: { eye?: Point3; target?: Point3 }): void;
   /** 단면도·입면도면 레벨들과 그릴 가로 범위(화면 오른쪽 방향 u에서 [왼쪽, 오른쪽] 점) */
   levels(): { readonly list: readonly Level[]; readonly from: Point2; readonly to: Point2; readonly frame: SideFrame } | null;
   refPlanes(): readonly RefPlane[];
@@ -59,6 +63,8 @@ export class ViewNotes {
   private draft: { id: GlobalId; line: readonly [Point2, Point2]; depth: number } | null = null;
   private last = { id: '' as string, t: 0 };
   private html = '';
+  private camDrag: { id: GlobalId; camera: ViewCamera; part: 'cline' | 'ceye' | 'ctgt'; grab: Point2; x: number; y: number; moved: boolean } | null = null;
+  private camDraft: { id: GlobalId; camera: ViewCamera } | null = null;
   private refDrag: { r: RefPlane; part: 'rline' | 'ra' | 'rb'; grab: THREE.Vector3; x: number; y: number; moved: boolean } | null = null;
   private refDraft: { id: GlobalId; line: readonly [Point3, Point3] } | null = null;
   /** 화면에 그려진 참조 평면의 선분들 (작업면을 고를 때 맞히기용) */
@@ -77,11 +83,11 @@ export class ViewNotes {
   }
 
   get dragging(): boolean {
-    return !!this.drag || !!this.refDrag;
+    return !!this.drag || !!this.refDrag || !!this.camDrag;
   }
 
   cancel(): void {
-    this.drag = this.draft = this.refDrag = this.refDraft = null;
+    this.drag = this.draft = this.refDrag = this.refDraft = this.camDrag = this.camDraft = null;
     this.host.vp.requestRender();
   }
 
@@ -127,14 +133,23 @@ export class ViewNotes {
       this.refDrag = { r, part: part as 'rline' | 'ra' | 'rb', grab: this.onRef(e, r), x: e.clientX, y: e.clientY, moved: false };
       return;
     }
+    if (part.startsWith('c')) {
+      const c = this.host.cameras().find((x) => x.id === id);
+      const p = this.host.vp.planePoint(e, 0);
+      if (!c || !p) return;
+      if (part === 'cline' && this.twice(id)) {
+        this.cancel();
+        return this.host.open(id);
+      }
+      this.host.select(id);
+      this.camDrag = { id, camera: c.camera, part: part as 'cline' | 'ceye' | 'ctgt', grab: [p.x, p.y], x: e.clientX, y: e.clientY, moved: false };
+      return;
+    }
     const v = this.host.sections().find((s) => s.id === id);
     if (!v) return;
     if (part === 'flip') return this.host.commit(id, { line: [v.line[1], v.line[0]] });
     // 다시 그리면 요소가 바뀌어 dblclick이 오지 않을 수 있어 직접 잰다
-    const now = performance.now();
-    const twice = part === 'line' && this.last.id === id && now - this.last.t < 350;
-    this.last = { id, t: now };
-    if (twice) {
+    if (this.twice(id) && part === 'line') {
       this.cancel();
       return this.host.open(id);
     }
@@ -142,6 +157,27 @@ export class ViewNotes {
     const p = this.host.vp.planePoint(e, 0);
     if (!p) return;
     this.drag = { id, part: part as Drag['part'], grab: [p.x, p.y], line: v.line, depth: v.depth, x: e.clientX, y: e.clientY, moved: false };
+  }
+
+  private twice(id: GlobalId): boolean {
+    const now = performance.now();
+    const twice = this.last.id === id && now - this.last.t < 350;
+    this.last = { id, t: now };
+    return twice;
+  }
+
+  private moveCamera(e: PointerEvent): void {
+    const d = this.camDrag!;
+    if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
+    const p = this.host.vp.planePoint(e, 0);
+    if (!p) return;
+    d.moved = true;
+    const inc = this.host.snapIncrement();
+    const [mx, my] = [roundTo(p.x - d.grab[0], inc), roundTo(p.y - d.grab[1], inc)];
+    const go = (q: Point3): Point3 => [roundTo(q[0] + mx, 0), roundTo(q[1] + my, 0), q[2]];
+    const { eye, target } = d.camera;
+    this.camDraft = { id: d.id, camera: { ...d.camera, ...(d.part !== 'ctgt' ? { eye: go(eye) } : {}), ...(d.part !== 'ceye' ? { target: go(target) } : {}) } };
+    this.host.vp.requestRender();
   }
 
   /** 참조 평면의 첫 점을 지나고 화면과 나란한 면 위의 마우스 자리 */
@@ -189,6 +225,7 @@ export class ViewNotes {
 
   private move(e: PointerEvent): void {
     if (this.refDrag) return this.moveRef(e);
+    if (this.camDrag) return this.moveCamera(e);
     const d = this.drag;
     if (!d) return;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
@@ -228,6 +265,13 @@ export class ViewNotes {
   }
 
   private up(): void {
+    if (this.camDrag) {
+      const { id, moved, part } = this.camDrag;
+      const c = this.camDraft?.camera;
+      this.camDrag = this.camDraft = null;
+      if (moved && c) this.host.commitCamera(id, { ...(part !== 'ctgt' ? { eye: c.eye } : {}), ...(part !== 'ceye' ? { target: c.target } : {}) });
+      return this.host.vp.requestRender();
+    }
     if (this.refDrag) {
       const { r, moved } = this.refDrag;
       const line = this.refDraft?.line;
@@ -248,6 +292,7 @@ export class ViewNotes {
     const parts: string[] = [];
     const sel = this.host.selected();
     for (const v of this.host.sections()) parts.push(this.section(this.draft?.id === v.id ? { ...v, ...this.draft } : v, v.id === sel));
+    for (const v of this.host.cameras()) parts.push(this.camera(v.id, v.name, this.camDraft?.id === v.id ? this.camDraft.camera : v.camera, v.id === sel));
     this.refSegs = [];
     for (const r of this.host.refPlanes()) parts.push(this.refPlane(this.refDraft?.id === r.id ? { ...r, line: this.refDraft.line } : r, r.id === sel, r.id === this.refHover));
     const lv = this.host.levels();
@@ -297,6 +342,41 @@ export class ViewNotes {
       for (const [p, part] of [[a, 'a'], [b, 'b']] as const) out += `<rect x="${n1(p.x - 5)}" y="${n1(p.y - 5)}" width="10" height="10" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag(part)}><title>${t('notes.end')}</title></rect>`;
       const m = at(a.clone().add(b).multiplyScalar(0.5), 0, -20);
       out += `<g class="h" ${tag('flip')}><title>${t('notes.flip')}</title><circle cx="${n1(m.x)}" cy="${n1(m.y)}" r="10" fill="#fff" stroke="${BLUE}" stroke-width="1.4"/><text x="${n1(m.x)}" y="${n1(m.y + 5)}" text-anchor="middle" fill="${BLUE}" class="fl">⇅</text></g>`;
+    }
+    return `${out}</g>`;
+  }
+
+  private camera(id: GlobalId, name: string, cam: ViewCamera, on: boolean): string {
+    const s = (x: number, y: number) => {
+      const q = this.host.vp.toScreen(x, y, 0);
+      return new THREE.Vector2(q.x, q.y);
+    };
+    const [ex, ey] = cam.eye;
+    const [tx, ty] = cam.target;
+    const [e, g] = [s(ex, ey), s(tx, ty)];
+    // 곧장 내려다보는 카메라는 방향이 없다: 위쪽을 보는 것으로 그린다
+    const u = g.clone().sub(e);
+    if (u.length() < 1) u.set(0, -1);
+    u.normalize();
+    const n = new THREE.Vector2(-u.y, u.x);
+    const at = (x: number, y: number) => e.clone().addScaledVector(u, x).addScaledVector(n, y);
+    const pt = (p: THREE.Vector2) => `${n1(p.x)} ${n1(p.y)}`;
+    const c = on ? BLUE : INK;
+    const tag = (part: string) => `data-id="${id}" data-part="${part}"`;
+    let out = `<g data-testid="camera-${esc(name)}" class="${on ? 'on' : ''}">`;
+    if (on) {
+      const k = 18 / cam.lens;
+      const [dx, dy] = [tx - ex, ty - ey];
+      out += `<path d="M${pt(e)}L${pt(s(tx - dy * k, ty + dx * k))}L${pt(s(tx + dy * k, ty - dx * k))}z" fill="rgba(31,111,209,.07)" stroke="${BLUE}" stroke-width="1"/>`;
+      out += `<path d="M${pt(e)}L${pt(g)}" stroke="${BLUE}" stroke-width="1" stroke-dasharray="5 4"/>`;
+    }
+    out += `<path d="M${pt(at(-9, -7))}L${pt(at(5, -7))}L${pt(at(5, 7))}L${pt(at(-9, 7))}zM${pt(at(5, 0))}L${pt(at(14, -7))}L${pt(at(14, 7))}z" fill="#fff" stroke="${c}" stroke-width="1.6" stroke-linejoin="round"/>`;
+    const label = at(-20, 0);
+    out += `<text x="${n1(label.x)}" y="${n1(label.y + 4)}" text-anchor="${u.x > 0.3 ? 'end' : u.x < -0.3 ? 'start' : 'middle'}" fill="${c}" class="nm">${esc(name)}</text>`;
+    out += `<path d="M${pt(at(-9, 0))}L${pt(at(14, 0))}" class="hit" ${tag('cline')}><title>${esc(name)} — ${t('notes.camera')}</title></path>`;
+    if (on) {
+      out += `<circle cx="${n1(e.x)}" cy="${n1(e.y)}" r="5" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag('ceye')}><title>${t('notes.eye')}</title></circle>`;
+      out += `<circle cx="${n1(g.x)}" cy="${n1(g.y)}" r="6" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag('ctgt')}><title>${t('notes.target')}</title></circle>`;
     }
     return `${out}</g>`;
   }

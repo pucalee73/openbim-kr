@@ -8,6 +8,7 @@ import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
 import { elementPart, formMaterial } from '../model/forms';
+import { fieldOfView, LENS_RANGE, LENSES } from '../geometry/camera';
 import { PART_ROLES, type PartRole } from '../model/types';
 import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
@@ -44,7 +45,9 @@ export interface PropsActions {
   setFinish(ids: GlobalId[], finishId: GlobalId | null): void;
   /** 뷰 */
   readonly activeView: View | undefined;
-  editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number }): void;
+  editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number; camera?: { eye?: Point3; target?: Point3; lens?: number; upright?: boolean } }): void;
+  /** 지금 3D 화면을 투시 뷰로 */
+  makeCamera(): void;
   /** 평면도에서 고른 단면선이면 여는 함수 (이미 열린 뷰면 null) */
   openView: (() => void) | null;
   deleteView(): void;
@@ -380,7 +383,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
 function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   const v = act.activeView;
   if (!v) return [];
-  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(`props.view.${v.viewType}`)}` })];
+  const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(v.viewType === '3d' && v.camera ? 'props.view.camera' : `props.view.${v.viewType}`)}` })];
   out.push(row(t('props.view.name'), textInput(v.name, (s) => act.editView({ name: s }), 'prop-view-name')));
   if (v.viewType === 'plan') {
     const level = q.get(v.levelId, 'level');
@@ -405,9 +408,35 @@ function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
     out.push(row('', button(t('props.view.delete'), 'prop-view-delete', () => act.deleteView())));
     out.push(help(t(v.viewType === 'section' ? 'help.section' : 'help.elevation')));
   } else {
+    const button = (text: string, id: string, run: () => void, on = false) => {
+      const b = h('button', { class: `lv-add${on ? ' on' : ''}`, 'data-testid': id, text });
+      b.addEventListener('click', run);
+      return b;
+    };
+    const c = v.camera;
+    if (c) {
+      // 높이는 그 점 아래의 레벨에서 잰다
+      const height = (key: 'eye' | 'target') => {
+        const levels = q.levels();
+        const level = levels.filter((l) => l.elevation <= c.eye[2]).at(-1) ?? levels[0];
+        const base = level?.elevation ?? 0;
+        const r = row(t(`props.camera.${key}`), numberInput(c[key][2] - base, (n) => (Number.isFinite(n) ? act.editView({ camera: { [key]: [c[key][0], c[key][1], base + n] } }) : act.toast(t('msg.needNumber'))), `prop-camera-${key}`));
+        r.title = tf('props.camera.from', { level: level?.name ?? '' });
+        return r;
+      };
+      out.push(height('eye'), height('target'));
+      const lens = (n: number) => (n >= LENS_RANGE[0] && n <= LENS_RANGE[1] ? act.editView({ camera: { lens: n } }) : act.toast(t('msg.cameraLens')));
+      out.push(row(t('props.camera.lens'), numberInput(c.lens, lens, 'prop-camera-lens')));
+      out.push(row('', h('div', { class: 'lens-row' }, ...LENSES.map((n) => button(String(n), `prop-lens-${n}`, () => lens(n), c.lens === n)))));
+      out.push(row(t('props.camera.fov'), ro(`${Math.round(fieldOfView(c.lens))}°`), 'prop-camera-fov'));
+      out.push(checkbox(t('props.camera.upright'), !!c.upright, (on) => act.editView({ camera: { upright: on } }), 'prop-camera-upright'));
+      if (act.openView) out.push(row('', button(t('props.view.open'), 'prop-view-open', act.openView)));
+    }
     const on = h('button', { class: 'lv-add', 'data-testid': 'prop-view-sbox', text: t(v.sectionBox ? 'props.view.sboxOff' : 'props.view.sboxOn') });
     on.addEventListener('click', () => act.toggleSectionBox());
-    out.push(row(t('props.sectionBox'), on));
+    if (!c || !act.openView) out.push(row(t('props.sectionBox'), on));
+    if (c) out.push(row('', button(t('props.view.delete'), 'prop-view-delete', () => act.deleteView())), help(t('help.cameraView')));
+    else out.push(row('', button(t('props.camera.make'), 'prop-camera-make', () => act.makeCamera())));
   }
   return out;
 }
@@ -524,6 +553,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
   if (op.op === 'calibrate') return [...out, help(t('help.calibrate'))];
   if (op.op === 'floorSlope') return [...out, help(t('help.floor.slope'))];
   if (op.op === 'floorPoint' || op.op === 'floorFold') return [...out, help(t('help.floor.points'))];
+  if (op.op === 'camera') return [...out, help(t('help.camera'))];
   if (op.op === 'refPlane') return [...out, help(t('help.refPlane'))];
   if (op.op === 'section' || op.op === 'elevation') {
     out.push(help(t(op.op === 'section' ? 'help.section' : 'help.elevation')));

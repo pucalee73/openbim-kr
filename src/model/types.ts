@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 13;
+export const MODEL_VERSION = 14;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -428,9 +428,21 @@ export interface ViewBox {
   readonly max: readonly [number, number, number];
 }
 
-/** 3D 뷰: 단면 상자(없으면 꺼짐) */
+/** 투시 카메라 (절대 좌표 mm) */
+export interface ViewCamera {
+  readonly eye: Point3;
+  /** 화면 가운데에 오는 점 */
+  readonly target: Point3;
+  /** 렌즈 (mm, 36 × 24 필름 기준) */
+  readonly lens: number;
+  /** 수직선 세우기: 올려다봐도 세로선이 모이지 않게 */
+  readonly upright?: true;
+}
+
+/** 3D 뷰: 단면 상자(없으면 꺼짐), 카메라(있으면 투시 뷰, 없으면 평행 투영) */
 export interface View3D extends ViewBase {
   readonly viewType: '3d';
+  readonly camera?: ViewCamera;
   readonly sectionBox?: ViewBox;
 }
 

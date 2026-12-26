@@ -1,6 +1,8 @@
-// 3D 뷰포트: Z-up 직교 투영, 휠 줌(커서 중심) · 휠 드래그 팬 · Shift+휠 드래그 회전 · 휠 더블클릭 전체 보기.
+// 3D 뷰포트: Z-up 직교 투영(투시 뷰를 열면 투시), 휠 줌(커서 중심) · 휠 드래그 팬 · Shift+휠 드래그 회전 · 휠 더블클릭 전체 보기.
 // 화면 좌표 변환, 작업면 교차, 오버레이 층, 뷰 애니메이션을 다른 UI 부품(스케치·그립·뷰큐브)에 내준다.
 import * as THREE from 'three';
+import { halfTan, polar, UPRIGHT_MAX } from '../geometry/camera';
+import type { Point3 } from '../model/types';
 
 export interface ViewState {
   target: THREE.Vector3;
@@ -8,7 +10,7 @@ export interface ViewState {
   theta: number;
   /** 고도각 (rad), -π/2 … π/2 */
   phi: number;
-  /** 화면 높이의 절반에 해당하는 모델 길이 (mm) */
+  /** 화면 높이의 절반에 해당하는 모델 길이 (mm). 투시에서는 target이 있는 깊이에서 — 눈까지의 거리가 여기서 정해진다 */
   halfHeight: number;
 }
 
@@ -26,6 +28,10 @@ const upVector = (theta: number, phi: number) =>
   new THREE.Vector3(-Math.sin(phi) * Math.cos(theta), -Math.sin(phi) * Math.sin(theta), Math.cos(phi));
 export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const TAU = Math.PI * 2;
+const WALK_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'PageUp', 'PageDown'];
+/** 걷는 빠르기 (mm/초), 도는 빠르기 (rad/초) */
+const WALK_SPEED = 2000;
+const TURN_SPEED = 0.9;
 
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
@@ -33,7 +39,15 @@ export class Viewport {
   private readonly ambient = new THREE.AmbientLight(0xffffff);
   private readonly sun = new THREE.DirectionalLight(0xffffff);
   private readonly fill = new THREE.DirectionalLight(0xffffff);
-  readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
+  private readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
+  private readonly persp = new THREE.PerspectiveCamera();
+  /** 투시 렌즈. null이면 평행 투영 */
+  private lens: { readonly lens: number; readonly upright: boolean } | null = null;
+  /** 지금 화면의 halfHeight ÷ 눈까지의 거리 */
+  private tan = 1;
+  get camera(): THREE.OrthographicCamera | THREE.PerspectiveCamera {
+    return this.lens ? this.persp : this.ortho;
+  }
   readonly view: ViewState = {
     target: new THREE.Vector3(),
     theta: HOME_VIEW.theta,
@@ -49,7 +63,7 @@ export class Viewport {
   /** 전체 보기 범위를 알려 주는 함수 (모델·스케치) */
   boundsProvider: () => THREE.Box3 = () => new THREE.Box3();
   private dirty = true;
-  private drag: { mode: 'pan' | 'orbit'; x: number; y: number } | null = null;
+  private drag: { mode: 'pan' | 'orbit' | 'look'; x: number; y: number } | null = null;
   private lastMiddle = 0;
   private anim: { t0: number; dur: number; th0: number; ph0: number; dth: number; dph: number; then?: () => void } | null = null;
   private readonly raycaster = new THREE.Raycaster();
@@ -71,6 +85,7 @@ export class Viewport {
     const ease = (k: number) => (k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2);
     const loop = (now: number) => {
       requestAnimationFrame(loop);
+      this.walkStep(now);
       if (this.anim) {
         const a = this.anim;
         const k = Math.min(1, (now - a.t0) / a.dur);
@@ -182,25 +197,154 @@ export class Viewport {
   updateCamera(): void {
     const { target, theta, phi, halfHeight } = this.view;
     const aspect = this.width / Math.max(1, this.height);
-    this.camera.left = -halfHeight * aspect;
-    this.camera.right = halfHeight * aspect;
-    this.camera.top = halfHeight;
-    this.camera.bottom = -halfHeight;
-    this.camera.position.copy(target).addScaledVector(viewDirection(theta, phi), CAMERA_DISTANCE);
-    this.camera.up.copy(upVector(theta, phi));
-    this.camera.lookAt(target);
-    this.camera.updateProjectionMatrix();
-    this.camera.updateMatrixWorld();
+    if (this.lens) this.updatePerspective(aspect);
+    else {
+      const c = this.ortho;
+      c.left = -halfHeight * aspect;
+      c.right = halfHeight * aspect;
+      c.top = halfHeight;
+      c.bottom = -halfHeight;
+      c.position.copy(target).addScaledVector(viewDirection(theta, phi), CAMERA_DISTANCE);
+      c.up.copy(upVector(theta, phi));
+      c.lookAt(target);
+      c.updateProjectionMatrix();
+      c.updateMatrixWorld();
+    }
     this.requestRender();
     for (const f of this.cameraHooks) f();
   }
 
+  // ── 투시 ──
+  get isPerspective(): boolean {
+    return !!this.lens;
+  }
+
+  /** 렌즈 바꾸기 (null = 평행 투영). 투시끼리는 눈의 자리를, 평행 ↔ 투시는 target 자리의 크기를 지킨다 */
+  setLens(next: { readonly lens: number; readonly upright: boolean } | null): void {
+    if (this.lens?.lens === next?.lens && this.lens?.upright === next?.upright) return;
+    const dist = this.lens ? this.eyeDistance : 0;
+    this.lens = next;
+    this.tan = next ? halfTan(next.lens, this.width / Math.max(1, this.height)) : 1;
+    if (dist && next) this.view.halfHeight = dist * this.tan;
+    this.updateCamera();
+  }
+
+  private get eyeDistance(): number {
+    return this.view.halfHeight / this.tan;
+  }
+
+  /** 눈의 자리와 볼 곳. 평행 투영이면 그 렌즈로 볼 때 target의 크기가 같아지는 자리 */
+  eyeTarget(lens?: number): { eye: Point3; target: Point3 } {
+    const { target, theta, phi, halfHeight } = this.view;
+    const dist = lens ? halfHeight / halfTan(lens, this.width / Math.max(1, this.height)) : this.eyeDistance;
+    const eye = target.clone().addScaledVector(viewDirection(theta, phi), dist);
+    return { eye: eye.toArray() as unknown as Point3, target: target.toArray() as unknown as Point3 };
+  }
+
+  /** 투시: 눈과 볼 곳을 정한다 */
+  setEye(eye: Point3, target: Point3): void {
+    const { theta, phi, dist } = polar(eye, target);
+    this.anim = null;
+    this.view.target.set(...target);
+    this.view.theta = theta;
+    this.view.phi = phi;
+    this.view.halfHeight = dist * this.tan;
+    this.updateCamera();
+  }
+
+  private seen: { at: number; box: THREE.Box3 } | null = null;
+  private updatePerspective(aspect: number): void {
+    const { target, theta, phi } = this.view;
+    const c = this.persp;
+    const back = viewDirection(theta, phi);
+    c.position.copy(target).addScaledVector(back, this.eyeDistance);
+    const upright = this.lens!.upright && Math.abs(phi) <= UPRIGHT_MAX;
+    // 수직선 세우기: 카메라는 수평으로 두고 그림만 위아래로 민다 (건축 사진의 시프트 렌즈)
+    c.up.copy(upright ? new THREE.Vector3(0, 0, 1) : upVector(theta, phi));
+    c.lookAt(c.position.clone().sub(upright ? viewDirection(theta, 0) : back));
+    // 가까운 면은 건물 밖이면 멀리 (깊이 계산의 정밀도), 안이면 5 cm
+    const now = performance.now();
+    if (!this.seen || now - this.seen.at > 400) this.seen = { at: now, box: this.boundsProvider().clone() };
+    const gap = this.seen.box.isEmpty() ? 0 : this.seen.box.distanceToPoint(c.position);
+    const near = clamp(gap * 0.5, 50, 20_000);
+    const shift = upright ? -Math.tan(phi) : 0;
+    c.near = near;
+    c.far = 1e6;
+    c.projectionMatrix.makePerspective(-near * this.tan * aspect, near * this.tan * aspect, near * (shift + this.tan), near * (shift - this.tan), near, c.far);
+    c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    c.updateMatrixWorld();
+  }
+
+  /** 눈을 그대로 두고 고개를 돌린다 */
+  private look(dTheta: number, dPhi: number): void {
+    const dist = this.eyeDistance;
+    const eye = this.view.target.clone().addScaledVector(viewDirection(this.view.theta, this.view.phi), dist);
+    this.view.theta += dTheta;
+    this.view.phi = clamp(this.view.phi + dPhi, -Math.PI / 2 + 0.01, Math.PI / 2 - 0.01);
+    this.view.target.copy(eye).addScaledVector(viewDirection(this.view.theta, this.view.phi), -dist);
+    this.updateCamera();
+  }
+
+  /** 휠: 화각은 두고 마우스가 가리키는 쪽으로 다가가거나 물러난다. 볼 곳에 다 오면 볼 곳도 함께 밀려간다 */
+  private dolly(e: { clientX: number; clientY: number }, delta: number): void {
+    const dist = this.eyeDistance;
+    const step = dist * (1 - Math.exp(delta * 0.0015));
+    const move = Math.sign(step) * Math.max(Math.abs(step), Math.abs(delta) * 1.5);
+    const { origin, direction } = this.ray(e);
+    const eye = (this.lens ? this.persp.position.clone() : origin).addScaledVector(direction, move);
+    const next = clamp(dist - move, Math.min(dist, 1500), 1e6);
+    this.view.target.copy(eye).addScaledVector(viewDirection(this.view.theta, this.view.phi), -next);
+    this.view.halfHeight = next * this.tan;
+    this.updateCamera();
+  }
+
+  private readonly walking = new Set<string>();
+  private walkTime = 0;
+  /** 걷기 키를 누름·뗌. 쓰는 키면 true. ↑↓ 앞뒤, ←→ 돌기(Shift면 옆걸음), PageUp·PageDown 위아래 */
+  walkKey(key: string, down: boolean, shift = false): boolean {
+    if (!WALK_KEYS.includes(key)) return false;
+    if (!down) this.walking.delete(key), this.walking.delete(`${key}+`);
+    else if (this.lens && !this.walking.has(key) && !this.walking.has(`${key}+`)) {
+      this.anim = null;
+      this.walking.add(shift ? `${key}+` : key);
+      this.walk(0.06); // 톡 누르면 한 걸음의 일부
+    }
+    return !!this.lens;
+  }
+  stopWalking(): void {
+    this.walking.clear();
+  }
+  private walkStep(now: number): void {
+    const dt = Math.min(0.1, (now - this.walkTime) / 1000);
+    this.walkTime = now;
+    if (this.walking.size && this.lens) this.walk(dt);
+  }
+  private walk(dt: number): void {
+    const on = (k: string) => (this.walking.has(k) ? 1 : 0);
+    const turn = on('ArrowLeft') - on('ArrowRight');
+    if (turn) this.look(turn * dt * TURN_SPEED, 0);
+    const { theta } = this.view;
+    const m = WALK_SPEED * dt;
+    const f = (on('ArrowUp') + on('ArrowUp+') - on('ArrowDown') - on('ArrowDown+')) * m;
+    const s = (on('ArrowRight+') - on('ArrowLeft+')) * m;
+    const z = (on('PageUp') + on('PageUp+') - on('PageDown') - on('PageDown+')) * m * 0.5;
+    if (!f && !s && !z) return;
+    this.view.target.add(new THREE.Vector3(-Math.cos(theta) * f - Math.sin(theta) * s, -Math.sin(theta) * f + Math.cos(theta) * s, z));
+    this.updateCamera();
+  }
+
   private resize(): void {
+    if (this.lens) {
+      // 창 크기가 바뀌어도 눈은 그 자리에
+      const dist = this.eyeDistance;
+      this.tan = halfTan(this.lens.lens, this.width / Math.max(1, this.height));
+      this.view.halfHeight = dist * this.tan;
+    }
     this.renderer.setSize(this.width, this.height);
     this.updateCamera();
   }
 
-  /** 화면 1픽셀에 해당하는 모델 길이 (mm) */
+  /** 화면 1픽셀에 해당하는 모델 길이 (mm). 투시에서는 target이 있는 깊이에서 */
   worldPerPixel(): number {
     return (2 * this.view.halfHeight) / Math.max(1, this.height);
   }
@@ -214,7 +358,10 @@ export class Viewport {
 
   /** 모델 좌표 → 뷰포트 픽셀 */
   toScreen(x: number, y: number, z = 0): ScreenPoint {
-    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    const v = new THREE.Vector3(x, y, z);
+    // 투시에서 눈 뒤의 점은 화면 밖 멀리
+    if (this.lens && v.clone().applyMatrix4(this.persp.matrixWorldInverse).z > -1) return { x: -1e6, y: -1e6 };
+    v.project(this.camera);
     return { x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height };
   }
 
@@ -289,6 +436,7 @@ export class Viewport {
     this.view.target.copy(c);
     this.updateCamera();
     const { right, up } = this.axes();
+    if (this.lens) return this.fitPerspective(box, c);
     let mr = 0;
     let mu = 0;
     for (let i = 0; i < 8; i++) {
@@ -298,6 +446,21 @@ export class Viewport {
     }
     const aspect = this.width / Math.max(1, this.height);
     this.view.halfHeight = Math.max(mu, mr / aspect, 50) * 1.2;
+    this.updateCamera();
+  }
+
+  /** 투시의 전체 보기: 보는 방향은 두고, 범위의 여덟 꼭짓점이 다 들어올 만큼 물러난다 */
+  private fitPerspective(box: THREE.Box3, c: THREE.Vector3): void {
+    const back = viewDirection(this.view.theta, this.view.phi);
+    const up = upVector(this.view.theta, this.view.phi);
+    const right = new THREE.Vector3().crossVectors(up, back);
+    const aspect = this.width / Math.max(1, this.height);
+    let dist = 100;
+    for (let i = 0; i < 8; i++) {
+      const p = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).sub(c);
+      dist = Math.max(dist, p.dot(back) + Math.max(Math.abs(p.dot(up)) / this.tan, Math.abs(p.dot(right)) / (this.tan * aspect)) * 1.12);
+    }
+    this.view.halfHeight = dist * this.tan;
     this.updateCamera();
   }
 
@@ -324,7 +487,7 @@ export class Viewport {
       this.lastMiddle = now;
       this.anim = null;
       // 평면도에서는 돌리지 않는다 (팬만)
-      this.drag = { mode: e.shiftKey && !this.lockRotation ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
+      this.drag = { mode: this.lens && (e.ctrlKey || e.metaKey) ? 'look' : e.shiftKey && !this.lockRotation ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
@@ -333,6 +496,7 @@ export class Viewport {
       const dy = e.clientY - this.drag.y;
       this.drag.x = e.clientX;
       this.drag.y = e.clientY;
+      if (this.drag.mode === 'look') return this.look(-dx * 0.003, dy * 0.003);
       if (this.drag.mode === 'pan') {
         const s = this.worldPerPixel();
         const { right, up } = this.axes();
@@ -351,6 +515,7 @@ export class Viewport {
       (e) => {
         e.preventDefault();
         this.anim = null;
+        if (this.lens) return this.dolly(e, clamp(e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY, -200, 200));
         const rect = el.getBoundingClientRect();
         const nx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         const ny = -(((e.clientY - rect.top) / rect.height) * 2 - 1);

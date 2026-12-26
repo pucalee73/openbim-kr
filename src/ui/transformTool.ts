@@ -4,6 +4,7 @@
 import { sectionFrame } from '../geometry/viewPlane';
 import { snapToLines, type LineSnap, type SnapLine } from '../geometry/lineSnap';
 import * as THREE from 'three';
+import { DEFAULT_LENS } from '../geometry/camera';
 import { addHighlight } from './highlight';
 import { t, tf, type TermKey } from '../i18n';
 import { samePoint } from '../geometry/sketch2d';
@@ -13,9 +14,9 @@ import { fmtS, roundTo } from './format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint';
 /** 두 점으로 선 하나를 정하는 도구 (선 양쪽으로 a→b) */
-const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 'elevation', 'refPlane', 'calibrate', 'floorSlope', 'floorFold'];
+const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 'elevation', 'camera', 'refPlane', 'calibrate', 'floorSlope', 'floorFold'];
 
 /** 도구 옵션 (레빗: 대칭의 "복사" 기본 켬, 복사의 "다중") */
 export interface TransformOptions {
@@ -69,7 +70,7 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   rotate: 'op.rotate',
   workPlane: 'op.workPlane',
   section: 'op.section',
-  elevation: 'op.elevation',
+  elevation: 'op.elevation', camera: 'op.camera',
   refPlane: 'op.refPlane',
   calibrate: 'op.calibrate',
   floorSlope: 'op.floorSlope',
@@ -138,6 +139,8 @@ export class TransformTool {
         return t(this.anchor ? 'hint.op.section2' : 'hint.op.section1');
       case 'elevation':
         return t(this.anchor ? 'hint.op.elevation2' : 'hint.op.elevation1');
+      case 'camera':
+        return t(this.anchor ? 'hint.op.camera2' : 'hint.op.camera1');
       case 'calibrate':
         return t(this.anchor ? 'hint.op.calibrate2' : 'hint.op.calibrate1');
       case 'floorSlope':
@@ -153,7 +156,7 @@ export class TransformTool {
 
   protected copies(): number {
     if (this.op === 'copy') return 1;
-    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'refPlane' || this.op === 'calibrate' || this.op.startsWith('floor')) return 0;
+    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'camera' || this.op === 'refPlane' || this.op === 'calibrate' || this.op.startsWith('floor')) return 0;
     if (this.op === 'rotate') return this.options.rotateCopy ? 1 : 0;
     return this.options.mirrorCopy ? 1 : 0;
   }
@@ -406,6 +409,14 @@ export class TransformTool {
           this.line([at(p, -6, 24), at(p, 0, 34), at(p, 6, 24)], z);
         }
         labels.push({ text: fmtS(Math.hypot(c[0] - a[0], c[1] - a[1])), x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z });
+      } else if (this.op === 'camera') {
+        // 눈에서 볼 곳까지와 화각의 부채꼴
+        const k = 18 / DEFAULT_LENS;
+        const [dx, dy] = [c[0] - a[0], c[1] - a[1]];
+        const [l, r]: [Point2, Point2] = [[c[0] - dy * k, c[1] + dx * k], [c[0] + dy * k, c[1] - dx * k]];
+        this.line([a, c], z, true);
+        this.line([a, l, r, a], z);
+        labels.push({ text: fmtS(Math.hypot(dx, dy)), x: (a[0] + c[0]) / 2, y: (a[1] + c[1]) / 2, z });
       } else if (LINE_OPS.includes(this.op)) {
         const dx = c[0] - a[0];
         const dy = c[1] - a[1];

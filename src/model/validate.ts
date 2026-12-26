@@ -1,5 +1,6 @@
 // 모델 검증. 트랜잭션은 확정 전에 이 검사를 통과해야 한다(작업 3).
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
+import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
 import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
@@ -115,6 +116,9 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
       if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
     } else if (v.viewType === '3d') {
+      const c = v.camera;
+      if (c && (![...c.eye, ...c.target].every(Number.isFinite) || Math.hypot(...c.eye.map((e, i) => e - c.target[i]!)) < 1)) err('view.camera', '카메라의 눈과 볼 곳이 너무 가까움', v.id);
+      if (c && !(c.lens >= LENS_RANGE[0] && c.lens <= LENS_RANGE[1])) err('view.lens', `렌즈는 ${LENS_RANGE[0]}~${LENS_RANGE[1]} mm`, v.id);
       const b = v.sectionBox;
       if (b && ![0, 1, 2].every((i) => Number.isFinite(b.min[i]) && Number.isFinite(b.max[i]) && b.min[i]! < b.max[i]!)) err('view.sectionBox', '단면 상자 최소가 최대보다 작아야 함', v.id);
     } else if (v.viewType === 'section') {
