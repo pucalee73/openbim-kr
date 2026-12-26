@@ -41,10 +41,21 @@ export interface WallInput {
   readonly height: number;
 }
 
+/** 바닥 (IfcSlab). 형상은 forms 또는 parts에, 윗면이 Z = 0 */
+export interface FloorInput {
+  readonly type: WallInput['type'];
+  readonly width: number;
+  /** 경계의 둘레(구멍 포함), 바깥 경계 면적, 구멍을 뺀 면적 (mm, mm²) */
+  readonly perimeter: number;
+  readonly gross: number;
+  readonly net: number;
+}
+
 export interface ExtrusionInput {
   /** 재료 이름 (IfcMaterial) */
   material?: string;
   wall?: WallInput;
+  floor?: FloorInput;
   globalId?: GlobalId;
   name: string;
   /** 구성 (OpenBIM_Identity.Composition). 구분없음이면 쓰지 않는다 */
@@ -94,13 +105,13 @@ export interface ExportOptions {
   joins?: readonly ExportJoin[];
 }
 
-/** 벽과 벽의 접합 */
+/** 벽과 벽의 접합, 바닥과 벽의 맞물림 */
 export interface ExportJoin {
   id: GlobalId;
   relating: GlobalId;
   related: GlobalId;
-  /** relating·related의 어디가 만나는가 */
-  at: readonly ['a' | 'b' | 'mid', 'a' | 'b' | 'mid'];
+  /** relating·related의 어디가 만나는가. 없으면 바닥과 벽(IfcRelConnectsElements) */
+  at?: readonly ['a' | 'b' | 'mid', 'a' | 'b' | 'mid'];
 }
 
 export interface ExportLevel {
@@ -284,13 +295,13 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (name) made.set(name, [...(made.get(name) ?? []), ref]);
   };
   const wallTypes = new Map<GlobalId, { ref: string; set: string; walls: string[]; usages: Map<string, { ref: string; walls: string[] }> }>();
-  const wallTypeOf = (ty: WallInput['type']) => {
+  const wallTypeOf = (ty: WallInput['type'], slab = false) => {
     let rec = wallTypes.get(ty.id);
     if (!rec) {
       // 속이 빈 자리(공기층·각상)는 IsVentilated = 모름(.U.): 막힌 층이 아님
       const layers = ty.layers.map((l) => E(`IFCMATERIALLAYER(${material(l.name)},${stepLength(l.thickness)},${l.gap ? '.U.' : '.F.'},${stepString(l.name)},$,$,$)`));
       const set = E(`IFCMATERIALLAYERSET((${layers.join(',')}),${stepString(ty.name)},$)`);
-      const ref = E(`IFCWALLTYPE(${G(ty.id)},$,${stepString(ty.name)},$,$,$,$,$,$,.NOTDEFINED.)`);
+      const ref = E(`${slab ? 'IFCSLABTYPE' : 'IFCWALLTYPE'}(${G(ty.id)},$,${stepString(ty.name)},$,$,$,$,$,$,${slab ? '.FLOOR.' : '.NOTDEFINED.'})`);
       E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${ref}),${set})`);
       wallTypes.set(ty.id, (rec = { ref, set, walls: [], usages: new Map() }));
     }
@@ -313,6 +324,26 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (!u) ty.usages.set(key, (u = { ref: E(`IFCMATERIALLAYERSETUSAGE(${ty.set},.AXIS2.,.${w.sense}.,${stepLength(w.offset)},$)`), walls: [] }));
     u.walls.push(ref);
   };
+  const useFloorType = (ref: string, f: FloorInput) => {
+    const ty = wallTypeOf(f.type, true);
+    ty.walls.push(ref);
+    let u = ty.usages.get('');
+    if (!u) ty.usages.set('', (u = { ref: E(`IFCMATERIALLAYERSETUSAGE(${ty.set},.AXIS3.,.NEGATIVE.,0.,$)`), walls: [] }));
+    u.walls.push(ref);
+  };
+  const floorQuantities = (ref: string, f: FloorInput, volume: number) => {
+    const q = E(
+      `IFCELEMENTQUANTITY(${G()},$,'Qto_SlabBaseQuantities',$,$,(${[
+        E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(f.width)},$)`),
+        E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(f.perimeter)},$)`),
+        E(`IFCQUANTITYAREA('GrossArea',$,$,${stepReal(f.gross / 1e6)},$)`),
+        E(`IFCQUANTITYAREA('NetArea',$,$,${stepReal(f.net / 1e6)},$)`),
+        E(`IFCQUANTITYVOLUME('GrossVolume',$,$,${stepReal((f.gross * f.width) / 1e9)},$)`),
+        E(`IFCQUANTITYVOLUME('NetVolume',$,$,${stepReal(volume / 1e9)},$)`),
+      ].join(',')}))`,
+    );
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+  };
   const wallQuantities = (ref: string, w: WallInput, volume: number) => {
     const q = E(
       `IFCELEMENTQUANTITY(${G()},$,'Qto_WallBaseQuantities',$,$,(${[
@@ -331,6 +362,13 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const w = el.wall;
     const elPl = placement(st.pl, el.baseElevation - st.elevation, w?.origin, w?.dir); // 레벨 기준 = 기준 간격띄우기
     const proxyOf = (shape: string) => {
+      if (el.floor) {
+        const ref = E(`IFCSLAB(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.FLOOR.)`);
+        if (el.globalId) wallRefs.set(el.globalId, ref);
+        useFloorType(ref, el.floor);
+        floorQuantities(ref, el.floor, el.volume ?? 0);
+        return ref;
+      }
       if (!w) return E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);
       const ref = E(`IFCWALL(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.NOTDEFINED.)`);
       if (el.globalId) wallRefs.set(el.globalId, ref);
@@ -338,8 +376,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       wallQuantities(ref, w, el.volume ?? 0);
       return ref;
     };
-    if (w && el.forms) {
-      const ref = proxyOf(bodyShape({ forms: el.forms, separate: true }, el.name, [wallAxis(w.line)]));
+    if ((w || el.floor) && el.forms) {
+      const ref = proxyOf(bodyShape({ forms: el.forms, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
       compose(ref, el.part);
       st.products.push(ref);
       continue;
@@ -356,7 +394,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         return ref;
       });
       E(`IFCRELAGGREGATES(${G()},$,$,$,${proxy},(${parts.join(',')}))`);
-      if (el.volume !== undefined && !w) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
+      if (el.volume !== undefined && !w && !el.floor) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
       st.products.push(proxy);
       continue;
     }
@@ -378,7 +416,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const place = { a: '.ATSTART.', b: '.ATEND.', mid: '.ATPATH.' };
   for (const x of options.joins ?? []) {
     const [a, b] = [wallRefs.get(x.relating), wallRefs.get(x.related)];
-    if (a && b) E(`IFCRELCONNECTSPATHELEMENTS(${G(x.id)},$,$,$,$,${a},${b},(),(),${place[x.at[1]]},${place[x.at[0]]})`);
+    if (a && b && !x.at) E(`IFCRELCONNECTSELEMENTS(${G(x.id)},$,$,$,$,${a},${b})`);
+    else if (a && b && x.at) E(`IFCRELCONNECTSPATHELEMENTS(${G(x.id)},$,$,$,$,${a},${b},(),(),${place[x.at[1]]},${place[x.at[0]]})`);
   }
   for (const [name, refs] of made) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${refs.join(',')}),${material(name)})`);
   for (const ty of wallTypes.values()) {

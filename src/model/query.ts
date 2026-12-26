@@ -2,7 +2,8 @@
 // 문서는 바뀌지 않는 값이라 문서마다 하나만 만들어 함께 쓴다(ModelQuery.of).
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
-import { isWall } from './wall';
+import { isFloor, isLayered } from './floor';
+import { FloorJoins } from './floorJoin';
 import { WallJoins } from './wallJoin';
 import type { ParameterRegistry } from './parameters';
 import type {
@@ -159,10 +160,11 @@ export class ModelQuery {
    * 모델 인플레이스는 불리언 결과라 형상 커널이 계산해야 해서 null (화면·IFC는 커널 결과를 쓴다)
    */
   derived(element: Element, registry: ParameterRegistry): { footprintArea: number; volume: number } | null {
-    if (isWall(element)) {
-      const solids = WallJoins.of(this, registry).shape(element.id)?.solids ?? [];
+    if (isLayered(element)) {
+      const solids = FloorJoins.of(this, registry).shape(element.id)?.solids ?? [];
       const area = (s: (typeof solids)[number]) => Math.abs(profileArea(s.profile));
-      return { footprintArea: solids.reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0), volume: solids.reduce((n, s) => n + area(s) * (s.z1 - s.z0), 0) };
+      const foot = isFloor(element) ? Math.abs(profileArea(element.recipe.profile)) : (WallJoins.of(this, registry).shape(element.id)?.solids ?? []).reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0);
+      return { footprintArea: foot, volume: solids.reduce((n, s) => n + area(s) * (s.z1 - s.z0), 0) };
     }
     if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));

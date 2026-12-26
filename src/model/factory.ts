@@ -33,6 +33,7 @@ import {
   type Material,
   type WallLine,
 } from './types';
+import { FLOOR_PRESETS } from './floor';
 import { DEFAULT_MATERIALS, MATERIAL_PRESETS, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
 
@@ -107,6 +108,7 @@ export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entit
   const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight }, newId));
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
+  types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
   return { entities: [...materials, ...types], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
@@ -118,8 +120,8 @@ export const newMaterial = (input: { name: string; cutWeight: number }, newId: I
   cutWeight: roundInput(input.cutWeight),
 });
 
-export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId): ElementType {
-  return { kind: 'type', ifcClass: 'IfcWallType', id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
+export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId, ifcClass: 'IfcWallType' | 'IfcSlabType' = 'IfcWallType'): ElementType {
+  return { kind: 'type', ifcClass, id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
 }
 
 export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
@@ -148,6 +150,23 @@ export function newWall(input: NewWallInput, newId: IdSource = newGlobalId): Ent
   if (input.locationLine && input.locationLine !== 'coreCenter') params.locationLine = input.locationLine;
   if (input.flipped) params.flipped = true;
   const el: Element = { kind: 'element', ifcClass: 'IfcWall', id: newId(), name: input.name ?? t('element.wall'), recipe: { kind: 'wall', line: roundLine(input.line) }, params };
+  return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
+}
+
+export interface NewFloorInput {
+  levelId: GlobalId;
+  typeId: GlobalId;
+  profile: readonly Point2[];
+  arcs?: readonly ProfileArc[];
+  holes?: readonly HoleInput[];
+  baseOffset?: number;
+  name?: string;
+}
+
+/** 바닥 하나와 관계(레벨 포함, 유형 지정) */
+export function newFloor(input: NewFloorInput, newId: IdSource = newGlobalId): Entity[] {
+  const params: ParamValues = input.baseOffset ? { baseOffset: roundInput(input.baseOffset) } : {};
+  const el: Element = { kind: 'element', ifcClass: 'IfcSlab', id: newId(), name: input.name ?? t('element.floor'), recipe: { kind: 'floor', profile: normalizeProfile(input.profile, input.arcs, input.holes) }, params };
   return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
 

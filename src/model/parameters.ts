@@ -90,6 +90,8 @@ const PROXY: ElementClass = 'IfcBuildingElementProxy';
 const PROXY_TYPE: TypeClass = 'IfcBuildingElementProxyType';
 const WALL: ElementClass = 'IfcWall';
 const WALL_TYPE: TypeClass = 'IfcWallType';
+const SLAB: ElementClass = 'IfcSlab';
+const SLAB_TYPE: TypeClass = 'IfcSlabType';
 
 /** 기본 제공 파라미터 */
 export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
@@ -99,7 +101,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'length',
     scope: 'instance',
     group: 'constraints',
-    appliesTo: [PROXY, WALL],
+    appliesTo: [PROXY, WALL, SLAB],
     defaultValue: 0,
     ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
   },
@@ -184,7 +186,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'area',
     scope: 'instance',
     group: 'dimensions',
-    appliesTo: [PROXY],
+    appliesTo: [PROXY, SLAB],
     recipes: ['extrusion'],
     defaultValue: null,
     derived: true,
@@ -196,7 +198,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'volume',
     scope: 'instance',
     group: 'dimensions',
-    appliesTo: [PROXY, WALL],
+    appliesTo: [PROXY, WALL, SLAB],
     defaultValue: null,
     derived: true,
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Volume' },
@@ -207,7 +209,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL],
+    appliesTo: [PROXY, WALL, SLAB],
     defaultValue: '',
     ifc: { kind: 'attribute', name: 'Tag' },
   },
@@ -217,7 +219,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL],
+    appliesTo: [PROXY, WALL, SLAB],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Comments' },
   },
@@ -227,7 +229,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'type',
     group: 'identity',
-    appliesTo: [PROXY_TYPE, WALL_TYPE],
+    appliesTo: [PROXY_TYPE, WALL_TYPE, SLAB_TYPE],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'TypeComments' },
   },

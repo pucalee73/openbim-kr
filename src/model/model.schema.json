@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 7 },
+    "version": { "const": 8 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -190,8 +190,8 @@
       "required": ["recipe", "params"],
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
-        "ifcClass": { "enum": ["IfcBuildingElementProxy", "IfcWall"] },
-        "recipe": { "oneOf": [{ "$ref": "#/$defs/extrusionRecipe" }, { "$ref": "#/$defs/inPlaceRecipe" }, { "$ref": "#/$defs/wallRecipe" }] },
+        "ifcClass": { "enum": ["IfcBuildingElementProxy", "IfcWall", "IfcSlab"] },
+        "recipe": { "oneOf": [{ "$ref": "#/$defs/extrusionRecipe" }, { "$ref": "#/$defs/inPlaceRecipe" }, { "$ref": "#/$defs/wallRecipe" }, { "$ref": "#/$defs/floorRecipe" }] },
         "params": { "$ref": "#/$defs/params" },
         "psets": { "$ref": "#/$defs/psets" }
       },
@@ -365,6 +365,12 @@
         "profile": { "$ref": "#/$defs/profile" }
       }
     },
+    "floorRecipe": {
+      "type": "object",
+      "required": ["kind", "profile"],
+      "additionalProperties": false,
+      "properties": { "kind": { "const": "floor" }, "profile": { "$ref": "#/$defs/profile" } }
+    },
     "wallRecipe": {
       "type": "object",
       "required": ["kind", "line"],
@@ -385,11 +391,11 @@
       "required": ["params"],
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
-        "ifcClass": { "enum": ["IfcBuildingElementProxyType", "IfcWallType"] },
+        "ifcClass": { "enum": ["IfcBuildingElementProxyType", "IfcWallType", "IfcSlabType"] },
         "layers": {
           "type": "array",
           "minItems": 1,
-          "description": "벽 유형: 바깥 → 안 순서의 레이어. gap = 속이 빈 자리(공기층·각상)",
+          "description": "벽 유형: 바깥 → 안, 바닥 유형: 위 → 아래 순서의 레이어. gap = 속이 빈 자리(공기층·각상)",
           "items": {
             "type": "object",
             "required": ["thickness", "part"],

@@ -189,6 +189,8 @@ export interface SketchSetup {
   readonly editing?: { readonly id: GlobalId; readonly name: string; readonly loop: Loop; readonly holes?: readonly Loop[] };
   /** 모델 인플레이스의 형상 스케치: [완료]는 명령을 실행하지 않고 프로파일만 돌려준다(collectProfiles) */
   readonly form?: FormSketchInfo;
+  /** 바닥의 경계: [완료]가 바닥을 만든다 */
+  readonly floor?: { typeId(): GlobalId };
   /** 처음부터 들어 있는 선 (스윕 경로 편집, 회전축) */
   readonly initial?: Partial<SketchState>;
 }
@@ -436,6 +438,7 @@ export class SketchController {
           height: this.height,
           baseOffset: this.baseOffset,
           part: host.newPart?.(),
+          floor: setup.floor?.typeId(),
         }),
     });
     this.session = this.newSession(initial);
@@ -649,6 +652,14 @@ export class SketchController {
       } else this.session.apply(t(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput'), endChain(s));
       this.flushWalls();
     }
+    this.redraw();
+    this.host.changed();
+  }
+
+  /** 닫힌 선들을 한 번에 넣는다 (벽 바깥선으로 바닥 경계) */
+  addLoops(loops: readonly Loop[]): void {
+    const s = endChain(this.session.state);
+    this.apply('sketch.step.loop', { ...s, loops: [...s.loops, ...loops] });
     this.redraw();
     this.host.changed();
   }

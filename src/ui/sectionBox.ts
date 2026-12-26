@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
 import type { GlobalId } from '../model/globalId';
-import { withoutSeams, withoutSplits } from '../geometry/seams';
+import { withoutSeams, withoutShared, withoutSplits } from '../geometry/seams';
 import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
@@ -35,6 +35,12 @@ export type ClipState = { readonly kind: 'off' } | { readonly kind: 'box'; reado
 /** 평면도 뷰 범위의 가로 크기 (사실상 무한) */
 const PLAN_XY = 1e7;
 const PLAN_DEPTH_EPS = 1;
+
+/** 메시 하나를 자른 선: 재료마다 */
+interface CutPart {
+  readonly material: GlobalId | null;
+  readonly segs: readonly number[];
+}
 
 export class SectionBox {
   enabled = false;
@@ -208,7 +214,7 @@ export class SectionBox {
 
   /** 잘린 면의 외곽선 (굵은 선). 평면도와 단면도에만 */
   /** 요소마다 절단선을 기억해 바뀐 요소만 다시 자른다 */
-  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; parts: readonly { material: GlobalId | null; segs: readonly number[] }[] }>();
+  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; parts: readonly CutPart[] }>();
 
   private drawOutline(meshes: readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
     this.clearOutline();
@@ -216,6 +222,8 @@ export class SectionBox {
     const { normal: n, constant } = this.planes[this.cutIndex]!;
     /** 굵기 → 선분들 */
     const segs = new Map<number, number[]>();
+    const all: { mesh: THREE.Mesh; parts: readonly CutPart[] }[] = [];
+    const byOwner = new Map<GlobalId, readonly CutPart[]>();
     for (const m of meshes) {
       const pos = m.geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
       if (!pos) continue;
@@ -224,12 +232,19 @@ export class SectionBox {
       const at = `${n.x},${n.y},${n.z},${constant},${o.z}`;
       let c = this.cuts.get(m.geometry);
       if (c?.at !== at) this.cuts.set(m.geometry, (c = { at, parts: this.cutParts(m.geometry, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) }));
-      for (const p of c.parts) {
+      all.push({ mesh: m, parts: c.parts });
+      if (m.geometry.userData.owner) byOwner.set(m.geometry.userData.owner as GlobalId, c.parts);
+    }
+    for (const { mesh, parts } of all) {
+      // 벽과 바닥이 만난 자리: 같은 재료끼리 맞닿은 선은 어느 쪽도 그리지 않는다
+      const partners = ((mesh.geometry.userData.partners ?? []) as GlobalId[]).flatMap((id) => byOwner.get(id) ?? []);
+      for (const p of parts) {
         if (!p.segs.length) continue;
         const w = weightOf(p.material);
         let list = segs.get(w);
         if (!list) segs.set(w, (list = []));
-        for (const v of p.segs) list.push(v);
+        const same = p.material ? partners.filter((x) => x.material === p.material).map((x) => x.segs) : [];
+        for (const v of same.length ? withoutShared(p.segs, same) : p.segs) list.push(v);
       }
     }
     // 가는 것부터: 두 재료가 맞닿은 선은 굵은 쪽이 덮는다

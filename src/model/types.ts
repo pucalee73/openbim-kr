@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 7;
+export const MODEL_VERSION = 8;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -116,6 +116,12 @@ export interface WallRecipe {
   readonly line: WallLine;
 }
 
+/** 바닥 (IfcSlab): 경계선만 저장하고, 두께는 유형의 레이어에서. 윗면이 기준면 */
+export interface FloorRecipe {
+  readonly kind: 'floor';
+  readonly profile: Profile;
+}
+
 export interface ExtrusionRecipe {
   readonly kind: 'extrusion';
   readonly profile: Profile;
@@ -218,11 +224,11 @@ export interface InPlaceRecipe {
   readonly forms: readonly InPlaceForm[];
 }
 
-export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe;
+export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall';
-export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType';
 
 export interface Element extends EntityBase {
   readonly kind: 'element';
@@ -237,7 +243,7 @@ export interface Element extends EntityBase {
 export interface ElementType extends EntityBase {
   readonly kind: 'type';
   readonly ifcClass: TypeClass;
-  /** 벽 유형: 바깥 → 안 순서의 레이어 */
+  /** 벽 유형: 바깥 → 안 순서의 레이어. 바닥 유형: 위 → 아래 */
   readonly layers?: readonly WallLayer[];
   /** 파라미터 레지스트리에 등록된 유형 파라미터 값 */
   readonly params: ParamValues;
@@ -249,7 +255,7 @@ export interface ElementType extends EntityBase {
  * - aggregates: 공간 구조 분해 (프로젝트 → 대지 → 건물 → 레벨). IfcRelAggregates
  * - contains: 요소가 레벨에 속함. IfcRelContainedInSpatialStructure
  * - definesByType: 요소에 유형 지정. IfcRelDefinesByType
- * - joins: 벽과 벽의 접합 (명령이 끝날 때 자동으로 맞춘다, src/model/wallJoin.ts). IfcRelConnectsPathElements
+ * - joins: 벽과 벽의 접합, 바닥 → 벽의 맞물림(src/model/floorJoin.ts) (명령이 끝날 때 자동으로 맞춘다, src/model/wallJoin.ts). IfcRelConnectsPathElements
  * 이후 단계: hosts(문 → 벽), voids(자르기)
  */
 export type RelationType = 'aggregates' | 'contains' | 'definesByType' | 'joins';

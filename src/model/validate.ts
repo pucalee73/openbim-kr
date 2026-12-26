@@ -6,6 +6,7 @@ import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
+import { isFloor } from './floor';
 import { isWall, wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
@@ -87,7 +88,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       err('relation.kinds', `${r.relType} 관계에 허용되지 않는 쌍: ${a.kind} → ${b.kind}`, r.id);
       continue;
     }
-    if (r.relType === 'joins' && !(isWall(a as Element) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 서로 다른 두 벽 사이에만', r.id);
+    if (r.relType === 'joins' && !((isWall(a as Element) || isFloor(a as Element)) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 벽과 벽, 바닥과 벽 사이에만', r.id);
     if (r.relType === 'definesByType') {
       const type = a as ElementType;
       const element = b as Element;
@@ -177,16 +178,21 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     if (types.length > 1) err('element.type', `유형이 ${types.length}개 지정됨`, el.id);
     checkParams(el.params, el.ifcClass, 'instance', el.id, registry, err, el.recipe?.kind);
     if (el.recipe?.kind === 'wall') checkWall(el as WallElement, q, registry, err);
-    else checkRecipe(el, err);
+    else if (el.recipe?.kind === 'floor') {
+      if (el.ifcClass !== 'IfcSlab') err('recipe.class', `바닥 레시피는 IfcSlab에만: ${el.ifcClass}`, el.id);
+      if (!q.typeOf(el.id)?.layers) err('floor.type', '바닥 유형이 지정되지 않음', el.id);
+      checkOneProfile(el.recipe.profile, el.id, err, '');
+    } else checkRecipe(el, err);
   }
   const wallTypeNames = new Set<string>();
   for (const type of q.all('type')) {
     checkParams(type.params, type.ifcClass, 'type', type.id, registry, err);
-    if (type.ifcClass === 'IfcWallType') {
-      if (wallTypeNames.has(type.name)) err('type.nameTaken', `같은 이름의 벽 유형: ${type.name}`, type.id);
-      wallTypeNames.add(type.name);
+    if (type.ifcClass !== 'IfcBuildingElementProxyType') {
+      const key = `${type.ifcClass}|${type.name}`;
+      if (wallTypeNames.has(key)) err('type.nameTaken', `같은 이름의 유형: ${type.name}`, type.id);
+      wallTypeNames.add(key);
       checkLayers(type, q, err);
-    } else if (type.layers) err('type.layers', '레이어는 벽 유형에만', type.id);
+    } else if (type.layers) err('type.layers', '레이어는 벽·바닥 유형에만', type.id);
   }
 
   return issues;
@@ -201,13 +207,13 @@ type Err = (code: string, message: string, id?: string) => void;
 /** 벽 유형: 레이어 하나 이상, 두께 > 0, 형상이 있는 레이어 하나 이상 */
 function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
   const ls = type.layers;
-  if (!Array.isArray(ls) || !ls.length) return err('wallType.layers', '벽 유형에 레이어가 없음', type.id);
+  if (!Array.isArray(ls) || !ls.length) return err('wallType.layers', '유형에 레이어가 없음', type.id);
   ls.forEach((l, i) => {
     if (l.material && !q.get(l.material, 'material')) err('material.missing', `레이어 ${i + 1}: 없는 재료: ${l.material}`, type.id);
     if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
     if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);
   });
-  if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 벽을 만들 수 없음', type.id);
+  if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 만들 수 없음', type.id);
 }
 
 /** 벽: 벽 유형, 선 길이, 호 반지름, 상단 레벨, 높이 */

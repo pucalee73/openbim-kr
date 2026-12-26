@@ -6,9 +6,9 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
-import { withoutSeams, withoutSplits, type SeamLine } from '../geometry/seams';
-import { isWall } from '../model/wall';
-import { WallJoins } from '../model/wallJoin';
+import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
+import { isLayered } from '../model/floor';
+import { FloorJoins } from '../model/floorJoin';
 import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
@@ -123,7 +123,7 @@ export class ModelView {
 
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
-    if (el.recipe.kind === 'wall') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
+    if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
     if (!this.show || el.recipe.kind === 'extrusion') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];
@@ -262,8 +262,12 @@ export class ModelView {
   private partMesh(el: Element, want: (p: PartRole) => boolean): THREE.Mesh {
     const r = this.results.get(el.id);
     if (!r) {
-      const m = mergedMesh(this.solidShapes(el, want));
-      if (isWall(el)) hideSeams(m, this.seamsOf(el), this.splitsOf(el));
+      if (!isLayered(el)) return mergedMesh(this.solidShapes(el, want));
+      const joins = FloorJoins.of(this.store.query(), this.store.registry);
+      const partners = joins.partners(el.id);
+      const m = mergedMesh(this.solidShapes(el, want), partners.length ? joins.partnerEdges(el.id) : undefined);
+      if (partners.length) Object.assign(m.geometry.userData, { owner: el.id, partners });
+      hideSeams(m, this.seamsOf(el), this.splitsOf(el));
       return m;
     }
     const m = resultMesh(r.filter((x) => want(x.part)));
@@ -284,14 +288,16 @@ export class ModelView {
   private splitsOf(el: Element): number[] {
     const q = this.store.query();
     const z = q.baseZ(el, this.store.registry);
-    return [...new Set((WallJoins.of(q, this.store.registry).shape(el.id)?.solids ?? []).map((s) => s.z0))].filter((v) => v > 0.01).map((v) => v + z);
+    const zs = [...new Set((FloorJoins.of(q, this.store.registry).shape(el.id)?.solids ?? []).map((s) => s.z0))];
+    const low = Math.min(...zs);
+    return zs.filter((v) => v > low + 0.01).map((v) => v + z);
   }
 
   /** 벽 접합의 이음선 (절대 높이) */
   private seamsOf(el: Element): WallSeam[] {
     const q = this.store.query();
     const z = q.baseZ(el, this.store.registry);
-    return (WallJoins.of(q, this.store.registry).shape(el.id)?.seams ?? []).map((s) => ({ ...s, z0: s.z0 + z, z1: s.z1 + z }));
+    return (FloorJoins.of(q, this.store.registry).shape(el.id)?.seams ?? []).map((s) => ({ ...s, z0: s.z0 + z, z1: s.z1 + z }));
   }
 
   /** 보임 = 잠깐 숨긴 것이 아니고 필터에 보임. 꺼진 구성은 흐린 묶음으로 */
@@ -468,16 +474,19 @@ function hideSeams(m: THREE.Mesh, seams: readonly WallSeam[], splits: readonly n
 }
 
 /** 형상 여러 개를 메시 하나로 (커널 결과 전 임시 표시, 위치는 각 형상의 절대 Z를 정점에 넣음) */
-function mergedMesh(shapes: readonly ExtrusionShape[]): THREE.Mesh {
+function mergedMesh(shapes: readonly ExtrusionShape[], shared?: ReadonlyMap<GlobalId, readonly number[]>): THREE.Mesh {
   const parts = shapes.map(buildMesh);
   const geos: THREE.BufferGeometry[] = [];
   const edges: THREE.BufferGeometry[] = [];
-  for (const m of parts) {
+  parts.forEach((m, i) => {
     m.updateMatrix();
     geos.push(m.geometry.clone().applyMatrix4(m.matrix).toNonIndexed());
-    edges.push((m.children[0] as THREE.LineSegments).geometry.clone().applyMatrix4(m.matrix));
+    const e = (m.children[0] as THREE.LineSegments).geometry.clone().applyMatrix4(m.matrix);
+    const other = shared?.get(shapes[i]!.material ?? ('' as GlobalId));
+    if (other) e.setAttribute('position', new THREE.Float32BufferAttribute(withoutShared(e.getAttribute('position').array, [other]), 3));
+    edges.push(e);
     dispose(m);
-  }
+  });
   const geo = geos.length ? mergeGeometries(geos.map((g) => (g.deleteAttribute('uv'), g))) : new THREE.BufferGeometry();
   setCuts(geo, shapes.map((s, i) => ({ material: s.material ?? null, count: geos[i]!.getAttribute('position').count })));
   const mesh = new THREE.Mesh(geo, pickMat);

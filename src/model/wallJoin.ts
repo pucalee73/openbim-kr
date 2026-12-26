@@ -700,7 +700,7 @@ function joinChanges(q: ModelQuery, registry: ParameterRegistry, mine: readonly 
   const set = new Set(mine);
   const out: ({ remove: GlobalId } | { add: [GlobalId, GlobalId] })[] = [];
   for (const r of q.all('relation')) {
-    if (r.relType !== 'joins' || !(set.has(r.relating) || set.has(r.related))) continue;
+    if (r.relType !== 'joins' || !(set.has(r.relating) || set.has(r.related)) || !isWall(q.get(r.relating, 'element'))) continue; // 바닥과의 관계는 syncFloorJoins가
     if (!want.delete(key(r.relating, r.related))) out.push({ remove: r.id });
   }
   return [...out, ...[...want.values()].map((add) => ({ add }))];

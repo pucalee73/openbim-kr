@@ -3,12 +3,13 @@ import type { ParameterRegistry } from '../model/parameters';
 import { elementMaterial, elementPart, elementParts, isExtrusionSolid, type PartJob } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
-import { profileArea } from '../model/profile';
+import { arcInfo, profileArea, profileHoleLoops, profileToLoop, type Loop } from '../model/profile';
+import { isFloor, type FloorElement } from '../model/floor';
 import type { SolidForm } from '../geometry/kernel';
 import { WallJoins } from '../model/wallJoin';
-import type { ModelDoc, Point2, WallLine } from '../model/types';
+import type { Element, ModelDoc, Point2, WallLayer, WallLine } from '../model/types';
 import { t } from '../i18n';
-import { isWall, lineLength, lineOf, locationDepth, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
+import { isWall, lineLength, lineOf, locationDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import type { ExportJoin, ExportLevel, ExtrusionInput } from './exportExtrusions';
 
@@ -31,6 +32,7 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
         return { ...empty, parts: withKeys(parts).map((p, i) => ({ ...p, material: nameOf(p.material), ...ps?.[i] })).filter((p) => p.volume === undefined || p.volume > 0), volume: ps ? whole.volume : undefined };
       }
       if (isWall(el)) return { ...base, profile: [], height: 0, ...wallInput(el, q, registry) };
+      if (isFloor(el)) return { ...base, profile: [], height: 0, ...floorInput(el, q, registry) };
       if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
       return { ...base, material: nameOf(elementMaterial(el, registry, q)), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }),
@@ -40,6 +42,46 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
 /** 같은 구분에 재료가 여럿이면 재료 id로 부분을 가린다 (하나뿐이면 예전과 같은 GlobalId) */
 const withKeys = (parts: readonly PartJob[]): (PartJob & { key?: string })[] =>
   parts.map((p) => (parts.filter((x) => x.part === p.part).length > 1 ? { ...p, key: p.material ?? 'none' } : p));
+
+const layerName = (l: WallLayer, q: ModelQuery): string => {
+  const id = l.material ?? q.defaultMaterial(l.part);
+  return (id && q.get(id, 'material')?.name) || t(`part.${l.part}`);
+};
+
+/** 벽·바닥의 구분·재료마다의 솔리드들 */
+const layerBodies = (el: Element, q: ModelQuery, registry: ParameterRegistry, map: (f: SolidForm) => SolidForm = (f) => f) =>
+  withKeys(elementParts(el, registry, q)).map((p) => ({
+    ...p,
+    forms: p.forms.map(map),
+    material: p.material ? q.get(p.material, 'material')?.name : undefined,
+    separate: true as const,
+    volume: p.forms.filter(isExtrusionSolid).reduce((n, f) => n + Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), 0),
+  }));
+
+/** 바닥 → 레이어 솔리드들과 치수. 윗면이 자기 좌표계의 Z = 0 */
+function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'volume'> {
+  const type = q.typeOf(el.id)!;
+  const p = el.recipe.profile;
+  const bodies = layerBodies(el, q, registry);
+  return {
+    floor: {
+      type: { id: type.id, name: type.name, layers: typeLayers(type).map((l) => ({ ...l, name: layerName(l, q) })) },
+      width: wallWidth(typeLayers(type)),
+      perimeter: [profileToLoop(p), ...profileHoleLoops(p)].reduce((n, l) => n + loopLength(l), 0),
+      gross: Math.abs(profileArea({ outer: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}) })),
+      net: Math.abs(profileArea(p)),
+    },
+    volume: bodies.reduce((n, x) => n + x.volume, 0),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }),
+  };
+}
+
+const loopLength = (l: Loop): number =>
+  l.reduce((n, v, i) => {
+    const w = l[(i + 1) % l.length]!;
+    const a = v[2] ? arcInfo(v, w, v[2]) : null;
+    return n + (a ? a.radius * Math.abs(a.sweep) : Math.hypot(w[0] - v[0], w[1] - v[1]));
+  }, 0);
 
 /** 벽 → 자기 좌표계(원점 = 선의 시작, X = 시작 → 끝)의 레이어 띠와 치수 */
 function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'volume'> {
@@ -54,21 +96,14 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
   // 구분·재료마다의 묶음과 접합은 화면과 같고, 도형만 벽 좌표계로
   const toLocal = (p: Point2): Point2 => [(p[0] - a[0]) * cx + (p[1] - a[1]) * cy, (p[1] - a[1]) * cx - (p[0] - a[0]) * cy];
   const localForm = (f: SolidForm): SolidForm =>
-    isExtrusionSolid(f) ? { ...f, profile: { outer: f.profile.outer.map(toLocal), ...(f.profile.arcs ? { arcs: f.profile.arcs.map((x) => ({ edge: x.edge, mid: toLocal(x.mid) })) } : {}) } } : f;
-  const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
-  const bodies = withKeys(elementParts(el, registry, q)).map((p) => ({
-    ...p,
-    forms: p.forms.map(localForm),
-    material: nameOf(p.material),
-    separate: true as const,
-    volume: p.forms.filter(isExtrusionSolid).reduce((n, f) => n + Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), 0),
-  }));
+    isExtrusionSolid(f) ? { ...f, profile: { outer: f.profile.outer.map(toLocal), ...(f.profile.arcs ? { arcs: f.profile.arcs.map((x) => ({ edge: x.edge, mid: toLocal(x.mid) })) } : {}), ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ outer: h.outer.map(toLocal) })) } : {}) } } : f;
+  const bodies = layerBodies(el, q, registry, localForm);
   const width = wallWidth(w.layers);
   const ref = locationDepth(w.layers, w.location);
   const type = q.typeOf(el.id)!;
   return {
     wall: {
-      type: { id: type.id, name: type.name, layers: w.layers.map((l) => ({ ...l, name: nameOf(l.material ?? q.defaultMaterial(l.part)) ?? t(`part.${l.part}`) })) },
+      type: { id: type.id, name: type.name, layers: w.layers.map((l) => ({ ...l, name: layerName(l, q) })) },
       origin: a,
       dir: [cx, cy],
       line,
@@ -89,6 +124,7 @@ export function joinsFromModel(doc: ModelDoc, registry: ParameterRegistry): Expo
   const q = ModelQuery.of(doc);
   const joins = WallJoins.of(q, registry);
   return q.all('relation').flatMap((r) => {
+    if (r.relType === 'joins' && isFloor(q.get(r.relating, 'element'))) return [{ id: r.id, relating: r.relating, related: r.related }];
     const at = r.relType === 'joins' ? joins.places(r.relating, r.related) : null;
     return at ? [{ id: r.id, relating: r.relating, related: r.related, at }] : [];
   });
