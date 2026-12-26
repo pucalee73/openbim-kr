@@ -289,6 +289,8 @@ export interface WallOpening {
   readonly id: GlobalId;
   /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 구분없음은 구조처럼 */
   readonly cuts: Readonly<Record<PartRole, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
+  /** 폭의 가운데 (벽의 시작점에서) */
+  readonly s: number;
   /** 문·창의 폭 × 높이 */
   readonly z0: number;
   readonly z1: number;
@@ -364,9 +366,25 @@ export class Families {
       const z0 = this.q.baseZ(el, this.registry);
       const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
-      return [{ id, cuts: { structure, interior, exterior, none: structure }, z0, z1: z0 + s.height, width: s.width, height: s.height }];
+      return [{ id, cuts: { structure, interior, exterior, none: structure }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
     });
   }
+}
+
+/** 벽면에서 문·창들이 차지하는 넓이. 겹친 자리(창의 비워 둔 자리에 놓은 문)는 한 번만 센다. z = 벽의 아래와 위 */
+export function openingsArea(list: readonly WallOpening[], [lo, hi]: readonly [number, number]): number {
+  const rects = list.map((o) => ({ x0: o.s - o.width / 2, x1: o.s + o.width / 2, z0: Math.max(lo, o.z0), z1: Math.min(hi, o.z1) })).filter((r) => r.z1 > r.z0);
+  const zs = [...new Set(rects.flatMap((r) => [r.z0, r.z1]))].sort((a, b) => a - b);
+  let area = 0;
+  for (let i = 1; i < zs.length; i++) {
+    const [a, b] = [zs[i - 1]!, zs[i]!];
+    let end = -Infinity;
+    for (const r of rects.filter((r) => r.z0 <= a && r.z1 >= b).sort((p, q) => p.x0 - q.x0)) {
+      area += Math.max(0, r.x1 - Math.max(end, r.x0)) * (b - a);
+      end = Math.max(end, r.x1);
+    }
+  }
+  return area;
 }
 
 // ───────── 검사 ─────────
