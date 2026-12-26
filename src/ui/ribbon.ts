@@ -32,7 +32,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'file-saveAs', label: 'file.saveAs', title: 'file.saveAs.title', icon: I.fileSaveAs },
     ],
   },
-  { mode: 'idle', caption: 'ribbon.group.build', buttons: [{ id: 'wall', label: 'ribbon.wall', title: 'ribbon.wall.title', icon: I.wall }, { id: 'floor', label: 'ribbon.floor', title: 'ribbon.floor.title', icon: I.floor }, { id: 'window', label: 'ribbon.window', title: 'ribbon.window.title', icon: I.window }, { id: 'door', label: 'ribbon.door', title: 'ribbon.door.title', icon: I.door }, { id: 'family', label: 'ribbon.family', title: 'ribbon.family.title', icon: I.family }, { id: 'materials', label: 'ribbon.materials', title: 'ribbon.materials.title', icon: I.materials }] },
+  { mode: 'idle', caption: 'ribbon.group.build', buttons: [{ id: 'wall', label: 'ribbon.wall', title: 'ribbon.wall.title', icon: I.wall }, { id: 'floor', label: 'ribbon.floor', title: 'ribbon.floor.title', icon: I.floor }, { id: 'ceiling', label: 'ribbon.ceiling', title: 'ribbon.ceiling.title', icon: I.ceiling }, { id: 'window', label: 'ribbon.window', title: 'ribbon.window.title', icon: I.window }, { id: 'door', label: 'ribbon.door', title: 'ribbon.door.title', icon: I.door }, { id: 'family', label: 'ribbon.family', title: 'ribbon.family.title', icon: I.family }, { id: 'materials', label: 'ribbon.materials', title: 'ribbon.materials.title', icon: I.materials }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.form',

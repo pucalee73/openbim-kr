@@ -16,6 +16,7 @@ import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeOf, bulgeThrough, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import { ModelQuery } from './query';
 import type { ModelDoc, PartRole, Point2, Profile, WallLine } from './types';
+import { AIR } from './types';
 import { isWall, lineDepth, roundLine, wallHeight, wallPlan, type WallElement } from './wall';
 
 const EPS = 1e-6;
@@ -81,7 +82,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
   const strips = w.layers.map((l): Strip => {
     const [p, r] = [side * (ref - d), side * (ref - d - l.thickness)];
     d += l.thickness;
-    return { o0: Math.min(p, r), o1: Math.max(p, r), part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.finish ? { finish: l.finish } : {}), gap: !!l.gap };
+    return { o0: Math.min(p, r), o1: Math.max(p, r), part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.air ? { finish: AIR } : l.finish ? { finish: l.finish } : {}), gap: !!l.gap };
   });
   const inward = strips.slice();
   strips.sort((x, y) => x.o0 - y.o0);

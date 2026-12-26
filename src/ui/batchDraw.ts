@@ -17,6 +17,8 @@ const MAX_VERTS = 60_000;
 export interface Paint {
   readonly transparency?: number;
   readonly color?: string | null;
+  /** 공기로 채운 자리: 잘린 면을 채우지 않는다 */
+  readonly hollow?: boolean;
 }
 type PaintOf = (material: string | null, finish?: string) => Paint;
 
@@ -35,6 +37,8 @@ interface Batch {
   readonly faces: THREE.Mesh;
   /** 투명한 재료의 면 */
   readonly glass: THREE.Mesh;
+  /** 잘린 면을 채울 투명한 면 (공기는 뺀 것). 그리지는 않는다 */
+  readonly glassCut: THREE.Mesh;
   readonly edges: THREE.LineSegments;
   /** 숨긴 선의 자리를 면과 같은 색으로 메우는 띠: 뒤의 면이 한 픽셀쯤 비치는 것을 막는다 */
   readonly seams: THREE.Mesh;
@@ -120,7 +124,7 @@ export class BatchDraw {
   /** 면을 그리는 메시들 (잘린 면 채움용). 묶음은 비어도 버리지 않으므로 geometry가 바뀌지 않는다 */
   faceMeshes(): THREE.Mesh[] {
     this.flush(); // 투명한 면이 있는지는 만들어 봐야 안다
-    return this.batches.flatMap((b) => (b.glass.visible ? [b.faces, b.glass] : [b.faces]));
+    return this.batches.flatMap((b) => (b.glassCut.visible ? [b.faces, b.glassCut] : [b.faces]));
   }
 
   private addBatch(): Batch {
@@ -130,6 +134,7 @@ export class BatchDraw {
       dirty: true,
       faces: new THREE.Mesh(new THREE.BufferGeometry(), this.faceMat),
       glass: new THREE.Mesh(new THREE.BufferGeometry(), this.glassMat),
+      glassCut: new THREE.Mesh(new THREE.BufferGeometry(), this.glassMat),
       seams: new THREE.Mesh(new THREE.BufferGeometry(), this.seamMat),
       edges: new THREE.LineSegments(new THREE.BufferGeometry(), this.edgeMat),
       outline: new THREE.LineSegments(new THREE.BufferGeometry(), this.outlineMat),
@@ -173,6 +178,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
   const n2 = new Float32Array(ns * 3);
   /** 투명한 면의 색인과 정점마다의 불투명도 */
   const gidx: number[] = [];
+  const cidx: number[] = [];
   const alpha: { at: number; opacity: number }[] = [];
   let [v, i, e, s] = [0, 0, 0, 0];
   for (const it of list) {
@@ -186,7 +192,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
     // 재료마다의 삼각형 구간 (modelView의 setCuts). 흐린 묶음은 이미 비친다
     const cuts = faded ? [] : ((g.userData.cuts ?? []) as readonly { material: string | null; finish?: string; start: number; count: number }[]).map((c) => {
       const p = paintOf(c.material, c.finish);
-      return { ...c, t: p.transparency ?? 0, color: p.color };
+      return { ...c, t: p.transparency ?? 0, color: p.color, hollow: p.hollow };
     });
     if (!it.selected) {
       for (const c of cuts) {
@@ -203,6 +209,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
       if (!c) idx[i++] = at;
       else {
         gidx.push(at);
+        if (!c.hollow) cidx.push(at);
         alpha.push({ at, opacity: 1 - c.t / 100 });
       }
     }
@@ -231,7 +238,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
   }
   const attr = (a: Float32Array | Uint16Array) => new THREE.BufferAttribute(a, 3, a instanceof Uint16Array);
   // 옛 버퍼를 그래픽 메모리에서 먼저 지운다 (geometry 객체는 그대로 다시 쓴다)
-  for (const o of [b.faces, b.glass, b.seams, b.edges, b.outline]) o.geometry.dispose();
+  for (const o of [b.faces, b.glass, b.glassCut, b.seams, b.edges, b.outline]) o.geometry.dispose();
   const f = b.faces.geometry;
   f.setAttribute('position', attr(pos)).setAttribute('normal', attr(nor)).setAttribute('color', attr(col));
   f.setIndex(new THREE.BufferAttribute(i < idx.length ? idx.slice(0, i) : idx, 1));
@@ -248,6 +255,10 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
     gl.setIndex(null);
   }
   b.glass.visible = gidx.length > 0;
+  const gc = b.glassCut.geometry;
+  if (cidx.length) gc.setAttribute('position', f.getAttribute('position')).setAttribute('color', gl.getAttribute('color')).setIndex(cidx);
+  else gc.deleteAttribute('position').deleteAttribute('color').setIndex(null);
+  b.glassCut.visible = cidx.length > 0;
   b.edges.geometry.setAttribute('position', attr(epos)).setAttribute('color', attr(ecol));
   b.outline.geometry.setAttribute('position', attr(spos)).setAttribute('color', attr(scol)).setAttribute('n1', attr(n1)).setAttribute('n2', attr(n2));
   const bands = seamBands(faded ? [] : list, paintOf);

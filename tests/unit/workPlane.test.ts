@@ -2,6 +2,7 @@
 import { OcctKernel } from 'occt-wasm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
+import { MODEL_VERSION } from '../../src/model/types';
 import { CommandExecutor } from '../../src/commands/executor';
 import type { SolidForm, SolidResult } from '../../src/geometry/kernel';
 import { buildSolid } from '../../src/geometry/occt/buildSolid';
@@ -163,7 +164,7 @@ describe('참조 평면', () => {
   it('버전 2 문서는 그대로 열린다', () => {
     const { store } = setup();
     const doc = readModel({ ...store.doc, version: 2 });
-    expect(doc.version).toBe(14);
+    expect(doc.version).toBe(MODEL_VERSION);
     expect(doc.entities).toEqual(store.doc.entities);
     expect(newGlobalId()).toHaveLength(22);
   });

@@ -132,7 +132,7 @@ test('벽을 옮기면 붙은 벽이 따라온다 (미리보기까지). 분리�
   await page.mouse.move(q.x, q.y);
   // 끄는 동안 옮기는 벽과 따라오는 두 벽을 숨기고 새 모양을 보여 준다
   expect(await page.evaluate(() => (window as any).__openbim.app.modelView.visibleMeshes().length)).toBe(1);
-  expect(await page.evaluate(() => (window as any).__openbim.app.modelView.ghostGroup.children.length)).toBe(3 * 5);
+  expect(await page.evaluate(() => (window as any).__openbim.app.modelView.ghostGroup.children.length)).toBe(3 * 7);
   await page.keyboard.type('1000');
   await page.keyboard.press('Enter');
   expect(await bounds()).toEqual([-320, 4320]);

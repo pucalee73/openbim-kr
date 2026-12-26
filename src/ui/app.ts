@@ -29,8 +29,11 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
-import { isFloor, type FloorElement, isLayered } from '../model/floor';
-import { FloorJoins, wallOutlines } from '../model/floorJoin';
+import { AIR } from '../model/types';
+import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
+import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
+import { ceilingMultiRows, ceilingPlaceProps, ceilingProps, ceilingSketchRows, ceilingTypes, currentCeilingType, type CeilingActions } from './ceilingPanel';
+import { FloorJoins, roomAt, wallOutlines } from '../model/floorJoin';
 import { allPoints, FloorGrips } from './floorGrips';
 import { floorFacets, heightAt, SAME } from '../model/floorShape';
 import { zAt } from '../geometry/prism';
@@ -90,7 +93,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', WN: 'window', DR: 'door', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -104,7 +107,7 @@ interface EditDraft {
   readonly inPlace?: { readonly editingId: GlobalId | null; readonly forms: readonly DraftForm[]; readonly selected: GlobalId | null };
   /** 형상 스케치면 그 작업 (editingId는 쓰지 않음) */
   readonly job?: FormJob;
-  readonly sketch?: SketchDraft & { readonly editingId: GlobalId | null; readonly floor?: boolean };
+  readonly sketch?: SketchDraft & { readonly editingId: GlobalId | null; readonly floor?: boolean; readonly ceiling?: boolean };
   readonly path3d?: { readonly path: Path3D; readonly drawing: boolean };
 }
 
@@ -537,7 +540,7 @@ export class App {
       cam: { theta: cam.theta, phi: cam.phi, target: cam.target.toArray(), halfHeight: cam.halfHeight },
       ...(ip ? { inPlace: { editingId: ip.editingId, forms: ip.forms, selected: ip.selected } } : {}),
       ...(this.formJob && (sk || path) ? { job: this.formJob } : {}),
-      ...(sk ? { sketch: { ...sk.draft, editingId: sk.editingId, ...(sk.setup.floor ? { floor: true } : {}) } } : {}),
+      ...(sk ? { sketch: { ...sk.draft, editingId: sk.editingId, ...(sk.setup.floor?.ceiling ? { ceiling: true } : sk.setup.floor ? { floor: true } : {}) } } : {}),
       ...(path ? { path3d: path } : {}),
     };
     return { fileName: this.fileName, dirty: this.dirty, doc: this.store.doc, ...(this.files.current ? { handle: this.files.current } : {}), edit };
@@ -618,7 +621,7 @@ export class App {
         if (e.path3d.drawing && this.op instanceof Path3DTool) this.op.resume();
       } else if (e.job && e.sketch) this.openFormSketch(e.job);
       else ip.select(e.inPlace.selected);
-    } else if (e.sketch) this.enterSketch(e.sketch.editingId, !!e.sketch.floor);
+    } else if (e.sketch) this.enterSketch(e.sketch.editingId, e.sketch.ceiling ? 'ceiling' : !!e.sketch.floor);
     if (e.sketch) {
       if (!this.sketch) throw new Error('스케치를 열 수 없음');
       this.sketch.restore(e.sketch);
@@ -797,7 +800,7 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
-    if (this.op instanceof OpeningTool) on.push(this.op.op);
+    if (this.op instanceof OpeningTool || this.op?.op === 'ceiling') on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
@@ -809,7 +812,7 @@ export class App {
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
     if (!this.selection.length) disabled.push('delete');
-    if (!this.selection.some((id) => isLayered(this.store.query().get(id, 'element')))) disabled.push('explode');
+    if (!this.selection.some((id) => canExplode(this.store.query().get(id, 'element')))) disabled.push('explode');
     if (sk && !sk.session.canUndo) disabled.push('sk-undo');
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
     if (ip && !ip.session.canUndo) disabled.push('ip-undo');
@@ -822,7 +825,7 @@ export class App {
     const context = sk?.isWall
       ? t('wall.drawing')
       : sk?.setup.floor
-      ? t(sk.editingId ? 'floor.editing' : 'floor.drawing')
+      ? t(sk.setup.floor.ceiling ? (sk.editingId ? 'ceiling.editing' : 'ceiling.drawing') : sk.editingId ? 'floor.editing' : 'floor.drawing')
       : sk?.setup.form
       ? t(formSketchTitle(sk.setup.form, !!job?.edit))
       : sk
@@ -968,15 +971,17 @@ export class App {
       planeZ: this.formJob && 'z' in this.formJob.plane ? this.formJob.plane.z : null,
     };
     if (this.op instanceof OpeningTool) return this.props.replaceChildren(...openingPlaceProps(this.opening, this.op.op, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
+    if (this.op?.op === 'ceiling') return this.props.replaceChildren(...ceilingPlaceProps(q, act, this.ceilingActions, this.ceilingType, this.ceilingHeight));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
     const walls = this.selectedWalls();
     const picked = this.selection.map((id) => q.get(id, 'element'));
     const floors = picked.every(isFloor) ? (picked as FloorElement[]) : [];
+    const ceilings = picked.every(isCeiling) ? (picked as CeilingElement[]) : [];
     const nodes = this.sketch
       ? this.sketch.isWall
         ? wallDrawProps(this.sketch, this.wall, q, act, this.wallActions)
-        : sketchProps(this.sketch, q, act, this.sketch.setup.floor ? { title: t(this.sketch.editingId ? 'floor.editing' : 'floor.drawing'), rows: floorSketchRows(this.sketch, q, act, this.floorActions, this.floorType) } : undefined)
+        : sketchProps(this.sketch, q, act, this.sketch.setup.floor?.ceiling ? { title: t(this.sketch.editingId ? 'ceiling.editing' : 'ceiling.drawing'), rows: ceilingSketchRows(this.sketch, q, act, this.ceilingActions, this.ceilingType) } : this.sketch.setup.floor ? { title: t(this.sketch.editingId ? 'floor.editing' : 'floor.drawing'), rows: floorSketchRows(this.sketch, q, act, this.floorActions, this.floorType) } : undefined)
       : this.sectionBox.selected
         ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
@@ -989,12 +994,14 @@ export class App {
         ? wallProps(el, q, this.registry, act, this.wallActions, simpleSolid(el, this.registry, q))
         : isFloor(el)
         ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q), this.floorEditing === el.id)
+        : isCeiling(el)
+        ? ceilingProps(el, q, this.registry, act, this.ceilingActions, simpleSolid(el, this.registry, q))
         : isFamily(el)
         ? openingProps(el, q, this.registry, act, this.openingActions)
         : el
         ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry, q))
         : this.selection.length > 1
-          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : picked.every(isFamily) ? openingMultiRows(picked as FamilyElement[], q, this.openingActions) : [])
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : ceilings.length ? ceilingMultiRows(ceilings, q, this.ceilingActions) : picked.every(isFamily) ? openingMultiRows(picked as FamilyElement[], q, this.openingActions) : [])
           : projectProps(q, act);
     if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
@@ -1501,22 +1508,96 @@ export class App {
     this.refresh();
   }
 
+  // ───────── 천장 ─────────
+  private ceilingType: GlobalId | null = null;
+  private ceilingHeight = CEILING_HEIGHT;
+  private readonly ceilingActions: CeilingActions = {
+    pickType: (id) => {
+      this.ceilingType = id;
+      this.refresh();
+    },
+    setType: (ids, typeId) => void this.run({ command: 'ceiling.setType', args: { ids, typeId } }),
+    editType: (id) => this.editLayers(id),
+    setHeight: (v) => {
+      this.ceilingHeight = v;
+      this.refresh();
+    },
+    draw: () => {
+      this.endOp();
+      this.enterSketch(null, 'ceiling');
+    },
+    editSketch: (id) => this.enterSketch(id),
+  };
+
+  /** 방을 클릭할 때마다 천장 하나. 벽으로 둘러싸이지 않았으면 경계를 그리게 안내 */
+  private startCeiling(): void {
+    if (this.sketch || this.inPlace) return;
+    if (this.sideFrame()) return this.toast(t('msg.ceilingPlanOnly'));
+    this.endOp();
+    this.setSelection([]);
+    const level = this.activeLevel();
+    if (!level) return;
+    const z = level.elevation;
+    const roomOf = (p: Point2) => {
+      const q = this.store.query();
+      const type = currentCeilingType(this.ceilingType, q);
+      return type ? roomAt(q, this.registry, p, z + this.ceilingHeight + ceilingThickness(typeLayers(type)) / 2) : null;
+    };
+    this.op = new TransformTool(
+      {
+        ...this.commonOpHost(),
+        planeZ: () => z,
+        ortho: () => false,
+        snapIncrement: () => 0,
+        snapPoints: () => [],
+        axisEdges: () => [],
+        preview: (T) => {
+          const room = T?.kind === 'move' ? roomOf(T.d) : null;
+          this.modelView.ghost(room && [{ loop: room.outer, holes: room.holes, baseZ: z + this.ceilingHeight, height: 1 }]);
+        },
+        commit: (T) => {
+          if (T.kind !== 'move') return false;
+          const q = this.store.query();
+          const typeId = currentCeilingType(this.ceilingType, q)!.id;
+          const room = roomOf(T.d);
+          if (!room) return this.toast(t('msg.ceilingNoRoom')), false;
+          const area = profileArea(loopToProfile(room.outer));
+          const twice = q.elementsOn(level.id).some((e) => isCeiling(e) && Math.abs(q.baseZ(e, this.registry) - z - this.ceilingHeight) < 1 && Math.abs(profileArea({ outer: e.recipe.profile.outer, ...(e.recipe.profile.arcs ? { arcs: e.recipe.profile.arcs } : {}) }) - area) < 100 && e.recipe.profile.outer.every((p) => room.outer.some((v) => Math.hypot(v[0] - p[0], v[1] - p[1]) < 1)));
+          if (twice) return this.toast(t('msg.ceilingTwice')), false;
+          const r = this.run<{ elementId: GlobalId }>({ command: 'ceiling.createInRoom', args: { levelId: level.id, typeId, at: [...T.d], height: this.ceilingHeight } });
+          if (r.ok) this.toast(this.activeView()?.viewType === 'plan' ? t('msg.ceilingHidden') : tf('msg.ceilingCreated', { n: 1 }));
+          return r.ok;
+        },
+        done: () => {
+          this.modelView.ghost(null);
+          this.endOp();
+        },
+      },
+      'ceiling',
+      this.opOptions,
+    );
+    this.refresh();
+  }
+
   /** 재료 창. 바꿀 때마다 명령 1회 */
   private openMaterials(done?: () => void): void {
     openMaterialDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ materialId?: GlobalId }>({ command, args }), closed: done });
   }
 
-  /** 벽·바닥 유형의 레이어 편집 창 */
+  /** 벽·바닥·천장 유형의 레이어 편집 창 */
   private editLayers(typeId: GlobalId): void {
     const q = this.store.query();
     const type = q.get(typeId, 'type');
     if (!type?.layers) return;
     const floor = type.ifcClass === 'IfcSlabType';
-    const cmd = floor ? 'floorType' : 'wallType';
+    const ceiling = type.ifcClass === 'IfcCoveringType';
+    const cmd = ceiling ? 'ceilingType' : floor ? 'floorType' : 'wallType';
+    const acts = ceiling ? this.ceilingActions : this.floorActions;
     openWallTypeDialog(this.vpHost.parentElement!, {
       type,
       floor,
-      names: (floor ? floorTypes(q) : wallTypes(q)).filter((x) => x.id !== typeId).map((x) => x.name),
+      ceiling,
+      names: (ceiling ? ceilingTypes(q) : floor ? floorTypes(q) : wallTypes(q)).filter((x) => x.id !== typeId).map((x) => x.name),
       used: q.instancesOf(typeId).length,
       query: () => this.store.query(),
       materials: (done) => this.openMaterials(done),
@@ -1526,9 +1607,10 @@ export class App {
         if (!r.ok) return false;
         // 새 유형은 고른 것(그리는 중이면 앞으로 그릴 것)에 바로 쓴다
         const id = r.result.typeId;
-        if (floor && this.sketch) this.sketch.editingId ? this.floorActions.setType([this.sketch.editingId], id) : this.floorActions.pickType(id);
+        if ((floor || ceiling) && this.sketch) this.sketch.editingId ? acts.setType([this.sketch.editingId], id) : acts.pickType(id);
+        else if (ceiling && this.op?.op === 'ceiling') acts.pickType(id);
         else if (this.drawingWall) this.setWall({ typeId: id });
-        else if (this.selection.length) (floor ? this.floorActions : this.wallActions).setType(this.selection, id);
+        else if (this.selection.length) (floor || ceiling ? acts : this.wallActions).setType(this.selection, id);
         return true;
       },
       remove: () => this.run({ command: `${cmd}.delete`, args: { typeId } }).ok,
@@ -1543,7 +1625,7 @@ export class App {
   }
 
   // ───────── 스케치 ─────────
-  enterSketch(editId: GlobalId | null = null, newFloor = false): void {
+  enterSketch(editId: GlobalId | null = null, newFloor: boolean | 'ceiling' = false): void {
     if (this.sketch || this.inPlace) return;
     this.endOp();
     const q = this.store.query();
@@ -1552,9 +1634,11 @@ export class App {
     const type0 = isFamily(el) ? q.typeOf(el.id) : undefined;
     if (type0?.family) return this.editFamily(type0.family, type0.id);
     if (isWall(el)) return this.toast(t('msg.wallNoSketch'));
-    const floor = newFloor || isFloor(el);
-    if (floor && this.sideFrame()) return this.toast(t('msg.floorPlanOnly'));
-    if (floor && !el && !currentFloorType(this.floorType, q)) return;
+    const ceiling = newFloor === 'ceiling' || isCeiling(el);
+    const floor = !!newFloor || isPlate(el);
+    if (floor && this.sideFrame()) return this.toast(t(ceiling ? 'msg.ceilingPlanOnly' : 'msg.floorPlanOnly'));
+    const typeNow = () => (ceiling ? currentCeilingType(this.ceilingType, this.store.query()) : currentFloorType(this.floorType, this.store.query()));
+    if (floor && !el && !typeNow()) return;
     const level = el ? q.levelOf(el.id) : this.activeLevel();
     if (!level) return;
     const type = q.all('type').find((ty) => ty.ifcClass === 'IfcBuildingElementProxyType');
@@ -1580,11 +1664,11 @@ export class App {
         levelName: level.name,
         elevation: level.elevation,
         typeId: type?.id,
-        ...(floor ? { floor: { typeId: () => currentFloorType(this.floorType, this.store.query())!.id } } : {}),
+        ...(floor ? { floor: { typeId: () => typeNow()!.id, ...(ceiling ? { ceiling } : {}) } } : {}),
         tool: floor ? 'line' : this.sketchDefaults.tool,
         height: floor ? 1 : el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
-        baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : floor ? 0 : this.sketchDefaults.baseOffset,
-        editing: el && (el.recipe.kind === 'extrusion' || el.recipe.kind === 'floor') ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile) } : undefined,
+        baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : ceiling ? this.ceilingHeight : floor ? 0 : this.sketchDefaults.baseOffset,
+        editing: el && (el.recipe.kind === 'extrusion' || isPlate(el)) && 'profile' in el.recipe ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile) } : undefined,
       },
       this.sketchOptions,
     );
@@ -1674,7 +1758,7 @@ export class App {
     this.exitSketch();
     const res = r.result as { elementId?: GlobalId; elementIds?: GlobalId[] };
     const last = editing ?? res.elementId ?? res.elementIds?.at(-1) ?? null;
-    this.toast(editing ? t('msg.sketchEdited') : tf(sk.setup.floor ? 'msg.floorCreated' : 'msg.created', { n: res.elementIds?.length ?? 1 }));
+    this.toast(editing ? t('msg.sketchEdited') : tf(sk.setup.floor?.ceiling ? 'msg.ceilingCreated' : sk.setup.floor ? 'msg.floorCreated' : 'msg.created', { n: res.elementIds?.length ?? 1 }));
     this.select(last);
   }
 
@@ -2880,6 +2964,8 @@ export class App {
         return this.startWall();
       case 'floor':
         return this.startFloor();
+      case 'ceiling':
+        return this.startCeiling();
       case 'window':
       case 'door':
         return this.startOpening(id);
@@ -3315,7 +3401,7 @@ export class App {
   /** 익스플로드(XP): 고른 벽·바닥을 구조·마감 덩어리로 나누고 조각들을 고른다 */
   private explodeSelected(): void {
     if (this.sketch || this.inPlace) return;
-    const ids = this.selection.filter((id) => isLayered(this.store.query().get(id, 'element')));
+    const ids = this.selection.filter((id) => canExplode(this.store.query().get(id, 'element')));
     if (!ids.length) return this.toast(t('op.explode.select'));
     this.endOp();
     const r = this.run<{ elementIds: GlobalId[] }>({ command: 'elements.explode', args: { ids } });
@@ -3537,6 +3623,7 @@ export class App {
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);
       else if (cmd === 'wall') this.startWall();
       else if (cmd === 'floor') this.startFloor();
+      else if (cmd === 'ceiling') this.startCeiling();
       else if (cmd === 'window' || cmd === 'door') this.startOpening(cmd);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
@@ -3568,7 +3655,7 @@ const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk
 /** 벽의 레이어마다 화면 형상 */
 const bandShapes = (w: WallPlan, z: number, height: number): ExtrusionShape[] => (wallBands(w) ?? []).map((b) => ({ loop: profileToLoop(b.profile), holes: [], baseZ: z, height }));
 
-const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.camera' | 'op.refPlane' | 'op.calibrate' | 'op.floorSlope' | 'op.floorFold' | 'op.floorPoint'> = { floorSlope: 'op.floorSlope', floorFold: 'op.floorFold', floorPoint: 'op.floorPoint', calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', camera: 'op.camera', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
+const OP_DONE: Record<TransformOp, 'op.move' | 'op.copy' | 'op.mirror' | 'op.rotate' | 'op.workPlane' | 'op.section' | 'op.elevation' | 'op.camera' | 'op.refPlane' | 'op.calibrate' | 'op.floorSlope' | 'op.floorFold' | 'op.floorPoint' | 'op.ceiling'> = { ceiling: 'op.ceiling', floorSlope: 'op.floorSlope', floorFold: 'op.floorFold', floorPoint: 'op.floorPoint', calibrate: 'op.calibrate', refPlane: 'op.refPlane', section: 'op.section', elevation: 'op.elevation', camera: 'op.camera', rotate: 'op.rotate', workPlane: 'op.workPlane', move: 'op.move', copy: 'op.copy', mirrorPick: 'op.mirror', mirrorDraw: 'op.mirror' };
 
 /** 망가진 초안이면 빈 목록 */
 const linkedFilesSafe = (doc: ModelDoc): string[] => (doc?.entities ? linkedFiles(doc) : []);
@@ -3601,7 +3688,7 @@ const kernelInfo = (rs: readonly PartResult[]): KernelInfo => ({
 /** 커널을 거치지 않는 요소(익스트루전 하나)의 체적. 커널 요소면 null */
 function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): KernelInfo | null {
   if (needsKernel(el)) return null;
-  const parts = elementParts(el, registry, q).map((p) => ({
+  const parts = elementParts(el, registry, q).filter((p) => p.finish !== AIR).map((p) => ({
     part: p.part,
     material: p.material,
     ...(p.finish ? { finish: p.finish } : {}),

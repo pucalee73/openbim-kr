@@ -553,6 +553,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
   if (op.op === 'calibrate') return [...out, help(t('help.calibrate'))];
   if (op.op === 'floorSlope') return [...out, help(t('help.floor.slope'))];
   if (op.op === 'floorPoint' || op.op === 'floorFold') return [...out, help(t('help.floor.points'))];
+  if (op.op === 'ceiling') return [];
   if (op.op === 'camera') return [...out, help(t('help.camera'))];
   if (op.op === 'refPlane') return [...out, help(t('help.refPlane'))];
   if (op.op === 'section' || op.op === 'elevation') {

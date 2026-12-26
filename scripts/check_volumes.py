@@ -14,7 +14,7 @@ def check(path: str) -> int:
     settings = ifcopenshell.geom.settings()
     bad = 0
     # 구성이 섞인 요소는 형상이 부분(IfcBuildingElementPart)에 있다
-    for el in model.by_type("IfcBuildingElementProxy") + model.by_type("IfcWall") + model.by_type("IfcSlab") + model.by_type("IfcBuildingElementPart"):
+    for el in model.by_type("IfcBuildingElementProxy") + model.by_type("IfcWall") + model.by_type("IfcSlab") + model.by_type("IfcCovering") + model.by_type("IfcBuildingElementPart"):
         # 벽의 형상이 부분에 있으면 벽에는 위치선(Axis)만 있다
         if not el.Representation or not any(r.RepresentationIdentifier == "Body" for r in el.Representation.Representations):
             continue

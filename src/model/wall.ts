@@ -95,7 +95,7 @@ export interface WallBand {
   readonly profile: Profile;
 }
 
-/** 공기층을 뺀 레이어마다의 띠. 만들 수 없으면 null */
+/** 비운 자리를 뺀 레이어마다의 띠. 만들 수 없으면 null */
 export function wallBands(w: WallPlan): WallBand[] | null {
   const out: WallBand[] = [];
   let d = 0;
@@ -154,7 +154,7 @@ export const MATERIAL_PRESETS = { 콘크리트: 0.25, 벽돌: 0.15, 일반석재
 export type MaterialPreset = keyof typeof MATERIAL_PRESETS;
 /** 처음부터 투명한 재료 (%) */
 export const PRESET_TRANSPARENCY: Partial<Record<MaterialPreset, number>> = { 유리: 70 };
-/** 재료의 기본색 (루시가 정한 값). 공기층은 보이지 않는다 */
+/** 재료의 기본색 (루시가 정한 값). 공기로 채운 자리는 따로 투명하게 그린다 */
 export const PRESET_COLORS: Partial<Record<MaterialPreset, string>> = {
   콘크리트: '#b9b8b3', 벽돌: '#a65a42', 일반석재: '#cbc5b8', 단열재: '#ecd9a6', 석고보드: '#f0eee9', 각상: '#d3b58d', 스터드: '#b4bac0', 경량기포: '#d8d5cd',
   '시멘트몰탈(온수난방)': '#a8a6a1', 지정마루: '#bb8e62', 'PVC 창틀': '#f2f2ef', 유리: '#b9d6df', 목재: '#ae7c50', 철재: '#5c6167',
@@ -169,13 +169,13 @@ export interface WallTypePreset {
 }
 type PresetLayer = WallTypePreset['layers'][number];
 const board: PresetLayer = { material: '석고보드', thickness: 9.5, part: 'interior' };
-const batten: PresetLayer = { material: '각상', thickness: 31, part: 'interior', gap: true };
+const batten: PresetLayer = { material: '각상', thickness: 31, part: 'interior', air: true };
 const concrete: PresetLayer = { material: '콘크리트', thickness: 200, part: 'structure' };
 export const WALL_PRESETS: readonly WallTypePreset[] = [
   {
     name: '외벽 - 벽돌 90 + 단열재 100 + 콘크리트 200',
-    layers: [{ material: '벽돌', thickness: 90, part: 'exterior' }, { material: '공기층', thickness: 30, part: 'exterior', gap: true }, { material: '단열재', thickness: 100, part: 'exterior' }, concrete, batten, board, board],
+    layers: [{ material: '벽돌', thickness: 90, part: 'exterior' }, { material: '공기층', thickness: 30, part: 'exterior', air: true }, { material: '단열재', thickness: 100, part: 'exterior' }, concrete, batten, board, board],
   },
   { name: '내벽 - 콘크리트 200', layers: [board, board, batten, concrete, batten, board, board] },
-  { name: '칸막이 - 경량 스터드 65', layers: [board, board, { material: '스터드', thickness: 65, part: 'interior', gap: true }, board, board] },
+  { name: '칸막이 - 경량 스터드 65', layers: [board, board, { material: '스터드', thickness: 65, part: 'interior', air: true }, board, board] },
 ];

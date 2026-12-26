@@ -130,6 +130,8 @@ export interface FinishContext {
   readonly part?: PartRole;
   /** 바닥 스케치: 새 바닥의 유형 */
   readonly floor?: GlobalId;
+  /** 천장 스케치: floor가 천장 유형이고 baseOffset은 천장고 */
+  readonly ceiling?: boolean;
 }
 
 /** [완료] 명령: 새로 만들기(루프마다 요소 하나, 명령 1회) 또는 편집(루프 정확히 하나) */
@@ -152,6 +154,7 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
   if (ctx.editingId) {
     if (profiles.length !== 1) throw new CommandError('sketch.editLoops', `편집 중엔 바깥 경계가 하나여야 함 (${profiles.length}개)`);
     const p = profiles[0]!;
+    if (ctx.ceiling) return { command: 'ceiling.edit', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], height: ctx.baseOffset } };
     if (ctx.floor) return { command: 'floor.edit', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], baseOffset: ctx.baseOffset } };
     return {
       command: 'extrusion.edit',
@@ -159,6 +162,7 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
       args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], height: ctx.height, baseOffset: ctx.baseOffset },
     };
   }
+  if (ctx.floor && ctx.ceiling) return { command: 'ceiling.create', args: { levelId: ctx.levelId, typeId: ctx.floor, profiles, height: ctx.baseOffset } };
   if (ctx.floor) return { command: 'floor.create', args: { levelId: ctx.levelId, typeId: ctx.floor, profiles, ...(ctx.baseOffset ? { baseOffset: ctx.baseOffset } : {}) } };
   return {
     command: 'extrusion.createMany',

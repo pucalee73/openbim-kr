@@ -8,8 +8,12 @@
 // - 프로젝트의 기본 재료가 바뀜 → 모든 요소 (재료 자체의 이름·굵기는 형상과 무관)
 // - 벽이 바뀌거나 joins 관계가 바뀜 → 접합한 벽들도 (모서리). 벽과 바닥이 만나면 서로
 // - 문·창과 붙은 벽은 서로 (벽을 뚫고, 벽을 따라간다). 익스플로드한 벽은 맞붙은 조각까지. 패밀리가 바뀜 → 그 유형들의 문·창 전부
+// - 바닥이나 천장이 바뀜 → 그 자리와 겹치거나 닿은 천장 (막음판)
 // - aggregates 관계 → 형상 영향 없음
 // 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
+import { regionOf } from '../geometry/clip';
+import { apart, boxOf } from '../geometry/prism';
+import { isCeiling, isPlate } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
@@ -75,7 +79,14 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
     const near = (id: GlobalId) => [...q.relatedOf('joins', id), ...q.relatingOf('joins', id)];
     let edge = [...hit].filter((id) => kind(id) === 'wall' || kind(id) === 'floor');
     for (let k = 0; k < 2; k++) edge = edge.flatMap(near).filter((id) => kind(id) === 'wall' && !hit.has(id) && hit.add(id));
-    for (const id of [...hit]) if (kind(id) === 'wall') for (const f of near(id)) if (kind(f) === 'floor') hit.add(f);
+    for (const id of [...hit]) if (kind(id) === 'wall') for (const f of near(id)) if (kind(f) === 'floor' || kind(f) === 'ceiling') hit.add(f);
+  }
+
+  // 천장의 막음판은 위 슬라브 밑면까지 서고 옆 천장에 닿으면 없다 → 바닥이나 천장이 바뀌면 겹치거나 닿은 천장도
+  const ceilings = [...new Map([qb, qa].flatMap((q) => q.all('element').filter(isCeiling)).map((e) => [e.id, e])).values()];
+  if (ceilings.length) {
+    const boxes = [qb, qa].flatMap((q) => [...hit].flatMap((id) => ((e) => (isPlate(e) ? [boxOf(regionOf(e.recipe.profile))] : []))(q.get(id, 'element'))));
+    if (boxes.length) for (const c of ceilings) if (!hit.has(c.id) && ((b) => boxes.some((x) => !apart(b, x, 5)))(boxOf(regionOf(c.recipe.profile)))) hit.add(c.id);
   }
 
   for (const q of [qb, qa]) {

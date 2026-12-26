@@ -12,6 +12,7 @@ import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelStore } from '../../src/model/store';
 import type { Element, WallLayer } from '../../src/model/types';
+import { isHollow } from '../../src/model/types';
 import { WALL_LOCATIONS } from '../../src/model/wall';
 
 type Pt = readonly [number, number];
@@ -135,7 +136,7 @@ describe('나눈 직후의 모양', () => {
       expect(slabbed(s.shape())).toEqual(before);
       expect(s.els().every((e) => s.q().typeOf(e.id)!.layers!.length)).toBe(true);
       // 한 번 더: 레이어마다
-      const more = elementIds.filter((id: GlobalId) => s.q().typeOf(id)!.layers!.filter((l) => !l.gap).length > 1);
+      const more = elementIds.filter((id: GlobalId) => s.q().typeOf(id)!.layers!.filter((l) => !isHollow(l)).length > 1);
       s.run('elements.explode', { ids: more });
       expect(slabbed(s.shape())).toEqual(before);
     });
@@ -143,7 +144,7 @@ describe('나눈 직후의 모양', () => {
 });
 
 describe('나눈 뒤', () => {
-  const byPart = (s: S, ids: GlobalId[]) => Object.fromEntries(ids.map((id) => [s.q().typeOf(id)!.layers!.find((l) => !l.gap)!.part, id])) as Record<string, GlobalId>;
+  const byPart = (s: S, ids: GlobalId[]) => Object.fromEntries(ids.map((id) => [s.q().typeOf(id)!.layers!.find((l) => !isHollow(l))!.part, id])) as Record<string, GlobalId>;
   const line = (s: S, id: GlobalId) => (s.q().get(id, 'element') as any).recipe.line;
 
   it('조각을 모두 옮기면 나누기 전에 옮긴 것과 같다: 붙은 벽과 바닥 경계가 따라온다', () => {

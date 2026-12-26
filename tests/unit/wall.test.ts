@@ -43,12 +43,12 @@ describe('레이어', () => {
     expect(WALL_LOCATIONS.map((x) => locationDepth(l, x))).toEqual([320, 235, 0, 470, 220, 420]);
   });
 
-  it('바깥 = 그린 방향의 왼쪽. 구성별로 묶이고 빈 자리는 형상이 없다', () => {
+  it('바깥 = 그린 방향의 왼쪽. 구성별로 묶이고, 공기로 채운 자리(각상·공기층)는 물량에서 뺀다', () => {
     const s = setup();
     const id = s.draw(X);
     expect(s.ys(id)).toEqual([-150, 320]);
     const parts = elementParts(s.el(id), s.registry, s.q());
-    expect(parts.map((p) => [p.part, p.forms.length])).toEqual([['structure', 1], ['interior', 2], ['exterior', 1], ['exterior', 1]]);
+    expect(parts.map((p) => [p.part, p.forms.length])).toEqual([['structure', 1], ['interior', 1], ['interior', 2], ['exterior', 1], ['exterior', 1], ['exterior', 1]]);
     s.run('wall.flip', { ids: [id] });
     expect(s.ys(id)).toEqual([-320, 150]);
     // 체적: (90 + 100 + 200 + 19) × 4000 × 3000

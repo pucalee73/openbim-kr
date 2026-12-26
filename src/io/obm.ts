@@ -54,6 +54,20 @@ export async function packObm(doc: ModelDoc, app: string, savedAt = new Date(), 
 }
 
 type RawDoc = { version?: unknown } & Record<string, unknown>;
+/** 그 종류의 유형이 하나도 없으면 처음 들어 있는 유형과 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다) */
+function withPresetTypes(doc: RawDoc, ifcClass: 'IfcSlabType' | 'IfcCoveringType'): RawDoc {
+  const entities = doc.entities as Record<string, Record<string, unknown>>;
+  if (Object.values(entities).some((e) => e?.ifcClass === ifcClass)) return doc;
+  const lib = defaultLibrary().entities;
+  const mine = new Map(Object.values(entities).filter((e) => e?.kind === 'material').map((e) => [e.name, e.id as GlobalId]));
+  const types = lib.filter((e): e is ElementType => e.kind === 'type' && e.ifcClass === ifcClass);
+  const used = new Set(types.flatMap((x) => x.layers!.map((l) => l.material)));
+  const materials = lib.filter((e): e is Material => e.kind === 'material' && used.has(e.id));
+  const swap = new Map(materials.flatMap((m) => (mine.has(m.name) ? [[m.id, mine.get(m.name)!] as const] : [])));
+  const added = [...materials.filter((m) => !swap.has(m.id)), ...types.map((x) => ({ ...x, layers: x.layers!.map((l) => ({ ...l, material: swap.get(l.material!) ?? l.material })) }))];
+  return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
+}
+
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   // 2: 단면도·입면도가 생김 → 기본 입면도 넷을 더한다
@@ -97,6 +111,16 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 15: 공기로 채운 레이어와 천장이 생김 → 벽의 빈 자리(공기층·각상)는 공기로 채우고, 천장 유형과 그 재료를 더한다
+  14: (doc) => {
+    const entities = Object.fromEntries(
+      Object.entries(doc.entities as Record<string, Entity>).map(([id, e]) => {
+        if (e?.kind !== 'type' || e.ifcClass !== 'IfcWallType' || !e.layers?.some((l) => l.gap)) return [id, e];
+        return [id, { ...e, layers: e.layers.map(({ gap, ...l }) => (gap ? { ...l, air: true as const } : l)) }];
+      }),
+    );
+    return withPresetTypes({ ...doc, entities }, 'IfcCoveringType');
+  },
   // 14: 투시 뷰가 생김 (선택이라 고칠 것이 없다)
   13: (doc) => doc,
   // 13: 재료의 색과 마감색이 생김 → 처음부터 있던 이름의 재료에 기본색을 준다
@@ -111,18 +135,7 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   // 9: 바닥의 경사 화살표와 높이 점, 두께가 변하는 레이어 (모두 선택이라 고칠 것이 없다)
   8: (doc) => doc,
   // 8: 바닥이 생김 → 바닥 유형과 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
-  7: (doc) => {
-    const entities = doc.entities as Record<string, Record<string, unknown>>;
-    if (Object.values(entities).some((e) => e?.ifcClass === 'IfcSlabType')) return doc;
-    const lib = defaultLibrary().entities;
-    const mine = new Map(Object.values(entities).filter((e) => e?.kind === 'material').map((e) => [e.name, e.id as GlobalId]));
-    const types = lib.filter((e): e is ElementType => e.kind === 'type' && e.ifcClass === 'IfcSlabType');
-    const used = new Set(types.flatMap((x) => x.layers!.map((l) => l.material)));
-    const materials = lib.filter((e): e is Material => e.kind === 'material' && used.has(e.id));
-    const swap = new Map(materials.flatMap((m) => (mine.has(m.name) ? [[m.id, mine.get(m.name)!] as const] : [])));
-    const added = [...materials.filter((m) => !swap.has(m.id)), ...types.map((x) => ({ ...x, layers: x.layers!.map((l) => ({ ...l, material: swap.get(l.material!) ?? l.material })) }))];
-    return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
-  },
+  7: (doc) => withPresetTypes(doc, 'IfcSlabType'),
 };
 
 export function migrateModel(doc: RawDoc, migrations = MIGRATIONS, target = MODEL_VERSION): RawDoc {

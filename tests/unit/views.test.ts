@@ -1,6 +1,7 @@
 // 뷰: 문서에 저장(3D 뷰 + 레벨 평면도), 명령으로 편집·실행 취소, IFC로는 안 나감
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
+import { MODEL_VERSION } from '../../src/model/types';
 import { CommandExecutor } from '../../src/commands/executor';
 import type { CommandResult } from '../../src/commands/types';
 import { exportExtrusionsIfc } from '../../src/ifc/exportExtrusions';
@@ -126,7 +127,7 @@ describe('단면도 · 입면도', () => {
     const { store } = setup();
     const old: any = { ...store.doc, version: 1, entities: Object.fromEntries(Object.entries(store.doc.entities).filter(([, e]) => !(e.kind === 'view' && e.viewType === 'elevation'))) };
     const doc = readModel(old);
-    expect(doc.version).toBe(14);
+    expect(doc.version).toBe(MODEL_VERSION);
     expect(Object.values(doc.entities).flatMap((e) => (e.kind === 'view' && e.viewType === 'elevation' ? [e.name] : []))).toEqual(SIDES);
   });
 });

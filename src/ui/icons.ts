@@ -83,6 +83,7 @@ export const ICONS = {
   door: svg('<path d="M4 27h4M24 27h4" stroke="#1f6fd1" stroke-width="3.4"/><path d="M8 27V9" stroke="#3d4a57" stroke-width="2.600"/><path d="M8 9a17 17 0 0 1 16.500 17.500" stroke="#1f6fd1" stroke-dasharray="2.600 2.400"/>'),
   family: svg('<rect x="4" y="4" width="15" height="17" rx="1" fill="#b9d0ee" stroke="#1f6fd1"/><rect x="7" y="7" width="9" height="11" fill="#f4f9ff" stroke="#1f6fd1" stroke-width="1.200"/><path d="M4 26h15M4 24v4M19 24v4M25 4v17M23 4h4M23 21h4" stroke="#dd6a12" stroke-width="1.500"/>'),
   floor: svg('<path d="M3 13 17 6l12 5-14 8z" fill="#eef4fc" stroke="#1f6fd1" stroke-width="1.4" stroke-linejoin="round"/><path d="M3 13v3l12 6v-3z" fill="#dbe7f7" stroke="#1f6fd1" stroke-width="1.1" stroke-linejoin="round"/><path d="M15 19v3l14-8v-3z" fill="#dbe7f7" stroke="#1f6fd1" stroke-width="1.1" stroke-linejoin="round"/><path d="M3 16v6l12 6v-6zM15 22v6l14-8v-6z" fill="#b9d0ee" stroke="#1f6fd1" stroke-width="1.4" stroke-linejoin="round"/>'),
+  ceiling: svg('<path d="M3 7h26v5H3z" fill="#b9c3cd" stroke="#5b6670" stroke-width="1.2"/><path d="M8 12v7M16 12v7M24 12v7" stroke="#8a96a1" stroke-width="1.2" stroke-dasharray="2 1.500"/><path d="M3 19h26v4H3z" fill="#b9d0ee" stroke="#1f6fd1" stroke-width="1.4"/>'),
   inPlace: svg(box(13, 9, 10, 9, SOLID) + box(22, 3, 7, 7, VOID)),
   solid: svg(extrusion(SOLID)),
   voidForm: svg(extrusion(VOID)),
