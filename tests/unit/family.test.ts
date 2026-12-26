@@ -12,6 +12,7 @@ import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelStore } from '../../src/model/store';
 import type { Family } from '../../src/model/types';
+import { isHollow } from '../../src/model/types';
 import { typeLayers, wallWidth } from '../../src/model/wall';
 
 type Pt = readonly [number, number];
@@ -34,7 +35,7 @@ function setup() {
   const place = (hostId: GlobalId, name: string, at: Pt, extra: object = {}): GlobalId => run('opening.place', { hostId, typeId: q().familyTypes(family(name).id).find((x) => /^(1200|900|1800)/.test(x.name))!.id, at, ...extra }).elementId;
   const volume = (id: GlobalId) => q().derived(q().get(id, 'element')!, registry)!.volume;
   const el = (id: GlobalId) => q().get(id, 'element') as any;
-  const width = (t = 0) => wallWidth(typeLayers(wallTypes[t]).filter((l) => !l.gap));
+  const width = (t = 0) => wallWidth(typeLayers(wallTypes[t]).filter((l) => !isHollow(l)));
   return { registry, store, ex, exec, run, q, l1, wall, family, type, place, volume, el, width };
 }
 

@@ -2,13 +2,14 @@
 // 형상은 저장하지 않는다. 벽 조각은 나누기 전 벽의 선을 그대로 갖고(lineOffset) 접합은 wallJoin이 한 벽처럼 푼다.
 // 바닥 조각은 경계가 같고 높이만 다르며, 벽과의 맞물림은 floorJoin이 한 바닥처럼 푼다.
 import { t } from '../i18n';
-import { newWallType, relation, type IdSource } from './factory';
+import { newWallType, relation, type IdSource, type LayeredTypeClass } from './factory';
 import { isFloor } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import type { ModelQuery } from './query';
 import type { Transaction } from './store';
 import type { Element, ElementType, WallLayer } from './types';
+import { isHollow } from './types';
 import { isWall, lineDepth, locationDepth, typeLayers, wallPlan, wallWidth, type WallLocation } from './wall';
 
 /** 레이어 묶음 [시작, 끝). 구분이 바뀌는 자리에서, 구분이 하나뿐이면 레이어마다 나눈다. 빈 자리는 이웃과 함께 */
@@ -18,8 +19,8 @@ export function layerGroups(layers: readonly WallLayer[]): (readonly [number, nu
     layers.forEach((l, i) => {
       const last = runs.at(-1);
       // 빈 자리는 구분이 같은 앞 묶음에, 앞이 다른 구분이면 새로 시작해 뒤 레이어와 함께
-      if (last && (same(layers[i - 1]!, l) || (l.part === layers[i - 1]!.part && (l.gap || !last.solid)))) Object.assign(last, { to: i + 1, solid: last.solid || !l.gap });
-      else runs.push({ from: i, to: i + 1, solid: !l.gap });
+      if (last && (same(layers[i - 1]!, l) || (l.part === layers[i - 1]!.part && (isHollow(l) || !last.solid)))) Object.assign(last, { to: i + 1, solid: last.solid || !isHollow(l) });
+      else runs.push({ from: i, to: i + 1, solid: !isHollow(l) });
     });
     // 구분이 이웃과 다른 빈 자리만 남았으면 앞(없으면 뒤) 묶음에 붙인다
     const out: typeof runs = [];
@@ -38,15 +39,15 @@ export function layerGroups(layers: readonly WallLayer[]): (readonly [number, nu
 function typeFor(tx: Transaction, layers: readonly WallLayer[], ifcClass: ElementType['ifcClass'], newId: IdSource): GlobalId {
   const q = tx.query();
   const types = q.all('type').filter((x) => x.ifcClass === ifcClass);
-  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.finish ?? null, l.thickness, l.part, !!l.gap, !!l.variable]));
+  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.finish ?? null, l.thickness, l.part, !!l.gap, !!l.air, !!l.variable]));
   const hit = types.find((x) => x.layers && key(x.layers) === key(layers));
   if (hit) return hit.id;
   const label = (l: WallLayer) => {
     const m = l.material ?? q.defaultMaterial(l.part);
     return `${(m && q.get(m, 'material')?.name) ?? t(`part.${l.part}`)}${l.finish ? ` ${q.get(l.finish, 'finish')?.name ?? ''}` : ''} ${l.thickness}`;
   };
-  const name = `${t(`part.${layers.find((l) => !l.gap)!.part}`)} - ${layers.filter((l) => !l.gap).map(label).join(' + ')}`;
-  const type = newWallType({ name, layers: [...layers] }, newId, ifcClass as 'IfcWallType' | 'IfcSlabType');
+  const name = `${t(`part.${layers.find((l) => !isHollow(l))!.part}`)} - ${layers.filter((l) => !isHollow(l)).map(label).join(' + ')}`;
+  const type = newWallType({ name, layers: [...layers] }, newId, ifcClass as LayeredTypeClass);
   tx.add(types.some((x) => x.name === name) ? { ...type, name: `${name} · ${type.id.slice(0, 4)}` } : type);
   return type.id;
 }

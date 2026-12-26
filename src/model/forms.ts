@@ -30,7 +30,7 @@ import { Families, isFamily } from './family';
 export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQuery): SolidForm[] {
   const r = el.recipe;
   if (isLayered(el)) return elementParts(el, registry, q).flatMap((p) => p.forms);
-  if (r.kind === 'wall' || r.kind === 'floor') return [];
+  if (r.kind === 'wall' || r.kind === 'floor' || r.kind === 'ceiling') return [];
   if (r.kind === 'family') return elementParts(el, registry, q).flatMap((p) => p.forms);
   if (r.kind === 'extrusion') return [{ void: false, profile: r.profile, z0: 0, z1: Number(registry.valueOf(el.params, 'height')) }];
   return r.forms.map(solidForm);
@@ -54,7 +54,7 @@ export const elementMaterial = (el: Element, registry: ParameterRegistry, q: Mod
 /** 요소 → 구분·재료마다의 형상. 하나뿐이면 묶음 하나(elementForms와 같음) */
 export function elementParts(el: Element, registry: ParameterRegistry, q: ModelQuery): PartJob[] {
   if (isLayered(el)) {
-    // 벽과 바닥: 레이어마다 압출 (접합에서 나뉘면 여러 개. 서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
+    // 벽·바닥·천장: 레이어마다 압출 (접합에서 나뉘면 여러 개. 서로 맞닿기만 하고 겹치지 않아 커널이 필요 없다)
     const solids = FloorJoins.of(q, registry).shape(el.id)?.solids ?? [];
     return grouped(solids.map((b) => ({ part: b.part, material: b.material, finish: b.finish, of: b }))).map((g) => ({
       ...keyOf(g),

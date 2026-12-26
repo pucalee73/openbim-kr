@@ -7,10 +7,13 @@ import { transformPoint, transformProfile, type HoleInput, type PlaneTransform }
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
-import { isFloor, isLayered } from '../model/floor';
+import { canExplode, isCeiling, isFloor, isLayered } from '../model/floor';
 import { ModelQuery } from '../model/query';
 import { transformShape, withProfile } from '../model/floorShape';
-import { movedFloors } from '../model/floorJoin';
+import { movedFloors, roomAt } from '../model/floorJoin';
+import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
+import { newCeiling } from '../model/factory';
+import { loopToProfile } from '../model/profile';
 import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -271,7 +274,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   run(args, { tx }) {
     for (const el of elementsOf(tx, args.ids)) {
       if (isFamily(el)) throw new CommandError('family.part', '문·창의 구조·마감 구분은 패밀리의 형상마다 정한다 (family.save)');
-      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽·바닥·천장의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit, ceilingType.edit)');
       const { part: _old, ...params } = el.params;
       tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
     }
@@ -396,7 +399,7 @@ export const elementsSetFinish = defineCommand<{ ids: GlobalId[]; finishId: Glob
     if (args.finishId) finishOf(tx, args.finishId);
     for (const el of elementsOf(tx, args.ids)) {
       if (isFamily(el)) throw new CommandError('family.part', '문·창의 마감색은 유형의 마감색 파라미터로 정한다 (familyType.edit)');
-      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 마감색은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽·바닥·천장의 마감색은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit, ceilingType.edit)');
       const { finish: _old, ...params } = el.params;
       tx.put({ ...el, params: args.finishId ? { ...params, finish: args.finishId } : params });
     }
@@ -427,7 +430,7 @@ export const elementsSetMaterial = defineCommand<{ ids: GlobalId[]; materialId: 
     if (args.materialId) materialOf(tx, args.materialId);
     for (const el of elementsOf(tx, args.ids)) {
       if (isFamily(el)) throw new CommandError('family.part', '문·창의 재료는 유형의 재료 파라미터로 정한다 (familyType.edit)');
-      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 재료는 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽·바닥·천장의 재료는 유형의 레이어마다 정한다 (wallType.edit, floorType.edit, ceilingType.edit)');
       const { material: was, finish, ...params } = el.params;
       // 마감색은 그 재료에 준 것이라 재료가 바뀌면 함께 지운다
       tx.put({ ...el, params: { ...params, ...(args.materialId ? { material: args.materialId } : {}), ...(finish && (was ?? null) === args.materialId ? { finish } : {}) } });
@@ -492,6 +495,7 @@ function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
   if (r.kind === 'floor') return { ...el, recipe: transformShape(r, transformProfile(r.profile, T), T) };
+  if (r.kind === 'ceiling') return { ...el, recipe: { kind: 'ceiling', profile: transformProfile(r.profile, T) } };
   if (r.kind === 'wall') {
     const { a, b, mid } = r.line;
     const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
@@ -1309,7 +1313,7 @@ const wallLine: JsonSchema = { type: 'object', properties: { a: point2, b: point
 const wallLayers: JsonSchema = {
   type: 'array',
   minItems: 1,
-  items: { type: 'object', properties: { material: globalId, finish: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
+  items: { type: 'object', properties: { material: globalId, finish: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, air: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
 };
 const locationLine: JsonSchema = { enum: WALL_LOCATIONS };
 
@@ -1434,7 +1438,7 @@ export const wallTypeCreate = defineCommand<{ name: string; layers: WallLayer[] 
   name: 'wallType.create',
   termKey: 'command.wallType.create',
   description:
-    '벽 유형을 만든다. layers는 바깥 → 안 순서: { material 재료 id(빼면 구분의 기본 재료), thickness mm, part 구조·마감 구분(structure·interior·exterior·none), gap 속이 빈 자리(공기층·각상·스터드 — 두께만 차지) }. 구조 레이어가 있으면 그 범위가 구조 중심의 기준이 된다.',
+    '벽 유형을 만든다. layers는 바깥 → 안 순서: { material 재료 id(빼면 구분의 기본 재료), thickness mm, part 구조·마감 구분(structure·interior·exterior·none), air 공기로 채운 자리(투명한 매스가 있고 물량에서는 뺌. 벽의 공기층·각상·스터드), gap 비운 자리(매스 없이 두께만. 다른 부재가 들어가도 겹치지 않음) }. 구조 레이어가 있으면 그 범위가 구조 중심의 기준이 된다.',
   argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
   run(args, { tx, newId }) {
     typeNameFree(tx, args.name.trim());
@@ -1609,7 +1613,7 @@ export const floorSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId },
 export const floorTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
   name: 'floorType.create',
   termKey: 'command.floorType.create',
-  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, gap, variable }. 구조 레이어(part structure)가 슬라브다. variable은 많아야 하나: 바닥에 경사를 주면 그 레이어의 두께로 받고 아래 레이어(슬라브)는 평평하게 둔다. 없으면 바닥 전체가 같은 두께로 기운다.',
+  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, air, gap, variable }. 구조 레이어(part structure)가 슬라브다. variable은 많아야 하나: 바닥에 경사를 주면 그 레이어의 두께로 받고 아래 레이어(슬라브)는 평평하게 둔다. 없으면 바닥 전체가 같은 두께로 기운다.',
   argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
   run(args, { tx, newId }) {
     floorNameFree(tx, args.name.trim());
@@ -1649,6 +1653,150 @@ export const floorTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
   },
 });
 
+// ── 천장 (레빗 "천장") ──
+function ceilingTypeOf(tx: Transaction, id: GlobalId) {
+  const type = tx.get(id, 'type');
+  if (type?.ifcClass !== 'IfcCoveringType') throw new CommandError('ceilingType.notFound', `없는 천장 유형: ${id}`);
+  return type;
+}
+const ceilingNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
+  if (tx.query().all('type').some((x) => x.ifcClass === 'IfcCoveringType' && x.id !== except && x.name === name)) throw new CommandError('type.nameTaken', `같은 이름의 천장 유형이 있음: ${name}`);
+};
+const ceilingOf = (tx: Transaction, id: GlobalId) => {
+  const el = tx.get(id, 'element');
+  if (!isCeiling(el)) throw new CommandError('ceiling.notCeiling', `천장이 아님: ${id}`);
+  return el;
+};
+
+export const ceilingCreate = defineCommand<{ levelId: GlobalId; typeId: GlobalId; profiles: { profile: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[] }[]; height?: number; closeEdges?: boolean; name?: string }, { elementIds: GlobalId[] }>({
+  name: 'ceiling.create',
+  termKey: 'command.ceiling.create',
+  description:
+    '경계(profile)마다 천장을 하나씩 만든다. height = 천장고: 레벨에서 천장 밑면까지(기본 2400). 레이어는 그 위로 쌓이고, 천장 속(플레넘)은 매스 없이 위 슬라브 밑면까지 저절로 정해진다. 벽에 닿지 않고 끝나는 가장자리는 슬라브 밑면까지 막음판이 선다(closeEdges false면 없음). holes = 뚫린 자리. 벽으로 둘러싸인 방이면 ceiling.createInRoom이 쉽다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      levelId: globalId,
+      typeId: globalId,
+      profiles: { type: 'array', minItems: 1, items: { type: 'object', properties: { profile, arcs, holes }, required: ['profile'], ...threePointsUnlessArcs, additionalProperties: false } },
+      height: { type: 'number' },
+      closeEdges: { type: 'boolean' },
+      name: nonBlank,
+    },
+    required: ['levelId', 'typeId', 'profiles'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    ceilingTypeOf(tx, args.typeId);
+    const { profiles, ...rest } = args;
+    return {
+      elementIds: profiles.map((p) => {
+        const out = newCeiling({ ...rest, ...p }, newId);
+        tx.add(...out);
+        return out[0]!.id;
+      }),
+    };
+  },
+});
+
+export const ceilingCreateInRoom = defineCommand<{ levelId: GlobalId; typeId: GlobalId; at: Point2; height?: number }, { elementId: GlobalId }>({
+  name: 'ceiling.createInRoom',
+  termKey: 'command.ceiling.create',
+  description: '점(at)이 든 방에 천장을 만든다. 경계는 천장 높이에 있는 벽들의 마감면. 벽으로 다 둘러싸이지 않았으면 ceiling.noRoom으로 거부하니 ceiling.create로 경계를 준다.',
+  argsSchema: { type: 'object', properties: { levelId: globalId, typeId: globalId, at: point2, height: { type: 'number' } }, required: ['levelId', 'typeId', 'at'], additionalProperties: false },
+  run(args, { tx, registry, newId }) {
+    const l = tx.get(args.levelId, 'level');
+    if (!l) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    const type = ceilingTypeOf(tx, args.typeId);
+    const height = args.height ?? CEILING_HEIGHT;
+    const room = roomAt(tx.query(), registry, args.at, l.elevation + height + ceilingThickness(type.layers ?? []) / 2);
+    if (!room) throw new CommandError('ceiling.noRoom', '벽으로 둘러싸인 방이 아님');
+    const outer = loopToProfile(room.outer);
+    const out = newCeiling({ levelId: args.levelId, typeId: args.typeId, height, profile: outer.outer, ...(outer.arcs ? { arcs: outer.arcs } : {}), holes: room.holes.map((h) => ((p) => ({ profile: [...p.outer], ...(p.arcs ? { arcs: [...p.arcs] } : {}) }))(loopToProfile(h))) }, newId);
+    tx.add(...out);
+    return { elementId: out[0]!.id };
+  },
+});
+
+export const ceilingEdit = defineCommand<{ elementId: GlobalId; profile?: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[]; height?: number }, { elementId: GlobalId }>({
+  name: 'ceiling.edit',
+  termKey: 'command.ceiling.edit',
+  description: '천장의 경계(profile·arcs·holes)나 천장고(height)를 바꾼다. 천장고를 바꾸면 플레넘이 늘거나 준다. holes는 넣으면 바꾸고([]는 모두 없앰), 빼면 그대로 둔다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, profile, arcs, holes: { ...holes, minItems: 0 }, height: { type: 'number' } },
+    required: ['elementId'],
+    dependentRequired: { arcs: ['profile'], holes: ['profile'] },
+    ...threePointsUnlessArcs,
+    minProperties: 2,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = ceilingOf(tx, args.elementId);
+    tx.put({ ...el, recipe: args.profile ? { kind: 'ceiling', profile: editedProfile(el.recipe.profile, args) } : el.recipe, params: args.height === undefined ? el.params : { ...el.params, baseOffset: roundInput(args.height) } });
+    return { elementId: el.id };
+  },
+});
+
+export const ceilingSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId }, { elementIds: GlobalId[] }>({
+  name: 'ceiling.setType',
+  termKey: 'command.ceiling.setType',
+  description: '천장들의 유형을 바꾼다. 천장고는 그대로다.',
+  argsSchema: { type: 'object', properties: { ids, typeId: globalId }, required: ['ids', 'typeId'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    ceilingTypeOf(tx, args.typeId);
+    const list = new Set(args.ids);
+    for (const id of list) ceilingOf(tx, id);
+    for (const r of tx.query().all('relation')) if (r.relType === 'definesByType' && list.has(r.related)) tx.remove(r.id);
+    for (const id of list) tx.add(relation('definesByType', args.typeId, id, newId));
+    return { elementIds: args.ids };
+  },
+});
+
+export const ceilingTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
+  name: 'ceilingType.create',
+  termKey: 'command.ceilingType.create',
+  description: '천장 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다. 플레넘은 맨 위에 { gap: true, variable: true, part: "interior", thickness: 300 }으로 넣는다(두께는 참고 값이고 실제로는 위 슬라브 밑면까지). 각상 자리는 보통 gap으로 비운다.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    ceilingNameFree(tx, args.name.trim());
+    const type = newWallType(args, newId, 'IfcCoveringType');
+    tx.add(type);
+    return { typeId: type.id };
+  },
+});
+
+export const ceilingTypeEdit = defineCommand<{ typeId: GlobalId; name?: string; layers?: WallLayer[] }, null>({
+  name: 'ceilingType.edit',
+  termKey: 'command.ceilingType.edit',
+  description: '천장 유형의 이름이나 레이어(위 → 아래, 전체를 새로)를 바꾼다. 그 유형의 천장이 모두 함께 바뀐다(천장고는 그대로).',
+  argsSchema: { type: 'object', properties: { typeId: globalId, name: nonBlank, layers: wallLayers }, required: ['typeId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const type = ceilingTypeOf(tx, args.typeId);
+    const name = args.name?.trim() ?? type.name;
+    ceilingNameFree(tx, name, type.id);
+    tx.put({ ...type, name, ...(args.layers ? { layers: normalizeLayers(args.layers) } : {}) });
+    return null;
+  },
+});
+
+export const ceilingTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
+  name: 'ceilingType.delete',
+  termKey: 'command.ceilingType.delete',
+  description: '천장 유형을 지운다. 그 유형의 천장이 남아 있거나 마지막 천장 유형이면 거부한다.',
+  argsSchema: { type: 'object', properties: { typeId: globalId }, required: ['typeId'], additionalProperties: false },
+  run(args, { tx }) {
+    const type = ceilingTypeOf(tx, args.typeId);
+    const q = tx.query();
+    const n = q.instancesOf(type.id).length;
+    if (n) throw new CommandError('ceilingType.inUse', `이 유형의 천장이 ${n}개 있음`);
+    if (q.all('type').filter((x) => x.ifcClass === 'IfcCoveringType').length <= 1) throw new CommandError('ceilingType.last', '마지막 천장 유형은 지울 수 없음');
+    tx.remove(type.id);
+    return null;
+  },
+});
+
 export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: GlobalId[] }>({
   name: 'elements.explode',
   termKey: 'command.elements.explode',
@@ -1657,7 +1805,7 @@ export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: 
   argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     const els = elementsOf(tx, args.ids);
-    for (const el of els) if (!isLayered(el)) throw new CommandError('explode.notLayered', '벽과 바닥만 익스플로드할 수 있습니다');
+    for (const el of els) if (!canExplode(el)) throw new CommandError('explode.notLayered', '벽과 바닥만 익스플로드할 수 있습니다');
     const elementIds = explodeElements(tx, els, registry, newId);
     if (!elementIds.length) throw new CommandError('explode.single', '레이어가 하나뿐이라 더 나눌 것이 없습니다');
     return { elementIds };
@@ -1716,6 +1864,13 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   floorTypeCreate,
   floorTypeEdit,
   floorTypeDelete,
+  ceilingCreate,
+  ceilingCreateInRoom,
+  ceilingEdit,
+  ceilingSetType,
+  ceilingTypeCreate,
+  ceilingTypeEdit,
+  ceilingTypeDelete,
   ...FAMILY_COMMANDS,
 ];
 

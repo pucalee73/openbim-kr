@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createDefaultCommands } from '../../src/commands/builtin';
+import { MODEL_VERSION } from '../../src/model/types';
 import { CommandExecutor } from '../../src/commands/executor';
 import { packObm, readModel, unpackObmAll } from '../../src/io/obm';
 import { createEmptyModel } from '../../src/model/factory';
@@ -173,6 +174,6 @@ describe('명령과 저장', () => {
     expect(back.doc).toEqual(store.doc);
     expect([...back.files.keys()]).toEqual([id64]);
     expect(back.files.get(id64)).toEqual(bytes);
-    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(14);
+    expect(readModel({ ...createEmptyModel(), version: 3 }).version).toBe(MODEL_VERSION);
   });
 });

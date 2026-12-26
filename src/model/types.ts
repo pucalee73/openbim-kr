@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 14;
+export const MODEL_VERSION = 15;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -105,7 +105,11 @@ export interface Profile extends ProfileRing {
 export const PART_ROLES = ['structure', 'interior', 'exterior', 'none'] as const;
 export type PartRole = (typeof PART_ROLES)[number];
 
-/** 벽의 레이어 하나. gap = 공기층·각상처럼 속이 빈 자리(두께는 차지하고 형상·물량은 없음) */
+/**
+ * 벽·바닥·천장의 레이어 하나. 자재가 아닌 자리는 두 가지 (결정사항 2026-12-26 (11)):
+ * air = 공기로 채운 자리: 유리처럼 투명한 매스가 있다. 물량과 IFC 형상에서는 뺀다 (벽의 공기층·각상)
+ * gap = 비운 자리: 두께만 있고 매스가 없어 다른 부재가 들어갈 수 있다 (천장 속)
+ */
 export interface WallLayer {
   /** 재료. 없으면 구조·마감 구분의 기본 재료를 따른다 */
   readonly material?: GlobalId;
@@ -114,9 +118,15 @@ export interface WallLayer {
   readonly thickness: number;
   readonly part: PartRole;
   readonly gap?: true;
-  /** 바닥 유형만, 많아야 하나: 경사를 이 레이어의 두께로 받는다 (아래 레이어는 평평하게) */
+  readonly air?: true;
+  /** 많아야 하나. 바닥 유형: 경사를 이 레이어의 두께로 받는다 (아래 레이어는 평평하게). 천장 유형: 플레넘 — 위 슬라브 밑면까지 늘고 준다 (gap과 함께, 맨 위) */
   readonly variable?: true;
 }
+
+/** 자재가 없는 레이어인가 (공기로 채웠거나 비운 자리) */
+export const isHollow = (l: Pick<WallLayer, 'gap' | 'air'>): boolean => !!(l.gap || l.air);
+/** 공기로 채운 자리의 솔리드에 붙는 표시. 마감색 자리에 넣어 자재와 섞이지 않게 묶고, 투명하게 그린다 */
+export const AIR = 'air' as GlobalId;
 
 /** 벽의 위치선: 시작 → 끝. mid가 있으면 그 점을 지나는 호 */
 export interface WallLine {
@@ -141,6 +151,11 @@ export interface FloorRecipe {
   readonly points?: readonly FloorPoint[];
   /** 접는 선: 높이 점 번호 두 개씩 */
   readonly folds?: readonly (readonly [number, number])[];
+}
+/** 천장 (IfcCovering CEILING): 경계선만 저장한다. 밑면 = 레벨 + 천장고(baseOffset), 레이어는 위로 쌓인다 */
+export interface CeilingRecipe {
+  readonly kind: 'ceiling';
+  readonly profile: Profile;
 }
 /** 두 점과 그 자리의 높이 (평평할 때의 윗면에서 mm) */
 export interface FloorSlope {
@@ -338,11 +353,11 @@ export interface FamilyRecipe {
   readonly values?: FamilyValues;
 }
 
-export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe | FamilyRecipe;
+export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe | CeilingRecipe | FamilyRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcWindow' | 'IfcDoor';
-export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcWindowType' | 'IfcDoorType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcCovering' | 'IfcWindow' | 'IfcDoor';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType' | 'IfcWindowType' | 'IfcDoorType';
 
 export interface Element extends EntityBase {
   readonly kind: 'element';

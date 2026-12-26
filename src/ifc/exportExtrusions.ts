@@ -3,6 +3,7 @@
 import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
 import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
+import { isHollow } from '../model/types';
 import { t } from '../i18n';
 import type { PlaneExtrusionSolid, PrismSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
 import { prismFaces, range as planeRange, zAt } from '../geometry/prism';
@@ -73,6 +74,8 @@ export interface SurfaceStyle {
 
 /** 바닥 (IfcSlab). 형상은 forms 또는 parts에, 윗면이 Z = 0 */
 export interface FloorInput {
+  /** 천장이면: 천장고, 플레넘을 뺀 두께, 플레넘의 두께(위에 바닥이 있을 때, 가장 작은 값) */
+  readonly ceiling?: { readonly height: number; readonly thickness: number; readonly plenum?: number };
   readonly type: WallInput['type'];
   readonly width: number;
   /** 경계의 둘레(구멍 포함), 바깥 경계 면적, 구멍을 뺀 면적 (mm, mm²) */
@@ -382,13 +385,13 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (name) made.set(name, [...(made.get(name) ?? []), ref]);
   };
   const wallTypes = new Map<GlobalId, { ref: string; set: string; walls: string[]; usages: Map<string, { ref: string; walls: string[] }> }>();
-  const wallTypeOf = (ty: WallInput['type'], slab = false) => {
+  const wallTypeOf = (ty: WallInput['type'], as: 'IFCWALLTYPE' | 'IFCSLABTYPE' | 'IFCCOVERINGTYPE' = 'IFCWALLTYPE') => {
     let rec = wallTypes.get(ty.id);
     if (!rec) {
-      // 속이 빈 자리(공기층·각상)는 IsVentilated = 모름(.U.): 막힌 층이 아님
-      const layers = ty.layers.map((l) => E(`IFCMATERIALLAYER(${material(l.name)},${stepLength(l.thickness)},${l.gap ? '.U.' : '.F.'},${stepString(l.name)},$,$,$)`));
+      // 공기로 채웠거나 비운 자리는 IsVentilated = 모름(.U.): 막힌 층이 아님
+      const layers = ty.layers.map((l) => E(`IFCMATERIALLAYER(${material(l.name)},${stepLength(l.thickness)},${isHollow(l) ? '.U.' : '.F.'},${stepString(l.name)},$,$,$)`));
       const set = E(`IFCMATERIALLAYERSET((${layers.join(',')}),${stepString(ty.name)},$)`);
-      const ref = E(`${slab ? 'IFCSLABTYPE' : 'IFCWALLTYPE'}(${G(ty.id)},$,${stepString(ty.name)},$,$,$,$,$,$,${slab ? '.FLOOR.' : '.NOTDEFINED.'})`);
+      const ref = E(`${as}(${G(ty.id)},$,${stepString(ty.name)},$,$,$,$,$,$,${as === 'IFCSLABTYPE' ? '.FLOOR.' : as === 'IFCCOVERINGTYPE' ? '.CEILING.' : '.NOTDEFINED.'})`);
       E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${ref}),${set})`);
       wallTypes.set(ty.id, (rec = { ref, set, walls: [], usages: new Map() }));
     }
@@ -412,11 +415,20 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     u.walls.push(ref);
   };
   const useFloorType = (ref: string, f: FloorInput) => {
-    const ty = wallTypeOf(f.type, true);
+    const ty = wallTypeOf(f.type, f.ceiling ? 'IFCCOVERINGTYPE' : 'IFCSLABTYPE');
     ty.walls.push(ref);
     let u = ty.usages.get('');
-    if (!u) ty.usages.set('', (u = { ref: E(`IFCMATERIALLAYERSETUSAGE(${ty.set},.AXIS3.,.NEGATIVE.,0.,$)`), walls: [] }));
+    if (!u) ty.usages.set('', (u = { ref: E(`IFCMATERIALLAYERSETUSAGE(${ty.set},.AXIS3.,.NEGATIVE.,${stepLength(f.ceiling?.thickness ?? 0)},$)`), walls: [] }));
     u.walls.push(ref);
+  };
+  /** 천장: 표준 물량(Qto_CoveringBaseQuantities)과 천장고·플레넘 */
+  const ceilingData = (ref: string, f: FloorInput, volume: number) => {
+    const q = E(`IFCELEMENTQUANTITY(${G()},$,'Qto_CoveringBaseQuantities',$,$,(${[E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(f.width)},$)`), E(`IFCQUANTITYAREA('GrossArea',$,$,${stepReal(f.gross / 1e6)},$)`), E(`IFCQUANTITYAREA('NetArea',$,$,${stepReal(f.net / 1e6)},$)`)].join(',')}))`);
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+    quantitySet(ref, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(volume / 1e9)},$)`)]);
+    const { height, plenum } = f.ceiling!;
+    const props = [['CeilingHeight', height] as const, ...(plenum === undefined ? [] : [['PlenumHeight', plenum] as const])].map(([k, v]) => E(`IFCPROPERTYSINGLEVALUE('${k}',$,IFCLENGTHMEASURE(${stepLength(v)}),$)`));
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Ceiling',$,(${props.join(',')}))`)})`);
   };
   const floorQuantities = (ref: string, f: FloorInput, volume: number) => {
     const q = E(
@@ -454,10 +466,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (w && el.globalId) hosts.set(el.globalId, { pl: elPl, el });
     const proxyOf = (shape: string) => {
       if (el.floor) {
-        const ref = E(`IFCSLAB(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.FLOOR.)`);
+        const ref = E(`${el.floor.ceiling ? 'IFCCOVERING' : 'IFCSLAB'}(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,${el.floor.ceiling ? '.CEILING.' : '.FLOOR.'})`);
         if (el.globalId) wallRefs.set(el.globalId, ref);
         useFloorType(ref, el.floor);
-        floorQuantities(ref, el.floor, el.volume ?? 0);
+        (el.floor.ceiling ? ceilingData : floorQuantities)(ref, el.floor, el.volume ?? 0);
         return ref;
       }
       if (!w) return E(`IFCBUILDINGELEMENTPROXY(${G(el.globalId)},$,${stepString(el.name)},$,$,${elPl},${shape},$,.ELEMENT.)`);

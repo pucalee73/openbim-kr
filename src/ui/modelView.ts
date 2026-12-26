@@ -17,6 +17,7 @@ import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
 import type { Entity, Element, PartRole, Profile } from '../model/types';
+import { AIR } from '../model/types';
 import { BatchDraw, COLOR, EDGE_COLOR } from './batchDraw';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
@@ -46,6 +47,9 @@ export interface ExtrusionShape {
   /** 모델 인플레이스의 보이드 형상 */
   readonly void?: boolean;
 }
+
+/** 공기로 채운 자리의 색 */
+const AIR_COLOR = '#cfe4ee';
 
 // 요소 메시는 직접 그리지 않으므로 재질을 함께 쓴다 (모델 인플레이스의 결과 메시는 kernelMesh에서 제 재질을 받는다)
 const pickMat = new THREE.MeshBasicMaterial();
@@ -93,6 +97,7 @@ export class ModelView {
     };
     this.draw = new BatchDraw(vp.scene, false, (material, finish) => {
       const q = store.query();
+      if (finish === AIR) return { transparency: 88, color: this.colored ? AIR_COLOR : null, hollow: true };
       return { transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
     });
     this.dimDraw = new BatchDraw(vp.scene, true);
@@ -155,7 +160,7 @@ export class ModelView {
 
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
-    if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
+    if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor' || el.recipe.kind === 'ceiling') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
     if (!this.show || el.recipe.kind === 'extrusion' || el.recipe.kind === 'family') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
     if (!this.isShown(el.id)) return [];

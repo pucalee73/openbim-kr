@@ -1,6 +1,7 @@
 // 바닥: 레이어, 벽과 겹침·틈 없이 맞물리는가 (점을 찍어 센다), 벽 바깥선, 따라오기, 파일 이행
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
+import { MODEL_VERSION } from '../../src/model/types';
 import { CommandExecutor } from '../../src/commands/executor';
 import { withoutShared } from '../../src/geometry/seams';
 import { readModel } from '../../src/io/obm';
@@ -105,7 +106,7 @@ describe('바닥 유형', () => {
     const gone = new Set(['경량기포', '지정마루']);
     const entities = Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => !(e.kind === 'type' && e.ifcClass === 'IfcSlabType') && !(e.kind === 'material' && gone.has(e.name))));
     const back = readModel({ ...doc, version: 7, entities });
-    expect(back.version).toBe(14);
+    expect(back.version).toBe(MODEL_VERSION);
     const all = Object.values(back.entities);
     const names = all.flatMap((e) => (e.kind === 'material' ? [e.name] : []));
     expect(new Set(names).size).toBe(names.length);

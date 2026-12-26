@@ -92,6 +92,8 @@ const WALL: ElementClass = 'IfcWall';
 const WALL_TYPE: TypeClass = 'IfcWallType';
 const SLAB: ElementClass = 'IfcSlab';
 const SLAB_TYPE: TypeClass = 'IfcSlabType';
+const COVERING: ElementClass = 'IfcCovering';
+const COVERING_TYPE: TypeClass = 'IfcCoveringType';
 const OPENINGS: readonly ElementClass[] = ['IfcWindow', 'IfcDoor'];
 const OPENING_TYPES: readonly TypeClass[] = ['IfcWindowType', 'IfcDoorType'];
 
@@ -103,7 +105,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'length',
     scope: 'instance',
     group: 'constraints',
-    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
+    appliesTo: [PROXY, WALL, SLAB, COVERING, ...OPENINGS],
     defaultValue: 0,
     ifc: { kind: 'property', pset: 'OpenBIM_Recipe', name: 'BaseOffset' },
   },
@@ -159,6 +161,8 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
   ...(['noJoinStart', 'noJoinEnd'] as const).map(
     (key): ParameterDef => ({ key, termKey: `param.${key}`, dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false }),
   ),
+  // 천장: 벽에 닿지 않고 끝나는 가장자리를 위 슬라브까지 막는다
+  { key: 'closeEdges', termKey: 'param.closeEdges', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [COVERING], defaultValue: true },
   {
     key: 'part',
     termKey: 'param.part',
@@ -220,7 +224,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'volume',
     scope: 'instance',
     group: 'dimensions',
-    appliesTo: [PROXY, WALL, SLAB],
+    appliesTo: [PROXY, WALL, SLAB, COVERING],
     defaultValue: null,
     derived: true,
     ifc: { kind: 'quantity', qset: 'OpenBIM_BaseQuantities', name: 'Volume' },
@@ -231,7 +235,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
+    appliesTo: [PROXY, WALL, SLAB, COVERING, ...OPENINGS],
     defaultValue: '',
     ifc: { kind: 'attribute', name: 'Tag' },
   },
@@ -241,7 +245,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'instance',
     group: 'identity',
-    appliesTo: [PROXY, WALL, SLAB, ...OPENINGS],
+    appliesTo: [PROXY, WALL, SLAB, COVERING, ...OPENINGS],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'Comments' },
   },
@@ -251,7 +255,7 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     dataType: 'text',
     scope: 'type',
     group: 'identity',
-    appliesTo: [PROXY_TYPE, WALL_TYPE, SLAB_TYPE, ...OPENING_TYPES],
+    appliesTo: [PROXY_TYPE, WALL_TYPE, SLAB_TYPE, COVERING_TYPE, ...OPENING_TYPES],
     defaultValue: '',
     ifc: { kind: 'property', pset: 'OpenBIM_Identity', name: 'TypeComments' },
   },
