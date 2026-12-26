@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { exportExtrusionsIfc } from '../../src/ifc/exportExtrusions';
 import { extrusionInputsFromModel, joinsFromModel, levelsFromModel } from '../../src/ifc/fromModel';
 import { addEntities, createEmptyModel, newWall } from '../../src/model/factory';
+import { elementForms } from '../../src/model/forms';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelQuery } from '../../src/model/query';
 import type { WallLine } from '../../src/model/types';
@@ -37,4 +38,21 @@ it('방 하나 + 내벽(낮음) + 칸막이 + 곡면 벽', () => {
   expect(rels.filter((r) => r.includes('.ATPATH.'))).toHaveLength(4);
   mkdirSync(resolve(dirname(fileURLToPath(import.meta.url)), 'out'), { recursive: true });
   writeFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'out', 'wall-join.ifc'), ifc);
+});
+
+it('접합하면 남는 것이 없는 짧은 벽도 내보낸다 (형상 없이 위치선만)', () => {
+  const registry = createDefaultRegistry();
+  let doc = createEmptyModel({ projectName: '짧은 벽' });
+  const q = new ModelQuery(doc);
+  const levelId = q.levels()[0]!.id;
+  const inner = q.all('type').filter((x) => x.layers)[1]!.id;
+  const stub = newWall({ levelId, typeId: inner, line: { a: [2000, 0], b: [2000, 95] }, height: 3000 });
+  doc = withWallJoins(addEntities(doc, [...newWall({ levelId, typeId: inner, line: { a: [0, 0], b: [4000, 0] }, height: 3000 }), ...stub]), registry);
+  expect(elementForms(new ModelQuery(doc).get(stub[0]!.id, 'element')!, registry, new ModelQuery(doc))).toEqual([]);
+  const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), {
+    projectName: '짧은 벽', fileName: 'wall-empty.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc), joins: joinsFromModel(doc, registry),
+  });
+  expect(ifc.match(/=IFCWALL\(/g)).toHaveLength(2);
+  expect(ifc).not.toContain(',())'); // 빈 형상 목록은 스키마 위반
+  writeFileSync(resolve(dirname(fileURLToPath(import.meta.url)), 'out', 'wall-empty.ifc'), ifc);
 });
