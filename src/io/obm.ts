@@ -8,7 +8,8 @@ import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
 import { defaultElevations, defaultLibrary } from '../model/factory';
 import { createDefaultRegistry } from '../model/parameters';
-import { MODEL_VERSION, type ModelDoc } from '../model/types';
+import type { GlobalId } from '../model/globalId';
+import { MODEL_VERSION, type ElementType, type Material, type ModelDoc } from '../model/types';
 import { withWallJoins } from '../model/wallJoin';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
@@ -76,6 +77,19 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     } catch {
       return doc; // 깨진 문서는 뒤의 구조 검사가 알린다
     }
+  },
+  // 8: 바닥이 생김 → 바닥 유형과 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
+  7: (doc) => {
+    const entities = doc.entities as Record<string, Record<string, unknown>>;
+    if (Object.values(entities).some((e) => e?.ifcClass === 'IfcSlabType')) return doc;
+    const lib = defaultLibrary().entities;
+    const mine = new Map(Object.values(entities).filter((e) => e?.kind === 'material').map((e) => [e.name, e.id as GlobalId]));
+    const types = lib.filter((e): e is ElementType => e.kind === 'type' && e.ifcClass === 'IfcSlabType');
+    const used = new Set(types.flatMap((x) => x.layers!.map((l) => l.material)));
+    const materials = lib.filter((e): e is Material => e.kind === 'material' && used.has(e.id));
+    const swap = new Map(materials.flatMap((m) => (mine.has(m.name) ? [[m.id, mine.get(m.name)!] as const] : [])));
+    const added = [...materials.filter((m) => !swap.has(m.id)), ...types.map((x) => ({ ...x, layers: x.layers!.map((l) => ({ ...l, material: swap.get(l.material!) ?? l.material })) }))];
+    return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
 };
 

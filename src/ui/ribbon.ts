@@ -32,7 +32,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'file-saveAs', label: 'file.saveAs', title: 'file.saveAs.title', icon: I.fileSaveAs },
     ],
   },
-  { mode: 'idle', caption: 'ribbon.group.build', buttons: [{ id: 'wall', label: 'ribbon.wall', title: 'ribbon.wall.title', icon: I.wall }, { id: 'materials', label: 'ribbon.materials', title: 'ribbon.materials.title', icon: I.materials }] },
+  { mode: 'idle', caption: 'ribbon.group.build', buttons: [{ id: 'wall', label: 'ribbon.wall', title: 'ribbon.wall.title', icon: I.wall }, { id: 'floor', label: 'ribbon.floor', title: 'ribbon.floor.title', icon: I.floor }, { id: 'materials', label: 'ribbon.materials', title: 'ribbon.materials.title', icon: I.materials }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.form',

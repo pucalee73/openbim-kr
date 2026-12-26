@@ -29,6 +29,9 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
+import { isFloor, type FloorElement } from '../model/floor';
+import { wallOutlines } from '../model/floorJoin';
+import { currentFloorType, floorMultiRows, floorProps, floorSketchRows, floorTypes, type FloorActions } from './floorPanel';
 import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
 import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
@@ -73,7 +76,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -87,7 +90,7 @@ interface EditDraft {
   readonly inPlace?: { readonly editingId: GlobalId | null; readonly forms: readonly DraftForm[]; readonly selected: GlobalId | null };
   /** 형상 스케치면 그 작업 (editingId는 쓰지 않음) */
   readonly job?: FormJob;
-  readonly sketch?: SketchDraft & { readonly editingId: GlobalId | null };
+  readonly sketch?: SketchDraft & { readonly editingId: GlobalId | null; readonly floor?: boolean };
   readonly path3d?: { readonly path: Path3D; readonly drawing: boolean };
 }
 
@@ -467,7 +470,7 @@ export class App {
       cam: { theta: cam.theta, phi: cam.phi, target: cam.target.toArray(), halfHeight: cam.halfHeight },
       ...(ip ? { inPlace: { editingId: ip.editingId, forms: ip.forms, selected: ip.selected } } : {}),
       ...(this.formJob && (sk || path) ? { job: this.formJob } : {}),
-      ...(sk ? { sketch: { ...sk.draft, editingId: sk.editingId } } : {}),
+      ...(sk ? { sketch: { ...sk.draft, editingId: sk.editingId, ...(sk.setup.floor ? { floor: true } : {}) } } : {}),
       ...(path ? { path3d: path } : {}),
     };
     return { fileName: this.fileName, dirty: this.dirty, doc: this.store.doc, ...(this.files.current ? { handle: this.files.current } : {}), edit };
@@ -548,7 +551,7 @@ export class App {
         if (e.path3d.drawing && this.op instanceof Path3DTool) this.op.resume();
       } else if (e.job && e.sketch) this.openFormSketch(e.job);
       else ip.select(e.inPlace.selected);
-    } else if (e.sketch) this.enterSketch(e.sketch.editingId);
+    } else if (e.sketch) this.enterSketch(e.sketch.editingId, !!e.sketch.floor);
     if (e.sketch) {
       if (!this.sketch) throw new Error('스케치를 열 수 없음');
       this.sketch.restore(e.sketch);
@@ -745,6 +748,8 @@ export class App {
     if (!sk || (!this.canChangePlane(sk) && !sk.singlePath())) disabled.push('sk-path3d');
     const context = sk?.isWall
       ? t('wall.drawing')
+      : sk?.setup.floor
+      ? t(sk.editingId ? 'floor.editing' : 'floor.drawing')
       : sk?.setup.form
       ? t(formSketchTitle(sk.setup.form, !!job?.edit))
       : sk
@@ -759,6 +764,7 @@ export class App {
       if (this.store.canUndo) disabled.splice(0, disabled.length, ...disabled.filter((d) => d !== 'sk-undo'));
       if (this.store.canRedo) disabled.splice(0, disabled.length, ...disabled.filter((d) => d !== 'sk-redo'));
     }
+    if (sk?.setup.floor) hidden.push('sk-plane', 'sk-pickEdges', 'sk-path3d');
     if (isWall(this.store.query().get(this.selected ?? ('' as GlobalId), 'element'))) disabled.push('editModel');
     this.ribbon.update(mode, context, { on, disabled, hidden });
     const undoBtn = document.querySelector<HTMLButtonElement>('[data-testid="rb-undo"]');
@@ -886,10 +892,12 @@ export class App {
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
     const walls = this.selectedWalls();
+    const picked = this.selection.map((id) => q.get(id, 'element'));
+    const floors = picked.every(isFloor) ? (picked as FloorElement[]) : [];
     const nodes = this.sketch
       ? this.sketch.isWall
         ? wallDrawProps(this.sketch, this.wall, q, act, this.wallActions)
-        : sketchProps(this.sketch, q, act)
+        : sketchProps(this.sketch, q, act, this.sketch.setup.floor ? { title: t(this.sketch.editingId ? 'floor.editing' : 'floor.drawing'), rows: floorSketchRows(this.sketch, q, act, this.floorActions, this.floorType) } : undefined)
       : this.sectionBox.selected
         ? sectionBoxProps(this.sectionBox, { fit: () => this.fitSectionBox(), off: () => this.toggleSectionBox(), set: (b) => this.setSectionBox(b) })
       : this.inPlace
@@ -900,10 +908,12 @@ export class App {
         ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : isWall(el)
         ? wallProps(el, q, this.registry, act, this.wallActions, simpleSolid(el, this.registry, q))
+        : isFloor(el)
+        ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q))
         : el
         ? elementProps(el, q, this.registry, act, kr ? kernelInfo(kr) : simpleSolid(el, this.registry, q))
         : this.selection.length > 1
-          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : [])
+          ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : [])
           : projectProps(q, act);
     if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
     this.props.replaceChildren(...nodes);
@@ -961,7 +971,7 @@ export class App {
       else sk.options.sides = n;
     } else if (v <= 0) this.toast(t('sketch.msg.positive'));
     else sk.options[key] = roundTo(v, 0);
-    if (!sk.editingId && !sk.setup.form && (key === 'height' || key === 'baseOffset')) this.sketchDefaults[key] = key === 'height' ? sk.height : sk.baseOffset;
+    if (!sk.editingId && !sk.setup.form && !sk.setup.floor && (key === 'height' || key === 'baseOffset')) this.sketchDefaults[key] = key === 'height' ? sk.height : sk.baseOffset;
     sk.redraw();
     (document.activeElement as HTMLElement | null)?.blur();
     this.refresh();
@@ -1159,7 +1169,31 @@ export class App {
     setType: (ids, typeId) => void this.run({ command: 'wall.setType', args: { ids, typeId } }),
     flip: (ids) => void this.run({ command: 'wall.flip', args: { ids } }),
     setLocation: (elementId, locationLine) => void this.run({ command: 'wall.edit', args: { elementId, locationLine } }),
-    editType: (id) => this.editWallType(id),
+    editType: (id) => this.editLayers(id),
+  };
+
+  // ───────── 바닥 ─────────
+  /** 새 바닥에 쓸 유형 (마지막에 고른 것) */
+  private floorType: GlobalId | null = null;
+  private startFloor(): void {
+    if (!this.sketch && !this.inPlace) this.enterSketch(null, true);
+  }
+
+  private readonly floorActions: FloorActions = {
+    pickType: (id) => {
+      this.floorType = id;
+      this.refresh();
+    },
+    setType: (ids, typeId) => void this.run({ command: 'floor.setType', args: { ids, typeId } }),
+    editType: (id) => this.editLayers(id),
+    fromWalls: () => {
+      const sk = this.sketch;
+      if (!sk) return;
+      const loops = wallOutlines(this.store.query(), this.registry, sk.setup.levelId);
+      if (!loops.length) return this.toast(t('msg.floorNoRoom'));
+      sk.addLoops(loops);
+    },
+    editSketch: (id) => this.enterSketch(id),
   };
 
   /** 재료 창. 바꿀 때마다 명령 1회 */
@@ -1167,26 +1201,32 @@ export class App {
     openMaterialDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ materialId?: GlobalId }>({ command, args }), closed: done });
   }
 
-  private editWallType(typeId: GlobalId): void {
+  /** 벽·바닥 유형의 레이어 편집 창 */
+  private editLayers(typeId: GlobalId): void {
     const q = this.store.query();
     const type = q.get(typeId, 'type');
     if (!type?.layers) return;
+    const floor = type.ifcClass === 'IfcSlabType';
+    const cmd = floor ? 'floorType' : 'wallType';
     openWallTypeDialog(this.vpHost.parentElement!, {
       type,
-      names: wallTypes(q).filter((x) => x.id !== typeId).map((x) => x.name),
+      floor,
+      names: (floor ? floorTypes(q) : wallTypes(q)).filter((x) => x.id !== typeId).map((x) => x.name),
       used: q.instancesOf(typeId).length,
       query: () => this.store.query(),
       materials: (done) => this.openMaterials(done),
       save: (name, layers, asNew) => {
-        if (!asNew) return this.run({ command: 'wallType.edit', args: { typeId, name, layers } }).ok && (this.sketch?.redraw(), true);
-        const r = this.run<{ typeId: GlobalId }>({ command: 'wallType.create', args: { name, layers } });
+        if (!asNew) return this.run({ command: `${cmd}.edit`, args: { typeId, name, layers } }).ok && (this.sketch?.redraw(), true);
+        const r = this.run<{ typeId: GlobalId }>({ command: `${cmd}.create`, args: { name, layers } });
         if (!r.ok) return false;
-        // 새 유형은 고른 벽(그리는 중이면 앞으로 그릴 벽)에 바로 쓴다
-        if (this.drawingWall) this.setWall({ typeId: r.result.typeId });
-        else if (this.selection.length) this.wallActions.setType(this.selection, r.result.typeId);
+        // 새 유형은 고른 것(그리는 중이면 앞으로 그릴 것)에 바로 쓴다
+        const id = r.result.typeId;
+        if (floor && this.sketch) this.sketch.editingId ? this.floorActions.setType([this.sketch.editingId], id) : this.floorActions.pickType(id);
+        else if (this.drawingWall) this.setWall({ typeId: id });
+        else if (this.selection.length) (floor ? this.floorActions : this.wallActions).setType(this.selection, id);
         return true;
       },
-      remove: () => this.run({ command: 'wallType.delete', args: { typeId } }).ok,
+      remove: () => this.run({ command: `${cmd}.delete`, args: { typeId } }).ok,
     });
   }
 
@@ -1198,13 +1238,16 @@ export class App {
   }
 
   // ───────── 스케치 ─────────
-  enterSketch(editId: GlobalId | null = null): void {
+  enterSketch(editId: GlobalId | null = null, newFloor = false): void {
     if (this.sketch || this.inPlace) return;
     this.endOp();
     const q = this.store.query();
     const el = editId ? q.get(editId, 'element') : undefined;
     if (el?.recipe.kind === 'inPlace') return this.enterInPlace(el.id);
     if (isWall(el)) return this.toast(t('msg.wallNoSketch'));
+    const floor = newFloor || isFloor(el);
+    if (floor && this.sideFrame()) return this.toast(t('msg.floorPlanOnly'));
+    if (floor && !el && !currentFloorType(this.floorType, q)) return;
     const level = el ? q.levelOf(el.id) : this.activeLevel();
     if (!level) return;
     const type = q.all('type').find((ty) => ty.ifcClass === 'IfcBuildingElementProxyType');
@@ -1230,10 +1273,11 @@ export class App {
         levelName: level.name,
         elevation: level.elevation,
         typeId: type?.id,
-        tool: this.sketchDefaults.tool,
-        height: el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
-        baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : this.sketchDefaults.baseOffset,
-        editing: el && el.recipe.kind === 'extrusion' ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile) } : undefined,
+        ...(floor ? { floor: { typeId: () => currentFloorType(this.floorType, this.store.query())!.id } } : {}),
+        tool: floor ? 'line' : this.sketchDefaults.tool,
+        height: floor ? 1 : el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
+        baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : floor ? 0 : this.sketchDefaults.baseOffset,
+        editing: el && (el.recipe.kind === 'extrusion' || el.recipe.kind === 'floor') ? { id: el.id, name: el.name, loop: profileToLoop(el.recipe.profile), holes: profileHoleLoops(el.recipe.profile) } : undefined,
       },
       this.sketchOptions,
     );
@@ -1296,7 +1340,7 @@ export class App {
       if (!sk.editingId && this.formJob?.kind === 'extrude' && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
     } else if (sk.isWall) this.modelView.ghost(null);
     else {
-      if (!sk.editingId && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
+      if (!sk.editingId && !sk.setup.floor && DRAW_TOOLS.includes(sk.tool)) this.sketchDefaults.tool = sk.tool;
       if (sk.editingId) {
         this.modelView.setVisible(sk.editingId, true);
         this.updateSectionCaps();
@@ -1323,7 +1367,7 @@ export class App {
     this.exitSketch();
     const res = r.result as { elementId?: GlobalId; elementIds?: GlobalId[] };
     const last = editing ?? res.elementId ?? res.elementIds?.at(-1) ?? null;
-    this.toast(editing ? t('msg.sketchEdited') : tf('msg.created', { n: res.elementIds?.length ?? 1 }));
+    this.toast(editing ? t('msg.sketchEdited') : tf(sk.setup.floor ? 'msg.floorCreated' : 'msg.created', { n: res.elementIds?.length ?? 1 }));
     this.select(last);
   }
 
@@ -2513,6 +2557,8 @@ export class App {
         return this.startForm('extrude', false); // 메인에서는 모델 인플레이스로
       case 'wall':
         return this.startWall();
+      case 'floor':
+        return this.startFloor();
       case 'materials':
         return this.openMaterials();
       case 'inPlace':
@@ -3082,6 +3128,7 @@ export class App {
       if (cmd === 'fit') this.viewport.fit();
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);
       else if (cmd === 'wall') this.startWall();
+      else if (cmd === 'floor') this.startFloor();
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();

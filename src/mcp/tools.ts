@@ -81,11 +81,12 @@ export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 
 
 작업 순서
 1. model_overview로 레벨 id와 이미 있는 요소를 본다.
-2. 형상은 주로 inPlace_create로 만든다. 요소 하나에 솔리드·보이드 형상을 여러 개 넣을 수 있고, 모두 합친 뒤 보이드를 뺀다. 의미가 다른 것(계단, 난간, 바닥)은 요소를 나누고 name을 붙인다.
+2. 형상은 주로 inPlace_create로 만든다. 요소 하나에 솔리드·보이드 형상을 여러 개 넣을 수 있고, 모두 합친 뒤 보이드를 뺀다. 의미가 다른 것(계단, 난간)은 요소를 나누고 name을 붙인다.
    - 압출: { profile, start, end } (요소 기준면에서의 높이)
    - 회전: kind "revolve", 스윕: kind "sweep"(평면 경로) · "sweep3d"(높이가 바뀌는 경로 — 난간)
    - 옆에서 본 단면(계단, 경사판)은 그 단면을 수평 경로를 따라 스윕한다. 단면의 x = 진행 방향의 오른쪽, y = 위, 원점 = 경로 시작점.
 3. 벽은 wall_create로. 방을 시계 방향으로 돌며 선을 넣으면 바깥이 밖이 된다. 유형은 model_overview의 types 가운데 wallLayers가 있는 것. 구조·마감을 한 번에 만들므로 층마다 따로 그리지 않는다. 다른 층 구성이 필요하면 wallType_create(재료 id는 model_overview의 materials).
+   바닥은 floor_create로. 유형은 floorLayers가 있는 것. 경계는 외벽 구조의 바깥면까지로 하면 벽 콘크리트와 저절로 붙고 마감은 벽에서 멈춘다. 층마다 그 층 레벨에 하나씩.
 4. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점

@@ -1,4 +1,4 @@
-// 벽 유형 편집 창: 바깥 → 안 순서의 레이어 표 (레빗 "조합 편집"). [확인] 때 명령 1회.
+// 벽·바닥 유형 편집 창: 바깥 → 안(바닥은 위 → 아래) 순서의 레이어 표 (레빗 "조합 편집"). [확인] 때 명령 1회.
 import { t, tf } from '../i18n';
 import { PART_ROLES, type ElementType, type PartRole, type WallLayer } from '../model/types';
 import { wallWidth } from '../model/wall';
@@ -10,6 +10,8 @@ import { fmtS } from './format';
 
 export interface WallTypeHost {
   readonly type: ElementType;
+  /** 바닥 유형 (레이어가 위 → 아래) */
+  readonly floor?: boolean;
   /** 이미 쓰는 이름 (자기 이름 빼고) */
   readonly names: readonly string[];
   /** 이 유형의 벽 수 */
@@ -32,6 +34,7 @@ interface Draft {
 
 export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void {
   const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, thickness: l.thickness, part: l.part, gap: !!l.gap }));
+  const pre = host.floor ? 'floorType' : 'wallType';
   let asNew = false;
   const name = h('input', { value: host.type.name, 'data-testid': 'wt-name' });
   const list = h('div', { class: 'wt-list' });
@@ -57,7 +60,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   };
   const status = () => {
     const bad = problem();
-    info.textContent = bad ?? tf(asNew ? 'wallType.infoNew' : 'wallType.info', { w: fmtS(wallWidth(rows)), n: host.used });
+    info.textContent = bad ?? tf(asNew ? 'wallType.infoNew' : `${pre}.info`, { w: fmtS(wallWidth(rows)), n: host.used });
     ok.disabled = !!bad;
   };
   const ibtn = (text: string, title: string, id: string, run: () => void, disabled = false) => {
@@ -68,7 +71,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   const draw = () => {
     list.replaceChildren(
       h('div', { class: 'wt-row head' }, ...(['part', 'material', 'thickness', 'gap'] as const).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
-      h('div', { class: 'wt-side', text: t('wallType.outside') }),
+      h('div', { class: 'wt-side', text: t(`${pre}.outside`) }),
       ...rows.map((r, i) => {
         const q = host.query();
         const mt = materialSelect(q, r.material, q.defaultMaterial(r.part), (m) => (r.material = m), `wt-material-${i}`);
@@ -82,11 +85,11 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
         gp.addEventListener('change', () => ((r.gap = gp.checked), status()));
         const swap = (k: number) => () => void ([rows[i], rows[k]] = [rows[k]!, rows[i]!]);
         return h('div', { class: 'wt-row' }, pt, mt, th, gp,
-          ibtn('↑', t('wallType.up'), `wt-up-${i}`, swap(i - 1), i === 0),
-          ibtn('↓', t('wallType.down'), `wt-down-${i}`, swap(i + 1), i === rows.length - 1),
+          ibtn('↑', t(`${pre}.up`), `wt-up-${i}`, swap(i - 1), i === 0),
+          ibtn('↓', t(`${pre}.down`), `wt-down-${i}`, swap(i + 1), i === rows.length - 1),
           ibtn('×', t('wallType.removeLayer'), `wt-remove-${i}`, () => rows.splice(i, 1), rows.length === 1));
       }),
-      h('div', { class: 'wt-side', text: t('wallType.inside') }),
+      h('div', { class: 'wt-side', text: t(`${pre}.inside`) }),
     );
     status();
   };
@@ -115,7 +118,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   });
   const del = pbtn(t('wallType.remove'), 'wt-delete', () => host.remove() && close());
   del.disabled = host.used > 0;
-  del.title = host.used ? tf('wallType.inUse', { n: host.used }) : '';
+  del.title = host.used ? tf(`${pre}.inUse`, { n: host.used }) : '';
   const ok = pbtn(t('wallType.ok'), 'wt-ok', () => {
     if (problem()) return;
     const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), thickness: r.thickness, part: r.part, ...(r.gap ? { gap: true } : {}) }));
@@ -124,7 +127,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   name.addEventListener('input', status);
   const el = h('div', { class: 'dlg show', 'data-testid': 'wall-type-dialog' },
     h('div', { class: 'box wt' },
-      h('header', { text: t('wallType.title') }),
+      h('header', { text: t(`${pre}.title`) }),
       h('div', { class: 'row' }, h('label', { text: t('props.name') }), name),
       list,
       h('div', { class: 'row wt-tools' }, add, mats, dup, del),

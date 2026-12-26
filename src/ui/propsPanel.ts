@@ -2,6 +2,7 @@
 // 요소 파라미터 행은 파라미터 레지스트리(그룹·자료형·파생값)를 따라 만든다.
 import { t, tf, tWithIfc, type TermKey } from '../i18n';
 import { circleInfo } from '../geometry/sketch2d';
+import { isLayered } from '../model/floor';
 import type { GlobalId } from '../model/globalId';
 import type { ParamGroup, ParameterRegistry } from '../model/parameters';
 import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
@@ -232,10 +233,10 @@ export function formSketchTitle(form: FormSketchInfo, editing: boolean): TermKey
   return editing ? 'ribbon.tab.formEdit' : form.void ? 'ribbon.tab.formVoid' : 'ribbon.tab.formSolid';
 }
 
-export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActions): HTMLElement[] {
+export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActions, own?: { readonly title: string; readonly rows: readonly HTMLElement[] }): HTMLElement[] {
   const s = sk.session.state;
   const form = sk.setup.form;
-  const title = form ? t(formSketchTitle(form, !!sk.editingId)) : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
+  const title = own ? own.title : form ? t(formSketchTitle(form, !!sk.editingId)) : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
   const out: HTMLElement[] = [h('h3', { text: title })];
   if (sk.setup.editing && !form) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
   out.push(sec(t('group.constraints')));
@@ -252,7 +253,8 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('formStart', v), 'prop-sk-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(sk.baseOffset + sk.height, (v) => act.sketchParam('formEnd', v), 'prop-sk-end')));
     }
-  } else {
+  } else if (own) out.push(...own.rows);
+  else {
     out.push(row(`${t('param.height')} (mm)`, numberInput(sk.height, (v) => act.sketchParam('height', v), 'prop-sk-height')));
     out.push(row(`${t('param.baseOffset')} (mm)`, numberInput(sk.baseOffset, (v) => act.sketchParam('baseOffset', v), 'prop-sk-base')));
   }
@@ -437,8 +439,8 @@ export function multiProps(els: readonly Element[], q: ModelQuery, registry: Par
   const out: HTMLElement[] = [h('h3', { text: tf('props.multi', { n: els.length }) })];
   out.push(row(t('props.elementCount'), ro(tf('props.count', { n: els.length })), 'prop-selection-count'));
   out.push(...extra);
-  // 벽의 구성은 유형의 레이어마다 정하므로 벽이 섞이면 보이지 않는다
-  const walls = els.some((e) => e.recipe.kind === 'wall');
+  // 벽과 바닥의 구성은 유형의 레이어마다 정하므로 섞이면 보이지 않는다
+  const walls = els.some((e) => isLayered(e));
   const parts = new Set(els.map((e) => elementPart(e, registry)));
   const one = parts.size === 1 ? [...parts][0]! : null;
   if (!walls) out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));

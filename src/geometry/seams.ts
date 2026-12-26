@@ -74,3 +74,34 @@ export function withoutSplits(segs: ArrayLike<number>, zs: readonly number[]): n
   });
   return out;
 }
+
+/**
+ * 선분들에서 others와 겹친 부분을 뺀다 (방향을 가리지 않는 3D). 같은 재료의 두 요소가 맞닿은 자리: 어느 쪽 선도 그리지 않는다.
+ */
+export function withoutShared(segs: ArrayLike<number>, others: readonly ArrayLike<number>[]): number[] {
+  const out: number[] = [];
+  const near = others.filter((o) => o.length);
+  for (let i = 0; i < segs.length; i += 6) {
+    const a = [segs[i]!, segs[i + 1]!, segs[i + 2]!];
+    const b = [segs[i + 3]!, segs[i + 4]!, segs[i + 5]!];
+    const L = Math.hypot(b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!);
+    if (L < 1e-6) continue;
+    const u = a.map((v, k) => (b[k]! - v) / L);
+    let rest: [number, number][] = [[0, L]];
+    for (const o of near) {
+      for (let j = 0; j < o.length && rest.length; j += 6) {
+        const at = (k: number): number | null => {
+          const d = [o[j + k]! - a[0]!, o[j + k + 1]! - a[1]!, o[j + k + 2]! - a[2]!];
+          const t = d[0]! * u[0]! + d[1]! * u[1]! + d[2]! * u[2]!;
+          return Math.hypot(d[0]! - u[0]! * t, d[1]! - u[1]! * t, d[2]! - u[2]! * t) < TOL ? t : null;
+        };
+        const [s, e] = [at(0), at(3)];
+        if (s === null || e === null) continue;
+        const [lo, hi] = [Math.min(s, e), Math.max(s, e)];
+        rest = rest.flatMap(([p, q]): [number, number][] => (hi <= p || lo >= q ? [[p, q]] : [[p, lo], [hi, q]])).filter(([p, q]) => q - p > TOL);
+      }
+    }
+    for (const [p, q] of rest) out.push(...[p, q].flatMap((t) => a.map((v, k) => v + u[k]! * t)));
+  }
+  return out;
+}

@@ -1,10 +1,13 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { transformForm } from '../model/forms';
 import { tf } from '../i18n';
-import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { materialUse } from '../model/materials';
+import { isFloor, isLayered } from '../model/floor';
+import { ModelQuery } from '../model/query';
+import { movedFloors } from '../model/floorJoin';
 import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
@@ -204,7 +207,7 @@ export const extrusionEdit = defineCommand<ExtrusionEditArgs, { elementId: Globa
 });
 
 /** 편집 후 프로파일: holes를 빼면 지금 구멍을 그대로 */
-function editedProfile(cur: Profile, args: ExtrusionEditArgs): Profile {
+function editedProfile(cur: Profile, args: Pick<ExtrusionEditArgs, 'profile' | 'arcs' | 'holes'>): Profile {
   const keep = (cur.holes ?? []).map((h) => ({ profile: [...h.outer], arcs: h.arcs ? [...h.arcs] : undefined }));
   return normalizeProfile(args.profile!, args.arcs, args.holes ?? keep);
 }
@@ -261,7 +264,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   },
   run(args, { tx }) {
     for (const el of elementsOf(tx, args.ids)) {
-      if (isWall(el)) throw new CommandError('wall.part', '벽의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 구조·마감 구분은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
       const { part: _old, ...params } = el.params;
       tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
     }
@@ -343,7 +346,7 @@ export const elementsSetMaterial = defineCommand<{ ids: GlobalId[]; materialId: 
   run(args, { tx }) {
     if (args.materialId) materialOf(tx, args.materialId);
     for (const el of elementsOf(tx, args.ids)) {
-      if (isWall(el)) throw new CommandError('wall.part', '벽의 재료는 유형의 레이어마다 정한다 (wallType.edit)');
+      if (isLayered(el)) throw new CommandError('wall.part', '벽과 바닥의 재료는 유형의 레이어마다 정한다 (wallType.edit, floorType.edit)');
       const { material: _old, ...params } = el.params;
       tx.put({ ...el, params: args.materialId ? { ...params, material: args.materialId } : params });
     }
@@ -406,6 +409,7 @@ const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueIte
 function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
+  if (r.kind === 'floor') return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
   if (r.kind === 'wall') {
     const { a, b, mid } = r.line;
     const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
@@ -461,7 +465,7 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
   name: 'elements.move',
   termKey: 'command.elements.move',
   description:
-    '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다. 벽에 붙은(접합한) 벽은 방향을 그대로 둔 채 길이가 바뀌어 따라온다. detach가 true면 붙은 벽을 떼고 그 요소만 옮긴다(기본 false).',
+    '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다. 벽에 붙은(접합한) 벽은 방향을 그대로 둔 채 길이가 바뀌어 따라오고, 벽 면에 맞춘 바닥 경계도 따라온다. detach가 true면 붙은 벽을 떼고 그 요소만 옮긴다(기본 false).',
   argsSchema: {
     type: 'object',
     properties: { ids, delta: moveDelta, detach: { type: 'boolean' } },
@@ -471,7 +475,9 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
   run(args, { tx, registry }) {
     const els = elementsOf(tx, args.ids);
     const [dx, dy, dz = 0] = args.delta;
-    const follow = !args.detach && (dx || dy) && els.some(isWall) ? movedWalls(tx.query(), registry, args.ids, [dx, dy]) : null;
+    const now = tx.query();
+    const before = els.some(isWall) ? new ModelQuery({ ...now.doc, entities: { ...now.doc.entities } }) : now; // 옮기기 전 그대로 (tx는 제자리에서 바뀐다)
+    const follow = !args.detach && (dx || dy) && els.some(isWall) ? movedWalls(before, registry, args.ids, [dx, dy]) : null;
     if (follow?.held && !dz && els.every(isWall)) throw new CommandError('move.held', '벽의 양 끝이 다른 벽에 붙어 있어 길이 방향으로는 움직이지 않습니다. 떼고 옮기려면 [붙은 벽과 분리]를 켜 주세요');
     for (const el of els) tx.put(movedBy(el, args.delta));
     // 옮긴 벽의 끝은 상대 벽을 계속 물고, 붙은 벽은 길이가 바뀐다
@@ -482,6 +488,7 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
         tx.put({ ...now, recipe: { kind: 'wall', line: follow.lines.get(el.id) ?? el.recipe.line } });
       }
       for (const [id, line] of follow.lines) if (!args.ids.includes(id)) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'wall', line } });
+      for (const [id, profile] of movedFloors(before, tx.query(), registry, new Set(args.ids))) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'floor', profile } });
     }
     return { elementIds: args.ids };
   },
@@ -1284,6 +1291,136 @@ export const wallTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
   },
 });
 
+// ── 바닥 (레빗 "바닥: 건축") ──
+function floorTypeOf(tx: Transaction, id: GlobalId) {
+  const type = tx.get(id, 'type');
+  if (type?.ifcClass !== 'IfcSlabType') throw new CommandError('floorType.notFound', `없는 바닥 유형: ${id}`);
+  return type;
+}
+const floorNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
+  if (tx.query().all('type').some((x) => x.ifcClass === 'IfcSlabType' && x.id !== except && x.name === name)) throw new CommandError('type.nameTaken', `같은 이름의 바닥 유형이 있음: ${name}`);
+};
+
+export interface FloorCreateArgs {
+  levelId: GlobalId;
+  typeId: GlobalId;
+  profiles: { profile: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[] }[];
+  baseOffset?: number;
+  name?: string;
+}
+
+export const floorCreate = defineCommand<FloorCreateArgs, { elementIds: GlobalId[] }>({
+  name: 'floor.create',
+  termKey: 'command.floor.create',
+  description:
+    '경계(profile)마다 바닥을 하나씩 만든다. 슬라브와 마감이 유형의 레이어로 함께 들어간다. 바닥 윗면(마감면) = 레벨 + baseOffset(기본 0)이고 두께는 아래로 간다. 외벽이 있으면 경계는 벽 구조의 바깥면까지로 한다: 슬라브는 벽 콘크리트와 붙고 마감은 벽 구조에서 저절로 멈춘다. holes = 개구부.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      levelId: globalId,
+      typeId: globalId,
+      profiles: { type: 'array', minItems: 1, items: { type: 'object', properties: { profile, arcs, holes }, required: ['profile'], ...threePointsUnlessArcs, additionalProperties: false } },
+      baseOffset: { type: 'number' },
+      name: nonBlank,
+    },
+    required: ['levelId', 'typeId', 'profiles'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    floorTypeOf(tx, args.typeId);
+    const { profiles, ...rest } = args;
+    return {
+      elementIds: profiles.map((p) => {
+        const out = newFloor({ ...rest, ...p }, newId);
+        tx.add(...out);
+        return out[0]!.id;
+      }),
+    };
+  },
+});
+
+export const floorEdit = defineCommand<{ elementId: GlobalId; profile?: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[]; baseOffset?: number }, { elementId: GlobalId }>({
+  name: 'floor.edit',
+  termKey: 'command.floor.edit',
+  description: '바닥의 경계(profile·arcs·holes)나 레벨에서 띄운 높이(baseOffset)를 바꾼다. holes는 넣으면 바꾸고([]는 모두 없앰), 빼면 그대로 둔다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, profile, arcs, holes: { ...holes, minItems: 0 }, baseOffset: { type: 'number' } },
+    required: ['elementId'],
+    dependentRequired: { arcs: ['profile'], holes: ['profile'] },
+    ...threePointsUnlessArcs,
+    minProperties: 2,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
+    const { baseOffset: old, ...params } = el.params;
+    const z = args.baseOffset === undefined ? old : roundInput(args.baseOffset);
+    tx.put({ ...el, recipe: args.profile ? { kind: 'floor', profile: editedProfile(el.recipe.profile, args) } : el.recipe, params: z ? { ...params, baseOffset: z } : params });
+    return { elementId: el.id };
+  },
+});
+
+export const floorSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId }, { elementIds: GlobalId[] }>({
+  name: 'floor.setType',
+  termKey: 'command.floor.setType',
+  description: '바닥들의 유형을 바꾼다. 윗면은 그대로 두고 두께와 레이어가 새 유형을 따른다.',
+  argsSchema: { type: 'object', properties: { ids, typeId: globalId }, required: ['ids', 'typeId'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    floorTypeOf(tx, args.typeId);
+    for (const el of elementsOf(tx, args.ids)) if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${el.id}`);
+    const list = new Set(args.ids);
+    for (const r of tx.query().all('relation')) if (r.relType === 'definesByType' && list.has(r.related)) tx.remove(r.id);
+    for (const id of list) tx.add(relation('definesByType', args.typeId, id, newId));
+    return { elementIds: args.ids };
+  },
+});
+
+export const floorTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
+  name: 'floorType.create',
+  termKey: 'command.floorType.create',
+  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, gap }. 구조 레이어(part structure)가 슬라브다.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    floorNameFree(tx, args.name.trim());
+    const type = newWallType(args, newId, 'IfcSlabType');
+    tx.add(type);
+    return { typeId: type.id };
+  },
+});
+
+export const floorTypeEdit = defineCommand<{ typeId: GlobalId; name?: string; layers?: WallLayer[] }, null>({
+  name: 'floorType.edit',
+  termKey: 'command.floorType.edit',
+  description: '바닥 유형의 이름이나 레이어(위 → 아래, 전체를 새로)를 바꾼다. 그 유형의 바닥이 모두 함께 바뀐다(윗면은 그대로).',
+  argsSchema: { type: 'object', properties: { typeId: globalId, name: nonBlank, layers: wallLayers }, required: ['typeId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const type = floorTypeOf(tx, args.typeId);
+    const name = args.name?.trim() ?? type.name;
+    floorNameFree(tx, name, type.id);
+    tx.put({ ...type, name, ...(args.layers ? { layers: normalizeLayers(args.layers) } : {}) });
+    return null;
+  },
+});
+
+export const floorTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
+  name: 'floorType.delete',
+  termKey: 'command.floorType.delete',
+  description: '바닥 유형을 지운다. 그 유형의 바닥이 남아 있거나 마지막 바닥 유형이면 거부한다.',
+  argsSchema: { type: 'object', properties: { typeId: globalId }, required: ['typeId'], additionalProperties: false },
+  run(args, { tx }) {
+    const type = floorTypeOf(tx, args.typeId);
+    const q = tx.query();
+    const n = q.instancesOf(type.id).length;
+    if (n) throw new CommandError('floorType.inUse', `이 유형의 바닥이 ${n}개 있음`);
+    if (q.all('type').filter((x) => x.ifcClass === 'IfcSlabType').length <= 1) throw new CommandError('floorType.last', '마지막 바닥 유형은 지울 수 없음');
+    tx.remove(type.id);
+    return null;
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -1323,6 +1460,12 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   materialDelete,
   projectSetDefaultMaterial,
   elementsSetMaterial,
+  floorCreate,
+  floorEdit,
+  floorSetType,
+  floorTypeCreate,
+  floorTypeEdit,
+  floorTypeDelete,
 ];
 
 export function createDefaultCommands(): CommandRegistry {

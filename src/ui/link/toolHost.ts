@@ -4,6 +4,7 @@ import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
 import { mergeResults } from '../../geometry/kernel';
 import { elementPart, elementParts } from '../../model/forms';
+import { isLayered } from '../../model/floor';
 import type { GlobalId } from '../../model/globalId';
 import type { Element } from '../../model/types';
 import type { App } from '../app';
@@ -98,7 +99,7 @@ export class ToolHost {
     const q = this.app.store.query();
     const registry = this.app.store.registry;
     const baseZ = q.baseZ(el, registry);
-    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(el.recipe.kind === 'wall' ? {} : { part: elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
     try {
       const parts = elementParts(el, registry, q);
       const rs = await Promise.all(parts.map((p) => this.app.kernel.build({ forms: p.forms })));
@@ -117,7 +118,7 @@ export class ToolHost {
         ...(r.positions.length ? { bbox: { min: at(lo), max: at(hi) } } : {}),
         volumeM3: m3(r.volume),
         ...(parts.length > 1 ? { volumes: parts.map((p, i) => ({ part: p.part, material: p.material ? q.get(p.material, 'material')?.name : null, m3: m3(rs[i]!.volume) })) } : {}),
-        ...(r.solids !== 1 && el.recipe.kind !== 'wall' ? { separateSolids: r.solids } : {}),
+        ...(r.solids !== 1 && !isLayered(el) ? { separateSolids: r.solids } : {}),
         ...(r.valid ? {} : { warning: '형상이 스스로 교차함. 단면을 줄이거나 경로를 고칠 것' }),
       };
     } catch {
@@ -133,7 +134,7 @@ export class ToolHost {
       project: q.project().name,
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
-      types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.layers ? { wallLayers: x.layers } : {}) })),
+      types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.layers ? { [x.ifcClass === 'IfcSlabType' ? 'floorLayers' : 'wallLayers']: x.layers } : {}) })),
       materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight })),
       defaultMaterials: q.project().defaultMaterials ?? {},
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
