@@ -10,8 +10,9 @@ import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
-import { buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
-import type { GlobalId } from '../../model/globalId';
+import { VOID_PARTS, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import { newGlobalId, type GlobalId } from '../../model/globalId';
+import { MATERIAL_PRESETS, PRESET_COLORS, type MaterialPreset } from '../../model/wall';
 import { profileToLoop, tessellateLoop } from '../../model/profile';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
@@ -42,7 +43,7 @@ export interface FamilyEditorHost {
 
 type Draft = { family: Family; types: ElementType[] };
 /** 화면의 고침 하나. 명령이 거부하면 까닭을 보여 주고 모델은 그대로 */
-type Change = (args: { family: { -readonly [K in keyof FamilySaveArgs['family']]: FamilySaveArgs['family'][K] }; types: { id?: GlobalId; name: string; values?: Record<string, ParamValue> }[] }) => void;
+type Change = (args: { family: { -readonly [K in keyof FamilySaveArgs['family']]: FamilySaveArgs['family'][K] }; types: { id?: GlobalId; name: string; values?: Record<string, ParamValue> }[]; materials?: FamilySaveArgs['materials'] }) => void;
 
 const PLANES = ['front', 'plan', 'side'] as const;
 /** 면마다 단면의 두 축과 밀어내는 축의 이름 */
@@ -527,6 +528,7 @@ export class FamilyEditor {
           this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
         ] : [])),
       ...(sel ? this.formFields(sel, family) : [h('div', { class: 'help' }, rich(t('family.help.forms')))]),
+      ...this.voidFields(family),
       h('div', { class: 'sec', text: t('family.symbol') }),
       ...lines.map((l: FamilyLine, i) => h('div', { class: 'fe-sym' },
         h('div', { class: 'fe-pt' }, h('span', { text: t('family.symbol.a') }), this.expr(l.a[0], `fe-l${i}-ax`, (v, el) => setLine(i, (x) => (x.a[0] = v), el)), this.expr(l.a[1], `fe-l${i}-ay`, (v, el) => setLine(i, (x) => (x.a[1] = v), el)),
@@ -537,6 +539,47 @@ export class FamilyEditor {
         h('div', { class: 'fe-pt when' }, h('span', { text: t('family.when') }), this.text(l.when ?? '', `fe-l${i}-when`, (v, el) => setLine(i, (x) => (x.when = v), el), { class: 'fx' })))),
       h('div', { class: 'fe-btns' }, this.button(t('family.symbol.add'), 'fe-add-line', () => this.edit((a) => (a.family.symbol = [...(a.family.symbol ?? []), { a: ['-W/2', 'wallIn'], b: ['W/2', 'wallIn'] }])))),
       h('div', { class: 'help' }, rich(t('family.help.axes'))),
+    ];
+  }
+
+  /** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드 */
+  private voidFields(family: Family): HTMLElement[] {
+    const head = h('div', { class: 'sec', text: t('family.voids') });
+    if (!family.voids?.length)
+      return [head, h('div', { class: 'help' }, rich(t('family.help.noVoids'))), h('div', { class: 'fe-btns' }, this.button(t('family.voids.split'), 'fe-voids-split', () => {
+        const mats = this.store.query().materials();
+        this.edit((a) => {
+          const { id, sourceId, name, ...rest } = a.family;
+          // 프로젝트에 없는 재료는 함께 만든다
+          const made: { id: GlobalId; name: string; cutWeight: number; color?: string }[] = [];
+          const materialOf = (n: string): GlobalId => {
+            const own = mats.find((m) => m.name === n) ?? made.find((m) => m.name === n);
+            if (own) return own.id;
+            const m = { id: newGlobalId(), name: n, cutWeight: MATERIAL_PRESETS[n as MaterialPreset], color: PRESET_COLORS[n as MaterialPreset] };
+            made.push(m);
+            return m.id;
+          };
+          a.family = { ...withVoids(rest, materialOf), name, ...(id ? { id } : {}), ...(sourceId ? { sourceId } : {}) };
+          a.materials = made;
+        });
+      }))];
+    const [ax, ay] = AXES.front.map((k) => t(k)) as [string, string, string];
+    return [
+      head,
+      ...VOID_PARTS.flatMap((part) => {
+        const v = family.voids!.find((x) => x.part === part);
+        const rect = [...(v?.rect ?? ['-W/2', 0, 'W/2', 'H'])] as Expr[];
+        const at = (i: number) => this.expr(rect[i], `fe-void-${part}-${i}`, (e, el) => this.edit((a) => {
+          const next = { part, rect: rect.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };
+          a.family.voids = VOID_PARTS.flatMap((p) => (p === part ? next : (a.family.voids?.find((x) => x.part === p) ?? [])));
+        }, el));
+        return [
+          h('div', { class: 'fe-sub', text: t(`family.void.${part}`) }),
+          h('div', { class: 'fe-pt' }, h('span', { text: ax }), at(0), at(2), h('span')),
+          h('div', { class: 'fe-pt' }, h('span', { text: ay }), at(1), at(3), h('span')),
+        ];
+      }),
+      h('div', { class: 'help' }, rich(t('family.help.voids'))),
     ];
   }
 
