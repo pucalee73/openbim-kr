@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 15;
+export const MODEL_VERSION = 16;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -319,6 +319,12 @@ export interface FamilyForm {
   readonly when?: string;
 }
 
+/** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드. rect = 정면(실외 쪽)에서 본 [왼쪽, 아래, 오른쪽, 위] */
+export interface FamilyVoid {
+  readonly part: Exclude<PartRole, 'none'>;
+  readonly rect: readonly [Expr, Expr, Expr, Expr];
+}
+
 /** 평면 기호의 선 (x, y). mid가 있으면 그 점을 지나는 호. 문 열리는 표시 */
 export interface FamilyLine {
   readonly a: readonly [Expr, Expr];
@@ -335,6 +341,8 @@ export interface Family extends EntityBase {
   readonly sourceId?: GlobalId;
   readonly params: readonly FamilyParam[];
   readonly forms: readonly FamilyForm[];
+  /** 벽을 뚫는 보이드. 없는 부분은 폭 × 높이로 뚫는다 */
+  readonly voids?: readonly FamilyVoid[];
   readonly symbol?: readonly FamilyLine[];
 }
 
@@ -343,6 +351,8 @@ export type FamilyValues = Readonly<Record<string, ParamValue>>;
 /** 벽에 놓은 문·창. 붙은 벽은 hosts 관계, 씰 높이는 baseOffset 파라미터 */
 export interface FamilyRecipe {
   readonly kind: 'family';
+  /** 벽 요소가 없는 곳에 놓은 것(모델 인플레이스로 만든 벽 등): 실외 쪽의 방향(도, +X에서 반시계)과 벽 두께. at은 두께의 가운데. hosts 관계가 없다 */
+  readonly free?: { readonly angle: number; readonly thickness: number };
   /** 폭의 가운데 (레벨 평면). 벽의 선에 수직으로 내린 자리를 쓰므로 벽을 두께 방향으로 옮겨도 벽 안에 있다 */
   readonly at: Point2;
   /** 안팎을 뒤집음 */

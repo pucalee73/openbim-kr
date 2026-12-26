@@ -1331,7 +1331,8 @@ export class App {
     }
     this.gapsShown = true;
     const f = all.frame(el)!;
-    const wall = all.host(el.id)!;
+    const wall = all.host(el.id);
+    if (!wall) return this.overlays.set([], null); // 벽 없이 놓은 것은 잴 벽 끝이 없다
     this.overlays.set(gapLabels(f, wall, shape.width, q.baseZ(el, this.registry), (side, at) => {
       const now = side === 'a' ? f.s - shape.width / 2 : f.length - f.s - shape.width / 2;
       this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(roundTo(now, 0)), t('opening.gap.title'), (str) => {
