@@ -163,7 +163,7 @@ describe('참조 평면', () => {
   it('버전 2 문서는 그대로 열린다', () => {
     const { store } = setup();
     const doc = readModel({ ...store.doc, version: 2 });
-    expect(doc.version).toBe(10);
+    expect(doc.version).toBe(11);
     expect(doc.entities).toEqual(store.doc.entities);
     expect(newGlobalId()).toHaveLength(22);
   });

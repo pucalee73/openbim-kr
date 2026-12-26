@@ -29,7 +29,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
-import { isFloor, type FloorElement } from '../model/floor';
+import { isFloor, type FloorElement, isLayered } from '../model/floor';
 import { FloorJoins, wallOutlines } from '../model/floorJoin';
 import { allPoints, FloorGrips } from './floorGrips';
 import { floorFacets, heightAt, SAME } from '../model/floorShape';
@@ -82,7 +82,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -759,6 +759,7 @@ export class App {
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
     if (!this.selection.length) disabled.push('delete');
+    if (!this.selection.some((id) => isLayered(this.store.query().get(id, 'element')))) disabled.push('explode');
     if (sk && !sk.session.canUndo) disabled.push('sk-undo');
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
     if (ip && !ip.session.canUndo) disabled.push('ip-undo');
@@ -2727,6 +2728,8 @@ export class App {
         return this.redo();
       case 'editModel':
         return this.selected ? this.enterSketch(this.selected) : undefined;
+      case 'explode':
+        return this.explodeSelected();
       case 'delete':
         return this.deleteSelected();
       case 'fit':
@@ -3049,6 +3052,18 @@ export class App {
     }
   }
 
+  /** 익스플로드(XP): 고른 벽·바닥을 구조·마감 덩어리로 나누고 조각들을 고른다 */
+  private explodeSelected(): void {
+    if (this.sketch || this.inPlace) return;
+    const ids = this.selection.filter((id) => isLayered(this.store.query().get(id, 'element')));
+    if (!ids.length) return this.toast(t('op.explode.select'));
+    this.endOp();
+    const r = this.run<{ elementIds: GlobalId[] }>({ command: 'elements.explode', args: { ids } });
+    if (!r.ok) return;
+    this.setSelection(r.result.elementIds);
+    this.toast(tf('op.explode.done', { n: r.result.elementIds.length }));
+  }
+
   deleteSelected(): void {
     if (!this.sketch && !this.inPlace && this.floorGrips.removePicked()) return;
     if (!this.selection.length) return;
@@ -3255,6 +3270,7 @@ export class App {
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();
       else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
+      else if (cmd === 'explode') this.explodeSelected();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();

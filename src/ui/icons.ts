@@ -90,6 +90,7 @@ export const ICONS = {
   undo: svg(turn(false)),
   redo: svg(turn(true)),
   editSketch: svg(p('M5 9.500h17.500V27H5z', SK, `${fill(PINK)} ${dash()}`) + pt(5, 27) + pt(5, 9.500) + pt(22.500, 27) + pencil(14, 21)),
+  explode: svg('<path d="M3 9l4-2v15l-4 2z" fill="#fddcbe"/><path d="M12 8l6-3v16l-6 3z" fill="#a9b6c3"/><path d="M25 6l3-1.500v15l-3 1.500z" fill="#dbe9fc"/>' + p('M11 28H4M21 28h7', BLUE, 'stroke-width="2"') + head(4, 28, 180, BLUE, 3.4) + head(28, 28, 0, BLUE, 3.4)),
   delete: svg(p('M8 10h16l-1.400 16.200a2 2 0 0 1-2 1.800h-9.200a2 2 0 0 1-2-1.800z', '', fill('#e6ebf0')) + p('M5.500 9.500h21', '', 'stroke-width="2"') + p('M12.500 9V5.500h7V9M13.500 14.500l.5 9M18.500 14.500l-.5 9')),
   clear: svg(p('M6 27.500h21', GRAY) + p('M5.800 18.800L17.500 7.100a2.400 2.400 0 0 1 3.400 0l5 5a2.400 2.400 0 0 1 0 3.400L14.200 27.200H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#fff')) + p('M5.800 18.800L11.700 12.900l8.400 8.400-5.900 5.900H12L5.800 21a1.600 1.600 0 0 1 0-2.200z', '', fill('#f7b9c4'))),
   // 뷰 · 내보내기

@@ -5,6 +5,8 @@
 //   1) 구조가 있는 벽끼리 푼다. 지나가는 벽, 없으면 가장 곧게 이어지는 두 벽이 "짝". 짝의 구조는 서로 맞물리고 나머지 구조는 짝의 구조면에서 멈춘다
 //   2) 이웃한 두 벽 사이의 쐐기마다 마주 보는 마감끼리 맞물린다 (같은 층은 같은 층끼리)
 //   3) 구조가 없는 벽(칸막이)은 다른 벽의 마감면에서 멈춘다
+// - 익스플로드한 조각들은 나누기 전 벽의 선을 함께 쓴다. 같은 선 위에 있거나 나란히 가까이(NEAR) 있는 조각(mates)은 한 벽의 층으로
+//   묶어 풀고, 답을 조각마다 나눠 준다. 그래서 나눈 뒤에도 모양이 그대로고, 멀리 옮긴 조각은 저절로 묶음에서 빠진다
 // - 높이가 다른 벽은 높이 구간마다 따로 풀어, 만나는 구간만 맞물린다.
 import type { SlopePlane } from '../geometry/prism';
 import type { Transaction } from './store';
@@ -14,7 +16,7 @@ import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeOf, bulgeThrough, isSimpleLoop, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import { ModelQuery } from './query';
 import type { ModelDoc, PartRole, Point2, Profile, WallLine } from './types';
-import { isWall, locationDepth, roundLine, wallHeight, wallPlan, type WallElement } from './wall';
+import { isWall, lineDepth, roundLine, wallHeight, wallPlan, type WallElement } from './wall';
 
 const EPS = 1e-6;
 const TAU = Math.PI * 2;
@@ -50,6 +52,10 @@ interface Wall {
   readonly z0: number;
   readonly z1: number;
   readonly free: { readonly a: boolean; readonly b: boolean };
+  /** 익스플로드한 조각 */
+  readonly piece: boolean;
+  /** 한 벽을 이루는 다른 조각들과 그 선의 자리(이 벽의 선에서 왼쪽으로). pairMates가 채운다 */
+  readonly mates: { readonly wall: Wall; readonly shift: number }[];
 }
 
 function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Wall | null {
@@ -68,7 +74,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
     if (L < 1) return null;
     curve = { p: a, d: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] };
   }
-  const ref = locationDepth(w.layers, w.location);
+  const ref = lineDepth(w);
   const side = w.flipped ? -1 : 1;
   let d = 0;
   const strips = w.layers.map((l): Strip => {
@@ -84,7 +90,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
   const out: Wall = {
     id: el.id, curve, L, strips, inward, min: strips[0]!.o0, max: strips.at(-1)!.o1,
     core: solid.length ? [solid[0]!.o0, solid.at(-1)!.o1] : null,
-    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') },
+    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') }, piece: el.params.lineOffset !== undefined, mates: [],
   };
   return curve.arc && Math.min(curve.R - curve.sgn * out.min, curve.R - curve.sgn * out.max) <= 1 ? null : out;
 }
@@ -111,6 +117,53 @@ function project(w: Wall, p: Point2): { s: number; o: number } {
   t = ((((t + Math.PI) % TAU) + TAU) % TAU) - Math.PI + half;
   return { s: t * c.R, o: c.sgn * (c.R - Math.hypot(p[0] - c.c[0], p[1] - c.c[1])) };
 }
+
+/** 익스플로드한 조각을 옮겨도 이만큼까지는 같은 벽의 층으로 본다 (mm): 벽돌을 조금 밀어도 모서리가 맞물리게 */
+const NEAR = 200;
+/** v의 선이 w의 선과 나란하면(같은 방향, 호는 같은 중심) w에서 왼쪽으로 떨어진 거리. 아니면 null */
+function shiftOf(w: Wall, v: Wall): number | null {
+  const [c, k] = [w.curve, v.curve];
+  if (c.arc || k.arc) {
+    if (!c.arc || !k.arc || c.sgn !== k.sgn || dist(c.c, k.c) > 0.05) return null;
+    return c.sgn * (c.R - k.R);
+  }
+  if (c.d[0] * k.d[0] + c.d[1] * k.d[1] < 0.99) return null;
+  const [p, q] = [project(w, at(v, 0)).o, project(w, at(v, v.L)).o];
+  return Math.abs(p - q) < 0.05 ? (Math.abs(p) < 0.05 ? 0 : p) : null;
+}
+/** 익스플로드한 조각끼리 잇는다: 같은 선을 쓰거나, 나란히 가까이 있는 것. 보통 벽은 건드리지 않는다 */
+function pairMates(walls: readonly Wall[]): void {
+  const pieces = walls.filter((w) => w.piece);
+  const links = new Map<Wall, { wall: Wall; shift: number }[]>(pieces.map((w) => [w, []]));
+  pieces.forEach((w, i) => {
+    for (const v of pieces.slice(i + 1)) {
+      if ((w.core && v.core && !sameLine(w, v)) || Math.min(w.z1, v.z1) - Math.max(w.z0, v.z0) < TOUCH) continue;
+      const shift = shiftOf(w, v);
+      if (shift === null) continue;
+      const lap = Math.min(w.max, v.max + shift) - Math.max(w.min, v.min + shift);
+      if (lap > Math.min(w.max - w.min, v.max - v.min) / 2 || (shift && -lap > NEAR)) continue;
+      const [a, b] = [project(w, at(v, 0)).s, project(w, at(v, v.L)).s];
+      if (Math.min(w.L, b) - Math.max(0, a) < TOUCH) continue;
+      links.get(w)!.push({ wall: v, shift });
+      links.get(v)!.push({ wall: w, shift: -shift });
+    }
+  });
+  for (const w of pieces) {
+    const seen = new Map<Wall, number>([[w, 0]]);
+    for (const [x, s] of seen) for (const l of links.get(x)!) if (!seen.has(l.wall)) seen.set(l.wall, s + l.shift);
+    seen.delete(w);
+    for (const [wall, shift] of seen) w.mates.push({ wall, shift });
+  }
+}
+const sameLine = (w: Wall, v: Wall) => shiftOf(w, v) === 0;
+/** 문서의 벽 전부 (조각끼리의 묶음까지) */
+function allWalls(q: ModelQuery, registry: ParameterRegistry): Map<GlobalId, Wall> {
+  const list = q.all('element').filter(isWall).flatMap((el) => wallInfo(el, q, registry) ?? []);
+  pairMates(list);
+  return new Map(list.map((w) => [w.id, w]));
+}
+/** 맞붙은 조각까지 합친 왼쪽 거리의 범위 */
+const hull = (w: Wall): readonly [number, number] => [Math.min(w.min, ...w.mates.map((m) => m.wall.min + m.shift)), Math.max(w.max, ...w.mates.map((m) => m.wall.max + m.shift))];
 
 /** 두 선(왼쪽으로 각각 o1, o2 떨어진)의 교점들 */
 function crossings(a: Curve, o1: number, b: Curve, o2: number): Point2[] {
@@ -166,9 +219,10 @@ function contacts(w: Wall, v: Wall): Contact[] {
   if (Math.min(w.z1, v.z1) - Math.max(w.z0, v.z0) < TOUCH) return [];
   const out: Contact[] = [];
   const has = (x: Wall, place: JoinPlace) => out.some((c) => c.m.some((m) => m.wall === x && m.place === place));
-  const half = (x: Wall) => Math.max(TOUCH, x.max, -x.min);
+  const span = new Map([w, v].map((x) => [x, hull(x)]));
+  const half = (x: Wall) => Math.max(TOUCH, span.get(x)![1], -span.get(x)![0]);
   const ends = (x: Wall) => (['a', 'b'] as const).filter((e) => x.free[e]).map((e) => ({ e, s: e === 'a' ? 0 : x.L }));
-  const within = (x: Wall, o: number) => o > x.min - TOUCH && o < x.max + TOUCH;
+  const within = (x: Wall, o: number) => o > span.get(x)![0] - TOUCH && o < span.get(x)![1] + TOUCH;
   const sinAt = (s: number, t: number) => Math.abs(Math.sin(tangent(w, s) - tangent(v, t)));
   // 끝과 끝: 서로의 두께 안에 들어와 있으면 한 모서리
   for (const x of ends(w)) {
@@ -403,6 +457,52 @@ function solveNode(p: Point2, members: readonly Member[]): Solved | null {
   return { cuts, keep, seams };
 }
 
+/** 한 점에 모인 조각들을 원래의 한 벽으로 묶는다. 벽이 둘이 안 되면 null */
+function assemble(members: readonly Member[]): { readonly whole: Member[]; readonly of: Map<Member, readonly Member[]> } | null {
+  const of = new Map<Member, readonly Member[]>();
+  const left = new Set(members);
+  for (const m of [...members].sort((a, b) => Number(!a.wall.core) - Number(!b.wall.core))) {
+    if (!left.delete(m)) continue;
+    const near = [...left].filter((x) => m.wall.mates.some((y) => y.wall === x.wall));
+    for (const x of near) left.delete(x);
+    // 끝나는 자리가 다른 조각(한쪽만 늘인 것)은 묶지 않고, 이 자리에서는 자르지도 않는다
+    const own = [m, ...near.filter((x) => x.place === m.place)];
+    of.set(own.length > 1 ? { ...m, wall: composite(m.wall, own) } : m, own);
+  }
+  return of.size < 2 ? null : { whole: members.flatMap((m) => [...of].filter(([, own]) => own[0] === m).map(([w]) => w)), of };
+}
+/** 조각들을 base의 선에서 잰 한 벽으로 */
+const shiftIn = (base: Wall, w: Wall) => base.mates.find((m) => m.wall === w)?.shift ?? 0;
+function composite(base: Wall, own: readonly Member[]): Wall {
+  const strips: Strip[] = [];
+  for (const s of own.flatMap(({ wall }) => wall.strips.map((s) => ({ ...s, o0: s.o0 + shiftIn(base, wall), o1: s.o1 + shiftIn(base, wall) }))).sort((a, b) => a.o0 - b.o0)) {
+    const end = strips.at(-1)?.o1 ?? s.o0;
+    if (s.o1 < end + EPS) continue;
+    if (s.o0 > end + EPS) strips.push({ o0: end, o1: s.o0, part: 'none', material: null, gap: true }); // 빠진 조각의 자리
+    strips.push({ ...s, o0: end > s.o0 || s.o0 - end < EPS ? end : s.o0 });
+  }
+  const solid = strips.filter((s) => s.part === 'structure');
+  return { ...base, strips, inward: strips, min: strips[0]!.o0, max: strips.at(-1)!.o1, core: solid.length ? [solid[0]!.o0, solid.at(-1)!.o1] : null };
+}
+/** 묶어서 풀고, 답을 조각마다 */
+function solvePieces(p: Point2, members: readonly Member[]): { readonly solved: Solved; readonly members: readonly Member[] } | null {
+  const g = assemble(members);
+  const s = g && solveNode(p, g.whole);
+  if (!g || !s) return null;
+  for (const own of g.of.values()) {
+    for (const m of own.slice(1)) {
+      const by = shiftIn(own[0]!.wall, m.wall);
+      for (const out of [1, -1]) {
+        const c = s.cuts.get(`${own[0]!.wall.id}:${out}`);
+        if (c) s.cuts.set(`${m.wall.id}:${out}`, c.map((x) => ({ ...x, u0: x.u0 - out * by, u1: x.u1 - out * by })));
+      }
+      const k = s.keep.get(own[0]!.wall.id);
+      if (k) s.keep.set(m.wall.id, { ...k, span: [k.span[0] - by, k.span[1] - by] });
+    }
+  }
+  return { solved: s, members: [...g.of.values()].flat() };
+}
+
 /** 짝: 지나가는 벽(구조가 두꺼운 것 먼저), 없으면 가장 곧게 이어지는 둘 */
 function pickPair(rays: readonly Ray[]): Ray[] {
   const width = (r: Ray) => r.core[1] - r.core[0];
@@ -484,7 +584,7 @@ export interface WallShape {
 interface Node {
   readonly p: Point2;
   readonly members: readonly Member[];
-  readonly solved: Map<string, Solved | null>;
+  readonly solved: Map<string, ReturnType<typeof solvePieces>>;
 }
 
 /** 문서 하나의 벽 접합 전체. 문서는 바뀌지 않는 값이라 한 번만 푼다 */
@@ -495,14 +595,12 @@ export class WallJoins {
     if (!j) this.cache.set(q.doc, (j = new WallJoins(q, registry)));
     return j;
   }
-  private readonly infos = new Map<GlobalId, Wall | null>();
+  private readonly infos: ReadonlyMap<GlobalId, Wall>;
   private readonly nodesOf = new Map<GlobalId, Node[]>();
   private readonly shapes = new Map<GlobalId, WallShape | null>();
 
-  private constructor(
-    private readonly q: ModelQuery,
-    private readonly registry: ParameterRegistry,
-  ) {
+  private constructor(q: ModelQuery, registry: ParameterRegistry) {
+    this.infos = allWalls(q, registry);
     const all: Contact[] = [];
     for (const r of q.all('relation')) {
       if (r.relType !== 'joins') continue;
@@ -513,12 +611,12 @@ export class WallJoins {
   }
 
   private info(id: GlobalId): Wall | null {
-    let w = this.infos.get(id);
-    if (w === undefined) {
-      const el = this.q.get(id, 'element');
-      this.infos.set(id, (w = isWall(el) ? wallInfo(el, this.q, this.registry) : null));
-    }
-    return w;
+    return this.infos.get(id) ?? null;
+  }
+
+  /** 한 벽을 이루는 다른 조각들 (익스플로드한 벽)과 그 선의 자리 */
+  mates(id: GlobalId): { readonly id: GlobalId; readonly shift: number }[] {
+    return this.infos.get(id)?.mates.map((m) => ({ id: m.wall.id, shift: m.shift })) ?? [];
   }
 
   /** 접합까지 푼 레이어 솔리드들. 벽을 만들 수 없으면 null */
@@ -555,9 +653,9 @@ export class WallJoins {
         if (new Set(members.map((m) => m.wall.id)).size < 2) return [];
         const key = members.map((m) => `${m.wall.id}${m.place}`).join();
         let s = n.solved.get(key);
-        if (s === undefined) n.solved.set(key, (s = solveNode(n.p, members)));
+        if (s === undefined) n.solved.set(key, (s = solvePieces(n.p, members)));
         const even = (k: 'z0' | 'z1') => members.every((m) => Math.abs(m.wall[k] - members[0]!.wall[k]) < 0.01);
-        return s ? [{ solved: s, me: members.filter((m) => m.wall === w), caps: even('z0') && even('z1') }] : [];
+        return s ? [{ solved: s.solved, me: s.members.filter((m) => m.wall === w), caps: even('z0') && even('z1') }] : [];
       });
       const pieces = layerPieces(w, active) ?? layerPieces(w, [])!;
       const next = new Map<string, WallSolid>();
@@ -665,6 +763,7 @@ export function syncWallJoins(tx: Transaction, registry: ParameterRegistry, newI
     const e = p.after ?? p.before!;
     if (e.kind === 'element' && p.after) touched.add(e.id);
     else if (e.kind === 'relation' && (e.relType === 'contains' || e.relType === 'definesByType')) touched.add(e.related);
+    else if (e.kind === 'relation' && e.relType === 'joins' && !p.after) touched.add(e.relating).add(e.related); // 지운 벽의 상대
     else if (e.kind === 'type') for (const el of q.instancesOf(e.id)) touched.add(el.id);
     else if (e.kind === 'level') {
       for (const el of q.elementsOn(e.id)) touched.add(el.id);
@@ -680,14 +779,23 @@ export function syncWallJoins(tx: Transaction, registry: ParameterRegistry, newI
 }
 
 function joinChanges(q: ModelQuery, registry: ParameterRegistry, mine: readonly GlobalId[]): ({ remove: GlobalId } | { add: [GlobalId, GlobalId] })[] {
-  const infos = q.all('element').filter(isWall).flatMap((el) => {
-    const w = wallInfo(el, q, registry);
-    if (!w) return [];
-    const m = Math.max(w.max, -w.min) + TOUCH;
+  const walls = allWalls(q, registry);
+  if ([...walls.values()].some((w) => w.piece)) {
+    // 조각이 빠지거나 끼면 같은 벽의 다른 조각들이 만나는 범위도 달라진다: 지금 맞붙은 조각과, 같은 상대를 물던 벽까지 다시 본다
+    const more = new Set(mine);
+    for (const id of mine) {
+      for (const m of walls.get(id)?.mates ?? []) more.add(m.wall.id);
+      for (const p of [...q.relatedOf('joins', id), ...q.relatingOf('joins', id)]) if (walls.has(p)) for (const x of [...q.relatedOf('joins', p), ...q.relatingOf('joins', p)]) if (walls.has(x)) more.add(x);
+    }
+    mine = [...more];
+  }
+  const infos = [...walls.values()].map((w) => {
+    const [o0, o1] = hull(w);
+    const m = Math.max(o1, -o0) + TOUCH;
     const ps = [at(w, 0), at(w, w.L), ...(w.curve.arc ? Array.from({ length: 15 }, (_, i) => at(w, (w.L * (i + 1)) / 16)) : [])];
     const pad = m + (w.curve.arc ? w.L / 16 : 0);
     const [xs, ys] = [ps.map((p) => p[0]), ps.map((p) => p[1])];
-    return [{ w, x0: Math.min(...xs) - pad, x1: Math.max(...xs) + pad, y0: Math.min(...ys) - pad, y1: Math.max(...ys) + pad }];
+    return { w, x0: Math.min(...xs) - pad, x1: Math.max(...xs) + pad, y0: Math.min(...ys) - pad, y1: Math.max(...ys) + pad };
   });
   const byId = new Map(infos.map((i) => [i.w.id, i]));
   const key = (a: GlobalId, b: GlobalId) => (a < b ? `${a}|${b}` : `${b}|${a}`);
@@ -729,17 +837,12 @@ export interface WallMove {
  * 벽들을 d만큼 옮길 때의 새 위치선 (결정사항 2026-12-25 (5)).
  * - 붙은 벽은 방향을 바꾸지 않고 제 선 위에서 길이만 바뀐다. 옮기는 벽의 끝도 상대 벽을 계속 문다: 두 선의 새 교점까지.
  * - 한 줄로 이어진 벽은 옆으로 옮기면 떨어지고, 길이 방향으로 옮기면 늘어난다.
+ * - 익스플로드한 조각 가운데 일부만 옮기면 아무것도 따라오지 않는다.
  * - 짧아져 뒤집힐 만큼 옮기면 그 벽은 따라오지 않고 떨어진다.
  */
 export function movedWalls(q: ModelQuery, registry: ParameterRegistry, ids: readonly GlobalId[], d: Point2): WallMove {
-  const infos = new Map<GlobalId, Wall | null>();
-  const info = (id: GlobalId): Wall | null => {
-    if (!infos.has(id)) {
-      const el = q.get(id, 'element');
-      infos.set(id, isWall(el) ? wallInfo(el, q, registry) : null);
-    }
-    return infos.get(id)!;
-  };
+  const infos = allWalls(q, registry);
+  const info = (id: GlobalId): Wall | null => infos.get(id) ?? null;
   const moving = new Set(ids);
   const shifted = new Map<GlobalId, Wall>();
   /** 새 끝: 제 선 위의 자리 (옮긴 벽은 옮긴 선 위) */
@@ -755,6 +858,7 @@ export function movedWalls(q: ModelQuery, registry: ParameterRegistry, ids: read
   }
   for (const [id, now] of shifted) {
     const w = info(id)!;
+    if (w.mates.some((m) => !moving.has(m.wall.id))) continue;
     const near = [...new Set([...q.relatedOf('joins', id), ...q.relatingOf('joins', id)])].filter((x) => !moving.has(x)).flatMap((x) => info(x) ?? []);
     const all = near.flatMap((n) => contacts(w, n).map((c) => ({ n, c, me: c.m.find((m) => m.wall === w)!, it: c.m.find((m) => m.wall === n)! })));
     for (const { n, c, me, it } of all) {

@@ -63,11 +63,16 @@ export interface WallPlan {
   readonly layers: readonly WallLayer[];
   readonly location: WallLocation;
   readonly flipped: boolean;
+  /** 위치선이 location 자리에서 안쪽으로 얼마나 떨어졌나 (익스플로드한 조각: 나누기 전 벽의 선을 그대로 쓴다) */
+  readonly offset?: number;
 }
+
+/** 위치선이 바깥면에서 얼마나 안쪽인가. 익스플로드한 조각은 선이 벽 두께 밖에 있을 수 있다 */
+export const lineDepth = (w: Pick<WallPlan, 'layers' | 'location' | 'offset'>): number => locationDepth(w.layers, w.location) + (w.offset ?? 0);
 
 /** 바깥면에서 d0~d1 깊이의 띠 (반시계 프로파일). 호의 반지름이 두께를 못 견디면 null */
 export function wallBand(w: WallPlan, d0: number, d1: number): Profile | null {
-  const ref = locationDepth(w.layers, w.location);
+  const ref = lineDepth(w);
   const side = w.flipped ? -1 : 1;
   const e = edgeOf(w.line);
   const p = offsetEdge(e, side * (ref - d0));
@@ -80,7 +85,7 @@ export function wallBand(w: WallPlan, d0: number, d1: number): Profile | null {
 
 /** 깊이 d(바깥면에서)에 있는 선 */
 export function wallEdge(w: WallPlan, d: number): Loop | null {
-  return offsetEdge(edgeOf(w.line), (w.flipped ? -1 : 1) * (locationDepth(w.layers, w.location) - d));
+  return offsetEdge(edgeOf(w.line), (w.flipped ? -1 : 1) * (lineDepth(w) - d));
 }
 
 export interface WallBand {
@@ -113,6 +118,7 @@ export function wallPlan(el: WallElement, q: ModelQuery, registry: ParameterRegi
     layers: typeLayers(q.typeOf(el.id)),
     location: registry.valueOf(el.params, 'locationLine') as WallLocation,
     flipped: registry.valueOf(el.params, 'flipped') === true,
+    offset: Number(registry.valueOf(el.params, 'lineOffset')),
   };
 }
 

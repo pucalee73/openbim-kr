@@ -4,6 +4,7 @@ import { tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
+import { explodeElements } from '../model/explode';
 import { materialUse } from '../model/materials';
 import { isFloor, isLayered } from '../model/floor';
 import { ModelQuery } from '../model/query';
@@ -240,6 +241,7 @@ export const paramsSet = defineCommand<ParamsSetArgs, null>({
     for (const [key, raw] of Object.entries(args.params)) {
       const def = registry.get(key);
       if (!def) throw new CommandError('param.unknown', `등록되지 않은 파라미터: ${key}`);
+      if (key === 'lineOffset') throw new CommandError('param.lineOffset', '익스플로드한 조각의 선 자리는 직접 바꾸지 않는다. wall.edit의 locationLine으로 선을 벽 안으로 옮길 수 있음');
       if (key === 'locationLine') throw new CommandError('param.locationLine', '위치선은 wall.edit로 바꾼다 (벽을 제자리에 두고 선만 옮김)');
       if (def.derived) throw new CommandError('param.derived', `${key}는 형상에서 계산되는 값이라 바꿀 수 없음`);
       if (raw === null) delete params[key];
@@ -1221,8 +1223,9 @@ export const wallEdit = defineCommand<{ elementId: GlobalId; line?: WallLine; lo
     if (args.locationLine) {
       const line = relocated({ ...wallPlan(el, tx.query(), registry), line: el.recipe.line }, args.locationLine);
       if (!line) throw new CommandError('wall.radius', '호의 반지름이 벽 두께보다 작음');
-      const { locationLine: _old, ...params } = el.params;
-      el = { ...el, recipe: { kind: 'wall', line: roundLine2(line) }, params: args.locationLine === 'coreCenter' ? params : { ...params, locationLine: args.locationLine } };
+      const { locationLine: _old, lineOffset: _gap, ...params } = el.params;
+      // 익스플로드한 조각은 선을 옮겨도 조각으로 남는다 (lineOffset 0)
+      el = { ...el, recipe: { kind: 'wall', line: roundLine2(line) }, params: { ...params, ...(args.locationLine === 'coreCenter' ? {} : { locationLine: args.locationLine }), ...(_gap === undefined ? {} : { lineOffset: 0 }) } };
     }
     tx.put(el);
     return { elementId: el.id };
@@ -1477,6 +1480,21 @@ export const floorTypeDelete = defineCommand<{ typeId: GlobalId }, null>({
   },
 });
 
+export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: GlobalId[] }>({
+  name: 'elements.explode',
+  termKey: 'command.elements.explode',
+  description:
+    '벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
+  argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
+  run(args, { tx, registry, newId }) {
+    const els = elementsOf(tx, args.ids);
+    for (const el of els) if (!isLayered(el)) throw new CommandError('explode.notLayered', '벽과 바닥만 익스플로드할 수 있습니다');
+    const elementIds = explodeElements(tx, els, registry, newId);
+    if (!elementIds.length) throw new CommandError('explode.single', '레이어가 하나뿐이라 더 나눌 것이 없습니다');
+    return { elementIds };
+  },
+});
+
 export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   extrusionCreate,
   extrusionCreateMany,
@@ -1485,6 +1503,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   elementsCopy,
   elementsMirror,
   elementsRotate,
+  elementsExplode,
   paramsSet,
   elementsSetPart,
   entityRename,

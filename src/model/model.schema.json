@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 10 },
+    "version": { "const": 11 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
