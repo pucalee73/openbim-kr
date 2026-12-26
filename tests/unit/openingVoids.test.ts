@@ -70,30 +70,66 @@ describe('보이드 셋', () => {
     expect(hole(w, 'exterior')).toEqual([1240, 1540]);
   });
 
-  it('측면 마감과 틈 채움이 뚫은 자리를 빈틈도 겹침도 없이 메운다', () => {
-    for (const kind of ['외벽', '내벽', '칸막이']) for (const values of [{}, { pos: 160 }, { pos: -90 }]) for (const faceFlipped of [false, true]) {
-      const { wall, win, volume, shape, names, run, q, registry } = setup();
+  it('콜리의 스케치: 창틀은 구조 바깥선에 절반 걸치고, 마감은 창틀 면에서 멈추고, 단열재는 창틀 깊이만큼 단을 지어 채운다', () => {
+    const { wall, win, shape, names, run, q } = setup();
+    const w = wall('외벽'); // 구조 -100~100, 바깥 220, 안쪽 50
+    const id = win(w);
+    /** 이름: [안쪽, 바깥쪽, 창틀 밖으로 나간 폭] */
+    const map = () => Object.fromEntries(shape(id).solids.flatMap((s, i) => {
+      if (names(id)[i] === '유리') return [];
+      const f = s.solid as any;
+      return [[names(id)[i], [-f.z1, -f.z0, Math.max(...f.profile.outer.map((p: Pt) => p[0])) - 600]]];
+    }));
+    expect(map()).toEqual({
+      창틀: [50, 150, 0],
+      '내부 측면 마감': [-150, 50, 20], '외부 측면 마감': [150, 340, 10],
+      '틈 채움 (구조)': [50, 100, 30], '틈 채움 (외부마감)': [100, 150, 10],
+    });
+    const edit = (values: object) => run('familyType.edit', { typeId: q().typeOf(id)!.id, values });
+    edit({ posOut: 30, lipOut: 0 });
+    expect(map()).toMatchObject({ 창틀: [80, 180, 0], '외부 측면 마감': [180, 320, 10], '틈 채움 (외부마감)': [100, 180, 10] });
+    // 창틀이 모두 단열재 자리에 있으면, 내부 마감은 그 자리에서 외부 보이드의 폭으로 이어진다
+    edit({ posOut: 100 });
+    expect(map()).toMatchObject({ '내부 측면 마감': [-150, 100, 20], '내부 측면 마감 (외부마감 자리)': [100, 150, 10] });
+    expect(map()['틈 채움 (구조)']).toBeUndefined();
+  });
+
+  it('측면 마감과 틈 채움은 벽과 겹치지 않는다. 비는 곳은 측면 마감 뒤뿐', () => {
+    for (const kind of ['외벽', '내벽', '칸막이']) for (const values of [{}, { posOut: 110 }, { posOut: -190 }]) for (const faceFlipped of [false, true]) {
+      const { wall, win, shape, names, run, q, registry } = setup();
       const w = wall(kind);
-      const solid = (id: GlobalId) => FloorJoins.of(q(), registry).shape(id)!.solids.reduce((n, s) => n + s.profile.outer.reduce((k, p, i, a) => k + p[0] * a[(i + 1) % a.length]![1] - a[(i + 1) % a.length]![0] * p[1], 0) / 2 * (s.z1 - s.z0), 0);
-      const full = solid(w);
       const id = win(w, { faceFlipped });
-      run('familyType.edit', { typeId: q().typeOf(id)!.id, values: { ...values, sill: false } });
-      const list = names(id);
-      const ring = shape(id).solids.filter((_, i) => /마감|채움/.test(list[i]!)).reduce((n, s) => {
-        const f = s.solid as any;
-        const area = (o: Pt[]) => Math.abs(o.reduce((k, p, i) => k + p[0] * o[(i + 1) % o.length]![1] - o[(i + 1) % o.length]![0] * p[1], 0) / 2);
-        return n + (area(f.profile.outer) - (f.profile.holes ?? []).reduce((k: number, h: any) => k + area(h.outer), 0)) * (f.z1 - f.z0);
-      }, 0);
+      run('familyType.edit', { typeId: q().typeOf(id)!.id, values: { ...values, sill: false, lipOut: 0 } });
       const f = Families.of(q(), registry).frame(q().get(id, 'element') as any)!;
-      expect((full - solid(w) - ring) / 1e6, `${kind} ${JSON.stringify(values)} ${faceFlipped}`).toBeCloseTo((1200 * 1500 * (f.wallOut - f.wallIn)) / 1e6, 1);
-      expect(volume(w)).toBeGreaterThan(0);
+      const rings = shape(id).solids.map((s, i) => ({ s: s.solid as any, name: names(id)[i]! })).filter((r) => /마감|채움/.test(r.name))
+        .map(({ s, name }) => ({ name, y0: -s.z1, y1: -s.z0, g: Math.max(...s.profile.outer.map((p: Pt) => p[0])) - 600 }));
+      // 벽의 실제 솔리드에서 그 깊이의 구멍 폭을 읽는다. 벽은 y = 0의 가로 벽
+      const list = FloorJoins.of(q(), registry).shape(w)!.solids.filter((s) => s.z0 < 1650 && s.z1 > 1650);
+      const gapAt = (y: number) => {
+        const wy = f.origin[1] + f.y[1] * y;
+        const xs = list.filter((s) => { const v = s.profile.outer.map((p) => p[1]); return Math.min(...v) < wy && Math.max(...v) > wy; }).map((s) => s.profile.outer.map((p) => p[0]));
+        return Math.min(...xs.filter((x) => Math.min(...x) > 3000).map((x) => Math.min(...x))) - 3600;
+      };
+      const fr = shape(id).solids[0]!.solid as any;
+      const frame = { z0: -fr.z1, z1: -fr.z0 }; // 정면 스케치는 실내 쪽으로 돌출한다
+      for (let y = f.wallIn + 1.3; y < f.wallOut; y += 4.7) {
+        const here = rings.filter((r) => r.y0 < y && r.y1 > y);
+        const label = `${kind} ${JSON.stringify(values)} ${faceFlipped} y=${y.toFixed(1)}`;
+        expect(here.length, label).toBe(1);
+        expect(here[0]!.g, label).toBeLessThanOrEqual(gapAt(y) + 0.01);
+        if (y > frame.z0 && y < frame.z1) expect([/채움/.test(here[0]!.name), here[0]!.g], label).toEqual([true, expect.closeTo(gapAt(y), 1)]);
+      }
     }
   });
 
-  it('양쪽이 내부마감인 벽은 내부 마감이 벽 전체를 감싸고, 구조가 없으면 틈 채움도 없다', () => {
-    const { wall, win, names } = setup();
-    expect(names(win(wall('내벽')))).toEqual(['창틀', '유리', '내부 측면 마감', '틈 채움 (실내 쪽)']);
-    expect(names(win(wall('칸막이', [6000, 5000], [0, 5000]), { at: [3000, 5000] }))).toEqual(['창틀', '유리', '내부 측면 마감']);
+  it('양쪽이 내부마감인 벽은 양쪽 모두 내부 마감이고, 창틀은 가운데에 선다', () => {
+    const { wall, win, names, shape } = setup();
+    const a = win(wall('내벽'));
+    expect(names(a)).toEqual(['창틀', '유리', '내부 측면 마감', '내부 측면 마감 (반대쪽)', '틈 채움 (구조)']);
+    expect((shape(a).solids[0]!.solid as any).z0).toBe(-50);
+    const b = win(wall('칸막이', [6000, 5000], [0, 5000]), { at: [3000, 5000] });
+    expect(names(b).slice(0, 2)).toEqual(['창틀', '유리']);
+    expect(names(b).join()).not.toContain('외부 측면');
   });
 
   it('문은 구조만 30 더 크게, 아래로는 뚫지 않는다', () => {
@@ -103,7 +139,7 @@ describe('보이드 셋', () => {
     expect(hole(w, 'structure')[0]).toBe(960);
     expect(hole(w, 'interior')[0]).toBe(900);
     expect(hole(w, 'exterior')[0]).toBe(900);
-    expect(names(d)).toContain('틈 채움 (실내 쪽)');
+    expect(names(d)).toEqual(['문틀', '문짝', '틈 채움 (구조)']);
   });
 
   it('보이드가 없는 예전 패밀리는 폭 × 높이로 뚫고, 나누기를 하면 셋이 된다', () => {
@@ -112,7 +148,7 @@ describe('보이드 셋', () => {
     const id = win(w);
     const f = q().get(q().typeOf(id)!.family!, 'family')!;
     const { kind: _k, voids: _v, ...rest } = f;
-    const added = new Set(['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'seam']);
+    const added = new Set(['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'lipOut', 'frameIn', 'frameOut']);
     const old = {
       ...rest, params: rest.params.filter((p) => !added.has(p.key)),
       forms: rest.forms.filter((x) => !/마감|채움/.test(x.name)).map((x) => (x.name === '외부 창대' ? { id: x.id, name: x.name, plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 20] }, from: 'pos + depth/2', to: 'wallOut + sillOut', material: 'sillMat', when: 'sill and wallOut + sillOut > pos + depth/2' } : x)),

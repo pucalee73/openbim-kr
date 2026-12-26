@@ -434,7 +434,7 @@ const refs = (f: Pick<Family, 'params'>, values: FamilyValues, dataType: 'materi
   f.params.filter((p) => p.dataType === dataType).flatMap((p) => [p.value, values[p.key]]).filter((v): v is GlobalId => typeof v === 'string');
 
 // ───────── 처음 들어 있는 패밀리 (치수는 루시가 정한 기본값) ─────────
-type PresetMaterial = 'PVC 창틀' | '유리' | '목재' | '철재' | '석고보드' | '모르타르';
+type PresetMaterial = 'PVC 창틀' | '유리' | '목재' | '철재' | '석고보드' | '단열재';
 interface FamilyPreset {
   readonly name: string;
   readonly category: FamilyCategory;
@@ -450,16 +450,21 @@ const mat = (key: string, name: string, value: PresetMaterial): FamilyParam => (
 const fin = (key: string, name: string): FamilyParam => ({ key, name, dataType: 'finish', scope: 'type', value: null });
 const WINDOW_PARAMS = (w: number, h: number): FamilyParam[] => [
   len('W', '폭', w), len('H', '높이', h),
-  len('frame', '틀 폭', 60), len('depth', '틀 깊이', 100), len('pos', '틀 위치', 0), len('glassT', '유리 두께', 24),
-  { key: 'sill', name: '외부 창대', dataType: 'boolean', scope: 'type', value: true }, len('sillOut', '창대 내밀기', 30),
+  len('frame', '틀 폭', 60), len('depth', '틀 깊이', 100), // 창틀의 가운데를 구조의 바깥선에: 절반이 밖으로 나온다 (콜리, 열교). 바깥에 마감이 없거나 양쪽이 내부마감인 벽은 구조의 가운데
+  len('posOut', '틀 위치 (구조 바깥선에서)', 0), len('pos', '틀 위치', 0, { formula: 'if(jointOut < wallOut, coreOut, 0) + posOut' }), len('glassT', '유리 두께', 24),
+  { key: 'sill', name: '외부 창대', dataType: 'boolean', scope: 'type', value: true }, len('sillOut', '창대 내밀기', 20),
   mat('frameMat', '창틀 재료', 'PVC 창틀'), fin('frameFin', '창틀 마감색'), mat('glassMat', '유리 재료', '유리'), mat('sillMat', '창대 재료', '철재'),
 ];
 const OLD_SILL: Omit<FamilyForm, 'id'> = { name: '외부 창대', plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 20] }, from: 'pos + depth/2', to: 'wallOut + sillOut', material: 'sillMat', when: 'sill and wallOut + sillOut > pos + depth/2' };
-/** 외부 측면 마감이 있으면 그 밑판을 벽 밖으로 내민 것, 없으면 창틀 앞의 창대 */
+/** 양쪽이 모두 내부마감인 벽, 모두 외부마감인 벽 */
+const ALL_IN = 'jointIn >= wallOut';
+const ALL_OUT = 'jointOut <= wallIn';
+/** 외부 측면 마감이 있으면 그 밑판이 창대다. 창대를 더 내밀면 그만큼만 잇는다. 없으면 창틀 앞의 창대 */
+const LINED = 'lineOut and gapOut > 0';
 const SILL: Omit<FamilyForm, 'id'> = {
   ...OLD_SILL,
-  outer: { rect: ['-W/2 - if(lineOut and gapOut > 0, gapOut, 0)', 'if(lineOut and gapOut > 0, -gapOut, 0)', 'W/2 + if(lineOut and gapOut > 0, gapOut, 0)', 'if(lineOut and gapOut > 0, 0, 20)'] },
-  from: 'if(lineOut and gapOut > 0, wallOut, pos + depth/2)', when: 'sill and if(lineOut and gapOut > 0, seam < wallOut and sillOut > 0, wallOut + sillOut > pos + depth/2)',
+  outer: { rect: [`-W/2 - if(${LINED}, gapOut, 0)`, `if(${LINED}, -gapOut, 0)`, `W/2 + if(${LINED}, gapOut, 0)`, `if(${LINED}, 0, 20)`] },
+  from: `if(${LINED}, wallOut + lipOut, frameOut)`, when: `sill and if(${LINED}, not (${ALL_IN}) and sillOut > lipOut and wallOut + lipOut > frameOut, wallOut + sillOut > frameOut)`,
 };
 
 // ── 보이드 셋과 측면 마감 (콜리, 결정사항 2026-12-27) ──
@@ -482,18 +487,32 @@ export function withVoids<F extends Pick<Family, 'params' | 'voids'> & { readonl
   const own = new Set(f.params.map((p) => p.key));
   const names = new Set(f.params.map((p) => p.name));
   const has = (key: string) => own.has(key);
+  // 창틀의 두 면. 틀 깊이가 없는 패밀리는 창이면 100, 문이면 벽 전체로 본다
+  const faces = has('depth') && (win || has('pos')) ? [`${has('pos') ? 'pos' : '0'} - depth/2`, `${has('pos') ? 'pos' : '0'} + depth/2`] : win ? ['-50', '50'] : ['wallIn', 'wallOut'];
   const params = [
     len('gapCore', '구조 보이드 여유', core), len('gapIn', '내부 보이드 여유', int), len('gapOut', '외부 보이드 여유', ext),
     bool('lineIn', '내부 측면 마감'), bool('lineOut', '외부 측면 마감'),
-    m('lineInMat', '내부 측면 재료', '석고보드'), fin('lineInFin', '내부 측면 마감색'), m('lineOutMat', '외부 측면 재료', '철재'), fin('lineOutFin', '외부 측면 마감색'), m('fillMat', '틈 채움 재료', '모르타르'),
-    len('seam', '안팎 마감이 만나는 자리', 0, { formula: has('pos') ? 'min(max(pos, jointIn), jointOut)' : 'min(max(0, jointIn), jointOut)' }),
+    m('lineInMat', '내부 측면 재료', '석고보드'), fin('lineInFin', '내부 측면 마감색'), m('lineOutMat', '외부 측면 재료', '철재'), fin('lineOutFin', '외부 측면 마감색'), m('fillMat', '틈 채움 재료', '단열재'),
+    len('lipOut', '외부 측면 마감 내밀기', 20),
+    len('frameIn', '틀의 안쪽 면', 0, { formula: faces[0] }), len('frameOut', '틀의 바깥 면', 0, { formula: faces[1] }),
   ].filter((p) => !own.has(p.key)).map((p) => (names.has(p.name) ? { ...p, name: `${p.name} (${p.key})` } : p));
-  const [a, b] = ['if(lineIn, gapIn, 0)', 'if(lineOut, gapOut, 0)'];
+  // 벽의 두께를 셋으로: 내부마감 자리 | 구조 자리 | 외부마감 자리. 자리마다 뚫린 크기(여유)가 다르다
+  const [zIn, zOut] = ['if(hasCore, coreIn, jointIn)', 'if(hasCore, coreOut, jointOut)'];
+  const [gIn, gOut] = [`if(${ALL_OUT}, gapOut, gapIn)`, `if(${ALL_IN}, gapIn, gapOut)`];
+  const lining = (name: string, side: 'In' | 'Out', g: string, from: string, to: string, when: string): Omit<FamilyForm, 'id'> => ({
+    name, ...rim('0', g, win), from, to, material: `line${side}Mat`, finish: `line${side}Fin`, part: side === 'In' ? 'interior' : 'exterior', when: `line${side} and ${when} and ${g} > 0 and ${to} > ${from}`,
+  });
+  // 측면 마감은 창틀의 면에서 멈추고, 창틀의 옆면은 깊이만큼 단열재가 감싼다. 측면 마감 뒤와 구조 사이는 비운다 (콜리의 스케치)
+  const fill = (name: string, g: string, from: string, to: string, part: PartRole, when = ''): Omit<FamilyForm, 'id'> => ({ name, ...rim('0', g, win), from, to, material: 'fillMat', part, when: `${when}${g} > 0 and ${to} > ${from}` });
   const forms: Omit<FamilyForm, 'id'>[] = [
-    { name: '내부 측면 마감', ...rim('0', 'gapIn', win), from: 'wallIn', to: 'seam', material: 'lineInMat', finish: 'lineInFin', part: 'interior', when: 'lineIn and gapIn > 0 and seam > wallIn' },
-    { name: '외부 측면 마감', ...rim('0', 'gapOut', win), from: 'seam', to: 'wallOut', material: 'lineOutMat', finish: 'lineOutFin', part: 'exterior', when: 'lineOut and gapOut > 0 and seam < wallOut' },
-    { name: '틈 채움 (실내 쪽)', ...rim(a, 'gapCore', win), from: 'coreIn', to: 'min(seam, coreOut)', material: 'fillMat', part: 'structure', when: `hasCore and seam > coreIn and gapCore > ${a}` },
-    { name: '틈 채움 (실외 쪽)', ...rim(b, 'gapCore', win), from: 'max(seam, coreIn)', to: 'coreOut', material: 'fillMat', part: 'structure', when: `hasCore and seam < coreOut and gapCore > ${b}` },
+    lining('내부 측면 마감', 'In', 'gapIn', 'wallIn', `min(frameIn, ${zOut})`, `not (${ALL_OUT})`),
+    lining('내부 측면 마감 (외부마감 자리)', 'In', `min(gapIn, ${gOut})`, zOut, 'min(frameIn, wallOut)', `not (${ALL_OUT})`),
+    lining('내부 측면 마감 (반대쪽)', 'In', 'gapIn', 'frameOut', 'wallOut', ALL_IN),
+    lining('외부 측면 마감', 'Out', 'gapOut', 'frameOut', 'wallOut + lipOut', `not (${ALL_IN})`),
+    lining('외부 측면 마감 (반대쪽)', 'Out', 'gapOut', 'wallIn', 'frameIn', ALL_OUT),
+    fill('틈 채움 (구조)', 'gapCore', `max(frameIn, coreIn)`, `min(frameOut, coreOut)`, 'exterior', 'hasCore and '),
+    fill('틈 채움 (내부마감)', gIn, 'max(frameIn, wallIn)', `min(frameOut, ${zIn})`, 'interior'),
+    fill('틈 채움 (외부마감)', gOut, `max(frameIn, ${zOut})`, 'min(frameOut, wallOut)', 'exterior'),
   ];
   return {
     ...f,

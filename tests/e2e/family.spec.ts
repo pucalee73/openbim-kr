@@ -138,7 +138,7 @@ test('패밀리 편집기: 파라미터를 만들어 수식에 쓰고, 재료를
     return { w: type.values.W, forms: f.forms.map((x: any) => x.name), mat: q.get(type.values.frameMat, 'material').name, mats: q.materials().filter((m: any) => m.name === '목재').length };
   }, win);
   expect(await app(page, (o) => o.store.query().materials().find((m: any) => m.name === '유리').transparency)).toBe(50);
-  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '내부 측면 마감', '외부 측면 마감', '틈 채움 (실내 쪽)', '틈 채움 (실외 쪽)', '가로살'], mat: '목재', mats: 1 });
+  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '내부 측면 마감', '내부 측면 마감 (외부마감 자리)', '내부 측면 마감 (반대쪽)', '외부 측면 마감', '외부 측면 마감 (반대쪽)', '틈 채움 (구조)', '틈 채움 (내부마감)', '틈 채움 (외부마감)', '가로살'], mat: '목재', mats: 1 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/family-project.png' });
 
@@ -237,7 +237,7 @@ test('패밀리 편집기: 예전 패밀리의 보이드를 구조·내부·외�
     const q = o.store.query();
     const f = q.families().find((x: any) => x.name === '고정창');
     const { kind, voids, ...rest } = f;
-    const gone = ['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'seam'];
+    const gone = ['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'lipOut', 'frameIn', 'frameOut'];
     const family = { ...rest, params: rest.params.filter((p: any) => !gone.includes(p.key)), forms: rest.forms.slice(0, 2) };
     const types = q.familyTypes(f.id).map((x: any) => ({ id: x.id, name: x.name, values: x.values }));
     for (const c of [{ command: 'family.save', args: { family, types } }, { command: 'opening.place', args: { hostId: q.all('element')[3].id, typeId: types[0].id, at: [4000, 0] } }]) {
@@ -258,5 +258,5 @@ test('패밀리 편집기: 예전 패밀리의 보이드를 구조·내부·외�
   await expect(page.getByTestId('family-editor')).toBeHidden();
   expect(await wallVolume(page)).toBeLessThan(before - 0.01);
   const f = await app(page, (o) => { const x = o.store.query().families().find((y: any) => y.name === '고정창'); return { voids: x.voids.length, top: x.voids[0].rect[3], forms: x.forms.length }; });
-  expect(f).toEqual({ voids: 3, top: 'H + gapCore + 10', forms: 6 });
+  expect(f).toEqual({ voids: 3, top: 'H + gapCore + 10', forms: 10 });
 });
