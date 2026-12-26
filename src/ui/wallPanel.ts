@@ -53,8 +53,9 @@ function topSelect(q: ModelQuery, base: Level, value: GlobalId | null, onChange:
   return el;
 }
 
-function locationSelect(value: WallLocation, onChange: (v: WallLocation) => void): HTMLSelectElement {
+function locationSelect(value: WallLocation | null, onChange: (v: WallLocation) => void): HTMLSelectElement {
   const el = h('select', { class: 'lsel', 'data-testid': 'prop-wall-location' });
+  if (!value) el.append(h('option', { value: '', text: t('wall.location.exploded'), selected: true, disabled: true })); // 익스플로드한 조각
   for (const v of WALL_LOCATIONS) el.append(h('option', { value: v, text: t(`wall.location.${v}`), selected: v === value }));
   el.addEventListener('change', () => (el.blur(), onChange(el.value as WallLocation)));
   return el;
@@ -108,7 +109,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   out.push(row(t('props.type'), typeSelect(q, type.id, (id) => wa.setType([el.id], id))), row('', button(t('wallType.edit'), 'wall-edit-type', () => wa.editType(type.id))));
   out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => t(`part.${p.part}`)))].join(' · ')), 'prop-wall-parts'));
   out.push(sec(t('group.constraints')));
-  out.push(row(t('param.locationLine'), locationSelect(val('locationLine') as WallLocation, (v) => wa.setLocation(el.id, v))));
+  out.push(row(t('param.locationLine'), locationSelect(!el.params.lineOffset ? (val('locationLine') as WallLocation) : null, (v) => wa.setLocation(el.id, v))));
   out.push(row('', button(t('wall.flip'), 'wall-flip', () => wa.flip([el.id]))));
   out.push(row(t('props.baseLevel'), levelSelect(q, base.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('param.baseOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));

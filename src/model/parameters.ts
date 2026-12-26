@@ -143,6 +143,16 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
     appliesTo: [WALL],
     defaultValue: false,
   },
+  // 익스플로드한 조각: 위치선 자리에서 나누기 전 벽의 선까지 (안쪽이 +). 이 값이 있는 벽은 같은 선의 조각들과 한 벽처럼 접합한다
+  {
+    key: 'lineOffset',
+    termKey: 'param.lineOffset',
+    dataType: 'length',
+    scope: 'instance',
+    group: 'constraints',
+    appliesTo: [WALL],
+    defaultValue: 0,
+  },
   // 벽 끝마다 접합 끄기 (레빗 "접합 금지")
   ...(['noJoinStart', 'noJoinEnd'] as const).map(
     (key): ParameterDef => ({ key, termKey: `param.${key}`, dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false }),

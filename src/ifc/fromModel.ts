@@ -11,7 +11,7 @@ import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
 import { t } from '../i18n';
-import { isWall, lineLength, lineOf, locationDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
+import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import type { ExportJoin, ExportLevel, ExtrusionInput } from './exportExtrusions';
 
@@ -108,7 +108,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
     isExtrusionSolid(f) ? { ...f, profile: localProfile(f.profile) } : f.kind === 'prism' ? { ...f, profile: localProfile(f.profile), lo: localPlane(f.lo), hi: localPlane(f.hi) } : f;
   const bodies = layerBodies(el, q, registry, localForm);
   const width = wallWidth(w.layers);
-  const ref = locationDepth(w.layers, w.location);
+  const ref = lineDepth(w);
   const type = q.typeOf(el.id)!;
   return {
     wall: {
@@ -124,7 +124,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       height,
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]!.part, forms: bodies[0]!.forms }),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }),
   };
 }
 

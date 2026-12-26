@@ -78,6 +78,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
       return doc; // 깨진 문서는 뒤의 구조 검사가 알린다
     }
   },
+  // 11: 익스플로드한 벽 조각의 위치선 간격 (선택이라 고칠 것이 없다)
+  10: (doc) => doc,
   // 10: 링크 파일의 고정 (선택이라 고칠 것이 없다)
   9: (doc) => doc,
   // 9: 바닥의 경사 화살표와 높이 점, 두께가 변하는 레이어 (모두 선택이라 고칠 것이 없다)
