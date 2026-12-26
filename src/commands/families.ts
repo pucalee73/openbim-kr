@@ -64,14 +64,14 @@ export interface FamilyInput {
   sourceId?: GlobalId;
   name: string;
   category: Family['category'];
-  params: FamilyParam[];
-  forms: (Omit<FamilyForm, 'id'> & { id?: GlobalId })[];
-  symbol?: FamilyLine[];
+  params: readonly FamilyParam[];
+  forms: readonly (Omit<FamilyForm, 'id'> & { id?: GlobalId })[];
+  symbol?: readonly FamilyLine[];
 }
 export interface FamilySaveArgs {
   family: FamilyInput;
-  types: { id?: GlobalId; name: string; values?: FamilyValues }[];
-  materials?: { id: GlobalId; name: string; cutWeight: number }[];
+  types: readonly { id?: GlobalId; name: string; values?: FamilyValues }[];
+  materials?: readonly { id: GlobalId; name: string; cutWeight: number }[];
 }
 
 const roundE = <T extends number | string>(e: T): T => (typeof e === 'number' ? (roundInput(e) as T) : (e.trim() as T));

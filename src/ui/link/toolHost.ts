@@ -53,7 +53,7 @@ export class ToolHost {
   /** 사용자가 편집 중이면 모델을 바꾸지 않는다 (편집 세션이 옛 값을 덮어쓰게 됨) */
   private busy(): ToolResult | null {
     const a = this.app;
-    return a.sketch || a.inPlace || a.op ? fail('사용자가 편집 중이라 모델을 바꿀 수 없음. 편집을 완료하거나 취소해 달라고 할 것') : null;
+    return a.sketch || a.inPlace || a.op || a.familyEditor?.isOpen ? fail('사용자가 편집 중이라 모델을 바꿀 수 없음. 편집을 완료하거나 취소해 달라고 할 것') : null;
   }
 
   private async run(command: string, args: Args): Promise<ToolResult> {
@@ -134,7 +134,8 @@ export class ToolHost {
       project: q.project().name,
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),
-      types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.layers ? { [x.ifcClass === 'IfcSlabType' ? 'floorLayers' : 'wallLayers']: x.layers } : {}) })),
+      types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.family ? { family: q.get(x.family, 'family')?.name, category: x.ifcClass === 'IfcDoorType' ? 'door' : 'window', values: x.values ?? {} } : {}), ...(x.layers ? { [x.ifcClass === 'IfcSlabType' ? 'floorLayers' : 'wallLayers']: x.layers } : {}) })),
+      families: q.families().map((f) => ({ id: f.id, name: f.name, category: f.category, params: f.params, types: q.familyTypes(f.id).map((x) => x.id) })),
       materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight })),
       defaultMaterials: q.project().defaultMaterials ?? {},
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
@@ -143,7 +144,7 @@ export class ToolHost {
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
       selection: app.selection,
-      userIsEditing: !!(app.sketch || app.inPlace || app.op),
+      userIsEditing: !!(app.sketch || app.inPlace || app.op || app.familyEditor?.isOpen),
     };
   }
 
@@ -151,7 +152,7 @@ export class ToolHost {
     const { found, missing } = this.find(args.ids);
     if (!found.length) return fail(`없는 요소: ${missing.join(', ')}`);
     const q = this.app.store.query();
-    const list = await Promise.all(found.map(async (el) => ({ ...(await this.describe(el)), recipe: el.recipe, params: el.params, typeId: q.typeOf(el.id)?.id })));
+    const list = await Promise.all(found.map(async (el) => ({ ...(await this.describe(el)), recipe: el.recipe, params: el.params, typeId: q.typeOf(el.id)?.id, ...(q.relatingOf('hosts', el.id)[0] ? { hostId: q.relatingOf('hosts', el.id)[0] } : {}), ...(q.relatedOf('hosts', el.id).length ? { openings: q.relatedOf('hosts', el.id) } : {}) })));
     return text({ elements: list, ...(missing.length ? { missing } : {}) });
   }
 

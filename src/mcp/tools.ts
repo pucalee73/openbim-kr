@@ -87,7 +87,8 @@ export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 
    - 옆에서 본 단면(계단, 경사판)은 그 단면을 수평 경로를 따라 스윕한다. 단면의 x = 진행 방향의 오른쪽, y = 위, 원점 = 경로 시작점.
 3. 벽은 wall_create로. 방을 시계 방향으로 돌며 선을 넣으면 바깥이 밖이 된다. 유형은 model_overview의 types 가운데 wallLayers가 있는 것. 구조·마감을 한 번에 만들므로 층마다 따로 그리지 않는다. 다른 층 구성이 필요하면 wallType_create(재료 id는 model_overview의 materials).
    바닥은 floor_create로. 유형은 floorLayers가 있는 것. 경계는 외벽 구조의 바깥면까지로 하면 벽 콘크리트와 저절로 붙고 마감은 벽에서 멈춘다. 층마다 그 층 레벨에 하나씩. 경사는 floor_setSlope(한 방향)나 floor_setPoints(배수구처럼 점마다).
-4. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
+4. 문과 창은 opening_place로 벽(hostId)에 놓는다. 벽은 저절로 뚫린다. 유형은 model_overview의 types 가운데 family가 있는 것(category door·window). 크기가 다르면 familyType_create로 유형을 더한다. 형상이나 파라미터를 바꾸려면 element_get과 model_overview의 families를 보고 family_save.
+5. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점
 - 명령 1회 = 실행 취소 1단계. 검증에 걸리면 모델은 그대로이고 이유를 돌려준다.

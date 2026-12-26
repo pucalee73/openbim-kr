@@ -48,11 +48,11 @@ test('평면도 절단선: 콘크리트 0.25, 벽돌 0.15, 단열재·석고보�
   // 구분의 기본 재료이거나 쓰는 재료는 지울 수 없다
   await expect(page.getByTestId('mt-delete-벽돌')).toBeDisabled();
   await page.getByTestId('mt-add').click();
-  await page.keyboard.type('목재');
+  await page.keyboard.type('원목');
   await page.keyboard.press('Enter');
-  await expect(page.getByTestId('mt-delete-목재')).toBeEnabled();
-  await page.getByTestId('mt-default-interior').selectOption({ label: '목재' });
-  await expect(page.getByTestId('mt-delete-목재')).toBeDisabled();
+  await expect(page.getByTestId('mt-delete-원목')).toBeEnabled();
+  await page.getByTestId('mt-default-interior').selectOption({ label: '원목' });
+  await expect(page.getByTestId('mt-delete-원목')).toBeDisabled();
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('material-dialog')).toHaveCount(0);
   await page.keyboard.press('Control+z'); // 바꿀 때마다 한 단계

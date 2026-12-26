@@ -58,7 +58,7 @@ describe('패밀리', () => {
   it('처음 들어 있는 패밀리는 모두 만들어진다', () => {
     const { q } = setup();
     expect(q().families().map((f) => f.name).sort()).toEqual(FAMILY_PRESETS.map((p) => p.name).sort());
-    for (const f of q().families()) for (const x of q().familyTypes(f.id)) for (const hand of [true, undefined]) {
+    for (const f of q().families()) for (const x of q().familyTypes(f.id)) for (const hand of [true, undefined] as const) {
       const s = buildFamily(f, x.values!, { handFlipped: hand }, sampleFrame());
       expect(s.width).toBe(x.values!.W);
       expect(s.solids.length).toBeGreaterThan(1);

@@ -1,0 +1,600 @@
+// 패밀리 편집기: 프로그램 안의 별도 작업 공간. 임시 문서(familyDoc)를 프로젝트와 같은 저장소·명령·형상 엔진으로 고치고,
+// [완료]에서 프로젝트에 family.save 명령 1회로 넣는다 (결정사항 2026-12-26 (6)).
+import type * as THREE from 'three';
+import { createDefaultCommands } from '../../commands/builtin';
+import { CommandExecutor } from '../../commands/executor';
+import type { FamilySaveArgs } from '../../commands/families';
+import type { CommandResult } from '../../commands/types';
+import { planeFrame, toLocal } from '../../geometry/workPlane';
+import type { GeometryKernel } from '../../geometry/kernel';
+import { t, tf, type TermKey } from '../../i18n';
+import { familySaveArgs } from '../../io/familyFile';
+import { NAME, RESERVED } from '../../model/expr';
+import { buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import type { GlobalId } from '../../model/globalId';
+import { profileToLoop, tessellateLoop } from '../../model/profile';
+import type { ParameterRegistry } from '../../model/parameters';
+import type { ModelQuery } from '../../model/query';
+import { ModelStore } from '../../model/store';
+import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type ParamValue, type PartRole } from '../../model/types';
+import { h, icon, rich } from '../dom';
+import { fmtS } from '../format';
+import { openMaterialDialog } from '../materialDialog';
+import { ICONS } from '../icons';
+import { ModelView } from '../modelView';
+import { NumberInput, Overlays } from '../overlays';
+import { materialSelect } from '../propsPanel';
+import { ViewCube } from '../viewCube';
+import { Viewport } from '../viewport';
+import { draftArgs, familyDoc, previewDoc } from './familyDoc';
+import { solidSegments, symbolSegments } from './shapeLines';
+
+export interface FamilyEditorHost {
+  readonly root: HTMLElement;
+  readonly kernel: GeometryKernel;
+  readonly registry: ParameterRegistry;
+  /** 프로젝트 */
+  query(): ModelQuery;
+  /** [완료]. 되면 true */
+  finish(args: FamilySaveArgs): boolean;
+  closed(): void;
+}
+
+type Draft = { family: Family; types: ElementType[] };
+/** 화면의 고침 하나. 명령이 거부하면 까닭을 보여 주고 모델은 그대로 */
+type Change = (args: { family: { -readonly [K in keyof FamilySaveArgs['family']]: FamilySaveArgs['family'][K] }; types: { id?: GlobalId; name: string; values?: Record<string, ParamValue> }[] }) => void;
+
+const PLANES = ['front', 'plan', 'side'] as const;
+/** 면마다 단면의 두 축과 밀어내는 축의 이름 */
+const AXES: Record<FamilyForm['plane'], readonly [TermKey, TermKey, TermKey]> = {
+  front: ['family.axis.x', 'family.axis.z', 'family.axis.y'],
+  plan: ['family.axis.x', 'family.axis.y', 'family.axis.z'],
+  side: ['family.axis.y', 'family.axis.z', 'family.axis.x'],
+};
+
+export class FamilyEditor {
+  private readonly el: HTMLElement;
+  private readonly vpHost = h('div', { class: 'viewport fe-view', 'data-testid': 'fe-viewport' });
+  private readonly left = h('div', { class: 'fe-side fe-left' });
+  private readonly right = h('div', { class: 'fe-side fe-right' });
+  private readonly note = h('span', { class: 'fe-note', 'data-testid': 'fe-note' });
+  private readonly title = h('b', { 'data-testid': 'fe-title' });
+  private readonly undoBtn: HTMLButtonElement;
+  private readonly redoBtn: HTMLButtonElement;
+  private readonly cancelBtn: HTMLButtonElement;
+  private readonly viewport: Viewport;
+  private readonly overlays: Overlays;
+  private readonly numInput: NumberInput;
+  private preview: ModelStore | null = null;
+  private view: ModelView | null = null;
+
+  private store!: ModelStore;
+  private executor!: CommandExecutor;
+  private familyId!: GlobalId;
+  private typeId!: GlobalId;
+  private formId: GlobalId | null = null;
+  private wallTypeId: GlobalId | null = null;
+  private shape: FamilyShape | null = null;
+  /** 재료 창이 위에 열려 있다 */
+  private covered = false;
+  private armed = false;
+  private isNew = false;
+  isOpen = false;
+
+  constructor(private readonly host: FamilyEditorHost) {
+    const btn = (text: string, id: string, run: () => void, cls = 'pbtn') => {
+      const b = h('button', { class: cls, text, 'data-testid': id });
+      b.addEventListener('click', run);
+      return b;
+    };
+    this.undoBtn = h('button', { class: 'pane-btn', title: t('ribbon.undo.title'), 'data-testid': 'fe-undo' }, icon(ICONS.undo));
+    this.undoBtn.addEventListener('click', () => this.undo());
+    this.redoBtn = h('button', { class: 'pane-btn', title: t('ribbon.redo.title'), 'data-testid': 'fe-redo' }, icon(ICONS.redo));
+    this.redoBtn.addEventListener('click', () => this.undo(true));
+    this.cancelBtn = btn(t('ribbon.cancel'), 'fe-cancel', () => this.cancel());
+    this.el = h('div', { class: 'fe', 'data-testid': 'family-editor', hidden: true },
+      h('header', { class: 'fe-head' }, this.title, this.undoBtn, this.redoBtn, this.note, btn(t('ribbon.finish'), 'fe-finish', () => this.finish(), 'pbtn primary'), this.cancelBtn),
+      h('div', { class: 'fe-body' }, this.left, this.vpHost, this.right));
+    host.root.append(this.el);
+    this.el.hidden = false; // 크기를 재려면 보여야 한다
+    this.viewport = new Viewport(this.vpHost);
+    this.overlays = new Overlays(this.viewport);
+    this.numInput = new NumberInput(this.vpHost);
+    this.numInput.el.dataset.testid = 'fe-num';
+    new ViewCube(this.viewport, this.vpHost);
+    this.viewport.boundsProvider = () => this.view!.bounds();
+    let down: { x: number; y: number } | null = null;
+    this.viewport.canvas.addEventListener('pointerdown', (e) => (down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null));
+    this.viewport.canvas.addEventListener('pointerup', (e) => {
+      if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) this.pick(e);
+      down = null;
+    });
+    window.addEventListener('keydown', (e) => this.onKey(e), true);
+  }
+
+  /** 처음과 달라졌는가 */
+  get changed(): boolean {
+    return this.isOpen && (this.isNew || this.store.canUndo);
+  }
+
+  /** 지금 상태 (테스트용) */
+  get model(): ModelStore {
+    return this.store;
+  }
+
+  open(familyId: GlobalId, typeId: GlobalId | null, copyName?: string): void {
+    const q = this.host.query();
+    const d = familyDoc(q, familyId, copyName);
+    this.store = new ModelStore(d.doc, this.host.registry);
+    this.executor = new CommandExecutor(this.store, createDefaultCommands());
+    this.familyId = d.familyId;
+    this.isNew = !!copyName;
+    const types = this.store.query().familyTypes(this.familyId);
+    this.typeId = types.find((x) => x.id === typeId)?.id ?? types[0]!.id;
+    this.formId = null;
+    this.armed = false;
+    const walls = this.wallTypes();
+    this.wallTypeId = walls.find((x) => x.id === this.wallTypeId)?.id ?? walls[0]!.id;
+    this.isOpen = true;
+    this.el.hidden = false;
+    this.say('');
+    this.refresh();
+    this.viewport.fit();
+  }
+
+  private close(): void {
+    this.isOpen = false;
+    this.el.hidden = true;
+    this.numInput.close();
+    this.host.closed();
+  }
+
+  private finish(): void {
+    this.blur();
+    if (this.el.querySelector('.bad')) return this.say(t('family.err.fix'), true);
+    if (!this.changed || this.host.finish(familySaveArgs(this.store.query(), this.familyId, this.host.query()))) this.close();
+  }
+
+  private cancel(): void {
+    // 고친 것이 있으면 한 번 더 눌러야 버린다
+    if (this.store.canUndo && !this.armed) {
+      this.armed = true;
+      this.cancelBtn.textContent = t('family.discard');
+      return this.say(t('family.discard.note'), true);
+    }
+    this.close();
+  }
+
+  /** 프로젝트가 거부한 까닭 등 */
+  say(msg: string, bad = false): void {
+    this.note.textContent = msg;
+    this.note.classList.toggle('bad', bad);
+  }
+
+  private blur(): void {
+    const a = document.activeElement as HTMLElement | null;
+    if (a && this.el.contains(a)) a.blur();
+  }
+
+  private undo(redo = false): void {
+    this.blur();
+    if (redo ? this.store.redo() : this.store.undo()) this.say('');
+    this.refresh();
+  }
+
+  private onKey(e: KeyboardEvent): void {
+    if (!this.isOpen || this.covered) return;
+    e.stopPropagation(); // 뒤의 편집기 단축키가 먹지 않게
+    const a = document.activeElement;
+    const typing = a instanceof HTMLInputElement && a.type !== 'checkbox';
+    if (e.key === 'Enter' && typing && a !== this.numInput.el) return a.blur();
+    if (a === this.numInput.el) {
+      if (e.key === 'Escape') this.numInput.close();
+      else if (e.key === 'Enter') this.commitNumber?.(this.numInput.el.value);
+      return;
+    }
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && ['s', 'o'].includes(e.key.toLowerCase())) return e.preventDefault();
+    if (typing) return;
+    if (mod && ['z', 'y'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      return this.undo(e.shiftKey || e.key.toLowerCase() === 'y');
+    }
+    if (e.key === 'Escape' && this.formId) {
+      this.formId = null;
+      this.refresh();
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.formId) this.removeForm(this.formId);
+  }
+
+  // ───────── 모델 ─────────
+  private get draft(): Draft {
+    const q = this.store.query();
+    return { family: q.get(this.familyId, 'family')!, types: q.familyTypes(this.familyId) };
+  }
+  private get type(): ElementType {
+    return this.store.query().get(this.typeId, 'type')!;
+  }
+  private wallTypes(): ElementType[] {
+    return this.store.query().all('type').filter((x) => x.ifcClass === 'IfcWallType');
+  }
+
+  /** 고치기: 명령 1회 = 실행 취소 1단계. input = 값이 온 칸 (틀리면 그 칸을 붉게 두고 그대로 고치게 한다) */
+  private edit(change: Change, input?: HTMLElement): boolean {
+    const args = structuredClone(draftArgs(this.store.query(), this.familyId)) as Parameters<Change>[0];
+    change(args);
+    return this.run({ command: 'family.save', args }, input).ok;
+  }
+
+  private run<R>(call: { command: string; args: object }, input?: HTMLElement): CommandResult<R> {
+    const r = this.executor.execute<R>(call);
+    if (!r.ok) {
+      const why = r.reason === 'invalidModel' ? (r.issues.find((i) => i.severity === 'error')?.message ?? r.message) : r.reason === 'invalidArgs' ? t('msg.invalidArgs') : r.message;
+      input?.classList.add('bad');
+      this.say(why, true);
+      return r;
+    }
+    this.armed = false;
+    this.say('');
+    this.refresh();
+    return r;
+  }
+
+  private editForm(id: GlobalId, change: (f: any) => void, input?: HTMLElement): boolean {
+    return this.edit((a) => change(a.family.forms.find((f) => f.id === id)), input);
+  }
+
+  private removeForm(id: GlobalId): void {
+    if (this.edit((a) => (a.family.forms = a.family.forms.filter((f) => f.id !== id)))) {
+      this.formId = null;
+      this.refresh();
+    }
+  }
+
+  private setValue(p: FamilyParam, v: ParamValue, input?: HTMLElement): boolean {
+    if (typeof v === 'number' && !Number.isFinite(v)) {
+      input?.classList.add('bad');
+      this.say(t('msg.needNumber'), true);
+      return false;
+    }
+    return this.edit((a) => {
+      if (p.scope === 'instance') a.family.params = a.family.params.map((x) => (x.key === p.key ? { ...x, value: v } : x));
+      else a.types.find((x) => x.id === this.typeId)!.values = { ...this.type.values, [p.key]: v };
+    }, input);
+  }
+
+  // ───────── 화면 ─────────
+  private refresh(): void {
+    this.drawPreview();
+    const { family } = this.draft;
+    this.title.textContent = tf('family.editor.title', { category: t(`element.${family.category}`), name: family.name });
+    this.undoBtn.disabled = !this.store.canUndo;
+    this.redoBtn.disabled = !this.store.canRedo;
+    if (!this.armed) this.cancelBtn.textContent = t('ribbon.cancel');
+    const keep = [this.left.scrollTop, this.right.scrollTop];
+    this.left.replaceChildren(...this.leftPanel());
+    this.right.replaceChildren(...this.rightPanel());
+    [this.left.scrollTop, this.right.scrollTop] = keep as [number, number];
+  }
+
+  private drawPreview(): void {
+    const q = this.store.query();
+    const { family } = this.draft;
+    const size = buildFamily(family, this.type.values ?? {}, {}, sampleFrame());
+    const { doc, elementId } = previewDoc(q, this.typeId, this.wallTypeId!, size);
+    if (this.preview) this.preview.reset(doc);
+    else {
+      this.preview = new ModelStore(doc, this.host.registry);
+      this.view = new ModelView(this.viewport, this.preview, this.host.kernel);
+    }
+    const pq = this.preview.query();
+    const el = pq.get(elementId, 'element');
+    this.shape = null;
+    try {
+      if (isFamily(el)) this.shape = Families.of(pq, this.preview.registry).build(el);
+    } catch (e) {
+      if (!(e instanceof FamilyError)) throw e;
+      this.say(e.message, true); // 이 벽 두께에서는 만들 수 없는 식
+    }
+    const s = this.shape;
+    const z = isFamily(el) ? pq.baseZ(el, this.preview.registry) : 0;
+    this.baseZ = z;
+    const picked = s?.solids.find((x) => x.id === this.formId);
+    this.view!.ghost([], [new Float32Array([...(picked ? solidSegments(picked.solid, z) : []), ...symbolSegments(s?.symbol ?? [], z)])]);
+    // 폭·높이 치수: 눌러서 고친다
+    const label = (key: 'W' | 'H', v: number, x: number, zz: number) => {
+      const p = family.params.find((y) => y.key === key)!;
+      return { text: `${p.name} ${fmtS(v)}`, x, y: -400, z: zz, ...(p.formula ? {} : { edit: { id: `fe-dim-${key}`, title: t('family.dim.title'), run: (at: { x: number; y: number }) => this.askNumber(at, v, (n, i) => this.setValue(p, n, i)) } }) };
+    };
+    this.overlays.set(s ? [label('W', s.width, 0, z - 180), label('H', s.height, s.width / 2 + 260, z + s.height / 2)] : [], null);
+  }
+  private baseZ = 0;
+
+  private commitNumber: ((v: string) => void) | null = null;
+  private askNumber(at: { x: number; y: number }, v: number, run: (n: number, input?: HTMLElement) => void): void {
+    this.commitNumber = (s) => {
+      this.numInput.close();
+      if (s.trim()) run(Number(s));
+    };
+    this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(v), 'mm', () => {});
+  }
+
+  /** 3D에서 형상 고르기: 누른 점이 든 것 가운데 가장 작은 솔리드 */
+  private pick(ev: PointerEvent): void {
+    const hit = this.viewport.intersect(ev, this.view!.visibleMeshes() as THREE.Object3D[]);
+    let best: { id: GlobalId; size: number } | null = null;
+    if (hit && this.shape) {
+      for (const s of this.shape.solids) {
+        const f = s.solid;
+        if (f.kind !== undefined && f.kind !== 'extrude') continue;
+        const p = [hit.point.x, hit.point.y, hit.point.z - this.baseZ] as const;
+        const frame = f.kind === 'extrude' ? planeFrame(f.plane) : null;
+        const [u, v] = frame ? toLocal(frame, p) : [p[0], p[1]];
+        const d = frame ? (p[0] - frame.o[0]) * frame.w[0] + (p[1] - frame.o[1]) * frame.w[1] + (p[2] - frame.o[2]) * frame.w[2] : p[2];
+        const pts = tessellateLoop(profileToLoop(f.profile));
+        const [xs, ys] = [pts.map((q) => q[0]), pts.map((q) => q[1])];
+        const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+        const T = 0.5;
+        if (u < x0 - T || u > x1 + T || v < y0 - T || v > y1 + T || d < f.z0 - T || d > f.z1 + T) continue;
+        const inHole = (f.profile.holes ?? []).some((o) => {
+          const [hx, hy] = [o.outer.map((q) => q[0]), o.outer.map((q) => q[1])];
+          return u > Math.min(...hx) + T && u < Math.max(...hx) - T && v > Math.min(...hy) + T && v < Math.max(...hy) - T;
+        });
+        const size = (x1 - x0) * (y1 - y0) * (f.z1 - f.z0);
+        if (!inHole && (!best || size < best.size)) best = { id: s.id, size };
+      }
+    }
+    this.blur();
+    this.formId = best?.id ?? null;
+    this.refresh();
+  }
+
+  // ───────── 입력칸 ─────────
+  private text(value: string, id: string, run: (v: string, el: HTMLElement) => void, attrs: Record<string, string | boolean> = {}): HTMLInputElement {
+    const el = h('input', { value, 'data-testid': id, spellcheck: 'false', autocomplete: 'off', ...attrs });
+    el.addEventListener('change', () => (el.classList.remove('bad'), run(el.value, el)));
+    return el;
+  }
+  /** 숫자나 수식 */
+  private expr(value: Expr | undefined, id: string, run: (v: Expr, el: HTMLElement) => void): HTMLInputElement {
+    const el = this.text(value === undefined ? '' : String(value), id, (s, x) => run(s.trim() !== '' && Number.isFinite(Number(s)) ? Number(s) : s.trim(), x), { class: 'fx' });
+    el.title = String(value ?? '');
+    return el;
+  }
+  private select<T extends string>(options: readonly (readonly [T, string])[], value: T, id: string, run: (v: T) => void): HTMLSelectElement {
+    const el = h('select', { 'data-testid': id });
+    for (const [v, text] of options) el.append(h('option', { value: v, text, selected: v === value }));
+    el.addEventListener('change', () => (el.blur(), run(el.value as T)));
+    return el;
+  }
+  private button(text: string, id: string, run: () => void, cls = 'lv-add', attrs: Record<string, string | boolean> = {}): HTMLButtonElement {
+    const b = h('button', { class: cls, text, 'data-testid': id, ...attrs });
+    b.addEventListener('click', run);
+    return b;
+  }
+
+  // ───────── 왼쪽: 패밀리, 유형, 파라미터 ─────────
+  private leftPanel(): HTMLElement[] {
+    const { family, types } = this.draft;
+    const q = this.store.query();
+    const line = (label: string, ...v: (Node | string)[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
+    const free = (base: string) => {
+      let n = tf('wallType.copyName', { name: base });
+      while (types.some((x) => x.name === n)) n = tf('wallType.copyName', { name: n });
+      return n;
+    };
+    const own = (p: FamilyParam): ParamValue => (p.scope === 'type' && this.type.values && Object.hasOwn(this.type.values, p.key) ? this.type.values[p.key]! : p.value);
+    return [
+      line(t('family.name'), this.text(family.name, 'fe-name', (v, el) => this.edit((a) => (a.family.name = v), el))),
+      line(t('props.type'),
+        this.select(types.map((x) => [x.id, x.name] as const), this.typeId, 'fe-type', (id) => {
+          this.typeId = id;
+          this.refresh();
+          this.viewport.fit();
+        }),
+        this.button(t('family.type.new'), 'fe-type-new', () => {
+          const r = this.run<{ typeId: GlobalId }>({ command: 'familyType.create', args: { familyId: this.familyId, name: free(this.type.name), values: this.type.values ?? {} } });
+          if (!r.ok) return;
+          this.typeId = r.result.typeId;
+          this.refresh();
+          this.left.querySelector<HTMLInputElement>('[data-testid="fe-type-name"]')?.select();
+        }),
+        this.button(t('family.type.delete'), 'fe-type-delete', () => {
+          const next = types.find((x) => x.id !== this.typeId)!.id;
+          const gone = this.typeId;
+          this.typeId = next;
+          if (!this.run({ command: 'familyType.delete', args: { typeId: gone } }).ok) this.typeId = gone;
+        }, 'lv-add', { disabled: types.length < 2 })),
+      line(t('family.type.name'), this.text(this.type.name, 'fe-type-name', (v, el) => this.run({ command: 'familyType.edit', args: { typeId: this.typeId, name: v } }, el))),
+      line(t('family.sampleWall'), this.select(this.wallTypes().map((x) => [x.id, x.name] as const), this.wallTypeId!, 'fe-wall', (id) => {
+        this.wallTypeId = id;
+        this.refresh();
+      })),
+      h('div', { class: 'sec', text: t('family.params') }),
+      h('div', { class: 'fe-params' },
+        h('div', { class: 'fe-param head' }, ...(['name', 'key', 'scope', 'value', 'formula'] as const).map((k) => h('span', { text: t(`family.col.${k}`) })), h('span')),
+        ...family.params.map((p) => this.paramRow(p, own(p), q))),
+      this.addParam(),
+      h('div', { class: 'help' }, ...['family.help.expr', 'family.help.host'].flatMap((k) => [rich(t(k as TermKey)), h('br')])),
+    ];
+  }
+
+  private paramRow(p: FamilyParam, v: ParamValue, q: ModelQuery): HTMLElement {
+    const id = `fe-v-${p.key}`;
+    let cell: HTMLElement;
+    if (p.formula) {
+      let got: unknown = '';
+      try {
+        got = this.shape?.get(p.key);
+      } catch {
+        got = '';
+      }
+      cell = h('span', { class: 'ro', text: typeof got === 'number' ? fmtS(got) : typeof got === 'boolean' ? t(got ? 'family.yes' : 'family.no') : String(got ?? ''), 'data-testid': id });
+    } else if (p.dataType === 'boolean') {
+      const box = h('input', { type: 'checkbox', 'data-testid': id });
+      box.checked = v === true;
+      box.addEventListener('change', () => (box.blur(), this.setValue(p, box.checked)));
+      cell = box;
+    } else if (p.dataType === 'material') cell = h('div', { class: 'fe-mat' }, materialSelect(q, v as GlobalId | null, null, (m) => this.setValue(p, m), id), this.button('…', `fe-mats-${p.key}`, () => this.materials(), 'ibtn', { title: t('wallType.materials') }));
+    else if (p.dataType === 'text') cell = this.text(String(v ?? ''), id, (s, el) => this.setValue(p, s, el));
+    else cell = this.text(fmtS(Number(v)), id, (s, el) => this.setValue(p, s.trim() ? Number(s) : NaN, el), { class: 'num' });
+    const fixed = (SIZE_KEYS as readonly string[]).includes(p.key);
+    const set = (change: Partial<FamilyParam>, el?: HTMLElement) => this.edit((a) => {
+      a.family.params = a.family.params.map((x) => (x.key === p.key ? { ...x, ...change } : x));
+      // 범위를 바꾸거나 수식을 주면 유형마다의 값은 없앤다. 지금 값은 기본값으로
+      if ('scope' in change || change.formula) for (const ty of a.types) if (ty.values) delete ty.values[p.key];
+    }, el);
+    return h('div', { class: 'fe-param', 'data-testid': `fe-p-${p.key}` },
+      this.text(p.name, `fe-n-${p.key}`, (s, el) => set({ name: s }, el), { title: p.name }),
+      h('code', { text: p.key, title: t(`family.dataType.${p.dataType}`) }),
+      this.select([['type', t('family.scope.type')], ['instance', t('family.scope.instance')]] as const, p.scope, `fe-s-${p.key}`, (s) => set({ scope: s, value: v })),
+      cell,
+      p.dataType === 'material' ? h('span') : this.text(p.formula ?? '', `fe-f-${p.key}`, (s, el) => set({ formula: s.trim(), value: v }, el), { class: 'fx', placeholder: '=', title: p.formula ?? '' }),
+      this.button('×', `fe-x-${p.key}`, () => this.edit((a) => {
+        a.family.params = a.family.params.filter((x) => x.key !== p.key);
+        for (const ty of a.types) if (ty.values) delete ty.values[p.key];
+      }), 'ibtn', { disabled: fixed, title: fixed ? t('family.param.fixed') : t('family.param.delete') }));
+  }
+
+  private newParam: { name: string; dataType: FamilyDataType; scope: FamilyParam['scope'] } = { name: '', dataType: 'length', scope: 'type' };
+  private addParam(): HTMLElement {
+    const n = this.newParam;
+    const name = h('input', { value: n.name, placeholder: t('family.param.newName'), 'data-testid': 'fe-new-name' });
+    name.addEventListener('input', () => ((n.name = name.value), name.classList.remove('bad')));
+    const add = () => {
+      const label = name.value.trim();
+      const { family } = this.draft;
+      // 수식 이름은 화면 이름에서: 글자가 아닌 것은 뺀다. 한글도 쓸 수 있다
+      const key = label.replace(/[^\p{L}\p{N}_]/gu, '').replace(/^\p{N}+/u, '');
+      if (!label || !NAME.test(key) || RESERVED.includes(key) || (HOST_KEYS as readonly string[]).includes(key)) {
+        name.classList.add('bad');
+        return this.say(t('family.err.name'), true);
+      }
+      const value: ParamValue = { length: 100, number: 1, boolean: true, text: '', material: this.store.query().materials()[0]?.id ?? null }[n.dataType];
+      if (this.edit((a) => (a.family.params = [...a.family.params, { key, name: label, dataType: n.dataType, scope: n.scope, value }]), name)) {
+        n.name = '';
+        this.refresh();
+        this.left.querySelector<HTMLInputElement>(`[data-testid="fe-v-${CSS.escape(key)}"]`)?.focus();
+      } else if (family.params.some((p) => p.key === key)) name.select();
+    };
+    return h('div', { class: 'fe-add' }, name,
+      this.select(FAMILY_DATA_TYPES.map((d) => [d, t(`family.dataType.${d}`)] as const), n.dataType, 'fe-new-type', (d) => (n.dataType = d)),
+      this.select([['type', t('family.scope.type')], ['instance', t('family.scope.instance')]] as const, n.scope, 'fe-new-scope', (s) => (n.scope = s)),
+      this.button(t('family.param.add'), 'fe-new-add', add));
+  }
+
+  private materials(): void {
+    this.covered = true;
+    openMaterialDialog(this.host.root, {
+      query: () => this.store.query(),
+      run: (command, args) => this.executor.execute<{ materialId?: GlobalId }>({ command, args }),
+      closed: () => {
+        this.covered = false;
+        this.refresh();
+      },
+    });
+  }
+
+  // ───────── 오른쪽: 형상, 평면 기호 ─────────
+  private rightPanel(): HTMLElement[] {
+    const { family } = this.draft;
+    const add = (form: Omit<FamilyForm, 'id' | 'name'>, base: string) => {
+      let name = base;
+      while (family.forms.some((f) => f.name === name)) name = tf('wallType.copyName', { name });
+      const before = new Set(family.forms.map((f) => f.id));
+      if (!this.edit((a) => (a.family.forms = [...a.family.forms, { name, ...form }]))) return;
+      this.formId = this.draft.family.forms.find((f) => !before.has(f.id))!.id;
+      this.refresh();
+    };
+    const mat = family.params.find((p) => p.dataType === 'material')?.key;
+    const sel = family.forms.find((f) => f.id === this.formId);
+    const lines = family.symbol ?? [];
+    const setLine = (i: number, change: (l: any) => void, el?: HTMLElement) => this.edit((a) => change(a.family.symbol![i]), el);
+    return [
+      h('div', { class: 'sec', text: t('family.forms') }),
+      h('div', { class: 'fe-forms' }, ...family.forms.map((f, i) => {
+        const on = !!this.shape?.solids.some((s) => s.id === f.id);
+        const b = h('button', { class: `tree-item${f.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: f.name, 'data-testid': `fe-form-${i}`, title: on ? '' : t('family.form.off') });
+        b.addEventListener('click', () => ((this.formId = f.id), this.refresh()));
+        return b;
+      })),
+      h('div', { class: 'fe-btns' },
+        this.button(t('family.form.addBox'), 'fe-add-box', () => add({ plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, from: -25, to: 25, ...(mat ? { material: mat } : {}) }, t('family.form.box'))),
+        this.button(t('family.form.addFrame'), 'fe-add-frame', () => add({ plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, holes: [{ rect: ['-W/2 + 50', 50, 'W/2 - 50', 'H - 50'] }], from: -50, to: 50, ...(mat ? { material: mat } : {}) }, t('family.form.frame'))),
+        ...(sel ? [
+          this.button(t('family.form.copy'), 'fe-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, tf('wallType.copyName', { name })); }),
+          this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
+        ] : [])),
+      ...(sel ? this.formFields(sel, family) : [h('div', { class: 'help' }, rich(t('family.help.forms')))]),
+      h('div', { class: 'sec', text: t('family.symbol') }),
+      ...lines.map((l: FamilyLine, i) => h('div', { class: 'fe-sym' },
+        h('div', { class: 'fe-pt' }, h('span', { text: t('family.symbol.a') }), this.expr(l.a[0], `fe-l${i}-ax`, (v, el) => setLine(i, (x) => (x.a[0] = v), el)), this.expr(l.a[1], `fe-l${i}-ay`, (v, el) => setLine(i, (x) => (x.a[1] = v), el)),
+          this.button('×', `fe-l${i}-x`, () => this.edit((a) => (a.family.symbol = a.family.symbol!.filter((_, k) => k !== i))), 'ibtn', { title: t('family.symbol.delete') })),
+        h('div', { class: 'fe-pt' }, h('span', { text: t('family.symbol.b') }), this.expr(l.b[0], `fe-l${i}-bx`, (v, el) => setLine(i, (x) => (x.b[0] = v), el)), this.expr(l.b[1], `fe-l${i}-by`, (v, el) => setLine(i, (x) => (x.b[1] = v), el)), h('span')),
+        l.mid ? h('div', { class: 'fe-pt' }, h('span', { text: t('family.symbol.mid') }), this.expr(l.mid[0], `fe-l${i}-mx`, (v, el) => setLine(i, (x) => (x.mid[0] = v), el)), this.expr(l.mid[1], `fe-l${i}-my`, (v, el) => setLine(i, (x) => (x.mid[1] = v), el)),
+          this.button('×', `fe-l${i}-mdel`, () => setLine(i, (x) => delete x.mid), 'ibtn', { title: t('family.symbol.straight') })) : h('div', { class: 'fe-pt' }, h('span'), this.button(t('family.symbol.arc'), `fe-l${i}-arc`, () => setLine(i, (x) => (x.mid = [0, -100])))),
+        h('div', { class: 'fe-pt when' }, h('span', { text: t('family.when') }), this.text(l.when ?? '', `fe-l${i}-when`, (v, el) => setLine(i, (x) => (x.when = v), el), { class: 'fx' })))),
+      h('div', { class: 'fe-btns' }, this.button(t('family.symbol.add'), 'fe-add-line', () => this.edit((a) => (a.family.symbol = [...(a.family.symbol ?? []), { a: ['-W/2', 'wallIn'], b: ['W/2', 'wallIn'] }])))),
+      h('div', { class: 'help' }, rich(t('family.help.axes'))),
+    ];
+  }
+
+  private formFields(f: FamilyForm, family: Family): HTMLElement[] {
+    const set = (change: (x: any) => void, el?: HTMLElement) => this.editForm(f.id, change, el);
+    const line = (label: string, ...v: Node[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
+    const [ax, ay, ad] = AXES[f.plane].map((k) => t(k)) as [string, string, string];
+    const mats = family.params.filter((p) => p.dataType === 'material');
+    return [
+      line(t('props.name'), this.text(f.name, 'fe-f-name', (v, el) => set((x) => (x.name = v), el))),
+      line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p)))),
+      line(t('param.material'), this.select([['', t('material.none')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.material ?? '', 'fe-f-material', (v) => set((x) => (x.material = v)))),
+      line(t('param.part'), this.select(PART_ROLES.map((p) => [p, t(`part.${p}`)] as const), (f.part ?? 'none') as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
+      ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (r, el) => set((x) => (x.outer = r), el)),
+      ...(f.holes ?? []).flatMap((r, i) => this.ringFields(r, tf('family.form.hole', { n: i + 1 }), ax, ay, `fe-h${i}`, (y, el) => set((x) => (x.holes[i] = y), el), () => set((x) => x.holes.splice(i, 1)))),
+      h('div', { class: 'fe-btns' }, this.button(t('family.form.addHole'), 'fe-add-hole', () => {
+        const r = 'rect' in f.outer ? f.outer.rect : null;
+        const by = (e: Expr, d: number): Expr => (typeof e === 'number' ? e + d : `${e} ${d < 0 ? '-' : '+'} ${Math.abs(d)}`);
+        set((x) => (x.holes = [...(x.holes ?? []), { rect: r ? [by(r[0], 50), by(r[1], 50), by(r[2], -50), by(r[3], -50)] : ['-W/2 + 50', 50, 'W/2 - 50', 'H - 50'] }]));
+      })),
+      h('div', { class: 'fe-sub', text: tf('family.form.depth', { axis: ad }) }),
+      line(t('family.form.from'), this.expr(f.from, 'fe-f-from', (v, el) => set((x) => (x.from = v), el))),
+      line(t('family.form.to'), this.expr(f.to, 'fe-f-to', (v, el) => set((x) => (x.to = v), el))),
+      line(t('family.when'), this.text(f.when ?? '', 'fe-f-when', (v, el) => set((x) => (x.when = v), el), { class: 'fx', placeholder: t('family.when.always') })),
+    ];
+  }
+
+  /** 닫힌 선: 사각형 네 값 또는 점 목록 */
+  private ringFields(r: FamilyRing, title: string, ax: string, ay: string, id: string, set: (r: FamilyRing, el?: HTMLElement) => boolean, remove?: () => boolean): HTMLElement[] {
+    const rect = 'rect' in r;
+    const head = h('div', { class: 'fe-sub' }, h('span', { text: title }),
+      this.button(t(rect ? 'family.ring.toPoints' : 'family.ring.toRect'), `${id}-kind`, () => {
+        if (rect) {
+          const [x0, y0, x1, y1] = r.rect;
+          set({ points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] });
+        } else set({ rect: ['-W/2', 0, 'W/2', 'H'] });
+      }, 'link-btn'),
+      ...(remove ? [this.button('×', `${id}-x`, remove, 'ibtn', { title: t('family.form.deleteHole') })] : []));
+    if (rect) {
+      const v = [...r.rect] as Expr[];
+      const at = (i: number) => this.expr(v[i], `${id}-${i}`, (e, el) => set({ rect: v.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] }, el));
+      return [head,
+        h('div', { class: 'fe-pt' }, h('span', { text: ax }), at(0), at(2), h('span')),
+        h('div', { class: 'fe-pt' }, h('span', { text: ay }), at(1), at(3), h('span'))];
+    }
+    const pts = r.points.map((p) => [...p] as [Expr, Expr]);
+    const put = (change: (p: [Expr, Expr][]) => void, el?: HTMLElement) => {
+      const next = pts.map((p) => [...p] as [Expr, Expr]);
+      change(next);
+      return set({ points: next }, el);
+    };
+    return [head,
+      h('div', { class: 'fe-pt' }, h('span'), h('span', { text: ax }), h('span', { text: ay }), h('span')),
+      ...pts.map((p, i) => h('div', { class: 'fe-pt' }, h('span', { text: String(i + 1) }),
+        this.expr(p[0], `${id}-p${i}x`, (v, el) => put((n) => (n[i]![0] = v), el)), this.expr(p[1], `${id}-p${i}y`, (v, el) => put((n) => (n[i]![1] = v), el)),
+        this.button('×', `${id}-p${i}-x`, () => put((n) => n.splice(i, 1)), 'ibtn', { disabled: pts.length < 4, title: t('family.ring.deletePoint') }))),
+      h('div', { class: 'fe-btns' }, this.button(t('family.ring.addPoint'), `${id}-add`, () => put((n) => {
+        const [a, b] = [n.at(-1)!, n[0]!];
+        const half = (x: Expr, y: Expr): Expr => (typeof x === 'number' && typeof y === 'number' ? (x + y) / 2 : `(${x} + ${y})/2`);
+        n.push([half(a[0], b[0]), half(a[1], b[1])]);
+      })))];
+  }
+}

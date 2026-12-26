@@ -61,6 +61,18 @@ export function onLine(l: WallLine, p: Point2): { s: number; length: number; at:
   return { s: t * R, length: Math.abs(sweep) * R, at: [c[0] + out[0] * R, c[1] + out[1] * R], left: [-sgn * out[0] || 0, -sgn * out[1] || 0], radius: R };
 }
 
+/** 벽 선을 따라 시작에서 s만큼 간 점 */
+export function pointOnLine(l: WallLine, s: number): Point2 {
+  const g = l.mid ? bulgeThrough(l.a, l.b, l.mid) : 0;
+  if (!g) {
+    const k = s / Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]);
+    return [l.a[0] + (l.b[0] - l.a[0]) * k, l.a[1] + (l.b[1] - l.a[1]) * k];
+  }
+  const { center: c, radius: R, sweep, startAngle } = arcInfo(l.a, l.b, g);
+  const t = startAngle + (Math.sign(sweep) * s) / R;
+  return [c[0] + Math.cos(t) * R, c[1] + Math.sin(t) * R];
+}
+
 /** 벽의 어디에 놓이는가. 벽을 익스플로드했으면 조각들을 합친 두께로 */
 export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: WallElement, at: Point2, faceFlipped = false): HostFrame {
   const plan = wallPlan(wall, q, registry);
