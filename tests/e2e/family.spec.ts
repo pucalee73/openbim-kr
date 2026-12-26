@@ -48,6 +48,7 @@ test('평면도에서 창과 문을 놓고, 거리·크기를 고치고, 뒤집�
   expect(await app(page, (o) => o.app.symbols.count)).toBeGreaterThan(5); // 문 열리는 표시
   await page.screenshot({ path: 'test-results/family-plan.png' });
 
+  await app(page, (o) => o.app.whenDrawn(20000)); // 창 옆면의 마감은 형상 커널이 만든다
   // 고르면 벽 끝에서의 거리가 보이고, 눌러서 고친다
   await page.mouse.click(...(await at(page, 2500, 5150)));
   await expect(page.getByTestId('prop-family')).toContainText('고정창');
@@ -137,7 +138,7 @@ test('패밀리 편집기: 파라미터를 만들어 수식에 쓰고, 재료를
     return { w: type.values.W, forms: f.forms.map((x: any) => x.name), mat: q.get(type.values.frameMat, 'material').name, mats: q.materials().filter((m: any) => m.name === '목재').length };
   }, win);
   expect(await app(page, (o) => o.store.query().materials().find((m: any) => m.name === '유리').transparency)).toBe(50);
-  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '가로살'], mat: '목재', mats: 1 });
+  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '내부 측면 마감', '외부 측면 마감', '틈 채움 (실내 쪽)', '틈 채움 (실외 쪽)', '가로살'], mat: '목재', mats: 1 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/family-project.png' });
 
@@ -184,4 +185,78 @@ test('패밀리 창: 본떠 만들고, 파일로 저장해 새 프로젝트에�
   expect(await app(page, (o) => { const q = o.store.query(); return q.familyTypes(q.families('door')[1].id).map((x: any) => x.values.H); })).toContain(2300);
   await load('{"format":"다른 것"}');
   await expect(page.getByTestId('toast')).toContainText('패밀리 파일이 아닙니다');
+});
+
+test('인플레이스로 만든 벽에 직접 뚫은 자리: 그 가운데에 창이 놓이고, 옆에서도 놓인다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await app(page, (o) => {
+    const q = o.store.query();
+    const box = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const r = o.executor.execute({ command: 'inPlace.create', args: { levelId: q.levels()[0].id, name: '손으로 만든 벽', forms: [{ profile: box(1000, -3300, 7000, -3000), start: 0, end: 3000 }, { void: true, profile: box(3000, -3400, 4260, -2900), start: 870, end: 2430 }] } });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+  });
+  await page.getByTestId('browser-view-레벨 1').click();
+  await press(page, 'zf');
+  await page.waitForTimeout(1500);
+  await press(page, 'wn');
+  await page.mouse.move(...(await at(page, 3300, -3100)));
+  await page.mouse.click(...(await at(page, 3300, -3100)));
+  await page.mouse.click(...(await at(page, 5600, -3080)));
+  await page.keyboard.press('Escape');
+  const list = await openings(page);
+  expect(list).toHaveLength(2);
+  expect(list[0]!.at[0]).toBeCloseTo(3630, 0);
+  expect(list[0]!.at[1]).toBeCloseTo(-3150, 0);
+  expect(list[0]!.recipe.free.thickness).toBeCloseTo(300, 1);
+  expect(Math.abs(list[0]!.recipe.free.angle)).toBeCloseTo(90, 3);
+  expect(list[1]!.at[1]).toBeCloseTo(-3150, 0);
+  // 속성창에서 두께를 고친다
+  await app(page, (o, id) => o.app.setSelection([id]), list[0]!.id);
+  await field(page, 'prop-free-thickness', '320');
+  expect((await openings(page))[0]!.recipe.free.thickness).toBe(320);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+
+  // 3D에서 면을 눌러도 놓인다. 보는 쪽이 실외
+  await page.getByTestId('browser-view-3D 뷰').click();
+  await page.waitForTimeout(1000);
+  await press(page, 'wn');
+  await page.mouse.click(...(await at(page, 2000, -3300, 1500)));
+  await page.keyboard.press('Escape');
+  const more = await openings(page);
+  expect(more).toHaveLength(2);
+  expect(more[1]!.at[1]).toBeCloseTo(-3150, 0);
+  expect(more[1]!.recipe.free.angle).toBeCloseTo(-90 + 360, 3);
+  await page.waitForTimeout(1200);
+  await page.screenshot({ path: 'test-results/family-free.png' });
+});
+
+test('패밀리 편집기: 예전 패밀리의 보이드를 구조·내부·외부로 나누고 여유를 고친다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await app(page, (o) => {
+    const q = o.store.query();
+    const f = q.families().find((x: any) => x.name === '고정창');
+    const { kind, voids, ...rest } = f;
+    const gone = ['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'seam'];
+    const family = { ...rest, params: rest.params.filter((p: any) => !gone.includes(p.key)), forms: rest.forms.slice(0, 2) };
+    const types = q.familyTypes(f.id).map((x: any) => ({ id: x.id, name: x.name, values: x.values }));
+    for (const c of [{ command: 'family.save', args: { family, types } }, { command: 'opening.place', args: { hostId: q.all('element')[3].id, typeId: types[0].id, at: [4000, 0] } }]) {
+      const r = o.executor.execute(c);
+      if (!r.ok) throw new Error(JSON.stringify(r));
+    }
+  });
+  const before = await wallVolume(page);
+  await app(page, (o) => { const q = o.store.query(); o.app.setSelection([q.all('element').find((e: any) => e.recipe.kind === 'family').id]); });
+  await page.getByTestId('opening-edit-family').click();
+  await page.getByTestId('fe-voids-split').click();
+  await expect(page.getByTestId('fe-void-structure-0')).toHaveValue('-W/2 - gapCore');
+  await field(page, 'fe-v-gapCore', '40');
+  await field(page, 'fe-void-structure-3', 'H + gapCore + 10');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: 'test-results/family-voids.png' });
+  await page.getByTestId('fe-finish').click();
+  await expect(page.getByTestId('family-editor')).toBeHidden();
+  expect(await wallVolume(page)).toBeLessThan(before - 0.01);
+  const f = await app(page, (o) => { const x = o.store.query().families().find((y: any) => y.name === '고정창'); return { voids: x.voids.length, top: x.voids[0].rect[3], forms: x.forms.length }; });
+  expect(f).toEqual({ voids: 3, top: 'H + gapCore + 10', forms: 6 });
 });

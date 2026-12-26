@@ -1,16 +1,18 @@
 // 문·창 놓기: 벽 위에 마우스를 올리면 그 자리에 미리 보이고, 클릭하면 놓는다. Space로 좌우·안팎을 돌려 가며 뒤집는다.
 import type * as THREE from 'three';
 import { t } from '../../i18n';
-import { buildFamily, FamilyError, hostFrame, onLine, pointOnLine, type FamilyShape, type HostFrame } from '../../model/family';
+import { buildFamily, FamilyError, freeFrame, hostFrame, isFamily, onLine, pointOnLine, type FamilyShape, type HostFrame } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
-import type { FamilyCategory, Point2 } from '../../model/types';
+import type { ElementType, Family, FamilyCategory, Point2 } from '../../model/types';
+import { isPlate } from '../../model/floor';
 import { isWall, wallHeight, wallPlan, type WallElement } from '../../model/wall';
 import { fmtS } from '../format';
 import type { LabelSpec } from '../overlays';
 import type { Viewport } from '../viewport';
 import { currentOpeningType, type OpeningSettings } from './openingPanel';
+import { freeSpotInPlan, freeSpotOnFace, type FreeSpot } from './freeWall';
 import { shapeSegments } from './shapeLines';
 
 export interface OpeningHost {
@@ -24,7 +26,7 @@ export interface OpeningHost {
   settings: OpeningSettings;
   labels(specs: readonly LabelSpec[]): void;
   ghost(segments: readonly Float32Array[]): void;
-  place(args: { hostId: GlobalId; typeId: GlobalId; at: Point2; sill: number; levelId: GlobalId; faceFlipped: boolean; handFlipped: boolean }): boolean;
+  place(args: { hostId?: GlobalId; free?: { angle: number; thickness: number }; typeId: GlobalId; at: Point2; sill: number; levelId: GlobalId; faceFlipped: boolean; handFlipped: boolean }): boolean;
   toast(msg: string): void;
   done(): void;
   changed(): void;
@@ -34,7 +36,9 @@ export interface OpeningHost {
 const NEAR_PX = 14;
 
 interface Spot {
-  readonly wall: WallElement;
+  /** 벽 요소가 아닌 솔리드에 놓으면 free */
+  readonly wall: WallElement | null;
+  readonly free?: { angle: number; thickness: number };
   readonly typeId: GlobalId;
   readonly frame: HostFrame;
   readonly shape: FamilyShape;
@@ -87,7 +91,7 @@ export class OpeningTool {
     const s = this.spot;
     if (!s) return this.host.toast(this.problem ?? t('msg.opening.noWall'));
     const { faceFlipped, handFlipped, sill } = this.host.settings;
-    this.host.place({ hostId: s.wall.id, typeId: s.typeId, at: [...s.frame.origin], sill: sill[this.op], levelId: s.levelId, faceFlipped, handFlipped });
+    this.host.place({ ...(s.wall ? { hostId: s.wall.id } : { free: s.free! }), typeId: s.typeId, at: [...s.frame.origin], sill: sill[this.op], levelId: s.levelId, faceFlipped, handFlipped });
     this.update();
   }
 
@@ -139,8 +143,45 @@ export class OpeningTool {
     const s = this.last && this.find(this.last);
     this.spot = s || null;
     this.host.ghost(s ? [shapeSegments(s.shape, s.z)] : []);
-    this.host.labels(s ? gapLabels(s.frame, s.wall, s.shape.width, s.z) : []);
+    this.host.labels(s?.wall ? gapLabels(s.frame, s.wall, s.shape.width, s.z) : []);
     this.host.changed();
+  }
+
+  /** 벽 요소가 아닌 솔리드(인플레이스 벽 등) 위, 또는 거기 직접 뚫어 둔 자리 */
+  private findFree(ev: PointerEvent, type: ElementType, family: Family): Spot | null {
+    const { vp, settings } = this.host;
+    const q = this.host.query();
+    const solid = (m: THREE.Object3D) => {
+      const el = q.get(m.userData.id as GlobalId, 'element');
+      return !!el && !isWall(el) && !isPlate(el) && !isFamily(el);
+    };
+    const meshes = this.host.meshes().filter(solid);
+    if (!meshes.length) return null;
+    const sill = settings.sill[this.op];
+    let level = q.get(this.host.levelId() ?? '', 'level');
+    let spot: FreeSpot | null;
+    if (Math.abs(Math.sin(vp.view.phi)) >= 0.98) {
+      const z = (level?.elevation ?? 0) + sill + 10;
+      const p = vp.planePoint(ev, z);
+      spot = p && freeSpotInPlan([p.x, p.y, z], meshes);
+    } else {
+      const hit = vp.intersect(ev, this.host.meshes());
+      if (!hit || !solid(hit.object)) return null;
+      level ??= q.levelOf(hit.object.userData.id as GlobalId);
+      spot = freeSpotOnFace(hit, vp.ray(ev).origin, meshes);
+    }
+    level ??= q.levels()[0];
+    if (!spot || !level) return null;
+    const free = { angle: Math.round(((Math.atan2(spot.y[1], spot.y[0]) * 180) / Math.PI) * 1e6) / 1e6, thickness: Math.round(spot.thickness * 100) / 100 };
+    const recipe = { at: spot.at, free, ...(settings.faceFlipped ? { faceFlipped: true as const } : {}), ...(settings.handFlipped ? { handFlipped: true as const } : {}) };
+    try {
+      const frame = freeFrame(recipe);
+      return { wall: null, free, typeId: type.id, frame, shape: buildFamily(family, type.values ?? {}, recipe, frame), levelId: level.id, z: level.elevation + sill };
+    } catch (e) {
+      if (!(e instanceof FamilyError)) throw e;
+      this.problem = e.message;
+      return null;
+    }
   }
 
   private find(ev: PointerEvent): Spot | null {
@@ -149,7 +190,8 @@ export class OpeningTool {
     const type = currentOpeningType(settings, this.op, q);
     const family = type?.family && q.get(type.family, 'family');
     const on = this.wallAt(ev);
-    if (!type || !family || !on) return null;
+    if (!type || !family) return null;
+    if (!on) return this.findFree(ev, type, family);
     const line = wallPlan(on.wall, q, registry).line;
     const raw = onLine(line, on.at);
     const recipe = { ...(settings.handFlipped ? { handFlipped: true as const } : {}) };

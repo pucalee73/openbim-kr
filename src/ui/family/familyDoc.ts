@@ -41,5 +41,5 @@ export function previewDoc(q: ModelQuery, typeId: GlobalId, wallTypeId: GlobalId
 /** 지금 상태 그대로의 family.save 인자 (편집기 안에서 고칠 때) */
 export const draftArgs = (q: ModelQuery, familyId: GlobalId): FamilySaveArgs => {
   const { kind: _k, ...f } = q.get(familyId, 'family')!;
-  return { family: { ...f, params: [...f.params], forms: [...f.forms], ...(f.symbol ? { symbol: [...f.symbol] } : {}) }, types: q.familyTypes(familyId).map((x) => ({ id: x.id, name: x.name, values: x.values ?? {} })) };
+  return { family: { ...f, params: [...f.params], forms: [...f.forms], ...(f.voids ? { voids: [...f.voids] } : {}), ...(f.symbol ? { symbol: [...f.symbol] } : {}) }, types: q.familyTypes(familyId).map((x) => ({ id: x.id, name: x.name, values: x.values ?? {} })) };
 };

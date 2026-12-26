@@ -232,7 +232,7 @@ export class FloorJoins {
     if (!s || !cuts.length) return s;
     const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
     let list: Solid[] = s.solids.map((x) => lifted(x, base));
-    for (const c of cuts) list = list.flatMap((x) => carve(x, [c.region], c.z0, c.z1));
+    for (const c of cuts) list = list.flatMap((x) => carve(x, [c.cuts[x.part].region], c.cuts[x.part].z0, c.cuts[x.part].z1));
     return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
   }
 

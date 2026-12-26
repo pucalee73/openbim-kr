@@ -7,7 +7,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import type { ParameterRegistry } from '../model/parameters';
 import type { Transaction } from '../model/store';
-import { FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type FamilyValues, type ParamValue, type Point2 } from '../model/types';
+import { FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
 import { roundInput } from '../model/units';
 import { isWall, typeLayers, wallPlan, type WallElement } from '../model/wall';
 import { WallJoins } from '../model/wallJoin';
@@ -52,6 +52,7 @@ const familySchema: JsonSchema = {
         additionalProperties: false,
       },
     },
+    voids: { type: 'array', maxItems: 3, items: { type: 'object', properties: { part: { enum: ['structure', 'interior', 'exterior'] }, rect: { type: 'array', items: expr, minItems: 4, maxItems: 4 } }, required: ['part', 'rect'], additionalProperties: false } },
     symbol: { type: 'array', items: { type: 'object', properties: { a: exprPoint, b: exprPoint, mid: exprPoint, when: { type: 'string' } }, required: ['a', 'b'], additionalProperties: false } },
   },
   required: ['name', 'category', 'params', 'forms'],
@@ -67,6 +68,7 @@ export interface FamilyInput {
   category: Family['category'];
   params: readonly FamilyParam[];
   forms: readonly (Omit<FamilyForm, 'id'> & { id?: GlobalId })[];
+  voids?: readonly FamilyVoid[];
   symbol?: readonly FamilyLine[];
 }
 export interface FamilySaveArgs {
@@ -81,6 +83,7 @@ export interface FamilySaveArgs {
 const roundE = <T extends number | string>(e: T): T => (typeof e === 'number' ? (roundInput(e) as T) : (e.trim() as T));
 const roundP = (p: readonly [number | string, number | string]) => [roundE(p[0]), roundE(p[1])] as const;
 const roundRing = (r: FamilyRing): FamilyRing => ('rect' in r ? { rect: r.rect.map((e) => roundE(e)) as unknown as [number, number, number, number] } : { points: r.points.map(roundP) });
+const roundVoid = (v: FamilyVoid): FamilyVoid => ({ part: v.part, rect: v.rect.map((e) => roundE(e)) as unknown as FamilyVoid['rect'] });
 const roundValues = (f: Pick<Family, 'params'>, v: FamilyValues): FamilyValues =>
   Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'number' && f.params.find((p) => p.key === k)?.dataType === 'length' ? roundInput(x) : x]));
 
@@ -110,7 +113,7 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
     '문·창 패밀리와 그 유형들을 한 번에 저장한다. family.id가 있으면 그 패밀리를 통째로 바꾸고(놓은 문·창이 따라 바뀐다), 없으면 새로 만든다. 패밀리 편집기의 [완료]와 패밀리 파일 불러오기가 쓴다. '
     + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material·finish(마감색 id, null = 재료의 기본색), scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
     + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
-    + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
+    + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. voids는 벽의 구조(structure)·내부마감(interior)·외부마감(exterior)을 따로 뚫는 크기 {part, rect:[왼쪽,아래,오른쪽,위]}이고, 없는 것은 W × H로 뚫는다. jointIn·jointOut은 안팎 측면 마감이 만날 수 있는 범위, hasCore는 구조가 있는 벽인가. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
     + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. finishes(마감색)도 같다. updateMaterials가 true면 id가 같은 재료와 마감색의 내용도 바꾼다.',
   argsSchema: {
     type: 'object',
@@ -182,7 +185,7 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
     });
     const symbol = (input.symbol ?? []).map((l): FamilyLine => ({ a: roundP(l.a), b: roundP(l.b), ...(l.mid ? { mid: roundP(l.mid) } : {}), ...(l.when?.trim() ? { when: l.when.trim() } : {}) }));
     const sourceId = input.sourceId ?? old?.sourceId;
-    const family: Family = { kind: 'family', id: old?.id ?? newId(), name: input.name.trim(), category: input.category, ...(sourceId ? { sourceId } : {}), params, forms, ...(symbol.length ? { symbol } : {}) };
+    const family: Family = { kind: 'family', id: old?.id ?? newId(), name: input.name.trim(), category: input.category, ...(sourceId ? { sourceId } : {}), params, forms, ...(input.voids?.length ? { voids: input.voids.map(roundVoid) } : {}), ...(symbol.length ? { symbol } : {}) };
     const bad = familyProblem(family);
     if (bad) throw new CommandError('family.invalid', bad);
     if (q.families(family.category).some((f) => f.id !== family.id && f.name === family.name)) throw new CommandError('family.nameTaken', `같은 이름의 패밀리가 있음: ${family.name}`);
@@ -303,8 +306,18 @@ function hostOf(q: ModelQuery, registry: ParameterRegistry, id: GlobalId): WallE
   return pieces.find(solid) ?? wall;
 }
 
+/** 벽 요소가 없는 곳의 자리: angle = 실외 쪽의 방향(도), thickness = 벽 두께 */
+export interface FreeWall {
+  angle: number;
+  thickness: number;
+}
+const freeWall: JsonSchema = { type: 'object', properties: { angle: num, thickness: { type: 'number', minimum: 1 } }, required: ['angle', 'thickness'], additionalProperties: false };
+const roundFree = (f: FreeWall): FreeWall => ({ angle: ((f.angle % 360) + 360) % 360, thickness: roundInput(f.thickness) });
+
 export interface OpeningPlaceArgs {
-  hostId: GlobalId;
+  /** 붙을 벽. 없으면 free와 levelId가 있어야 한다 */
+  hostId?: GlobalId;
+  free?: FreeWall;
   typeId: GlobalId;
   at: Point2;
   /** 레벨에서 문·창 아래까지 (기본 창 900, 문 0) */
@@ -321,28 +334,30 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
   name: 'opening.place',
   termKey: 'command.opening.place',
   description:
-    '벽(hostId)에 문이나 창을 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다.',
+    '벽(hostId)에 문이나 창을 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다. '
+    + '벽 요소가 없는 곳(모델 인플레이스로 만든 벽에 직접 뚫은 자리 등)에는 hostId 대신 free { angle 실외 쪽의 방향(도, +X에서 반시계), thickness 벽 두께 }와 levelId를 준다. 이때 at은 두께의 가운데이고 아무것도 뚫지 않는다.',
   argsSchema: {
     type: 'object',
-    properties: { hostId: globalId, typeId: globalId, at: point2, sill: num, levelId: globalId, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values, name: nonBlank },
-    required: ['hostId', 'typeId', 'at'],
+    properties: { hostId: globalId, free: freeWall, typeId: globalId, at: point2, sill: num, levelId: globalId, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values, name: nonBlank },
+    required: ['typeId', 'at'],
     additionalProperties: false,
   },
   run(args, { tx, registry, newId }) {
     const { type, family } = familyTypeOf(tx, args.typeId);
     const q = tx.query();
-    const wall = hostOf(q, registry, args.hostId);
-    const levelId = args.levelId ?? q.levelOf(wall.id)?.id;
+    if (!args.hostId === !args.free) throw new CommandError('opening.where', 'hostId(붙을 벽)와 free(벽 요소가 없는 자리) 가운데 하나를 주어야 함');
+    const wall = args.hostId ? hostOf(q, registry, args.hostId) : null;
+    const levelId = args.levelId ?? (wall ? q.levelOf(wall.id)?.id : undefined);
     if (!levelId || !tx.get(levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${levelId}`);
     const v = roundValues(family, args.values ?? {});
     checkValues(family, v, 'instance');
     const sill = roundInput(args.sill ?? DEFAULT_SILL[family.category]);
     const el: Element = {
       kind: 'element', ifcClass: CLASS_OF[family.category], id: newId(), name: args.name?.trim() ?? t(`element.${family.category}`),
-      recipe: { kind: 'family', at: onWall(wall, q, registry, args.at), ...(args.faceFlipped ? { faceFlipped: true as const } : {}), ...(args.handFlipped ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at) : roundAt(args.at), ...(wall ? {} : { free: roundFree(args.free!) }), ...(args.faceFlipped ? { faceFlipped: true as const } : {}), ...(args.handFlipped ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
       params: sill ? { baseOffset: sill } : {},
     };
-    tx.add(el, relation('contains', levelId, el.id, newId), relation('definesByType', type.id, el.id, newId), relation('hosts', wall.id, el.id, newId));
+    tx.add(el, relation('contains', levelId, el.id, newId), relation('definesByType', type.id, el.id, newId), ...(wall ? [relation('hosts', wall.id, el.id, newId)] : []));
     return { elementId: el.id };
   },
 });
@@ -351,6 +366,8 @@ export interface OpeningEditArgs {
   elementId: GlobalId;
   at?: Point2;
   hostId?: GlobalId;
+  /** 벽에서 떼어 벽 요소가 없는 자리로, 또는 그 자리의 방향과 두께 */
+  free?: FreeWall;
   sill?: number;
   faceFlipped?: boolean;
   handFlipped?: boolean;
@@ -360,10 +377,10 @@ export interface OpeningEditArgs {
 export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId }>({
   name: 'opening.edit',
   termKey: 'command.opening.edit',
-  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
+  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId, 또는 벽 없이 free), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
   argsSchema: {
     type: 'object',
-    properties: { elementId: globalId, at: point2, hostId: globalId, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values },
+    properties: { elementId: globalId, at: point2, hostId: globalId, free: freeWall, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values },
     required: ['elementId'],
     minProperties: 2,
     additionalProperties: false,
@@ -373,11 +390,14 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     if (!isFamily(el)) throw new CommandError('opening.notOpening', `문·창이 아님: ${args.elementId}`);
     const q = tx.query();
     const family = familyTypeOf(tx, q.typeOf(el.id)!.id).family;
-    const link = q.all('relation').find((r) => r.relType === 'hosts' && r.related === el.id)!;
-    const wall = hostOf(q, registry, args.hostId ?? link.relating);
-    if (wall.id !== link.relating) {
-      tx.remove(link.id);
-      tx.add(relation('hosts', wall.id, el.id, newId));
+    const link = q.all('relation').find((r) => r.relType === 'hosts' && r.related === el.id);
+    if (args.hostId && args.free) throw new CommandError('opening.where', 'hostId와 free는 함께 쓰지 않음');
+    const hostId = args.hostId ?? (args.free ? undefined : link?.relating);
+    const wall = hostId ? hostOf(q, registry, hostId) : null;
+    const free = wall ? undefined : args.free ? roundFree(args.free) : el.recipe.free;
+    if (wall?.id !== link?.relating) {
+      if (link) tx.remove(link.id);
+      if (wall) tx.add(relation('hosts', wall.id, el.id, newId));
     }
     const { faceFlipped: f0, handFlipped: h0, values: v0, at: at0 } = el.recipe;
     const [face, hand] = [args.faceFlipped ?? f0, args.handFlipped ?? h0];
@@ -387,7 +407,7 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     const sill = args.sill === undefined ? baseOffset : roundInput(args.sill);
     tx.put({
       ...el,
-      recipe: { kind: 'family', at: onWall(wall, q, registry, args.at ?? at0), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at ?? at0) : roundAt(args.at ?? at0), ...(free ? { free } : {}), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
       params: sill ? { ...params, baseOffset: sill } : params,
     });
     return { elementId: el.id };

@@ -215,7 +215,9 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (!q.typeOf(el.id)?.layers) err('ceiling.type', '천장 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
     } else if (el.recipe?.kind === 'family') {
-      if (q.relatingOf('hosts', el.id).length !== 1) err('family.host', '문·창은 벽 하나에 붙어 있어야 함', el.id);
+      const free = el.recipe.free;
+      if (q.relatingOf('hosts', el.id).length !== (free ? 0 : 1)) err('family.host', '문·창은 벽 하나에 붙거나, 벽 없이 자리를 정해야 함', el.id);
+      if (free && !(Number.isFinite(free.angle) && free.thickness >= 1)) err('family.free', '벽 두께는 1 mm 이상이어야 함', el.id);
     } else checkRecipe(el, err);
   }
   const familyNames = new Set<string>();
@@ -281,7 +283,7 @@ function checkOpening(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   try {
     const { width } = all.build(el);
     const { s, length } = all.frame(el)!;
-    if (s - width / 2 < -0.02 || s + width / 2 > length + 0.02) err('opening.outside', `${el.name}(폭 ${width})이 벽의 끝을 벗어남`, el.id);
+    if (!el.recipe.free && (s - width / 2 < -0.02 || s + width / 2 > length + 0.02)) err('opening.outside', `${el.name}(폭 ${width})이 벽의 끝을 벗어남`, el.id);
   } catch (e) {
     if (!(e instanceof FamilyError)) throw e;
     err('family.build', `${f.name} - ${e.message}`, el.id);
