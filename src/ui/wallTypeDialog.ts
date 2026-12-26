@@ -30,10 +30,12 @@ interface Draft {
   thickness: number;
   part: PartRole;
   gap: boolean;
+  /** 바닥: 경사를 이 레이어의 두께로 */
+  variable: boolean;
 }
 
 export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void {
-  const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, thickness: l.thickness, part: l.part, gap: !!l.gap }));
+  const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, thickness: l.thickness, part: l.part, gap: !!l.gap, variable: !!l.variable }));
   const pre = host.floor ? 'floorType' : 'wallType';
   let asNew = false;
   const name = h('input', { value: host.type.name, 'data-testid': 'wt-name' });
@@ -70,7 +72,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   };
   const draw = () => {
     list.replaceChildren(
-      h('div', { class: 'wt-row head' }, ...(['part', 'material', 'thickness', 'gap'] as const).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
+      h('div', { class: 'wt-row head' }, ...(host.floor ? (['part', 'material', 'thickness', 'gap', 'variable'] as const) : (['part', 'material', 'thickness', 'gap'] as const)).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
       h('div', { class: 'wt-side', text: t(`${pre}.outside`) }),
       ...rows.map((r, i) => {
         const q = host.query();
@@ -82,9 +84,12 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
         pt.addEventListener('change', () => ((r.part = pt.value as PartRole), draw())); // 자동 재료가 따라 바뀐다
         const gp = h('input', { type: 'checkbox', title: t('wallType.gap.title'), 'data-testid': `wt-gap-${i}` });
         gp.checked = r.gap;
-        gp.addEventListener('change', () => ((r.gap = gp.checked), status()));
+        gp.addEventListener('change', () => ((r.gap = gp.checked), r.gap && (r.variable = false), draw()));
+        const vr = h('input', { type: 'checkbox', title: t('floorType.variable.title'), 'data-testid': `wt-variable-${i}`, disabled: r.gap });
+        vr.checked = r.variable;
+        vr.addEventListener('change', () => (rows.forEach((x) => (x.variable = x === r && vr.checked)), draw())); // 하나만
         const swap = (k: number) => () => void ([rows[i], rows[k]] = [rows[k]!, rows[i]!]);
-        return h('div', { class: 'wt-row' }, pt, mt, th, gp,
+        return h('div', { class: 'wt-row' }, pt, mt, th, gp, ...(host.floor ? [vr] : []),
           ibtn('↑', t(`${pre}.up`), `wt-up-${i}`, swap(i - 1), i === 0),
           ibtn('↓', t(`${pre}.down`), `wt-down-${i}`, swap(i + 1), i === rows.length - 1),
           ibtn('×', t('wallType.removeLayer'), `wt-remove-${i}`, () => rows.splice(i, 1), rows.length === 1));
@@ -98,7 +103,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     b.addEventListener('click', run);
     return b;
   };
-  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ material: null, thickness: 10, part: rows.at(-1)?.part ?? 'interior', gap: false }), draw()));
+  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ material: null, thickness: 10, part: rows.at(-1)?.part ?? 'interior', gap: false, variable: false }), draw()));
   const mats = pbtn(t('wallType.materials'), 'wt-materials', () => {
     covered = true;
     host.materials(() => {
@@ -121,12 +126,12 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   del.title = host.used ? tf(`${pre}.inUse`, { n: host.used }) : '';
   const ok = pbtn(t('wallType.ok'), 'wt-ok', () => {
     if (problem()) return;
-    const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), thickness: r.thickness, part: r.part, ...(r.gap ? { gap: true } : {}) }));
+    const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), thickness: r.thickness, part: r.part, ...(r.gap ? { gap: true } : {}), ...(r.variable ? { variable: true } : {}) }));
     if (host.save(name.value.trim(), layers, asNew)) close();
   }, 'pbtn primary');
   name.addEventListener('input', status);
   const el = h('div', { class: 'dlg show', 'data-testid': 'wall-type-dialog' },
-    h('div', { class: 'box wt' },
+    h('div', { class: host.floor ? 'box wt floor' : 'box wt' },
       h('header', { text: t(`${pre}.title`) }),
       h('div', { class: 'row' }, h('label', { text: t('props.name') }), name),
       list,

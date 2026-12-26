@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 8;
+export const MODEL_VERSION = 9;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -101,6 +101,8 @@ export interface WallLayer {
   readonly thickness: number;
   readonly part: PartRole;
   readonly gap?: true;
+  /** 바닥 유형만, 많아야 하나: 경사를 이 레이어의 두께로 받는다 (아래 레이어는 평평하게) */
+  readonly variable?: true;
 }
 
 /** 벽의 위치선: 시작 → 끝. mid가 있으면 그 점을 지나는 호 */
@@ -120,6 +122,23 @@ export interface WallRecipe {
 export interface FloorRecipe {
   readonly kind: 'floor';
   readonly profile: Profile;
+  /** 경사 화살표: 바닥 전체가 한 방향으로 기운다. 높이 점과 함께 쓰지 않는다 */
+  readonly slope?: FloorSlope;
+  /** 높이 점. 없는 꼭짓점은 높이 0 */
+  readonly points?: readonly FloorPoint[];
+  /** 접는 선: 높이 점 번호 두 개씩 */
+  readonly folds?: readonly (readonly [number, number])[];
+}
+/** 두 점과 그 자리의 높이 (평평할 때의 윗면에서 mm) */
+export interface FloorSlope {
+  readonly a: Point2;
+  readonly b: Point2;
+  readonly za: number;
+  readonly zb: number;
+}
+export interface FloorPoint {
+  readonly at: Point2;
+  readonly z: number;
 }
 
 export interface ExtrusionRecipe {

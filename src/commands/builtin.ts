@@ -7,12 +7,13 @@ import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, t
 import { materialUse } from '../model/materials';
 import { isFloor, isLayered } from '../model/floor';
 import { ModelQuery } from '../model/query';
+import { transformShape, withProfile } from '../model/floorShape';
 import { movedFloors } from '../model/floorJoin';
 import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
-import type { Element, Entity, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Material, WallLayer, WallLine } from '../model/types';
+import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -409,7 +410,7 @@ const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueIte
 function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
-  if (r.kind === 'floor') return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
+  if (r.kind === 'floor') return { ...el, recipe: transformShape(r, transformProfile(r.profile, T), T) };
   if (r.kind === 'wall') {
     const { a, b, mid } = r.line;
     const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
@@ -488,7 +489,7 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
         tx.put({ ...now, recipe: { kind: 'wall', line: follow.lines.get(el.id) ?? el.recipe.line } });
       }
       for (const [id, line] of follow.lines) if (!args.ids.includes(id)) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'wall', line } });
-      for (const [id, profile] of movedFloors(before, tx.query(), registry, new Set(args.ids))) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'floor', profile } });
+      for (const [id, recipe] of movedFloors(before, tx.query(), registry, new Set(args.ids))) tx.put({ ...tx.get(id, 'element')!, recipe });
     }
     return { elementIds: args.ids };
   },
@@ -1127,7 +1128,7 @@ const wallLine: JsonSchema = { type: 'object', properties: { a: point2, b: point
 const wallLayers: JsonSchema = {
   type: 'array',
   minItems: 1,
-  items: { type: 'object', properties: { material: globalId, thickness: positiveLength, part, gap: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
+  items: { type: 'object', properties: { material: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
 };
 const locationLine: JsonSchema = { enum: WALL_LOCATIONS };
 
@@ -1358,7 +1359,52 @@ export const floorEdit = defineCommand<{ elementId: GlobalId; profile?: Point2[]
     if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
     const { baseOffset: old, ...params } = el.params;
     const z = args.baseOffset === undefined ? old : roundInput(args.baseOffset);
-    tx.put({ ...el, recipe: args.profile ? { kind: 'floor', profile: editedProfile(el.recipe.profile, args) } : el.recipe, params: z ? { ...params, baseOffset: z } : params });
+    tx.put({ ...el, recipe: args.profile ? withProfile(el.recipe, editedProfile(el.recipe.profile, args)) : el.recipe, params: z ? { ...params, baseOffset: z } : params });
+    return { elementId: el.id };
+  },
+});
+
+export const floorSetSlope = defineCommand<{ elementId: GlobalId; slope: FloorSlope | null }, { elementId: GlobalId }>({
+  name: 'floor.setSlope',
+  termKey: 'command.floor.setSlope',
+  description:
+    '바닥 전체를 한 방향으로 기울인다(경사 화살표). a → b 두 점과 그 자리의 높이 za·zb(평평할 때의 윗면에서 mm). 1/100로 내려가면 zb = za - 길이/100. 두 점 밖으로도 같은 기울기로 이어진다. null이면 평평하게. 높이 점이 있던 바닥은 높이 점이 없어진다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, slope: { anyOf: [{ type: 'object', properties: { a: point2, b: point2, za: { type: 'number' }, zb: { type: 'number' } }, required: ['a', 'b', 'za', 'zb'], additionalProperties: false }, { type: 'null' }] } },
+    required: ['elementId', 'slope'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
+    const xy = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
+    const s = args.slope;
+    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(s ? { slope: { a: xy(s.a), b: xy(s.b), za: roundInput(s.za), zb: roundInput(s.zb) } } : {}) } });
+    return { elementId: el.id };
+  },
+});
+
+export const floorSetPoints = defineCommand<{ elementId: GlobalId; points: FloorPoint[]; folds?: [number, number][] }, { elementId: GlobalId }>({
+  name: 'floor.setPoints',
+  termKey: 'command.floor.setPoints',
+  description:
+    '바닥 윗면을 높이 점으로 빚는다(전체를 새로 넣음, []면 평평하게). points는 { at: [x, y], z } — 바닥 안이나 경계 위의 점과 높이(평평할 때의 윗면에서 mm). 넣지 않은 꼭짓점은 높이 0. 점과 점 사이는 삼각형 평면들로 잇는다. folds는 꼭 접혀야 하는 선([점 번호, 점 번호], 0부터)이고 서로 엇갈리면 안 된다. 예: 화장실 바닥 배수구 = 가운데 점 하나를 z -30으로. 경사 화살표가 있던 바닥은 화살표가 없어진다.',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      elementId: globalId,
+      points: { type: 'array', items: { type: 'object', properties: { at: point2, z: { type: 'number' } }, required: ['at', 'z'], additionalProperties: false } },
+      folds: { type: 'array', items: { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 2, maxItems: 2 } },
+    },
+    required: ['elementId', 'points'],
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
+    const points = args.points.map((p): FloorPoint => ({ at: [roundInput(p.at[0]), roundInput(p.at[1])], z: roundInput(p.z) }));
+    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(points.length ? { points } : {}), ...(args.folds?.length ? { folds: args.folds } : {}) } });
     return { elementId: el.id };
   },
 });
@@ -1381,7 +1427,7 @@ export const floorSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId },
 export const floorTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
   name: 'floorType.create',
   termKey: 'command.floorType.create',
-  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, gap }. 구조 레이어(part structure)가 슬라브다.',
+  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, gap, variable }. 구조 레이어(part structure)가 슬라브다. variable은 많아야 하나: 바닥에 경사를 주면 그 레이어의 두께로 받고 아래 레이어(슬라브)는 평평하게 둔다. 없으면 바닥 전체가 같은 두께로 기운다.',
   argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
   run(args, { tx, newId }) {
     floorNameFree(tx, args.name.trim());
@@ -1463,6 +1509,8 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   floorCreate,
   floorEdit,
   floorSetType,
+  floorSetSlope,
+  floorSetPoints,
   floorTypeCreate,
   floorTypeEdit,
   floorTypeDelete,

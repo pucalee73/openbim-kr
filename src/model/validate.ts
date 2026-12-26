@@ -6,7 +6,8 @@ import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
-import { isFloor } from './floor';
+import { isFloor, type FloorElement } from './floor';
+import { badFold, floorFacets, heightRange, isShaped, onFloor, SAME } from './floorShape';
 import { isWall, wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
@@ -182,6 +183,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (el.ifcClass !== 'IfcSlab') err('recipe.class', `바닥 레시피는 IfcSlab에만: ${el.ifcClass}`, el.id);
       if (!q.typeOf(el.id)?.layers) err('floor.type', '바닥 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
+      if (!issues.some((i) => i.severity === 'error')) checkShape(el as FloorElement, q, err);
     } else checkRecipe(el, err);
   }
   const wallTypeNames = new Set<string>();
@@ -204,6 +206,23 @@ export function hasErrors(issues: readonly Issue[]): boolean {
 
 type Err = (code: string, message: string, id?: string) => void;
 
+/** 바닥의 경사와 높이 점 */
+function checkShape(el: FloorElement, q: ModelQuery, err: Err) {
+  const { slope, points = [], folds, profile } = el.recipe;
+  if (slope) {
+    if (points.length || folds) return err('floor.both', '경사 화살표와 높이 점은 함께 쓰지 않음', el.id);
+    if (![...slope.a, ...slope.b, slope.za, slope.zb].every(Number.isFinite) || Math.hypot(slope.b[0] - slope.a[0], slope.b[1] - slope.a[1]) < 1) return err('floor.slope', '경사 화살표가 너무 짧음 (1 mm 미만)', el.id);
+  }
+  for (const [i, p] of points.entries()) {
+    if (![...p.at, p.z].every(Number.isFinite) || !onFloor(p.at, profile)) return err('floor.point', `높이 점 ${i + 1}이 바닥 밖에 있음`, el.id);
+    if (points.slice(0, i).some((x) => Math.hypot(x.at[0] - p.at[0], x.at[1] - p.at[1]) < SAME)) return err('floor.samePoint', `높이 점 ${i + 1}이 다른 점과 같은 자리`, el.id);
+  }
+  const fold = badFold(el.recipe);
+  if (fold) return err('floor.fold', fold, el.id);
+  const thin = q.typeOf(el.id)?.layers?.find((l) => l.variable);
+  if (thin && isShaped(el.recipe) && thin.thickness + heightRange(floorFacets(el.recipe))[0] < 0.1) err('floor.thin', '낮은 곳에서 두께가 변하는 레이어의 두께가 남지 않음', el.id);
+}
+
 /** 벽 유형: 레이어 하나 이상, 두께 > 0, 형상이 있는 레이어 하나 이상 */
 function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
   const ls = type.layers;
@@ -213,6 +232,8 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
     if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
     if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);
   });
+  const vary = ls.filter((l) => l.variable);
+  if (vary.length && (type.ifcClass !== 'IfcSlabType' || vary.length > 1 || vary[0]!.gap)) err('floorType.variable', '두께가 변하는 레이어는 바닥 유형에 하나만, 속이 찬 것으로', type.id);
   if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 만들 수 없음', type.id);
 }
 

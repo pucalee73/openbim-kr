@@ -47,8 +47,15 @@ export interface Sweep3DSolid extends SolidBase {
   readonly path: Path3D;
 }
 
+/** 아랫면·윗면이 기운 기둥 조각 (경사 바닥과 맞물린 벽). 커널 없이 prism.ts가 만든다 */
+export interface PrismSolid extends SolidBase {
+  readonly kind: 'prism';
+  readonly lo: readonly [number, number, number];
+  readonly hi: readonly [number, number, number];
+}
+
 /** 형상 하나 */
-export type SolidForm = ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
+export type SolidForm = PrismSolid | ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
 
 /** 솔리드 형상을 모두 합치고(union) 보이드를 모두 뺀다(difference) */
 export interface SolidJob {

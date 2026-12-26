@@ -1,13 +1,15 @@
 // 데이터 모델 → 임시 IFC 내보내기 입력. 작업 7에서 모델을 직접 읽는 내보내기로 교체한다.
 import type { ParameterRegistry } from '../model/parameters';
-import { elementMaterial, elementPart, elementParts, isExtrusionSolid, type PartJob } from '../model/forms';
+import { elementMaterial, elementPart, elementParts, isExtrusionSolid, simpleVolume, type PartJob } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
 import { arcInfo, profileArea, profileHoleLoops, profileToLoop, type Loop } from '../model/profile';
 import { isFloor, type FloorElement } from '../model/floor';
 import type { SolidForm } from '../geometry/kernel';
+import { FloorJoins } from '../model/floorJoin';
 import { WallJoins } from '../model/wallJoin';
-import type { Element, ModelDoc, Point2, WallLayer, WallLine } from '../model/types';
+import type { SlopePlane } from '../geometry/prism';
+import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
 import { t } from '../i18n';
 import { isWall, lineLength, lineOf, locationDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
@@ -55,7 +57,7 @@ const layerBodies = (el: Element, q: ModelQuery, registry: ParameterRegistry, ma
     forms: p.forms.map(map),
     material: p.material ? q.get(p.material, 'material')?.name : undefined,
     separate: true as const,
-    volume: p.forms.filter(isExtrusionSolid).reduce((n, f) => n + Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), 0),
+    volume: p.forms.reduce((n, f) => n + simpleVolume(f), 0),
   }));
 
 /** 바닥 → 레이어 솔리드들과 치수. 윗면이 자기 좌표계의 Z = 0 */
@@ -70,6 +72,7 @@ function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry
       perimeter: [profileToLoop(p), ...profileHoleLoops(p)].reduce((n, l) => n + loopLength(l), 0),
       gross: Math.abs(profileArea({ outer: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}) })),
       net: Math.abs(profileArea(p)),
+      grossVolume: FloorJoins.of(q, registry).grossVolume(el.id),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
     ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }),
@@ -95,8 +98,14 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
   const height = wallHeight(el, q, registry);
   // 구분·재료마다의 묶음과 접합은 화면과 같고, 도형만 벽 좌표계로
   const toLocal = (p: Point2): Point2 => [(p[0] - a[0]) * cx + (p[1] - a[1]) * cy, (p[1] - a[1]) * cx - (p[0] - a[0]) * cy];
+  const localProfile = (p: Profile): Profile => ({
+    outer: p.outer.map(toLocal),
+    ...(p.arcs ? { arcs: p.arcs.map((x) => ({ edge: x.edge, mid: toLocal(x.mid) })) } : {}),
+    ...(p.holes ? { holes: p.holes.map((h) => ({ outer: h.outer.map(toLocal) })) } : {}),
+  });
+  const localPlane = ([p, q, r]: SlopePlane): SlopePlane => [p * cx + q * cy, q * cx - p * cy, r + p * a[0] + q * a[1]];
   const localForm = (f: SolidForm): SolidForm =>
-    isExtrusionSolid(f) ? { ...f, profile: { outer: f.profile.outer.map(toLocal), ...(f.profile.arcs ? { arcs: f.profile.arcs.map((x) => ({ edge: x.edge, mid: toLocal(x.mid) })) } : {}), ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ outer: h.outer.map(toLocal) })) } : {}) } } : f;
+    isExtrusionSolid(f) ? { ...f, profile: localProfile(f.profile) } : f.kind === 'prism' ? { ...f, profile: localProfile(f.profile), lo: localPlane(f.lo), hi: localPlane(f.hi) } : f;
   const bodies = layerBodies(el, q, registry, localForm);
   const width = wallWidth(w.layers);
   const ref = locationDepth(w.layers, w.location);

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
 import type { GlobalId } from '../model/globalId';
-import { withoutSeams, withoutShared, withoutSplits } from '../geometry/seams';
+import { withoutPairs, withoutSeams, withoutShared, withoutSplits } from '../geometry/seams';
 import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
@@ -265,7 +265,7 @@ export class SectionBox {
     return [...byMaterial].map(([material, segs]) => {
       const mine = seams.filter((s) => s.material === material);
       const clean = mine.length ? withoutSeams(segs, mine, 'cut') : segs;
-      return { material, segs: splits.length ? withoutSplits(clean, splits) : clean };
+      return { material, segs: geo.userData.pieces ? withoutPairs(clean) : splits.length ? withoutSplits(clean, splits) : clean };
     });
   }
 

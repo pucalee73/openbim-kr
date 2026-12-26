@@ -22,6 +22,62 @@ export function regionOf(p: Profile): Region {
 }
 export const profileOf = (r: Region): Profile => ({ outer: [...r.outer], ...(r.holes.length ? { holes: r.holes.map((h) => ({ outer: [...h] })) } : {}) });
 
+type IntPath = { X: number; Y: number }[];
+/** 이 안으로 스치는 점과 변은 닿은 것으로 본다 (0.02 mm) */
+const NEAR = 20;
+
+/**
+ * 자기 자신에 스치듯 닿은 도형 고치기: 반올림 때문에 살짝 어긋난 점을 변 위에 꼭짓점으로 넣는다. 그런 자리가 없으면 null.
+ * 이 뒤에 합치기를 한 번 하면 닿은 자리에서 도형이 나뉘고 두께 없는 꼬리가 사라진다 (그대로 두면 IFC 뷰어가 면을 잘못 읽는다)
+ */
+function noded(rings: readonly IntPath[]): IntPath[] | null {
+  const all = rings.flat();
+  // 가까운 점은 먼저 나온 점으로
+  const cells = new Map<string, { X: number; Y: number }>();
+  let changed = false;
+  const snap = (p: { X: number; Y: number }) => {
+    const [cx, cy] = [Math.floor(p.X / NEAR), Math.floor(p.Y / NEAR)];
+    for (let i = -1; i < 2; i++) for (let j = -1; j < 2; j++) {
+      const q = cells.get(`${cx + i},${cy + j}`);
+      if (q && Math.hypot(q.X - p.X, q.Y - p.Y) < NEAR) {
+        changed = true;
+        return q;
+      }
+    }
+    cells.set(`${cx},${cy}`, p);
+    return p;
+  };
+  const snapped = rings.map((r) => r.map(snap));
+  const xs = [...new Set(snapped.flat())].sort((p, q) => p.X - q.X);
+  const first = (x: number) => {
+    let [lo, hi] = [0, xs.length];
+    while (lo < hi) {
+      const m = (lo + hi) >> 1;
+      if (xs[m]!.X < x) lo = m + 1;
+      else hi = m;
+    }
+    return lo;
+  };
+  const out = snapped.map((r) =>
+    r.flatMap((a, i) => {
+      const b = r[(i + 1) % r.length]!;
+      const [dx, dy] = [b.X - a.X, b.Y - a.Y];
+      const L = Math.hypot(dx, dy);
+      if (!L) return [];
+      const on: { t: number; p: { X: number; Y: number } }[] = [];
+      for (let k = first(Math.min(a.X, b.X) - NEAR); k < xs.length && xs[k]!.X <= Math.max(a.X, b.X) + NEAR; k++) {
+        const p = xs[k]!;
+        if (p === a || p === b || p.Y < Math.min(a.Y, b.Y) - NEAR || p.Y > Math.max(a.Y, b.Y) + NEAR) continue;
+        const t = ((p.X - a.X) * dx + (p.Y - a.Y) * dy) / L;
+        if (t > 0 && t < L && Math.abs((p.X - a.X) * dy - (p.Y - a.Y) * dx) / L < NEAR) on.push({ t, p });
+      }
+      if (on.length) changed = true;
+      return [a, ...on.sort((p, q) => p.t - q.t).map((x) => x.p)];
+    }),
+  );
+  return changed && all.length ? out.filter((r) => r.length > 2) : null;
+}
+
 function run(op: 'ctIntersection' | 'ctDifference' | 'ctUnion', a: readonly Region[], b: readonly Region[]): Region[] {
   const o = a[0]?.outer[0];
   if (!o) return [];
@@ -30,16 +86,24 @@ function run(op: 'ctIntersection' | 'ctDifference' | 'ctUnion', a: readonly Regi
     return ClipperLib.Clipper.Orientation(p) === ccw ? p : p.reverse();
   };
   const paths = (l: readonly Region[]) => l.flatMap((r) => [path(r.outer, true), ...r.holes.map((h) => path(h, false))]);
-  const c = new ClipperLib.Clipper(ClipperLib.Clipper.ioStrictlySimple);
-  c.AddPaths(paths(a), ClipperLib.PolyType.ptSubject, true);
-  c.AddPaths(paths(b), ClipperLib.PolyType.ptClip, true);
-  const tree = new ClipperLib.PolyTree();
   const nz = ClipperLib.PolyFillType.pftNonZero;
-  c.Execute(ClipperLib.ClipType[op], tree, nz, nz);
+  const solve = (kind: typeof op, x: IntPath[], y: IntPath[]) => {
+    const c = new ClipperLib.Clipper(ClipperLib.Clipper.ioStrictlySimple);
+    c.AddPaths(x, ClipperLib.PolyType.ptSubject, true);
+    if (y.length) c.AddPaths(y, ClipperLib.PolyType.ptClip, true);
+    const tree = new ClipperLib.PolyTree();
+    c.Execute(ClipperLib.ClipType[kind], tree, nz, nz);
+    return ClipperLib.JS.PolyTreeToExPolygons(tree);
+  };
+  const found = solve(op, paths(a), paths(b)).flatMap((e) => {
+    const rings = [e.outer, ...e.holes];
+    const fixed = noded(rings);
+    return fixed ? solve('ctUnion', fixed, []) : [e];
+  });
   const back = (p: { X: number; Y: number }[]): Point2[] => p.map((v) => [v.X / SCALE + o[0], v.Y / SCALE + o[1]]);
   // 반올림으로 생긴 실 같은 조각은 버린다
   const real = (r: readonly Point2[]) => r.length > 2 && Math.abs(ringArea(r)) > 1 && Math.abs(ringArea(r)) / around(r) > 0.02;
-  return ClipperLib.JS.PolyTreeToExPolygons(tree)
+  return found
     .map((e) => ({ outer: back(e.outer), holes: e.holes.map(back).filter(real) }))
     .filter((r) => real(r.outer));
 }

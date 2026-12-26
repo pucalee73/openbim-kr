@@ -13,7 +13,7 @@ import { createDefaultRegistry } from '../../src/model/parameters';
 import { loopToProfile } from '../../src/model/profile';
 import { ModelStore } from '../../src/model/store';
 
-it('두 층 집: 외벽(곡면 하나), 내벽, 칸막이, 바닥(계단 자리 구멍)', () => {
+it.each([['floor', false], ['floor-slope', true]] as const)('두 층 집: 외벽(곡면 하나), 내벽, 칸막이, 바닥(계단 자리 구멍) → %s', (file, shape) => {
   const registry = createDefaultRegistry();
   const store = new ModelStore(createEmptyModel({ projectName: '바닥 샘플' }), registry);
   const ex = new CommandExecutor(store, createDefaultCommands());
@@ -35,16 +35,24 @@ it('두 층 집: 외벽(곡면 하나), 내벽, 칸막이, 바닥(계단 자리 
   const base = { profile: o.outer, arcs: o.arcs };
   run('floor.create', { levelId: l1, typeId: bare, profiles: [base], baseOffset: 0 });
   run('floor.create', { levelId: l2, typeId: house, profiles: [{ ...base, holes: [{ profile: [[5000, 500], [6000, 500], [6000, 3000], [5000, 3000]] }] }] });
+  // 1층은 경사 화살표(고른 두께 → SweptSolid), 2층은 배수구처럼 내린 점 + 두께가 변하는 몰탈(→ Brep)
+  const [f1, f2] = store.query().all('element').filter((x) => x.recipe.kind === 'floor').map((x) => x.id);
+  if (shape) {
+    run('floor.setSlope', { elementId: f1, slope: { a: [0, 0], b: [8000, 0], za: 0, zb: -80 } });
+    run('floorType.edit', { typeId: house, layers: types.find((x) => x.id === house)!.layers!.map((l, i) => (i === 1 ? { ...l, variable: true } : l)) });
+    run('floor.setPoints', { elementId: f2, points: [{ at: [2000, 1200], z: -30 }, { at: [7000, 4000], z: 20 }] });
+  }
   const doc = store.doc;
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), {
-    projectName: '바닥 샘플', fileName: 'floor.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc), joins: joinsFromModel(doc, registry),
+    projectName: '바닥 샘플', fileName: `${file}.ifc`, timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc), joins: joinsFromModel(doc, registry),
   });
   expect(ifc.match(/=IFCSLAB\(/g)).toHaveLength(2);
   expect(ifc.match(/=IFCSLABTYPE\(/g)).toHaveLength(2);
   expect(ifc.match(/'Qto_SlabBaseQuantities'/g)).toHaveLength(2);
   expect(ifc.match(/\.AXIS3\.,\.NEGATIVE\./g)).toHaveLength(2);
   expect(ifc.match(/=IFCRELCONNECTSELEMENTS\(/g)!.length).toBe(4 + 10); // 아래 바닥 ↔ 벽 4, 위 바닥 ↔ 아래층 4 + 위층 6
+  expect(ifc.includes('IFCFACETEDBREP')).toBe(shape);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
   mkdirSync(out, { recursive: true });
-  writeFileSync(resolve(out, 'floor.ifc'), ifc);
+  writeFileSync(resolve(out, `${file}.ifc`), ifc);
 });

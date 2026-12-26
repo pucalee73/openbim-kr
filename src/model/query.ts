@@ -1,5 +1,7 @@
 // 모델 조회 색인. 관계 객체를 훑어 "누가 누구에 속하는가"를 빠르게 찾는다.
 // 문서는 바뀌지 않는 값이라 문서마다 하나만 만들어 함께 쓴다(ModelQuery.of).
+import { regionOf } from '../geometry/clip';
+import { prismVolume } from '../geometry/prism';
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
 import { isFloor, isLayered } from './floor';
@@ -164,7 +166,7 @@ export class ModelQuery {
       const solids = FloorJoins.of(this, registry).shape(element.id)?.solids ?? [];
       const area = (s: (typeof solids)[number]) => Math.abs(profileArea(s.profile));
       const foot = isFloor(element) ? Math.abs(profileArea(element.recipe.profile)) : (WallJoins.of(this, registry).shape(element.id)?.solids ?? []).reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0);
-      return { footprintArea: foot, volume: solids.reduce((n, s) => n + area(s) * (s.z1 - s.z0), 0) };
+      return { footprintArea: foot, volume: solids.reduce((n, s) => n + (s.lo && s.hi ? prismVolume({ region: regionOf(s.profile), lo: s.lo, hi: s.hi }) : area(s) * (s.z1 - s.z0)), 0) };
     }
     if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));

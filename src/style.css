@@ -275,3 +275,15 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 
 /* 접합을 끈 벽 끝 */
 .wall-grip.off { border-radius: 2px; background: #fff; border-color: #1f6fd1; }
+
+/* 바닥: 경사 화살표와 높이 점 */
+.dlg .box.wt.floor .wt-row { grid-template-columns: 108px 1fr 84px 48px 60px 24px 24px 24px; }
+.dlg .box.wt.floor { width: min(680px, 94vw); }
+.floor-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.floor-lines path { fill: none; stroke: #1f6fd1; stroke-width: 2; }
+.floor-lines .slope-arrow { stroke-width: 2.5; }
+.floor-lines .fold-line { stroke-dasharray: 6 4; stroke-width: 2.5; pointer-events: stroke; cursor: pointer; }
+.floor-lines .fold-line.on { stroke: #f08c00; }
+.floor-grips .wall-grip.on { background: #f08c00; }
+.floor-z { position: absolute; margin: -26px 0 0 8px; padding: 0 5px; border-radius: 3px; background: rgba(255, 255, 255, .92); border: 1px solid #9db9dd; color: #0b4fa8; font-size: 12px; line-height: 17px; white-space: nowrap; pointer-events: auto; cursor: text; }
+.floor-grips.passive .wall-grip, .floor-grips.passive .floor-z, .floor-grips.passive .fold-line { pointer-events: none; }

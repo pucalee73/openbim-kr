@@ -105,3 +105,13 @@ export function withoutShared(segs: ArrayLike<number>, others: readonly ArrayLik
   }
   return out;
 }
+
+/** 조각들이 서로 맞닿은 선(두 조각이 함께 가진 부분)을 뺀다 */
+export function withoutPairs(segs: ArrayLike<number>): number[] {
+  const all = Array.from({ length: segs.length / 6 }, (_, i) => Array.from({ length: 6 }, (_, k) => segs[i * 6 + k]!));
+  const box = all.map((s) => [0, 1, 2].map((k) => [Math.min(s[k]!, s[k + 3]!) - 0.2, Math.max(s[k]!, s[k + 3]!) + 0.2] as const));
+  return all.flatMap((s, i) => {
+    const near = all.filter((_, j) => j !== i && [0, 1, 2].every((k) => box[i]![k]![0] < box[j]![k]![1] && box[j]![k]![0] < box[i]![k]![1]));
+    return near.length ? withoutShared(s, near) : s;
+  });
+}

@@ -78,6 +78,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
       return doc; // 깨진 문서는 뒤의 구조 검사가 알린다
     }
   },
+  // 9: 바닥의 경사 화살표와 높이 점, 두께가 변하는 레이어 (모두 선택이라 고칠 것이 없다)
+  8: (doc) => doc,
   // 8: 바닥이 생김 → 바닥 유형과 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
   7: (doc) => {
     const entities = doc.entities as Record<string, Record<string, unknown>>;

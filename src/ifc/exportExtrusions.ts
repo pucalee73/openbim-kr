@@ -4,7 +4,9 @@ import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
 import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
 import { t } from '../i18n';
-import type { ExtrusionSolid, PlaneExtrusionSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
+import type { PlaneExtrusionSolid, PrismSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
+import { prismFaces, range as planeRange, zAt } from '../geometry/prism';
+import { formPrism } from '../model/forms';
 import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
 import { stepLength, stepReal, stepString } from './step';
 
@@ -49,6 +51,8 @@ export interface FloorInput {
   readonly perimeter: number;
   readonly gross: number;
   readonly net: number;
+  /** 구멍을 메운 바닥의 체적 (mm³) */
+  readonly grossVolume: number;
 }
 
 export interface ExtrusionInput {
@@ -213,6 +217,41 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     );
     return E(`IFCREVOLVEDAREASOLID(${profileDef(f.profile)},${position},${axis},${stepReal(((f.angle1 - f.angle0) * Math.PI) / 180)})`);
   };
+  /**
+   * 기운 기둥 조각. 두께가 고른 조각은 기운 면에 놓은 단면을 수직으로 민 SweptSolid, 두께가 변하는 조각은 IfcFacetedBrep
+   */
+  const prismSolid = (f: PrismSolid): string => {
+    const p = formPrism(f);
+    if (Math.abs(f.lo[0] - f.hi[0]) < 1e-12 && Math.abs(f.lo[1] - f.hi[1]) < 1e-12) {
+      const [a, b] = f.lo;
+      const o = p.region.outer[0]!;
+      const n = Math.hypot(a, b, 1);
+      const w: Vec3 = [-a / n, -b / n, 1 / n];
+      const k = Math.hypot(1, a);
+      const u: Vec3 = [1 / k, 0, a / k];
+      const v: Vec3 = [w[1] * u[2] - w[2] * u[1], w[2] * u[0] - w[0] * u[2], w[0] * u[1] - w[1] * u[0]];
+      const flat = (q: Point2): Point2 => {
+        const d: Vec3 = [q[0] - o[0], q[1] - o[1], a * (q[0] - o[0]) + b * (q[1] - o[1])];
+        return [d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * v[0] + d[1] * v[1] + d[2] * v[2]];
+      };
+      const position = E(`IFCAXIS2PLACEMENT3D(${P3(o[0], o[1], zAt(f.lo, o[0], o[1]))},${dir3(w)},${dir3(u)})`);
+      const profile: Profile = { outer: p.region.outer.map(flat), ...(p.region.holes.length ? { holes: p.region.holes.map((h) => ({ outer: h.map(flat) })) } : {}) };
+      return E(`IFCEXTRUDEDAREASOLID(${profileDef(profile)},${position},${dir3([u[2], v[2], w[2]])},${stepLength(f.hi[2] - f.lo[2])})`);
+    }
+    const points = new Map<string, string>();
+    const at = (q: Vec3): string => {
+      const c = q.map((x) => real(Math.round(x * 1000) / 1000)).join(',');
+      if (!points.has(c)) points.set(c, E(`IFCCARTESIANPOINT((${c}))`));
+      return points.get(c)!;
+    };
+    const faces = prismFaces(p).flatMap(({ rings }) => {
+      const loops = rings.map((r) => r.map(at).filter((x, i, l) => x !== l[(i + 1) % l.length]));
+      if (loops[0]!.length < 3) return [];
+      const bounds = loops.filter((l) => l.length > 2).map((l, i) => E(`${i ? 'IFCFACEBOUND' : 'IFCFACEOUTERBOUND'}(${E(`IFCPOLYLOOP((${l.join(',')}))`)},.T.)`));
+      return [E(`IFCFACE((${bounds.join(',')}))`)];
+    });
+    return E(`IFCFACETEDBREP(${E(`IFCCLOSEDSHELL((${faces.join(',')}))`)})`);
+  };
   /** 스윕: 꺾인 곳의 마이터를 IFC 스윕 솔리드로는 정의할 수 없어서, 커널이 만든 닫힌 삼각형 면 집합으로 쓴다 */
   const faceSet = (m: SolidMesh): string => {
     const index = new Map<string, number>();
@@ -241,6 +280,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const items = whole ? [] : forms.map((f, i) => {
       if (f.kind === 'revolve') return revolved(f);
       if (f.kind === 'extrude') return planeExtruded(f);
+      if (f.kind === 'prism') return prismSolid(f);
       if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
       if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${name}`);
@@ -250,7 +290,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const voids = items.filter((_, i) => forms[i]!.void);
     if (el.separate) {
       for (const x of solids) E(`IFCSTYLEDITEM(${x},(${style}),$)`);
-      return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${solids.join(',')}))`)].join(',')}))`);
+      const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
+      return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${!breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
     let item = whole ?? solids[0]!;
@@ -269,7 +310,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   };
   /** 인플레이스: 높이 = 형상들의 위·아래 범위, 체적 = 형상 커널의 불리언 결과 */
   const bodyQuantities = (el: BodyInput): string[] => {
-    const spans = el.forms.filter((f): f is ExtrusionSolid => f.kind === undefined);
+    const spans = el.forms.flatMap((f) => (f.kind === undefined ? [f] : f.kind === 'prism' ? [{ z0: planeRange(formPrism(f).region, f.lo)[0], z1: planeRange(formPrism(f).region, f.hi)[1] }] : []));
     const range = el.zRange ?? (spans.length === el.forms.length ? [Math.min(...spans.map((f) => f.z0)), Math.max(...spans.map((f) => f.z1))] : null);
     return [
       ...(range ? [E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(range[1]! - range[0]!)},$)`)] : []),
@@ -338,7 +379,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(f.perimeter)},$)`),
         E(`IFCQUANTITYAREA('GrossArea',$,$,${stepReal(f.gross / 1e6)},$)`),
         E(`IFCQUANTITYAREA('NetArea',$,$,${stepReal(f.net / 1e6)},$)`),
-        E(`IFCQUANTITYVOLUME('GrossVolume',$,$,${stepReal((f.gross * f.width) / 1e9)},$)`),
+        E(`IFCQUANTITYVOLUME('GrossVolume',$,$,${stepReal(f.grossVolume / 1e9)},$)`),
         E(`IFCQUANTITYVOLUME('NetVolume',$,$,${stepReal(volume / 1e9)},$)`),
       ].join(',')}))`,
     );

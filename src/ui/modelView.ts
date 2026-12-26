@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
+import { faceEdges, prismTriangles, visibleEdges } from '../geometry/prism';
 import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
 import { isLayered } from '../model/floor';
 import { FloorJoins } from '../model/floorJoin';
@@ -178,7 +179,11 @@ export class ModelView {
     const q = this.store.query();
     const el = q.get(id, 'element');
     if (!el || this.meshes.get(id)?.visible === false) return [];
-    if (!needsKernel(el)) return this.shapesOf(id).flatMap((s) => extrusionModelEdges(id, s));
+    if (!needsKernel(el)) {
+      if (!this.isCurved(id)) return this.shapesOf(id).flatMap((s) => extrusionModelEdges(id, s));
+      const e = this.segments(id);
+      return Array.from({ length: e.length / 6 }, (_, i): ModelEdge => ({ owner: id, pts: [[e[i * 6]!, e[i * 6 + 1]!, e[i * 6 + 2]!], [e[i * 6 + 3]!, e[i * 6 + 4]!, e[i * 6 + 5]!]] }));
+    }
     const z = q.baseZ(el, this.store.registry);
     return this.shownResults(id).flatMap((r) => r.curves).map((pts) => ({ owner: id, pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + z]) }));
   }
@@ -265,6 +270,13 @@ export class ModelView {
       if (!isLayered(el)) return mergedMesh(this.solidShapes(el, want));
       const joins = FloorJoins.of(this.store.query(), this.store.registry);
       const partners = joins.partners(el.id);
+      if (joins.sloped(el.id)) {
+        // 경사 바닥과 그에 맞물린 벽: 조각들로 그리고, 조각끼리 이어진 자리의 선은 뺀다
+        const m = this.prismMesh(el.id, want);
+        Object.assign(m.geometry.userData, { owner: el.id, partners, pieces: true });
+        hideSeams(m, this.seamsOf(el), []);
+        return m;
+      }
       const m = mergedMesh(this.solidShapes(el, want), partners.length ? joins.partnerEdges(el.id) : undefined);
       if (partners.length) Object.assign(m.geometry.userData, { owner: el.id, partners });
       hideSeams(m, this.seamsOf(el), this.splitsOf(el));
@@ -272,6 +284,27 @@ export class ModelView {
     }
     const m = resultMesh(r.filter((x) => want(x.part)));
     m.position.z = this.store.query().baseZ(el, this.store.registry);
+    return m;
+  }
+
+  private prismMesh(id: GlobalId, want: (p: PartRole) => boolean): THREE.Mesh {
+    const joins = FloorJoins.of(this.store.query(), this.store.registry);
+    const near = joins.partners(id).map((x) => joins.prisms(x, want));
+    const [positions, normals, edges]: [number[], number[], number[]] = [[], [], []];
+    const cuts: { material: GlobalId | null; count: number }[] = [];
+    for (const [material, ps] of joins.prisms(id, want)) {
+      const t = prismTriangles(ps);
+      for (const v of t.positions) positions.push(v);
+      for (const v of t.normals) normals.push(v);
+      for (const v of visibleEdges(faceEdges(ps), material ? near.flatMap((m) => faceEdges(m.get(material) ?? [])) : [])) edges.push(v);
+      cuts.push({ material, count: t.positions.length / 3 });
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    setCuts(geo, cuts);
+    const m = new THREE.Mesh(geo, pickMat);
+    m.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(edges, 3)), edgeMat));
     return m;
   }
 

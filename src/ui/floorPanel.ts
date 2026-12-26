@@ -1,13 +1,14 @@
 // 바닥 속성창: 스케치 중의 설정, 고른 바닥, 여러 바닥.
-import { t, tWithIfc } from '../i18n';
+import { t, tf, tWithIfc } from '../i18n';
 import type { FloorElement } from '../model/floor';
 import { elementParts } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import type { ParameterRegistry } from '../model/parameters';
 import type { ModelQuery } from '../model/query';
-import type { ElementType } from '../model/types';
+import type { ElementType, FloorSlope } from '../model/types';
 import { typeLayers, wallWidth } from '../model/wall';
 import { h } from './dom';
+import { allPoints, parseSlope, slopeInfo, slopeRatio, slopeText, type FloorGrips } from './floorGrips';
 import { fmtS } from './format';
 import { help, levelSelect, numberInput, partVolumeRows, ro, row, sec, textInput, type KernelInfo, type PropsActions } from './propsPanel';
 import type { SketchController } from './sketch/sketchTool';
@@ -29,6 +30,52 @@ export interface FloorActions {
   /** 벽 구조의 바깥선을 경계로 넣기 */
   fromWalls(): void;
   editSketch(id: GlobalId): void;
+  drawSlope(id: GlobalId): void;
+  setSlope(id: GlobalId, slope: FloorSlope | null): void;
+  /** 꼭짓점과 높이 점 보이기 */
+  editPoints(id: GlobalId): void;
+  addPoints(id: GlobalId): void;
+  addFolds(id: GlobalId): void;
+  picked(): FloorGrips['picked'];
+  setHeight(i: number, z: number): void;
+  removePicked(): void;
+}
+
+/** 경사: 평평 / 화살표 / 높이 점 */
+function slopeRows(el: FloorElement, q: ModelQuery, act: PropsActions, fa: FloorActions, editing: boolean): HTMLElement[] {
+  const { slope, points } = el.recipe;
+  const out = [sec(t('floor.slope'))];
+  const flat = () => row('', button(t('floor.slope.clear'), 'floor-flat', () => fa.setSlope(el.id, null)));
+  if (slope) {
+    const k = slopeRatio(slope);
+    const L = Math.hypot(slope.b[0] - slope.a[0], slope.b[1] - slope.a[1]);
+    const input = textInput(slopeText(k), (v) => {
+      const n = parseSlope(v);
+      if (n === null) return act.toast(t('floor.slope.bad'));
+      fa.setSlope(el.id, { ...slope, zb: slope.za - n * L });
+    }, 'prop-floor-slope');
+    out.push(row(t('floor.slope.value'), input), row('', ro(slopeInfo(k)), 'prop-floor-slope-info'));
+    out.push(row(`${t('floor.slope.start')} (mm)`, numberInput(slope.za, (v) => (Number.isFinite(v) ? fa.setSlope(el.id, { ...slope, za: v }) : act.toast(t('msg.needNumber'))), 'prop-floor-za')));
+    out.push(row(`${t('floor.slope.end')} (mm)`, numberInput(slope.zb, (v) => (Number.isFinite(v) ? fa.setSlope(el.id, { ...slope, zb: v }) : act.toast(t('msg.needNumber'))), 'prop-floor-zb')));
+    out.push(row('', button(t('floor.slope.redraw'), 'floor-slope-draw', () => fa.drawSlope(el.id))), flat(), help(t('help.floor.slope')));
+  } else if (points || editing) {
+    const p = fa.picked();
+    const all = allPoints(el.recipe);
+    out.push(row(t('floor.points'), ro(tf('floor.points.count', { n: points?.length ?? 0, f: el.recipe.folds?.length ?? 0 })), 'prop-floor-points'));
+    if (p?.kind === 'point' && all[p.i]) {
+      out.push(row(`${t('floor.point.z')} (mm)`, numberInput(all[p.i]!.z, (v) => fa.setHeight(p.i, v), 'prop-floor-point-z')));
+      if (p.i < (points?.length ?? 0)) out.push(row('', button(t('floor.point.remove'), 'floor-point-remove', () => fa.removePicked())));
+    } else if (p?.kind === 'fold') out.push(row('', button(t('floor.fold.remove'), 'floor-fold-remove', () => fa.removePicked())));
+    out.push(row('', button(t('floor.point.add'), 'floor-point-add', () => fa.addPoints(el.id))), row('', button(t('floor.fold.add'), 'floor-fold-add', () => fa.addFolds(el.id))));
+    if (points) out.push(flat());
+    out.push(help(t('help.floor.points')));
+  } else out.push(row('', button(t('floor.slope.draw'), 'floor-slope-draw', () => fa.drawSlope(el.id))), row('', button(t('floor.points.edit'), 'floor-points-edit', () => fa.editPoints(el.id))));
+  if (slope || points) {
+    const v = typeLayers(q.typeOf(el.id)).find((l) => l.variable);
+    const id = v && (v.material ?? q.defaultMaterial(v.part));
+    out.push(row(t('floor.vary'), ro(v ? ((id && q.get(id, 'material')?.name) || t(`part.${v.part}`)) : t('floor.vary.none')), 'prop-floor-vary'));
+  }
+  return out;
 }
 
 function typeSelect(q: ModelQuery, value: GlobalId | null, onChange: (id: GlobalId) => void): HTMLSelectElement {
@@ -60,7 +107,7 @@ export function floorSketchRows(sk: SketchController, q: ModelQuery, act: PropsA
 }
 
 /** 고른 바닥 하나 */
-export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterRegistry, act: PropsActions, fa: FloorActions, info: KernelInfo | null): HTMLElement[] {
+export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterRegistry, act: PropsActions, fa: FloorActions, info: KernelInfo | null, editing = false): HTMLElement[] {
   const val = (key: string) => registry.valueOf(el.params, key);
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc('element.floor')}` })];
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
@@ -70,6 +117,7 @@ export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterR
   out.push(row(t('spatial.level'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('floor.topOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));
   out.push(row('', button(t('floor.editSketch'), 'floor-edit-sketch', () => fa.editSketch(el.id))));
+  out.push(...slopeRows(el, q, act, fa, editing));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('floor.area'), ro(`${((q.derived(el, registry)?.footprintArea ?? 0) / 1e6).toFixed(4)} m²`), 'prop-footprintArea'));
   const holes = el.recipe.profile.holes?.length ?? 0;
