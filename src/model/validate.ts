@@ -9,12 +9,13 @@ import { COLOR_PATTERN } from './materials';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
-import { isFloor, type FloorElement } from './floor';
+import { isFloor, isPlate, type FloorElement } from './floor';
 import { badFold, floorFacets, heightRange, isShaped, onFloor, SAME } from './floorShape';
 import { isWall, wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
+  isHollow,
   PART_ROLES,
   type Element,
   type FamilyRecipe,
@@ -94,7 +95,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       err('relation.kinds', `${r.relType} 관계에 허용되지 않는 쌍: ${a.kind} → ${b.kind}`, r.id);
       continue;
     }
-    if (r.relType === 'joins' && !((isWall(a as Element) || isFloor(a as Element)) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 벽과 벽, 바닥과 벽 사이에만', r.id);
+    if (r.relType === 'joins' && !((isWall(a as Element) || isPlate(a as Element)) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 벽과 벽, 바닥·천장과 벽 사이에만', r.id);
     if (r.relType === 'hosts' && !(isWall(a as Element) && (b as Element).recipe?.kind === 'family')) err('host.wall', '문·창은 벽에만 붙는다', r.id);
     if (r.relType === 'definesByType') {
       const type = a as ElementType;
@@ -209,6 +210,10 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (!q.typeOf(el.id)?.layers) err('floor.type', '바닥 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
       if (!issues.some((i) => i.severity === 'error')) checkShape(el as FloorElement, q, err);
+    } else if (el.recipe?.kind === 'ceiling') {
+      if (el.ifcClass !== 'IfcCovering') err('recipe.class', `천장 레시피는 IfcCovering에만: ${el.ifcClass}`, el.id);
+      if (!q.typeOf(el.id)?.layers) err('ceiling.type', '천장 유형이 지정되지 않음', el.id);
+      checkOneProfile(el.recipe.profile, el.id, err, '');
     } else if (el.recipe?.kind === 'family') {
       if (q.relatingOf('hosts', el.id).length !== 1) err('family.host', '문·창은 벽 하나에 붙어 있어야 함', el.id);
     } else checkRecipe(el, err);
@@ -232,7 +237,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       wallTypeNames.add(key);
       if (type.ifcClass === 'IfcWindowType' || type.ifcClass === 'IfcDoorType') checkFamilyType(type, q, err);
       else checkLayers(type, q, err);
-    } else if (type.layers) err('type.layers', '레이어는 벽·바닥 유형에만', type.id);
+    } else if (type.layers) err('type.layers', '레이어는 벽·바닥·천장 유형에만', type.id);
   }
 
   // 문·창을 실제로 만들어 본다. 다른 곳이 틀렸으면 그것부터
@@ -311,8 +316,10 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
     if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);
   });
   const vary = ls.filter((l) => l.variable);
-  if (vary.length && (type.ifcClass !== 'IfcSlabType' || vary.length > 1 || vary[0]!.gap)) err('floorType.variable', '두께가 변하는 레이어는 바닥 유형에 하나만, 속이 찬 것으로', type.id);
-  if (ls.every((l) => l.gap)) err('wallType.allGap', '빈 자리(공기층·각상)만으로는 만들 수 없음', type.id);
+  if (type.ifcClass === 'IfcCoveringType') {
+    if (vary.length && (!ls[0]!.variable || vary.length > 1 || !ls[0]!.gap)) err('ceilingType.plenum', '플레넘은 맨 위에 하나만, 비운 레이어로', type.id);
+  } else if (vary.length && (type.ifcClass !== 'IfcSlabType' || vary.length > 1 || isHollow(vary[0]!))) err('floorType.variable', '두께가 변하는 레이어는 바닥 유형에 하나만, 속이 찬 것으로', type.id);
+  if (ls.every(isHollow)) err('wallType.allGap', '공기나 빈 자리만으로는 만들 수 없음', type.id);
 }
 
 /** 벽: 벽 유형, 선 길이, 호 반지름, 상단 레벨, 높이 */

@@ -7,6 +7,7 @@ import { newGlobalId, type GlobalId } from './globalId';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
+  isHollow,
   type Building,
   type Element,
   type InPlaceForm,
@@ -35,6 +36,7 @@ import {
   type WallLine,
 } from './types';
 import { FLOOR_PRESETS } from './floor';
+import { CEILING_HEIGHT, CEILING_PRESETS } from './ceiling';
 import { presetFamilies } from './family';
 import { DEFAULT_MATERIALS, MATERIAL_PRESETS, PRESET_COLORS, PRESET_TRANSPARENCY, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
@@ -111,6 +113,7 @@ export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entit
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
   types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
+  types.push(...CEILING_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcCoveringType')));
   return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
@@ -126,12 +129,15 @@ export const newMaterial = (input: { name: string; cutWeight: number; transparen
 
 export const newFinish = (input: { name: string; color: string }, newId: IdSource = newGlobalId): Finish => ({ kind: 'finish', ifcClass: 'IfcSurfaceStyle', id: newId(), name: input.name.trim(), color: input.color.toLowerCase() });
 
-export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId, ifcClass: 'IfcWallType' | 'IfcSlabType' = 'IfcWallType'): ElementType {
+/** 레이어를 갖는 유형 */
+export type LayeredTypeClass = 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType';
+
+export function newWallType(input: { name: string; layers: readonly WallLayer[] }, newId: IdSource = newGlobalId, ifcClass: LayeredTypeClass = 'IfcWallType'): ElementType {
   return { kind: 'type', ifcClass, id: newId(), name: input.name.trim(), layers: normalizeLayers(input.layers), params: {} };
 }
 
 export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
-  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), ...(l.finish && !l.gap ? { finish: l.finish } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : {}), ...(l.variable ? { variable: true as const } : {}) }));
+  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), ...(l.finish && !isHollow(l) ? { finish: l.finish } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : l.air ? { air: true as const } : {}), ...(l.variable ? { variable: true as const } : {}) }));
 
 export interface NewWallInput {
   levelId: GlobalId;
@@ -173,6 +179,19 @@ export interface NewFloorInput {
 export function newFloor(input: NewFloorInput, newId: IdSource = newGlobalId): Entity[] {
   const params: ParamValues = input.baseOffset ? { baseOffset: roundInput(input.baseOffset) } : {};
   const el: Element = { kind: 'element', ifcClass: 'IfcSlab', id: newId(), name: input.name ?? t('element.floor'), recipe: { kind: 'floor', profile: normalizeProfile(input.profile, input.arcs, input.holes) }, params };
+  return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
+}
+
+export interface NewCeilingInput extends Omit<NewFloorInput, 'baseOffset'> {
+  /** 천장고: 레벨에서 천장 밑면까지 (기본 2400) */
+  height?: number;
+  closeEdges?: boolean;
+}
+
+/** 천장 하나와 관계(레벨 포함, 유형 지정) */
+export function newCeiling(input: NewCeilingInput, newId: IdSource = newGlobalId): Entity[] {
+  const params: ParamValues = { baseOffset: roundInput(input.height ?? CEILING_HEIGHT), ...(input.closeEdges === false ? { closeEdges: false } : {}) };
+  const el: Element = { kind: 'element', ifcClass: 'IfcCovering', id: newId(), name: input.name ?? t('element.ceiling'), recipe: { kind: 'ceiling', profile: normalizeProfile(input.profile, input.arcs, input.holes) }, params };
   return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
 

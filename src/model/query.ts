@@ -4,7 +4,8 @@ import { regionOf } from '../geometry/clip';
 import { prismVolume } from '../geometry/prism';
 import type { GlobalId } from './globalId';
 import { profileArea } from './profile';
-import { isFloor, isLayered } from './floor';
+import { isLayered, isPlate } from './floor';
+import { AIR } from './types';
 import { FloorJoins } from './floorJoin';
 import { WallJoins } from './wallJoin';
 import type { ParameterRegistry } from './parameters';
@@ -185,8 +186,8 @@ export class ModelQuery {
     if (isLayered(element)) {
       const solids = FloorJoins.of(this, registry).shape(element.id)?.solids ?? [];
       const area = (s: (typeof solids)[number]) => Math.abs(profileArea(s.profile));
-      const foot = isFloor(element) ? Math.abs(profileArea(element.recipe.profile)) : (WallJoins.of(this, registry).shape(element.id)?.solids ?? []).reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0);
-      return { footprintArea: foot, volume: solids.reduce((n, s) => n + (s.lo && s.hi ? prismVolume({ region: regionOf(s.profile), lo: s.lo, hi: s.hi }) : area(s) * (s.z1 - s.z0)), 0) };
+      const foot = isPlate(element) ? Math.abs(profileArea(element.recipe.profile)) : (WallJoins.of(this, registry).shape(element.id)?.solids ?? []).reduce((n, s) => n + (s.z0 === 0 ? area(s) : 0), 0);
+      return { footprintArea: foot, volume: solids.reduce((n, s) => n + (s.finish === AIR ? 0 : s.lo && s.hi ? prismVolume({ region: regionOf(s.profile), lo: s.lo, hi: s.hi }) : area(s) * (s.z1 - s.z0)), 0) };
     }
     if (element.recipe.kind !== 'extrusion') return null;
     const area = Math.abs(profileArea(element.recipe.profile));

@@ -14,7 +14,7 @@ import { fmtS, roundTo } from './format';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint' | 'ceiling';
 /** 두 점으로 선 하나를 정하는 도구 (선 양쪽으로 a→b) */
 const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 'elevation', 'camera', 'refPlane', 'calibrate', 'floorSlope', 'floorFold'];
 
@@ -76,6 +76,7 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   floorSlope: 'op.floorSlope',
   floorFold: 'op.floorFold',
   floorPoint: 'op.floorPoint',
+  ceiling: 'op.ceiling',
 };
 
 export class TransformTool {
@@ -149,6 +150,8 @@ export class TransformTool {
         return t(this.anchor ? 'hint.op.floorFold2' : 'hint.op.floorFold1');
       case 'floorPoint':
         return t('hint.op.floorPoint');
+      case 'ceiling':
+        return t('hint.op.ceiling');
       case 'refPlane':
         return t(this.anchor ? 'hint.op.refPlane2' : 'hint.op.refPlane1');
     }
@@ -156,7 +159,7 @@ export class TransformTool {
 
   protected copies(): number {
     if (this.op === 'copy') return 1;
-    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'camera' || this.op === 'refPlane' || this.op === 'calibrate' || this.op.startsWith('floor')) return 0;
+    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'camera' || this.op === 'refPlane' || this.op === 'calibrate' || this.op === 'ceiling' || this.op.startsWith('floor')) return 0;
     if (this.op === 'rotate') return this.options.rotateCopy ? 1 : 0;
     return this.options.mirrorCopy ? 1 : 0;
   }
@@ -256,7 +259,7 @@ export class TransformTool {
     this.lastMouse = this.host.vp.local(ev);
     if (this.op === 'mirrorPick') this.hoverAxis = this.axisAt(ev);
     else this.cursor = this.pointAt(ev);
-    this.host.preview(this.currentTransform(), this.copies());
+    this.host.preview(this.op === 'ceiling' ? this.cursor && { kind: 'move', d: this.cursor.p } : this.currentTransform(), this.copies());
     this.redraw();
   }
 
@@ -274,7 +277,7 @@ export class TransformTool {
 
   /** 점 하나 확정 (마우스·숫자 입력 공통) */
   private place(p: Point2, w = this.host.planeZ()): void {
-    if (this.op === 'floorPoint') {
+    if (this.op === 'floorPoint' || this.op === 'ceiling') {
       // 점 하나마다 적용하고 도구는 그대로
       this.host.commit({ kind: 'move', d: p }, 0, this.op);
       return this.host.changed();

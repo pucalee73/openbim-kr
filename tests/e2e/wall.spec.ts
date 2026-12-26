@@ -120,8 +120,8 @@ test('원호 벽, 유형과 위치선 고르기', async ({ page }) => {
   // 바깥면이 반지름 2000 호 위에, 두께 300은 안쪽으로
   const area = await page.evaluate((id) => { const { store } = (window as any).__openbim; const q = store.query(); return q.derived(q.get(id, 'element'), store.registry).footprintArea; }, w!.id);
   const ring = (r0: number, r1: number) => (Math.PI * (r1 * r1 - r0 * r0)) / 2;
-  // 빈 자리(각상) 두 곳을 뺀 넓이
-  expect(area / (ring(1700, 2000) - ring(1950, 1981) - ring(1719, 1750))).toBeCloseTo(1, 4);
+  // 각상 자리도 공기로 채워져 있어 벽이 차지하는 넓이 전체
+  expect(area / ring(1700, 2000)).toBeCloseTo(1, 4);
 });
 
 test('고른 벽: 끝점 끌기, 뒤집기, 위치선, 상단 구속, 구성 필터', async ({ page }) => {

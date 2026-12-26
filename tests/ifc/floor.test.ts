@@ -42,8 +42,12 @@ it.each([['floor', false], ['floor-slope', true], ['explode', false], ['explode-
     run('floorType.edit', { typeId: house, layers: types.find((x) => x.id === house)!.layers!.map((l, i) => (i === 1 ? { ...l, variable: true } : l)) });
     run('floor.setPoints', { elementId: f2, points: [{ at: [2000, 1200], z: -30 }, { at: [7000, 4000], z: 20 }] });
   }
+  // 천장: 아래층은 방 전체(1층은 경사 슬라브 밑), 위층은 일부만 덮어 막음판이 선다
+  const ceiling = store.query().all('type').find((x) => x.ifcClass === 'IfcCoveringType')!.id;
+  run('ceiling.createInRoom', { levelId: l1, typeId: ceiling, at: [2000, 2500] });
+  run('ceiling.create', { levelId: l1, typeId: ceiling, height: 2200, profiles: [{ profile: [[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]] }] });
   const explode = file.startsWith('explode');
-  if (explode) run('elements.explode', { ids: store.query().all('element').filter((x) => x.id !== f1).map((x) => x.id) });
+  if (explode) run('elements.explode', { ids: store.query().all('element').filter((x) => x.id !== f1 && x.recipe.kind !== 'ceiling').map((x) => x.id) });
   const doc = store.doc;
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(doc, registry), {
     projectName: '바닥 샘플', fileName: `${file}.ifc`, timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(doc), joins: joinsFromModel(doc, registry),
@@ -52,8 +56,8 @@ it.each([['floor', false], ['floor-slope', true], ['explode', false], ['explode-
   expect(ifc.match(/=IFCSLAB\(/g)).toHaveLength(slabs);
   expect(ifc.match(/=IFCWALL\(/g)).toHaveLength(explode ? 8 * 3 + 3 + 4 : 10);
   expect(ifc.match(/'Qto_SlabBaseQuantities'/g)).toHaveLength(slabs);
-  expect(ifc.match(/\.AXIS3\.,\.NEGATIVE\./g)!.length).toBe(2); // 유형마다 하나
-  if (!explode) expect(ifc.match(/=IFCRELCONNECTSELEMENTS\(/g)!.length).toBe(4 + 10); // 아래 바닥 ↔ 벽 4, 위 바닥 ↔ 아래층 4 + 위층 6
+  expect(ifc.match(/\.AXIS3\.,\.NEGATIVE\./g)!.length).toBe(3); // 유형마다 하나 (바닥 둘, 천장 하나)
+  if (!explode) expect(ifc.match(/=IFCRELCONNECTSELEMENTS\(/g)!.length).toBe(4 + 10 + 4); // 아래 바닥 ↔ 벽 4, 천장 ↔ 벽 4, 위 바닥 ↔ 아래층 4 + 위층 6
   expect(ifc.includes('IFCFACETEDBREP')).toBe(shape);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
   mkdirSync(out, { recursive: true });

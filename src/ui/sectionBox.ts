@@ -8,6 +8,7 @@
 // - 크기 조정: 고른 상자의 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
 import * as THREE from 'three';
 import { addFatSegments, addSegmentsHighlight } from './highlight';
+import { AIR } from '../model/types';
 import type { GlobalId } from '../model/globalId';
 import { outlineOf, type CutLoop } from '../geometry/flush';
 import { withoutPairs, withoutSeams, withoutShared, withoutSplits } from '../geometry/seams';
@@ -275,7 +276,8 @@ export class SectionBox {
     const splits: readonly number[] = geo.userData.splits ?? [];
     // 재료마다 모은 뒤에 지운다: 위아래로 나뉜 조각은 서로 다른 구간에 들어 있다
     const byMaterial = new Map<GlobalId | null, number[]>();
-    for (const r of all) byMaterial.set(r.material, [...(byMaterial.get(r.material) ?? []), ...cutSegments(pos, index, o, n, constant, r.start, r.count)]);
+    // 공기로 채운 자리의 둘레는 이웃한 자재의 선과 같은 자리다
+    for (const r of all) if (r.finish !== AIR) byMaterial.set(r.material, [...(byMaterial.get(r.material) ?? []), ...cutSegments(pos, index, o, n, constant, r.start, r.count)]);
     return [...byMaterial].map(([material, segs]) => {
       const mine = seams.filter((s) => s.material === material);
       const clean = mine.length ? withoutSeams(segs, mine, 'cut') : segs;
