@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 9;
+export const MODEL_VERSION = 10;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -398,6 +398,8 @@ export interface Underlay {
   readonly hidden?: true;
   /** 원래 색으로 (기본은 흐린 회색) */
   readonly colored?: true;
+  /** 고정: 자리·크기를 바꾸거나 지울 수 없다 */
+  readonly pinned?: true;
 }
 
 export type SpatialEntity = Project | Site | Building | Level;

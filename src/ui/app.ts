@@ -82,7 +82,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -753,7 +753,8 @@ export class App {
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
-    if (noTargets && (!this.op || this.underSel)) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) if (!(this.underSel && !sk && (o === 'move' || o === 'rotate'))) disabled.push(`op-${o}`, `sk-op-${o}`);
+    const loose = !!this.underSel && !this.store.query().get(this.underSel, 'underlay')?.pinned;
+    if (noTargets && (!this.op || this.underSel)) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) if (!(loose && !sk && (o === 'move' || o === 'rotate'))) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
@@ -1833,6 +1834,7 @@ export class App {
       edit: (c) => void (this.run({ command: 'underlay.edit', args: { underlayId: id, ...c } }).ok || this.renderPropsForce()),
       op: (op) => this.startOp(op),
       calibrate: () => this.startCalibrate(id),
+      pin: (on) => this.pinUnderlay(on, id),
       reload: () => void this.linkFile(pickUnderlayFile, id),
       fit: () => this.fitUnderlay(id),
       remove: () => this.deleteUnderlay(),
@@ -1840,10 +1842,20 @@ export class App {
     };
   }
 
+  /** 고정(PN)·고정 해제(UP): 고정한 링크는 옮기거나 지울 수 없다 */
+  private pinUnderlay(on: boolean, id = this.underSel): void {
+    if (this.sketch || this.inPlace) return;
+    const u = id && this.store.query().get(id, 'underlay');
+    if (!u) return this.toast(t('underlay.msg.pinSelect'));
+    if (!!u.pinned === on) return;
+    this.endOp();
+    if (this.run({ command: 'underlay.edit', args: { underlayId: u.id, pinned: on } }).ok) this.toast(tf(on ? 'underlay.msg.pinned' : 'underlay.msg.unpinned', { name: u.name }));
+  }
+
   /** 축척 맞추기: 도면에서 두 점을 찍고 실제 거리를 넣는다. 첫 점은 제자리에 남는다 */
   private startCalibrate(id: GlobalId): void {
     const u = this.store.query().get(id, 'underlay');
-    if (!u || this.sketch || this.inPlace) return;
+    if (!u || u.pinned || this.sketch || this.inPlace) return;
     this.endOp();
     // 세운 도면은 정면에서 볼 때 화면과 나란한 면에, 나머지는 도면이 놓인 높이에
     const frame = this.viewFrame();
@@ -2413,6 +2425,7 @@ export class App {
       if ((op !== 'move' && op !== 'copy' && op !== 'rotate') || (this.op && !(this.op instanceof TransformTool))) return;
     }
     const under = !sk && !ip && this.underSel;
+    if (under && this.store.query().get(under, 'underlay')?.pinned) return this.toast(t('underlay.msg.isPinned'));
     if (under && op !== 'move' && op !== 'rotate') return this.toast(t('underlay.msg.moveOnly'));
     if (sk ? !sk.picked.length : ip ? !ip.selected : !under && !this.selection.length) {
       this.toast(t(sk ? 'op.msg.selectCurves' : ip ? 'msg.selectForm' : 'op.msg.selectElements'));
@@ -3242,6 +3255,7 @@ export class App {
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();
       else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
+      else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();
         else return;

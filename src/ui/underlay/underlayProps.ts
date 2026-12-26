@@ -10,9 +10,10 @@ import { checkbox, help, levelSelect, numberInput, ro, row, sec, textInput } fro
 import { onWhite, type UnderlayStatus } from './underlayView';
 
 export interface UnderlayActions {
-  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; hiddenLayers?: string[] }): void;
+  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; pinned?: boolean; hiddenLayers?: string[] }): void;
   op(op: 'move' | 'rotate'): void;
   calibrate(): void;
+  pin(on: boolean): void;
   reload(): void;
   fit(): void;
   remove(): void;
@@ -25,6 +26,11 @@ const UNITS = [['mm', 1], ['cm', 10], ['m', 1000], ['inch', 25.4], ['ft', 304.8]
 export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus, g: UnderlayGeometry | null, act: UnderlayActions): HTMLElement[] {
   const num = (v: number, set: (v: number) => void, id: string, ok = (x: number) => Number.isFinite(x)) => numberInput(v, (x) => (ok(x) ? set(x) : (act.toast(t('msg.needNumber')), act.edit({}))), id);
   const at = (i: number) => (v: number) => act.edit({ origin: u.origin.map((o, k) => (k === i ? v : o)) as unknown as Point3 });
+  /** 고정한 링크에서는 못 바꾸는 칸 */
+  const lock = <T extends HTMLElement>(el: T): T => {
+    if (u.pinned) for (const x of [el, ...el.querySelectorAll('*')]) if (x instanceof HTMLInputElement || x instanceof HTMLSelectElement || x instanceof HTMLButtonElement) x.disabled = true;
+    return el;
+  };
   const btn = (text: string, run: () => void, id: string) => {
     const b = h('button', { class: 'lv-add', text, 'data-testid': id });
     b.addEventListener('click', run);
@@ -45,7 +51,8 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   out.push(row(t('props.name'), textInput(u.name, (v) => v.trim() && act.edit({ name: v }), 'link-name')));
   out.push(row(t('underlay.file'), ro(u.fileName)));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
-  out.push(h('div', { class: 'lvadd' }, btn(t('op.move'), () => act.op('move'), 'link-move'), btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate'), btn(t('op.calibrate'), act.calibrate, 'link-calibrate'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  if (u.pinned) out.push(h('div', { class: 'help', 'data-testid': 'link-pinned', text: t('underlay.pinned') }));
   if ((g?.pages ?? 1) > 1) {
     const page = h('select', { class: 'lsel', 'data-testid': 'link-page' });
     for (let i = 1; i <= g!.pages!; i++) page.append(h('option', { value: i, text: `${i} / ${g!.pages}`, selected: i === (u.page ?? 1) }));
@@ -53,11 +60,11 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     out.push(row(t('underlay.page'), page));
   }
   out.push(sec(t('group.constraints')));
-  out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level')));
-  out.push(row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z')));
-  out.push(row(t('underlay.angle'), num(u.angle, (angle) => act.edit({ angle }), 'link-angle')));
-  out.push(row(t(u.format === 'pdf' ? 'underlay.paper' : 'underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0)));
-  out.push(checkbox(t(g?.solid ? 'underlay.yUp' : 'underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright'));
+  out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level', !!u.pinned)));
+  out.push(...[row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z'))].map(lock));
+  out.push(lock(row(t('underlay.angle'), num(u.angle, (angle) => act.edit({ angle }), 'link-angle'))));
+  out.push(...[row(t(u.format === 'pdf' ? 'underlay.paper' : 'underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0))].map(lock));
+  out.push(lock(checkbox(t(g?.solid ? 'underlay.yUp' : 'underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright')));
   out.push(checkbox(t('underlay.show'), !u.hidden, (v) => act.edit({ hidden: !v }), 'link-show'));
   out.push(checkbox(t('underlay.colored'), !!u.colored, (colored) => act.edit({ colored }), 'link-colored'));
   if (g?.layers.length) {
@@ -84,7 +91,7 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     out.push(row(t('props.model'), ro(tf('underlay.edges', { n: g.arc.length.toLocaleString() })), 'link-edges'));
     if (skipped.length) out.push(h('div', { class: 'help', 'data-testid': 'link-skipped', text: tf('underlay.skipped', { list: skipped.map(([k, n]) => `${k} ${n}`).join(', ') }) }));
   }
-  out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), btn(t('underlay.delete'), act.remove, 'link-delete')));
+  out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), lock(btn(t('underlay.delete'), act.remove, 'link-delete'))));
   out.push(help(t('help.underlay')));
   return out;
 }

@@ -1038,7 +1038,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
 export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   unit?: number;
@@ -1051,6 +1051,7 @@ export interface UnderlayPlace {
   hiddenLayers?: string[];
   hidden?: boolean;
   colored?: boolean;
+  pinned?: boolean;
 }
 export interface UnderlayFile {
   format: UnderlayFormat;
@@ -1064,9 +1065,9 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, hiddenLayers, page: oldPage, ...rest } = u;
+  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, ...rest } = u;
   const page = a.page ?? oldPage ?? 1;
-  const flag = (k: 'upright' | 'hidden' | 'colored', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
+  const flag = (k: 'upright' | 'hidden' | 'colored' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
   return {
     ...rest,
@@ -1079,9 +1080,14 @@ const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
     ...(page > 1 ? { page } : {}),
     ...flag('hidden', hidden),
     ...flag('colored', colored),
+    ...flag('pinned', pinned),
     ...(layers?.length ? { hiddenLayers: layers } : {}),
   };
 };
+
+/** 고정한 링크에서 바꿀 수 없는 값 */
+const PINNED_KEYS = ['unit', 'base', 'origin', 'angle', 'levelId', 'upright'] as const;
+const pinnedError = (u: Underlay) => new CommandError('underlay.pinned', `고정한 링크입니다: ${u.name} — 먼저 고정을 해제하세요 (UP)`);
 
 export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { levelId: GlobalId; name?: string }, { underlayId: GlobalId }>({
   name: 'underlay.create',
@@ -1099,14 +1105,16 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
 export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
   name: 'underlay.edit',
   termKey: 'command.underlay.edit',
-  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 숨기기(hidden), 원래 색(colored)을 바꾼다. 넣지 않은 값은 그대로.',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
   argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
     const u = tx.get(args.underlayId, 'underlay');
     if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
     const name = args.name ? underlayName(tx, args.name.trim(), u.id, true) : u.name;
     const file = { format: args.format ?? u.format, fileName: args.fileName ?? u.fileName, fileId: args.fileId ?? u.fileId };
-    tx.put(placed({ ...u, ...file, name }, args));
+    const next = placed({ ...u, ...file, name }, args);
+    if (u.pinned && next.pinned && PINNED_KEYS.some((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]))) throw pinnedError(u);
+    tx.put(next);
     return null;
   },
 });
@@ -1114,10 +1122,12 @@ export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace 
 export const underlayDelete = defineCommand<{ underlayId: GlobalId }, null>({
   name: 'underlay.delete',
   termKey: 'command.underlay.delete',
-  description: '링크 파일을 지운다. 따라 그린 형상은 그대로 남는다.',
+  description: '링크 파일을 지운다. 따라 그린 형상은 그대로 남는다. 고정한 링크는 지울 수 없다.',
   argsSchema: { type: 'object', properties: { underlayId: globalId }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
-    if (!tx.get(args.underlayId, 'underlay')) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
+    const u = tx.get(args.underlayId, 'underlay');
+    if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
+    if (u.pinned) throw pinnedError(u);
     tx.remove(args.underlayId);
     return null;
   },

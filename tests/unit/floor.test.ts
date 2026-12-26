@@ -105,7 +105,7 @@ describe('바닥 유형', () => {
     const gone = new Set(['경량기포', '지정마루']);
     const entities = Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => !(e.kind === 'type' && e.ifcClass === 'IfcSlabType') && !(e.kind === 'material' && gone.has(e.name))));
     const back = readModel({ ...doc, version: 7, entities });
-    expect(back.version).toBe(9);
+    expect(back.version).toBe(10);
     const all = Object.values(back.entities);
     const names = all.flatMap((e) => (e.kind === 'material' ? [e.name] : []));
     expect(new Set(names).size).toBe(names.length);
