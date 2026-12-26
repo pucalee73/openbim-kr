@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
 import { faceEdges, prismTriangles, visibleEdges } from '../geometry/prism';
+import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces } from '../geometry/flush';
 import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
 import { isLayered } from '../model/floor';
 import { FloorJoins } from '../model/floorJoin';
@@ -66,6 +67,10 @@ export class ModelView {
   private readonly dimMeshes = new Map<GlobalId, THREE.Mesh>();
   /** 편집·미리보기 때문에 잠깐 숨긴 요소 */
   private readonly off = new Set<GlobalId>();
+  /** 이어진 면 찾기: 요소마다의 평면들과, 바뀌어서 그 둘레의 선을 다시 봐야 하는 범위 */
+  private readonly flat = new Map<GlobalId, FlatFaces>();
+  private readonly cells = new Map<string, Set<GlobalId>>();
+  private readonly changed: Box3[] = [];
   /** 커널 결과가 들어와 화면이 바뀌면 */
   onKernelResult: ((id: GlobalId) => void) | null = null;
   /** 요소 메시가 바뀌면 (단면 상자 캡을 다시 만든다) */
@@ -76,6 +81,12 @@ export class ModelView {
     private readonly store: ModelStore,
     private readonly kernel: GeometryKernel,
   ) {
+    // 묶음을 다시 만들기 전에 이어진 면의 선부터 (BatchDraw가 이 뒤에 이어 붙는다)
+    const before = vp.scene.onBeforeRender;
+    vp.scene.onBeforeRender = (...a) => {
+      before.apply(vp.scene, a);
+      this.settleEdges();
+    };
     this.draw = new BatchDraw(vp.scene, false, (id) => (id && store.query().get(id, 'material')?.transparency) || 0);
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
@@ -205,6 +216,7 @@ export class ModelView {
     const m = this.meshes.get(id);
     if (!m) return;
     this.draw.remove(id);
+    this.unflat(id);
     dispose(m);
     this.meshes.delete(id);
   }
@@ -344,11 +356,60 @@ export class ModelView {
     const visible = !off && this.isShown(id);
     if (m.visible !== visible) {
       m.visible = visible;
+      const f = this.flat.get(id);
+      if (f) this.changed.push(f.box);
       this.draw.touch(id);
     }
     this.dimDraw.remove(id);
     const faded = off || !this.dim ? undefined : this.isShown(id) ? this.dimMeshes.get(id) : m;
     if (faded) this.dimDraw.set(id, faded, false);
+  }
+
+  // ── 이어진 면의 선 ──
+  private addFlat(id: GlobalId, m: THREE.Mesh): void {
+    // 문·창은 빼기: 같은 재료의 틀이 나란해도 따로 만든 물건이다
+    if (this.store.query().get(id, 'element')?.recipe.kind === 'family') return void (m.geometry.userData.apart = true);
+    const pos = m.geometry.getAttribute('position');
+    const cuts = m.geometry.userData.cuts as readonly CutRange[] | undefined;
+    if (!pos || !cuts?.some((c) => c.material)) return;
+    const f = flatFaces(pos.array, m.geometry.getIndex()?.array ?? null, cuts, m.position.z);
+    if (!f.planes.length) return;
+    this.flat.set(id, f);
+    for (const k of cellsOf(f.box) ?? [FAR]) {
+      let c = this.cells.get(k);
+      if (!c) this.cells.set(k, (c = new Set()));
+      c.add(id);
+    }
+    this.changed.push(f.box);
+  }
+
+  private unflat(id: GlobalId): void {
+    const f = this.flat.get(id);
+    if (!f) return;
+    this.flat.delete(id);
+    for (const k of cellsOf(f.box) ?? [FAR]) this.cells.get(k)?.delete(id);
+    this.changed.push(f.box);
+  }
+
+  private around(box: Box3): GlobalId[] {
+    const at = cellsOf(box);
+    const ids = at ? new Set([...at, FAR].flatMap((k) => [...(this.cells.get(k) ?? [])])) : this.flat.keys();
+    return [...ids].filter((id) => touching(this.flat.get(id)!.box, box));
+  }
+
+  /** 바뀐 요소와 그 둘레의 선을 다시 본다 (그리기 직전에 한 번) */
+  private settleEdges(): void {
+    if (!this.changed.length) return;
+    const ids = new Set(this.changed.splice(0).flatMap((b) => this.around(b)));
+    for (const id of ids) {
+      const m = this.meshes.get(id);
+      const e = m && (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
+      if (!m?.visible || !e) continue;
+      const own = this.flat.get(id)!;
+      const near = this.around(own.box).filter((x) => x !== id && this.meshes.get(x)?.visible).map((x) => this.flat.get(x)!);
+      m.userData.shownEdges = new THREE.BufferAttribute(withoutFlush(e.array, m.position.z, own, near), 3);
+      this.draw.touch(id);
+    }
   }
 
   /** 커널 계산을 기다리는 요소가 있는가 */
@@ -367,6 +428,7 @@ export class ModelView {
     m.material = pickMat;
     m.updateMatrixWorld(); // 화면(scene)에 없어 저절로 갱신되지 않는다
     this.meshes.set(id, m);
+    this.addFlat(id, m);
     this.draw.set(id, m, this.selected.has(id));
     this.applyVisible(id);
   }
@@ -424,6 +486,7 @@ export class ModelView {
 
   /** 실제로 화면에 그리는 묶음 메시 (잘린 면 채움용) */
   drawnMeshes(): THREE.Mesh[] {
+    this.settleEdges();
     return this.draw.faceMeshes();
   }
 
@@ -447,6 +510,18 @@ export class ModelView {
     for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);
     return box;
   }
+}
+
+/** 이웃 찾기용 평면 격자 */
+const CELL = 5000;
+/** 아주 넓은 요소를 따로 두는 칸 */
+const FAR = 'far';
+function cellsOf(b: Box3): string[] | null {
+  const [x0, y0, x1, y1] = [b.min[0] - 1, b.min[1] - 1, b.max[0] + 1, b.max[1] + 1].map((v) => Math.floor(v / CELL)) as [number, number, number, number];
+  if (!((x1 - x0 + 1) * (y1 - y0 + 1) <= 400)) return null;
+  const out: string[] = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) out.push(`${x},${y}`);
+  return out;
 }
 
 /** 곡면 윤곽선 후보 */

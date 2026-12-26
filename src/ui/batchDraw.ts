@@ -12,7 +12,7 @@ const EDGE_SELECTED = 0x1f6fd1;
 const MAX_ITEMS = 200;
 const MAX_VERTS = 60_000;
 
-/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.silCands = 곡면 윤곽선 후보 */
+/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.silCands = 곡면 윤곽선 후보 */
 interface Item {
   mesh: THREE.Mesh;
   selected: boolean;
@@ -137,7 +137,7 @@ export class BatchDraw {
 
 function build(b: Batch, faded: boolean, transparencyOf: (material: string | null) => number): void {
   const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts);
-  const edgeOf = (it: Item) => (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const edgeOf = (it: Item) => (!it.selected && (it.mesh.userData.shownEdges as THREE.BufferAttribute | undefined)) || (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => it.mesh.userData.silCands as Float32Array | undefined;
   let [nv, ni, ne, ns] = [0, 0, 0, 0];
   for (const it of list) {
