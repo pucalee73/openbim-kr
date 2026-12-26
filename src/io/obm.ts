@@ -11,7 +11,7 @@ import { presetFamilies } from '../model/family';
 import { createDefaultRegistry } from '../model/parameters';
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { MODEL_VERSION, type ElementType, type Entity, type Material, type ModelDoc } from '../model/types';
-import { MATERIAL_PRESETS, type MaterialPreset } from '../model/wall';
+import { MATERIAL_PRESETS, PRESET_TRANSPARENCY, type MaterialPreset } from '../model/wall';
 import { withWallJoins } from '../model/wallJoin';
 
 export const OBM_FORMAT = 'openbim-kr/obm';
@@ -88,7 +88,7 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     const added: Entity[] = [];
     const materialOf = (name: string): GlobalId => {
       if (!mine.has(name)) {
-        const m = newMaterial({ name, cutWeight: MATERIAL_PRESETS[name as MaterialPreset] });
+        const m = newMaterial({ name, cutWeight: MATERIAL_PRESETS[name as MaterialPreset], transparency: PRESET_TRANSPARENCY[name as MaterialPreset] });
         added.push(m);
         mine.set(name, m.id);
       }

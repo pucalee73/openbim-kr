@@ -25,6 +25,8 @@ interface Batch {
   verts: number;
   dirty: boolean;
   readonly faces: THREE.Mesh;
+  /** 투명한 재료의 면 */
+  readonly glass: THREE.Mesh;
   readonly edges: THREE.LineSegments;
   readonly outline: THREE.LineSegments;
 }
@@ -34,11 +36,16 @@ export class BatchDraw {
   private readonly items = new Map<string, Item>();
   private readonly batches: Batch[] = [];
   private readonly faceMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  /** 투명한 면: 뒤를 가리지 않고, 정점 색의 넷째 값이 불투명도 */
+  private readonly glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   private readonly edgeMat = new THREE.LineBasicMaterial({ vertexColors: true });
   private readonly outlineMat = silhouetteMaterial();
 
-  /** @param faded 흐리게: 구성 필터로 끈 것. 다른 요소를 가리지 않는다 */
-  constructor(scene: THREE.Scene, private readonly faded = false) {
+  /**
+   * @param faded 흐리게: 구성 필터로 끈 것. 다른 요소를 가리지 않는다
+   * @param transparencyOf 재료의 투명도 (%)
+   */
+  constructor(scene: THREE.Scene, private readonly faded = false, private readonly transparencyOf: (material: string | null) => number = () => 0) {
     scene.add(this.group);
     if (faded) {
       for (const [m, opacity] of [[this.faceMat, 0.1], [this.edgeMat, 0.22], [this.outlineMat, 0.22]] as const) Object.assign(m, { transparent: true, opacity, depthWrite: false });
@@ -84,8 +91,13 @@ export class BatchDraw {
     if (it) it.batch.dirty = true;
   }
 
+  /** 재료의 투명도가 바뀌었다 */
+  refresh(): void {
+    for (const b of this.batches) b.dirty = true;
+  }
+
   setClipping(planes: THREE.Plane[] | null): void {
-    for (const m of [this.faceMat, this.edgeMat, this.outlineMat]) {
+    for (const m of [this.faceMat, this.glassMat, this.edgeMat, this.outlineMat]) {
       if (m.clippingPlanes === planes) continue;
       m.clippingPlanes = planes;
       m.needsUpdate = true;
@@ -94,7 +106,8 @@ export class BatchDraw {
 
   /** 면을 그리는 메시들 (잘린 면 채움용). 묶음은 비어도 버리지 않으므로 geometry가 바뀌지 않는다 */
   faceMeshes(): THREE.Mesh[] {
-    return this.batches.map((b) => b.faces);
+    this.flush(); // 투명한 면이 있는지는 만들어 봐야 안다
+    return this.batches.flatMap((b) => (b.glass.visible ? [b.faces, b.glass] : [b.faces]));
   }
 
   private addBatch(): Batch {
@@ -103,11 +116,12 @@ export class BatchDraw {
       verts: 0,
       dirty: true,
       faces: new THREE.Mesh(new THREE.BufferGeometry(), this.faceMat),
+      glass: new THREE.Mesh(new THREE.BufferGeometry(), this.glassMat),
       edges: new THREE.LineSegments(new THREE.BufferGeometry(), this.edgeMat),
       outline: new THREE.LineSegments(new THREE.BufferGeometry(), this.outlineMat),
     };
     this.batches.push(b);
-    this.group.add(b.faces, b.edges, b.outline);
+    this.group.add(b.faces, b.glass, b.edges, b.outline);
     return b;
   }
 
@@ -116,12 +130,12 @@ export class BatchDraw {
     for (const b of this.batches) {
       if (!b.dirty) continue;
       b.dirty = false;
-      build(b, this.faded);
+      build(b, this.faded, this.transparencyOf);
     }
   }
 }
 
-function build(b: Batch, faded: boolean): void {
+function build(b: Batch, faded: boolean, transparencyOf: (material: string | null) => number): void {
   const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts);
   const edgeOf = (it: Item) => (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => it.mesh.userData.silCands as Float32Array | undefined;
@@ -142,6 +156,9 @@ function build(b: Batch, faded: boolean): void {
   const scol = new Uint16Array(ns * 3);
   const n1 = new Float32Array(ns * 3);
   const n2 = new Float32Array(ns * 3);
+  /** 투명한 면의 색인과 정점마다의 불투명도 */
+  const gidx: number[] = [];
+  const alpha: { at: number; opacity: number }[] = [];
   let [v, i, e, s] = [0, 0, 0, 0];
   for (const it of list) {
     const { geometry: g, position } = it.mesh;
@@ -151,7 +168,17 @@ function build(b: Batch, faded: boolean): void {
     fill(col, v, it.verts, it.selected ? COLOR_SELECTED : COLOR);
     const gi = g.getIndex()?.array;
     const n = gi?.length ?? it.verts;
-    for (let k = 0; k < n; k++) idx[i++] = v + (gi ? gi[k]! : k);
+    // 재료마다의 삼각형 구간 (modelView의 setCuts). 흐린 묶음은 이미 비친다
+    const cuts = faded ? [] : ((g.userData.cuts ?? []) as readonly { material: string | null; start: number; count: number }[]).map((c) => ({ ...c, t: transparencyOf(c.material) })).filter((c) => c.t > 0);
+    for (let k = 0; k < n; k++) {
+      const at = v + (gi ? gi[k]! : k);
+      const c = cuts.length ? cuts.find((x) => k >= x.start && k < x.start + x.count) : undefined;
+      if (!c) idx[i++] = at;
+      else {
+        gidx.push(at);
+        alpha.push({ at, opacity: 1 - c.t / 100 });
+      }
+    }
     v += it.verts;
     const line = it.selected ? EDGE_SELECTED : EDGE_COLOR;
     const ep = edgeOf(it);
@@ -177,14 +204,27 @@ function build(b: Batch, faded: boolean): void {
   }
   const attr = (a: Float32Array | Uint16Array) => new THREE.BufferAttribute(a, 3, a instanceof Uint16Array);
   // 옛 버퍼를 그래픽 메모리에서 먼저 지운다 (geometry 객체는 그대로 다시 쓴다)
-  for (const o of [b.faces, b.edges, b.outline]) o.geometry.dispose();
+  for (const o of [b.faces, b.glass, b.edges, b.outline]) o.geometry.dispose();
   const f = b.faces.geometry;
   f.setAttribute('position', attr(pos)).setAttribute('normal', attr(nor)).setAttribute('color', attr(col));
-  f.setIndex(new THREE.BufferAttribute(idx, 1));
+  f.setIndex(new THREE.BufferAttribute(i < idx.length ? idx.slice(0, i) : idx, 1));
+  const gl = b.glass.geometry;
+  if (gidx.length) {
+    const rgba = new Uint16Array(nv * 4);
+    for (let k = 0; k < nv; k++) rgba.set(col.subarray(k * 3, k * 3 + 3), k * 4);
+    for (const a of alpha) rgba[a.at * 4 + 3] = Math.round(a.opacity * 65535);
+    gl.setAttribute('position', f.getAttribute('position')).setAttribute('normal', f.getAttribute('normal')).setAttribute('color', new THREE.BufferAttribute(rgba, 4, true));
+    gl.setIndex(gidx);
+    gl.computeBoundingSphere();
+  } else {
+    for (const name of Object.keys(gl.attributes)) gl.deleteAttribute(name);
+    gl.setIndex(null);
+  }
+  b.glass.visible = gidx.length > 0;
   b.edges.geometry.setAttribute('position', attr(epos)).setAttribute('color', attr(ecol));
   b.outline.geometry.setAttribute('position', attr(spos)).setAttribute('color', attr(scol)).setAttribute('n1', attr(n1)).setAttribute('n2', attr(n2));
   for (const o of [b.faces, b.edges, b.outline]) o.geometry.computeBoundingSphere();
-  b.faces.visible = ni > 0;
+  b.faces.visible = i > 0;
   b.edges.visible = ne > 0;
   b.outline.visible = ns > 0;
 }

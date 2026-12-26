@@ -150,6 +150,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const m of q.all('material')) {
     if (materialNames.has(m.name)) err('material.nameTaken', `같은 이름의 재료: ${m.name}`, m.id);
     materialNames.add(m.name);
+    if (m.transparency !== undefined && !(m.transparency > 0 && m.transparency <= 100)) err('material.transparency', '투명도는 0보다 크고 100까지', m.id);
     if (!Number.isFinite(m.cutWeight) || !(m.cutWeight > 0)) err('material.cutWeight', '선 굵기가 0보다 커야 함', m.id);
   }
   for (const [part, id] of Object.entries(projects[0]?.defaultMaterials ?? {})) if (!q.get(id!, 'material')) err('material.missing', `${part}의 기본 재료가 없음: ${id}`, projects[0]!.id);

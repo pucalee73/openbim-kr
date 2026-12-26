@@ -224,6 +224,20 @@ describe('패밀리 고치기', () => {
     expect(got.params.find((p) => p.key === 'frameMat')!.value).toBe(family('외여닫이문').params.find((p) => p.key === 'frameMat')!.value);
   });
 
+  it('편집기에서 고친 재료는 프로젝트에도, 파일로 온 재료는 이 문서의 것을 그대로', () => {
+    const { run, q, family } = setup();
+    const f = family('고정창');
+    const glass = q().materials().find((m) => m.name === '유리')!;
+    expect(glass.transparency).toBe(70);
+    const args = { ...save(f, q().familyTypes(f.id)), materials: [{ id: glass.id, name: '유리', cutWeight: 0.1, transparency: 40 }] };
+    run('family.save', args);
+    expect(q().get(glass.id, 'material')!.transparency).toBe(70);
+    run('family.save', { ...args, updateMaterials: true });
+    expect(q().get(glass.id, 'material')!.transparency).toBe(40);
+    run('material.edit', { materialId: glass.id, transparency: 0 });
+    expect(q().get(glass.id, 'material')).not.toHaveProperty('transparency');
+  });
+
   it('쓰는 재료는 못 지우고, 유형의 재료를 바꾸면 형상이 따른다', () => {
     const { wall, place, run, q, exec, el, registry } = setup();
     const win = place(wall([0, 0], [6000, 0]), '고정창', [3000, 0]);

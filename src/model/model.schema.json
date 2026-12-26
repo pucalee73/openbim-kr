@@ -162,7 +162,8 @@
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
         "ifcClass": { "const": "IfcMaterial" },
-        "cutWeight": { "type": "number", "exclusiveMinimum": 0, "description": "잘린 면 외곽선 굵기 (출력 mm)" }
+        "cutWeight": { "type": "number", "exclusiveMinimum": 0, "description": "잘린 면 외곽선 굵기 (출력 mm)" },
+        "transparency": { "type": "number", "exclusiveMinimum": 0, "maximum": 100, "description": "투명도 (%). 없으면 불투명" }
       },
       "unevaluatedProperties": false
     },

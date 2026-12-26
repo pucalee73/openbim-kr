@@ -81,6 +81,7 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
       width: s.width,
       height: s.height,
       through: [frame.wallIn, frame.wallOut],
+      formMaterials: s.solids.map((x) => nameOf(x.material ?? q.defaultMaterial(x.part))),
       materials: [...new Set(s.solids.flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
       props: family.params.flatMap((p) => {
         const v = s.get(p.key);
@@ -92,7 +93,7 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
 }
 
 /** 바닥 → 레이어 솔리드들과 치수. 윗면이 자기 좌표계의 Z = 0 */
-function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'volume'> {
+function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'floor' | 'forms' | 'parts' | 'part' | 'material' | 'volume'> {
   const type = q.typeOf(el.id)!;
   const p = el.recipe.profile;
   const bodies = layerBodies(el, q, registry);
@@ -106,7 +107,7 @@ function floorInput(el: FloorElement, q: ModelQuery, registry: ParameterRegistry
       grossVolume: FloorJoins.of(q, registry).grossVolume(el.id),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, forms: bodies[0]?.forms ?? [] }),
   };
 }
 
@@ -118,7 +119,7 @@ const loopLength = (l: Loop): number =>
   }, 0);
 
 /** 벽 → 자기 좌표계(원점 = 선의 시작, X = 시작 → 끝)의 레이어 띠와 치수 */
-function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'volume'> {
+function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'wall' | 'forms' | 'parts' | 'part' | 'material' | 'volume'> {
   const w = wallPlan(el, q, registry);
   const { a, b, mid } = w.line;
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -159,7 +160,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       netSide: Math.max(0, length * height - holes),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
   };
 }
 
@@ -173,6 +174,9 @@ export function joinsFromModel(doc: ModelDoc, registry: ParameterRegistry): Expo
     return at ? [{ id: r.id, relating: r.relating, related: r.related, at }] : [];
   });
 }
+
+/** 투명한 재료들 → IFC 내보내기 옵션 */
+export const transparencyFromModel = (doc: ModelDoc): Map<string, number> => new Map(ModelQuery.of(doc).materials().flatMap((m) => (m.transparency ? [[m.name, m.transparency] as const] : [])));
 
 /** 레벨 목록 → IFC 내보내기 옵션 */
 export function levelsFromModel(doc: ModelDoc): ExportLevel[] {

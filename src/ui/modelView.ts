@@ -14,7 +14,7 @@ import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel,
 import type { GlobalId } from '../model/globalId';
 import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
-import type { Element, PartRole, Profile } from '../model/types';
+import type { Entity, Element, PartRole, Profile } from '../model/types';
 import { BatchDraw, COLOR, EDGE_COLOR } from './batchDraw';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
@@ -76,7 +76,7 @@ export class ModelView {
     private readonly store: ModelStore,
     private readonly kernel: GeometryKernel,
   ) {
-    this.draw = new BatchDraw(vp.scene);
+    this.draw = new BatchDraw(vp.scene, false, (id) => (id && store.query().get(id, 'material')?.transparency) || 0);
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
@@ -88,6 +88,9 @@ export class ModelView {
         this.off.delete(id);
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
+      // 재료의 투명도는 형상을 다시 계산하지 않고 그리기만 다시
+      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? e.transparency : undefined);
+      if (ev.change?.patches.some((p) => clear(p.before) !== clear(p.after))) this.draw.refresh();
       vp.requestRender();
       this.onMeshesChanged?.();
     });

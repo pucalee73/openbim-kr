@@ -114,9 +114,16 @@ test('패밀리 편집기: 파라미터를 만들어 수식에 쓰고, 재료를
   await page.getByTestId('fe-v-frameMat').selectOption({ label: '목재' });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/family-editor.png' });
+  // 재료 창에서 투명도. 완료하면 프로젝트의 재료도 바뀐다
+  await page.getByTestId('fe-mats-glassMat').click();
+  await expect(page.getByTestId('mt-transparency-유리')).toHaveValue('70');
+  await field(page, 'mt-transparency-유리', '50');
+  await page.getByTestId('mt-close').click();
   // 편집기 안의 실행 취소
   await page.getByTestId('fe-undo').click();
+  await page.getByTestId('fe-undo').click();
   await expect(page.getByTestId('fe-v-frameMat').locator('option:checked')).toHaveText('PVC 창틀');
+  await page.getByTestId('fe-redo').click();
   await page.getByTestId('fe-redo').click();
   await page.getByTestId('fe-finish').click();
   await expect(page.getByTestId('family-editor')).toBeHidden();
@@ -129,6 +136,7 @@ test('패밀리 편집기: 파라미터를 만들어 수식에 쓰고, 재료를
     const f = q.get(type.family, 'family');
     return { w: type.values.W, forms: f.forms.map((x: any) => x.name), mat: q.get(type.values.frameMat, 'material').name, mats: q.materials().filter((m: any) => m.name === '목재').length };
   }, win);
+  expect(await app(page, (o) => o.store.query().materials().find((m: any) => m.name === '유리').transparency)).toBe(50);
   expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '가로살'], mat: '목재', mats: 1 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/family-project.png' });

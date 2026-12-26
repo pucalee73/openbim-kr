@@ -56,6 +56,8 @@ export interface OpeningInput {
   readonly height: number;
   /** 벽을 뚫는 범위 (Y) */
   readonly through: readonly [number, number];
+  /** forms와 같은 순서의 재료 이름 */
+  readonly formMaterials: readonly (string | undefined)[];
   /** 형상의 재료들 (이름) */
   readonly materials: readonly string[];
   readonly props: readonly { readonly name: string; readonly kind: 'length' | 'number' | 'boolean' | 'text'; readonly value: string | number | boolean }[];
@@ -126,6 +128,8 @@ export interface ExportOptions {
   /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
   levels?: readonly ExportLevel[];
   joins?: readonly ExportJoin[];
+  /** 투명한 재료: 이름 → 투명도 (%) */
+  transparency?: ReadonlyMap<string, number>;
 }
 
 /** 벽과 벽의 접합, 바닥과 벽의 맞물림 */
@@ -198,8 +202,14 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   E(`IFCRELAGGREGATES(${G()},$,$,$,${building},(${storeys.map((s) => s.ref).join(',')}))`);
 
   const colour = E('IFCCOLOURRGB($,0.82,0.82,0.82)');
-  const shading = E(`IFCSURFACESTYLESHADING(${colour},0.)`);
-  const style = E(`IFCSURFACESTYLE('Default',.BOTH.,(${shading}))`);
+  const styles = new Map<number, string>();
+  /** 재료의 투명도마다 표면 스타일 하나 */
+  const styleOf = (materialName?: string): string => {
+    const k = (materialName && options.transparency?.get(materialName)) || 0;
+    if (!styles.has(k)) styles.set(k, E(`IFCSURFACESTYLE('${k ? `Transparent ${k}` : 'Default'}',.BOTH.,(${E(`IFCSURFACESTYLESHADING(${colour},${stepReal(k / 100)})`)}))`));
+    return styles.get(k)!;
+  };
+  styleOf();
 
   let usesCsg = false;
   const profileDef = (p: Profile): string => {
@@ -293,7 +303,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   };
 
   /** 형상 한 벌 → IfcProductDefinitionShape */
-  const bodyShape = (el: BodyInput, name: string, reps: readonly string[] = []): string => {
+  const bodyShape = (el: BodyInput & { readonly material?: string; readonly formMaterials?: readonly (string | undefined)[] }, name: string, reps: readonly string[] = []): string => {
     const { forms } = el;
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
     const items = whole ? [] : forms.map((f, i) => {
@@ -309,7 +319,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const voids = items.filter((_, i) => forms[i]!.void);
     if (el.separate) {
       if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
-      for (const x of solids) E(`IFCSTYLEDITEM(${x},(${style}),$)`);
+      items.forEach((x, i) => !forms[i]!.void && E(`IFCSTYLEDITEM(${x},(${styleOf(el.formMaterials ? el.formMaterials[i] : el.material)}),$)`));
       const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
       return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${!breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
@@ -319,7 +329,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     for (const v of voids) item = E(`IFCBOOLEANRESULT(.DIFFERENCE.,${item},${v})`);
     const csg = item !== (whole ?? solids[0]);
     usesCsg ||= csg;
-    E(`IFCSTYLEDITEM(${item},(${style}),$)`);
+    E(`IFCSTYLEDITEM(${item},(${styleOf(el.material)}),$)`);
     const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
   };
@@ -442,7 +452,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       return ref;
     };
     if ((w || el.floor) && el.forms) {
-      const ref = proxyOf(bodyShape({ forms: el.forms, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
+      const ref = proxyOf(bodyShape({ forms: el.forms, material: el.material, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
       compose(ref, el.part);
       st.products.push(ref);
       continue;
@@ -500,7 +510,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const hole = E(`IFCOPENINGELEMENT(${G(derivedGlobalId(el.globalId, 'opening'))},$,${stepString(`${el.name} - ${t('ifc.opening')}`)},$,$,${holePl},${holeShape},$,.OPENING.)`);
     E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId)!},${hole})`);
     const door = o.category === 'door';
-    const shape = el.forms?.length ? bodyShape({ forms: el.forms, separate: true }, el.name) : '$';
+    const shape = el.forms?.length ? bodyShape({ forms: el.forms, formMaterials: o.formMaterials, separate: true }, el.name) : '$';
     const ref = E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${placement(holePl)},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
     E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
     storeyOf(el.levelId).products.push(ref);

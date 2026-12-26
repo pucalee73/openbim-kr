@@ -3,7 +3,7 @@ import type { FamilySaveArgs } from '../commands/families';
 import { CLASS_OF, familyMaterials, keepValues } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
-import type { ElementType, Family } from '../model/types';
+import type { ElementType, Family, Material } from '../model/types';
 
 export const OBF_FORMAT = 'openbim-kr/family';
 export const OBF_VERSION = 1;
@@ -15,10 +15,12 @@ export class ObfError extends Error {
   }
 }
 
+const plain = ({ id, name, cutWeight, transparency }: Material) => ({ id, name, cutWeight, ...(transparency ? { transparency } : {}) });
+
 /** 패밀리와 유형이 쓰는 재료들 */
 export const usedMaterials = (q: ModelQuery, f: Family, types: readonly ElementType[]): NonNullable<FamilySaveArgs['materials']> => {
   const ids = new Set([...familyMaterials(f), ...types.flatMap((x) => familyMaterials(f, x.values))]);
-  return q.materials().filter((m) => ids.has(m.id)).map(({ id, name, cutWeight }) => ({ id, name, cutWeight }));
+  return q.materials().filter((m) => ids.has(m.id)).map(plain);
 };
 
 const bare = ({ kind: _k, ...f }: Family) => ({ ...f, params: [...f.params], forms: [...f.forms], ...(f.symbol ? { symbol: [...f.symbol] } : {}) });
@@ -67,9 +69,16 @@ export function familySaveArgs(from: ModelQuery, familyId: GlobalId, to: ModelQu
   const types = from.familyTypes(f.id);
   const { id, ...rest } = bare(f);
   const known = !!to.get(id, 'family');
+  // 쓰는 재료, 그리고 편집기에서 고친 재료
+  const used = usedMaterials(from, f, types);
+  const edited = from.materials().filter((m) => {
+    const was = to.get(m.id, 'material');
+    return was && (was.name !== m.name || was.cutWeight !== m.cutWeight || was.transparency !== m.transparency) && !used.some((x) => x.id === m.id);
+  });
   return {
     family: { ...rest, ...(known ? { id } : {}) },
     types: types.map((x) => ({ name: x.name, values: x.values ?? {}, ...(known && to.get(x.id, 'type')?.ifcClass === `${CLASS_OF[f.category]}Type` ? { id: x.id } : {}) })),
-    materials: usedMaterials(from, f, types),
+    materials: [...used, ...edited.map(plain)],
+    updateMaterials: true,
   };
 }

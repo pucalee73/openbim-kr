@@ -71,7 +71,9 @@ export interface FamilyInput {
 export interface FamilySaveArgs {
   family: FamilyInput;
   types: readonly { id?: GlobalId; name: string; values?: FamilyValues }[];
-  materials?: readonly { id: GlobalId; name: string; cutWeight: number }[];
+  materials?: readonly { id: GlobalId; name: string; cutWeight: number; transparency?: number }[];
+  /** materials의 id가 이 문서의 재료면 그 재료도 이 값으로 바꾼다 (패밀리 편집기에서 재료를 고쳤을 때) */
+  updateMaterials?: boolean;
 }
 
 const roundE = <T extends number | string>(e: T): T => (typeof e === 'number' ? (roundInput(e) as T) : (e.trim() as T));
@@ -107,13 +109,14 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
     + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material, scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
     + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, when은 보이는 조건. '
     + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
-    + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다.',
+    + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. updateMaterials가 true면 id가 같은 재료의 이름·굵기·투명도도 바꾼다.',
   argsSchema: {
     type: 'object',
     properties: {
       family: familySchema,
       types: { type: 'array', minItems: 1, items: { type: 'object', properties: { id: globalId, name: nonBlank, values }, required: ['name'], additionalProperties: false } },
-      materials: { type: 'array', items: { type: 'object', properties: { id: globalId, name: nonBlank, cutWeight: { type: 'number', exclusiveMinimum: 0 } }, required: ['id', 'name', 'cutWeight'], additionalProperties: false } },
+      materials: { type: 'array', items: { type: 'object', properties: { id: globalId, name: nonBlank, cutWeight: { type: 'number', exclusiveMinimum: 0 }, transparency: { type: 'number', minimum: 0, maximum: 100 } }, required: ['id', 'name', 'cutWeight'], additionalProperties: false } },
+      updateMaterials: { type: 'boolean' },
     },
     required: ['family', 'types'],
     additionalProperties: false,
@@ -129,9 +132,16 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
     const used = new Set([...familyMaterials(input), ...args.types.flatMap((x) => familyMaterials(input, x.values))]);
     for (const m of args.materials ?? []) {
       const name = m.name.trim();
+      const mine = args.updateMaterials ? q.get(m.id, 'material') : undefined;
+      if (mine) {
+        const next = { ...newMaterial({ ...m, name }, () => mine.id) };
+        if (next.name !== mine.name && known.has(next.name)) throw new CommandError('material.nameTaken', `같은 이름의 재료가 있음: ${name}`);
+        tx.put(next);
+        continue;
+      }
       if (!used.has(m.id)) continue;
       if (!known.has(name)) {
-        const made = newMaterial({ name, cutWeight: m.cutWeight }, newId);
+        const made = newMaterial({ name, cutWeight: m.cutWeight, transparency: m.transparency }, newId);
         tx.add(made);
         known.set(name, made.id);
       }

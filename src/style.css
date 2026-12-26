@@ -271,10 +271,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .pbtn:disabled { opacity: .45; cursor: default; }
 
 /* 재료 */
-.dlg .box.mt { width: min(480px, 94vw); }
+.dlg .box.mt { width: min(540px, 94vw); }
 .mt-body { padding: 12px 16px 8px; overflow: auto; }
 .mt-list { max-height: 38vh; overflow: auto; margin-bottom: 8px; }
-.mt-row { display: grid; grid-template-columns: 1fr 110px 24px; gap: 6px; align-items: center; padding: 2px 0; }
+.mt-row { display: grid; grid-template-columns: 1fr 96px 88px 24px; gap: 6px; align-items: center; padding: 2px 0; }
 .mt-row.head { color: var(--muted); font-size: 12px; }
 .mt-row input, .mt-default select { min-width: 0; width: 100%; font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 3px; }
 .mt-row input[type=number] { text-align: right; }

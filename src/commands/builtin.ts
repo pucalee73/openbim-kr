@@ -288,12 +288,13 @@ const materialNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
   if (tx.query().all('material').some((m) => m.id !== except && m.name === name)) throw new CommandError('material.nameTaken', `같은 이름의 재료가 있음: ${name}`);
 };
 const cutWeight: JsonSchema = { type: 'number', minimum: 0.01, maximum: 5 };
+const transparency: JsonSchema = { type: 'number', minimum: 0, maximum: 100 };
 
-export const materialCreate = defineCommand<{ name: string; cutWeight: number }, { materialId: GlobalId }>({
+export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number }, { materialId: GlobalId }>({
   name: 'material.create',
   termKey: 'command.material.create',
-  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1).',
-  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight }, required: ['name', 'cutWeight'], additionalProperties: false },
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70).',
+  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency }, required: ['name', 'cutWeight'], additionalProperties: false },
   run(args, { tx, newId }) {
     materialNameFree(tx, args.name.trim());
     const m = newMaterial(args, newId);
@@ -302,16 +303,18 @@ export const materialCreate = defineCommand<{ name: string; cutWeight: number },
   },
 });
 
-export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number }, null>({
+export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number }, null>({
   name: 'material.edit',
   termKey: 'command.material.edit',
-  description: '재료의 이름이나 잘린 선 굵기(cutWeight, 출력 mm)를 바꾼다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
-  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight }, required: ['materialId'], minProperties: 2, additionalProperties: false },
+  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명)를 바꾼다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency }, required: ['materialId'], minProperties: 2, additionalProperties: false },
   run(args, { tx }) {
     const m = materialOf(tx, args.materialId);
     const name = args.name?.trim() ?? m.name;
     materialNameFree(tx, name, m.id);
-    tx.put({ ...m, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight) });
+    const { transparency: was, ...rest } = m;
+    const clear = args.transparency === undefined ? was : roundInput(args.transparency);
+    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}) });
     return null;
   },
 });

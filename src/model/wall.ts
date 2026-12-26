@@ -152,6 +152,8 @@ export const roundLine = (l: WallLine): WallLine => {
 /** 처음 들어 있는 재료: 이름과 잘린 선 굵기 (출력 mm, 12-25 콜리) */
 export const MATERIAL_PRESETS = { 콘크리트: 0.25, 벽돌: 0.15, 일반석재: 0.15, 단열재: 0.1, 석고보드: 0.1, 각상: 0.1, 스터드: 0.1, 공기층: 0.1, 경량기포: 0.1, '시멘트몰탈(온수난방)': 0.1, 지정마루: 0.1, 'PVC 창틀': 0.1, 유리: 0.1, 목재: 0.1, 철재: 0.1 } as const;
 export type MaterialPreset = keyof typeof MATERIAL_PRESETS;
+/** 처음부터 투명한 재료 (%) */
+export const PRESET_TRANSPARENCY: Partial<Record<MaterialPreset, number>> = { 유리: 70 };
 /** 구조·마감 구분의 기본 재료 (12-25 콜리) */
 export const DEFAULT_MATERIALS = { structure: '콘크리트', exterior: '일반석재', interior: '석고보드' } as const satisfies Partial<Record<PartRole, MaterialPreset>>;
 

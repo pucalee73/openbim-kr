@@ -42,6 +42,8 @@ export interface Material extends EntityBase {
   readonly ifcClass: 'IfcMaterial';
   /** 잘린 면 외곽선 굵기 (출력 mm) */
   readonly cutWeight: number;
+  /** 투명도 (%, 0보다 크고 100까지). 없으면 불투명. 화면의 3D·입면·단면과 IFC에 */
+  readonly transparency?: number;
 }
 
 export interface Site extends EntityBase {
