@@ -215,6 +215,7 @@
               "id": { "$ref": "#/$defs/globalId" },
               "void": { "const": true },
               "part": { "$ref": "#/$defs/partRole" },
+              "material": { "$ref": "#/$defs/globalId" },
               "profile": { "$ref": "#/$defs/profile" }
             },
             "oneOf": [

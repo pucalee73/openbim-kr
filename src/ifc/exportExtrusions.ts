@@ -289,6 +289,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const solids = items.filter((_, i) => !forms[i]!.void);
     const voids = items.filter((_, i) => forms[i]!.void);
     if (el.separate) {
+      if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
       for (const x of solids) E(`IFCSTYLEDITEM(${x},(${style}),$)`);
       const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
       return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${!breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);

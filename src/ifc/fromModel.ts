@@ -124,7 +124,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       height,
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
-    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }),
+    ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이
   };
 }
 

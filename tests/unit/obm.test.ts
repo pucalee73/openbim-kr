@@ -24,7 +24,7 @@ function fullModel() {
   run('inPlace.create', {
     levelId,
     forms: [
-      { profile: sq, start: 0, end: -500 },
+      { profile: sq, start: 0, end: -500, part: 'structure', material: q.materials()[0]!.id },
       { kind: 'revolve', plane: { line: [[0, 0], [300, 400]] }, axis: [[0, 0], [0, 1]], profile: [[100, 0], [200, 0], [200, 50]], startAngle: 10, endAngle: 200 },
       { kind: 'sweep', void: true, plane: { z: 12 }, path: { points: sq, closed: true }, profile: [[0, 0], [50, 0], [0, 50]] },
     ],
