@@ -6,7 +6,7 @@ import { isGlobalId } from './globalId';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
-import { wallBands, wallHeight, wallPlan, type WallElement } from './wall';
+import { isWall, wallBands, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
@@ -39,6 +39,7 @@ const ALLOWED_PAIRS: Record<RelationType, ReadonlyArray<readonly [EntityKind, En
   ],
   contains: [['level', 'element']],
   definesByType: [['type', 'element']],
+  joins: [['element', 'element']],
 };
 
 export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue[] {
@@ -86,6 +87,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       err('relation.kinds', `${r.relType} 관계에 허용되지 않는 쌍: ${a.kind} → ${b.kind}`, r.id);
       continue;
     }
+    if (r.relType === 'joins' && !(isWall(a as Element) && isWall(b as Element) && r.relating !== r.related)) err('join.walls', '접합은 서로 다른 두 벽 사이에만', r.id);
     if (r.relType === 'definesByType') {
       const type = a as ElementType;
       const element = b as Element;

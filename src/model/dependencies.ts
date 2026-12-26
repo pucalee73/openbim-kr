@@ -6,6 +6,7 @@
 // - 유형이 바뀜 → 그 유형의 인스턴스 전부
 // - contains / definesByType 관계가 생기거나 없어짐 → 그 관계의 요소
 // - 프로젝트의 기본 재료가 바뀜 → 모든 요소 (재료 자체의 이름·굵기는 형상과 무관)
+// - 벽이 바뀌거나 joins 관계가 바뀜 → 접합한 벽들도 (모서리)
 // - aggregates 관계 → 형상 영향 없음
 // 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
 import type { GlobalId } from './globalId';
@@ -50,6 +51,7 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
         break;
       case 'relation':
         if (e.relType === 'contains' || e.relType === 'definesByType') hit.add(e.related);
+        if (e.relType === 'joins') hit.add(e.relating), hit.add(e.related);
         break;
       default:
         break;
@@ -59,6 +61,12 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
     if (p.before?.kind === 'project' && p.after?.kind === 'project' && p.before.defaultMaterials === p.after.defaultMaterials) continue; // 이름만
     visit(p.before, qb);
     visit(p.after, qa);
+  }
+
+  // 접합한 벽, 그리고 같은 점에서 만나는 그 이웃까지 모서리가 달라진다
+  for (const q of [qb, qa]) {
+    let edge = [...hit].filter((id) => q.get(id, 'element')?.recipe.kind === 'wall');
+    for (let k = 0; k < 2; k++) edge = edge.flatMap((id) => [...q.relatedOf('joins', id), ...q.relatingOf('joins', id)]).filter((id) => !hit.has(id) && hit.add(id));
   }
 
   const regenerate = new Set<GlobalId>();

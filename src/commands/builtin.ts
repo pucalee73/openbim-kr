@@ -5,6 +5,7 @@ import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { materialUse } from '../model/materials';
+import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { PART_ROLES, type PartRole } from '../model/types';
@@ -452,20 +453,36 @@ function movedBy(el: Element, delta: MoveDelta, k = 1): Element {
 export interface ElementsMoveArgs {
   ids: GlobalId[];
   delta: MoveDelta;
+  /** 붙은 벽을 떼고 이 요소만 (레빗 "분리") */
+  detach?: boolean;
 }
 
 export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: GlobalId[] }>({
   name: 'elements.move',
   termKey: 'command.elements.move',
-  description: '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다.',
+  description:
+    '요소를 delta(mm)만큼 옮긴다. [dx, dy] 또는 [dx, dy, dz]. dz는 기준 간격띄우기에 더하고 레벨은 그대로 둔다. 벽에 붙은(접합한) 벽은 방향을 그대로 둔 채 길이가 바뀌어 따라온다. detach가 true면 붙은 벽을 떼고 그 요소만 옮긴다(기본 false).',
   argsSchema: {
     type: 'object',
-    properties: { ids, delta: moveDelta },
+    properties: { ids, delta: moveDelta, detach: { type: 'boolean' } },
     required: ['ids', 'delta'],
     additionalProperties: false,
   },
-  run(args, { tx }) {
-    for (const el of elementsOf(tx, args.ids)) tx.put(movedBy(el, args.delta));
+  run(args, { tx, registry }) {
+    const els = elementsOf(tx, args.ids);
+    const [dx, dy, dz = 0] = args.delta;
+    const follow = !args.detach && (dx || dy) && els.some(isWall) ? movedWalls(tx.query(), registry, args.ids, [dx, dy]) : null;
+    if (follow?.held && !dz && els.every(isWall)) throw new CommandError('move.held', '벽의 양 끝이 다른 벽에 붙어 있어 길이 방향으로는 움직이지 않습니다. 떼고 옮기려면 [붙은 벽과 분리]를 켜 주세요');
+    for (const el of els) tx.put(movedBy(el, args.delta));
+    // 옮긴 벽의 끝은 상대 벽을 계속 물고, 붙은 벽은 길이가 바뀐다
+    if (follow) {
+      for (const el of els) {
+        if (!isWall(el)) continue;
+        const now = tx.get(el.id, 'element')!;
+        tx.put({ ...now, recipe: { kind: 'wall', line: follow.lines.get(el.id) ?? el.recipe.line } });
+      }
+      for (const [id, line] of follow.lines) if (!args.ids.includes(id)) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'wall', line } });
+    }
     return { elementIds: args.ids };
   },
 });

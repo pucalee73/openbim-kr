@@ -4,11 +4,13 @@ import { elementMaterial, elementPart, elementParts, isExtrusionSolid, type Part
 import type { GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
 import { profileArea } from '../model/profile';
-import type { ModelDoc, WallLine } from '../model/types';
+import type { SolidForm } from '../geometry/kernel';
+import { WallJoins } from '../model/wallJoin';
+import type { ModelDoc, Point2, WallLine } from '../model/types';
 import { t } from '../i18n';
 import { isWall, lineLength, lineOf, locationDepth, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
-import type { ExportLevel, ExtrusionInput } from './exportExtrusions';
+import type { ExportJoin, ExportLevel, ExtrusionInput } from './exportExtrusions';
 
 /**
  * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
@@ -49,11 +51,14 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
   const line: WallLine = { a: [0, 0], b: [L, 0], ...(m ? { mid: m } : {}) };
   const local: WallPlan = { ...w, line };
   const height = wallHeight(el, q, registry);
-  // 구분·재료마다의 묶음은 화면과 같고, 도형만 벽 좌표계로
+  // 구분·재료마다의 묶음과 접합은 화면과 같고, 도형만 벽 좌표계로
+  const toLocal = (p: Point2): Point2 => [(p[0] - a[0]) * cx + (p[1] - a[1]) * cy, (p[1] - a[1]) * cx - (p[0] - a[0]) * cy];
+  const localForm = (f: SolidForm): SolidForm =>
+    isExtrusionSolid(f) ? { ...f, profile: { outer: f.profile.outer.map(toLocal), ...(f.profile.arcs ? { arcs: f.profile.arcs.map((x) => ({ edge: x.edge, mid: toLocal(x.mid) })) } : {}) } } : f;
   const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
-  const localEl: WallElement = { ...el, recipe: { kind: 'wall', line } };
-  const bodies = withKeys(elementParts(localEl, registry, q)).map((p) => ({
+  const bodies = withKeys(elementParts(el, registry, q)).map((p) => ({
     ...p,
+    forms: p.forms.map(localForm),
     material: nameOf(p.material),
     separate: true as const,
     volume: p.forms.filter(isExtrusionSolid).reduce((n, f) => n + Math.abs(profileArea(f.profile)) * (f.z1 - f.z0), 0),
@@ -77,6 +82,16 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
     volume: bodies.reduce((n, x) => n + x.volume, 0),
     ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]!.part, forms: bodies[0]!.forms }),
   };
+}
+
+/** 벽 접합 → IfcRelConnectsPathElements */
+export function joinsFromModel(doc: ModelDoc, registry: ParameterRegistry): ExportJoin[] {
+  const q = ModelQuery.of(doc);
+  const joins = WallJoins.of(q, registry);
+  return q.all('relation').flatMap((r) => {
+    const at = r.relType === 'joins' ? joins.places(r.relating, r.related) : null;
+    return at ? [{ id: r.id, relating: r.relating, related: r.related, at }] : [];
+  });
 }
 
 /** 레벨 목록 → IFC 내보내기 옵션 */
