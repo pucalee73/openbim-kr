@@ -244,7 +244,7 @@ export class SectionBox {
       all.push({ mesh: m, parts: c.parts });
       if (m.geometry.userData.owner) byOwner.set(m.geometry.userData.owner as GlobalId, c.parts);
     }
-    /** 재료마다: 여러 요소의 잘린 면을 한 덩어리로 보고 윤곽만 (문·창은 저마다) */
+    /** 재료마다: 맞닿은 선을 뺀 윤곽과 겹친 부분의 테두리 (문·창은 저마다) */
     const joined = new Map<GlobalId, CutLoop[]>();
     for (const { mesh, parts } of all) {
       // 벽과 바닥이 만난 자리: 같은 재료끼리 맞닿은 선은 어느 쪽도 그리지 않는다

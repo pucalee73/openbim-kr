@@ -1,5 +1,6 @@
 // 이어진 면의 선 지우기: 선 바로 양쪽으로 같은 평면·같은 재료의 면이 이어지면 그 선은 보이지 않는 선이다 (결정사항 2026-12-26 (8)).
 // 요소가 달라도, 접합하지 않았어도, 일부가 겹쳐 있어도 같다. 한 덩어리로 합친 모양의 윤곽만 남는다.
+// 잘린 면에서는 맞닿은 선만 지우고 겹친 부분의 테두리는 남긴다 (겹친 곳을 찾을 수 있게).
 // 그리기에만 쓴다: 요소·체적·스냅·IFC는 그대로다.
 
 /** 같은 평면으로 보는 거리와 각도 (mm, 법선 내적) */
@@ -163,7 +164,10 @@ export interface CutLoop {
   readonly segs: ArrayLike<number>;
 }
 
-/** 같은 재료의 잘린 윤곽들: 선 양쪽이 모두 잘린 면 안이면 뺀다. n = 자르는 평면의 법선 */
+/**
+ * 같은 재료의 잘린 윤곽들. n = 자르는 평면의 법선.
+ * 선 양쪽을 덮은 요소의 수가 같으면(맞닿은 자리) 뺀다. 수가 다르면 바깥 윤곽이거나 겹친 부분의 테두리라 남긴다
+ */
 export function outlineOf(list: readonly CutLoop[], n: V3): number[] {
   const items = list.filter((x) => x.whole.length).map((x) => ({ ...x, box: boxOf(x.whole) })).sort((a, b) => a.box.min[0] - b.box.min[0]);
   const out: number[] = [];
@@ -185,11 +189,25 @@ export function outlineOf(list: readonly CutLoop[], n: V3): number[] {
       if (L < 1e-6) continue;
       const u: V3 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L, (b[2] - a[2]) / L];
       const side: V3 = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
-      const inside = (off: number) => union(near.flatMap((w) => within(w, a, u, side, off, L)));
-      for (const [s, e] of minus([[0, L]], both(inside(BESIDE), inside(-BESIDE)))) if (e - s >= Math.min(TINY, L * 0.5)) for (const t of [s, e]) for (let k = 0; k < 3; k++) out.push(a[k]! + u[k]! * t);
+      const inside = (off: number) => near.map((w) => within(w, a, u, side, off, L)).filter((x) => x.length);
+      for (const [s, e] of minus([[0, L]], evenly(inside(BESIDE), inside(-BESIDE), L))) if (e - s >= Math.min(TINY, L * 0.5)) for (const t of [s, e]) for (let k = 0; k < 3; k++) out.push(a[k]! + u[k]! * t);
     }
   }
   return out;
+}
+
+/** 양쪽을 덮은 수가 같고 0이 아닌 구간 */
+function evenly(right: readonly Span[][], left: readonly Span[][], L: number): Span[] {
+  if (!right.length || !left.length) return [];
+  const at = [...new Set([0, L, ...[...right, ...left].flat(2)])].sort((p, q) => p - q);
+  const count = (list: readonly Span[][], t: number) => list.filter((x) => x.some(([s, e]) => s < t && t < e)).length;
+  const out: Span[] = [];
+  for (let i = 1; i < at.length; i++) {
+    const [s, e] = [at[i - 1]!, at[i]!];
+    const n = count(right, (s + e) / 2);
+    if (n && n === count(left, (s + e) / 2)) out.push([s, e]);
+  }
+  return union(out);
 }
 
 function boxOf(s: ArrayLike<number>): Box3 {
