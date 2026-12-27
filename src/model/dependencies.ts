@@ -17,7 +17,7 @@ import { isCeiling, isPlate } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
-import type { Entity, ModelDoc } from './types';
+import type { Element, Entity, ModelDoc } from './types';
 import { WallJoins } from './wallJoin';
 
 export interface EntityPatch {
@@ -35,6 +35,9 @@ export interface AffectedSet {
   readonly removed: Set<GlobalId>;
 }
 
+/** 층 높이를 읽는 패밀리로 만든 것인가: 다른 레벨이 움직여도 다시 만들어야 한다 */
+const readsLevelH = (q: ModelQuery, el: Element): boolean => /\blevelH\b/.test(JSON.stringify(q.get(q.typeOf(el.id)?.family ?? ('' as GlobalId), 'family') ?? ''));
+
 export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patches: readonly EntityPatch[], registry: ParameterRegistry): AffectedSet {
   const qb = ModelQuery.of(beforeDoc);
   const qa = ModelQuery.of(afterDoc);
@@ -48,7 +51,7 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
         break;
       case 'level':
         for (const el of q.elementsOn(e.id)) hit.add(el.id);
-        for (const el of q.all('element')) if (el.params.topLevel === e.id) hit.add(el.id);
+        for (const el of q.all('element')) if (el.params.topLevel === e.id || (el.recipe.kind === 'family' && readsLevelH(q, el))) hit.add(el.id);
         break;
       case 'type':
         for (const el of q.instancesOf(e.id)) hit.add(el.id);

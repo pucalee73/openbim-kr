@@ -77,11 +77,11 @@ import { defaultBase } from '../underlay/place';
 import { UnderlayError, type UnderlayGeometry } from '../underlay/types';
 import { FacePicker } from './facePicker';
 import { ObfError, OBF_EXT, packFamily, unpackFamily } from '../io/familyFile';
-import { Families, isFamily, pointOnLine, type FamilyElement } from '../model/family';
-import type { FamilyCategory } from '../model/types';
+import { Families, isFamily, isFloorFamily, pointOnLine, type FamilyElement } from '../model/family';
 import { FamilyEditor } from './family/familyEditor';
 import { openFamilyDialog } from './family/familyDialog';
-import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions, type OpeningSettings } from './family/openingPanel';
+import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions, type OpeningSettings, componentPlaceProps, componentProps, currentComponentType, type ComponentSettings, type WallCategory } from './family/openingPanel';
+import { ComponentTool } from './family/componentTool';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
@@ -95,7 +95,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -214,7 +214,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | null = null;
   /** 패밀리 편집기 (처음 열 때 만든다) */
   familyEditor: FamilyEditor | null = null;
   private symbols!: OpeningSymbols;
@@ -814,7 +814,7 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
-    if (this.op instanceof OpeningTool || this.op?.op === 'ceiling') on.push(this.op.op);
+    if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling') on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
@@ -985,6 +985,7 @@ export class App {
       planeZ: this.formJob && 'z' in this.formJob.plane ? this.formJob.plane.z : null,
     };
     if (this.op instanceof OpeningTool) return this.props.replaceChildren(...openingPlaceProps(this.opening, this.op.op, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
+    if (this.op instanceof ComponentTool) return this.props.replaceChildren(...componentPlaceProps(this.component, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     if (this.op?.op === 'ceiling') return this.props.replaceChildren(...ceilingPlaceProps(q, act, this.ceilingActions, this.ceilingType, this.ceilingHeight));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
@@ -1010,6 +1011,8 @@ export class App {
         ? floorProps(el, q, this.registry, act, this.floorActions, simpleSolid(el, this.registry, q), this.floorEditing === el.id)
         : isCeiling(el)
         ? ceilingProps(el, q, this.registry, act, this.ceilingActions, simpleSolid(el, this.registry, q))
+        : isFamily(el) && isFloorFamily(el)
+        ? componentProps(el, q, this.registry, act, this.openingActions)
         : isFamily(el)
         ? openingProps(el, q, this.registry, act, this.openingActions)
         : el
@@ -1281,7 +1284,7 @@ export class App {
 
   // ───────── 문 · 창 · 패밀리 ─────────
   private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0, opening: 0 }, faceFlipped: false, handFlipped: false };
-  private startOpening(category: FamilyCategory): void {
+  private startOpening(category: WallCategory): void {
     if (this.sketch || this.inPlace) return;
     const again = this.op instanceof OpeningTool && this.op.op === category;
     this.endOp();
@@ -1310,6 +1313,36 @@ export class App {
     this.refresh();
   }
 
+  // ───────── 구성요소 (바닥 위에 놓는 패밀리) ─────────
+  private readonly component: ComponentSettings = { typeId: null, angle: 0, offset: 0, handFlipped: false };
+  private startComponent(typeId: GlobalId | null = null): void {
+    if (this.sketch || this.inPlace) return;
+    const again = this.op instanceof ComponentTool && !typeId;
+    this.endOp();
+    if (again) return;
+    if (this.sideFrame()) return this.toast(t('msg.component.planOnly'));
+    if (typeId) this.component.typeId = typeId;
+    if (!currentComponentType(this.component, this.store.query())) return this.toast(t('msg.component.none'));
+    this.select(null);
+    this.op = new ComponentTool({
+      vp: this.viewport,
+      query: () => this.store.query(),
+      levelId: () => this.activeLevel()?.id ?? null,
+      snapIncrement: () => this.snapInc,
+      snapPoints: () => [...this.elementSnapPoints(null), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])],
+      settings: this.component,
+      ghost: (segs) => this.modelView.ghost([], segs),
+      place: (args) => this.run({ command: 'component.place', args }).ok,
+      toast: (m) => this.toast(m),
+      turned: () => this.refresh(),
+      done: () => this.endOp(),
+      changed: () => {
+        this.hintEl.textContent = this.op?.hint() ?? '';
+      },
+    });
+    this.refresh();
+  }
+
   private readonly openingActions: OpeningActions = {
     setType: (ids, typeId) => void (this.run({ command: 'opening.setType', args: { ids, typeId } }).ok || this.renderPropsForce()),
     setTypeValue: (typeId, key, v) => {
@@ -1325,10 +1358,12 @@ export class App {
       if (!r.ok) return;
       if (ids.length) this.run({ command: 'opening.setType', args: { ids, typeId: r.result.typeId } });
       else if (this.op instanceof OpeningTool) this.opening.type[this.op.op] = r.result.typeId;
+      else if (this.op instanceof ComponentTool) this.component.typeId = r.result.typeId;
       this.refresh();
     },
     edit: (elementId, change) => void (this.run({ command: 'opening.edit', args: { elementId, ...change } }).ok || this.renderPropsForce()),
     editFamily: (familyId, typeId) => this.editFamily(familyId, typeId),
+    editComponent: (elementId, change) => void (this.run({ command: 'component.edit', args: { elementId, ...change } }).ok || this.renderPropsForce()),
   };
 
   /** 고른 문·창 하나: 벽 끝에서의 거리. 눌러서 고친다 */
@@ -1361,8 +1396,12 @@ export class App {
   /** 패밀리 편집기 열기. copyName이 있으면 본떠 새로 만든다 */
   editFamily(familyId: GlobalId, typeId: GlobalId | null = null, copyName?: string): void {
     if (this.sketch || this.inPlace) return;
+    this.openEditor().open(familyId, typeId, copyName);
+  }
+
+  private openEditor(): FamilyEditor {
     this.endOp();
-    this.familyEditor ??= new FamilyEditor({
+    return (this.familyEditor ??= new FamilyEditor({
       root: this.vpHost.parentElement!,
       kernel: this.kernel,
       registry: this.registry,
@@ -1374,8 +1413,7 @@ export class App {
         return r.ok;
       },
       closed: () => this.refresh(),
-    });
-    this.familyEditor.open(familyId, typeId, copyName);
+    }));
   }
 
   private openFamilies(): void {
@@ -1390,6 +1428,12 @@ export class App {
       query: () => this.store.query(),
       edit: (id) => this.editFamily(id),
       copy: (id) => this.editFamily(id, null, free(id)),
+      create: (category) => {
+        const q = this.store.query();
+        let name = tf('family.new.name', { category: t(`element.${category}`) });
+        while (q.families(category).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+        this.openEditor().openNew(category, name);
+      },
       save: (id) => {
         const q = this.store.query();
         const url = URL.createObjectURL(new Blob([packFamily(q, id)], { type: 'application/json' }));
@@ -1656,7 +1700,7 @@ export class App {
     if (floor && !el && !typeNow()) return;
     const level = el ? q.levelOf(el.id) : this.activeLevel();
     if (!level) return;
-    const type = q.all('type').find((ty) => ty.ifcClass === 'IfcBuildingElementProxyType');
+    const type = q.all('type').find((ty) => ty.ifcClass === 'IfcBuildingElementProxyType' && !ty.family);
     this.grips.show(null);
     this.sketch = new SketchController(
       {
@@ -2985,6 +3029,8 @@ export class App {
       case 'door':
       case 'opening':
         return this.startOpening(id);
+      case 'component':
+        return this.startComponent();
       case 'family':
         return this.openFamilies();
       case 'materials':
@@ -3517,7 +3563,7 @@ export class App {
   private explodeSelected(): void {
     if (this.sketch || this.inPlace) return;
     const ids = this.selection.filter((id) => canExplode(this.store.query().get(id, 'element')));
-    const families = ids.filter((id) => isFamily(this.store.query().get(id, 'element'))).length;
+    const families = ids.filter((id) => ((el) => isFamily(el) && !isFloorFamily(el))(this.store.query().get(id, 'element'))).length; // 계단·가구는 나중에 고치려고 나누는 것이라 알리지 않는다
     if (!ids.length) return this.toast(t('op.explode.select'));
     this.endOp();
     const r = this.run<{ elementIds: GlobalId[] }>({ command: 'elements.explode', args: { ids } });
@@ -3716,6 +3762,7 @@ export class App {
       const opening = this.selected ? this.store.query().get(this.selected, 'element') : undefined;
       if (e.key === ' ' && isFamily(opening)) {
         e.preventDefault();
+        if (isFloorFamily(opening)) return this.openingActions.editComponent(opening.id, { angle: (opening.recipe.angle ?? 0) + 90 });
         const { handFlipped: hand, faceFlipped: face } = opening.recipe;
         return this.openingActions.edit(opening.id, { handFlipped: !hand, ...(hand ? { faceFlipped: !face } : {}) });
       }
@@ -3743,6 +3790,7 @@ export class App {
       else if (cmd === 'floor') this.startFloor();
       else if (cmd === 'ceiling') this.startCeiling();
       else if (cmd === 'window' || cmd === 'door' || cmd === 'opening') this.startOpening(cmd);
+      else if (cmd === 'component') this.startComponent();
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();

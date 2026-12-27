@@ -3,7 +3,7 @@
 // 바닥 조각은 경계가 같고 높이만 다르며, 벽과의 맞물림은 floorJoin이 한 바닥처럼 푼다.
 import { t, tf } from '../i18n';
 import { newWallType, relation, type IdSource, type LayeredTypeClass } from './factory';
-import { CLASS_OF, Families, type FamilyElement, type NestedShape, type WallOpening } from './family';
+import { CLASS_OF, Families, onFloor, type FamilySolid, type FamilyElement, type NestedShape, type WallOpening } from './family';
 import { namesIn } from './expr';
 import { isFloor } from './floor';
 import type { GlobalId } from './globalId';
@@ -12,7 +12,7 @@ import type { ModelQuery } from './query';
 import type { Transaction } from './store';
 import { partName } from './parts';
 import { PART_ROLES } from './types';
-import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyDef, FamilyValues, WallLayer } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyDef, FamilyValues, InPlaceForm, Point2, WallLayer } from './types';
 import { isHollow } from './types';
 import { isWall, lineDepth, locationDepth, typeLayers, wallPlan, wallWidth, type WallLocation } from './wall';
 
@@ -141,15 +141,22 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
   const host = all.host(el.id);
   const { baseOffset } = el.params;
   const nameOf = new Map(family.forms.map((f) => [f.id, f.name]));
-  const pieces = shape.own.flatMap((s): Element[] => {
-    const f = s.solid;
-    if (f.kind !== undefined && f.kind !== 'extrude') return [];
-    const form = { id: newId(), profile: f.profile, start: f.z0, end: f.z1 };
-    return [{
-      kind: 'element', ifcClass: 'IfcBuildingElementProxy', id: newId(), name: `${el.name} - ${nameOf.get(s.id) ?? ''}`,
-      recipe: { kind: 'inPlace', forms: [f.kind === 'extrude' ? { kind: 'extrude', plane: f.plane, ...form } : form] },
+  // 되풀이한 형상(난간 살, 선반)은 부재 하나로 묶는다
+  const own1 = new Map<GlobalId, FamilySolid[]>();
+  for (const x of shape.own) own1.set(x.id, [...(own1.get(x.id) ?? []), x]);
+  const pieces = [...own1].map(([formId, list]): Element => {
+    const s = list[0]!;
+    const forms = list.flatMap(({ solid: f }): InPlaceForm[] => {
+      if (f.kind === 'sweep3d') return [{ id: newId(), kind: 'sweep3d', profile: f.profile, path: f.path }];
+      if (f.kind !== undefined && f.kind !== 'extrude') return [];
+      const form = { id: newId(), profile: f.profile, start: f.z0, end: f.z1 };
+      return [f.kind === 'extrude' ? { kind: 'extrude', plane: f.plane, ...form } : form];
+    });
+    return {
+      kind: 'element', ifcClass: 'IfcBuildingElementProxy', id: newId(), name: `${el.name} - ${nameOf.get(formId) ?? ''}`,
+      recipe: { kind: 'inPlace', forms },
       params: { ...(baseOffset ? { baseOffset } : {}), ...(s.part !== 'none' ? { part: s.part } : {}), ...(s.material ? { material: s.material } : {}), ...(s.finish ? { finish: s.finish } : {}) },
-    }];
+    };
   });
   // 창의 비워 둔 자리에 끼운 문처럼 다른 문·창이 이미 뚫은 자리면 구멍을 따로 남기지 않는다
   const holes = host ? all.openings(host.id) : [];
@@ -176,20 +183,28 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
     const t2 = nestedType(tx, n, newId);
     const [x, y, z] = n.at;
     const [moved, up] = [shift + y, Number(baseOffset ?? 0) + z];
+    const name = `${el.name} - ${n.item.name}${n.item.repeat ? ` ${n.turn + 1}` : ''}`;
+    const params: Element['params'] = up ? { baseOffset: up } : {};
+    if (onFloor(n.item.family.category)) {
+      const angle = (((Math.atan2(frame.x[1], frame.x[0]) * 180) / Math.PI) % 360 + 360) % 360;
+      const at: Point2 = [frame.origin[0] + frame.x[0] * x + frame.y[0] * y, frame.origin[1] + frame.x[1] * x + frame.y[1] * y];
+      const item: Element = { kind: 'element', ifcClass: CLASS_OF[n.item.family.category], id: newId(), name, recipe: { kind: 'family', at, ...(angle ? { angle } : {}), ...(n.handFlipped ? { handFlipped: true } : {}), ...(Object.keys(t2.instance).length ? { values: t2.instance } : {}) }, params };
+      return { item, typeId: t2.typeId, wall: null };
+    }
     const item: Element = {
-      kind: 'element', ifcClass: CLASS_OF[n.item.family.category], id: newId(), name: `${el.name} - ${n.item.name}`,
+      kind: 'element', ifcClass: CLASS_OF[n.item.family.category], id: newId(), name,
       recipe: {
         ...where, at: [frame.origin[0] - frame.y[0] * shift + frame.x[0] * x, frame.origin[1] - frame.y[1] * shift + frame.x[1] * x],
         ...(n.handFlipped ? { handFlipped: true } : {}), ...(moved ? { shift: moved } : {}), ...(host ? { noCut: true } : {}), ...(Object.keys(t2.instance).length ? { values: t2.instance } : {}),
       },
-      params: up ? { baseOffset: up } : {},
+      params,
     };
-    return { item, typeId: t2.typeId };
+    return { item, typeId: t2.typeId, wall: host?.id ?? null };
   });
   for (const r of q.all('relation')) if (r.related === el.id || r.relating === el.id) tx.remove(r.id);
   tx.remove(el.id);
   for (const p of pieces) tx.add(p, relation('contains', level.id, p.id, newId));
-  for (const { item, typeId: ty } of inner) tx.add(item, relation('contains', level.id, item.id, newId), relation('definesByType', ty, item.id, newId), ...(host ? [relation('hosts', host.id, item.id, newId)] : []));
+  for (const { item, typeId: ty, wall } of inner) tx.add(item, relation('contains', level.id, item.id, newId), relation('definesByType', ty, item.id, newId), ...(wall ? [relation('hosts', wall, item.id, newId)] : []));
   if (host && typeId) {
     const keys = new Set(tx.get(tx.get(typeId, 'type')!.family!, 'family')!.params.filter((p) => p.scope === 'instance').map((p) => p.key));
     const values = Object.fromEntries(Object.entries(el.recipe.values ?? {}).filter(([k]) => keys.has(k)));

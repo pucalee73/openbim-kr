@@ -5,13 +5,13 @@ import { buildFamily, FamilyError, freeFrame, hostFrame, isFamily, onLine, point
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
-import type { ElementType, Family, FamilyCategory, Point2 } from '../../model/types';
+import type { ElementType, Family, Point2 } from '../../model/types';
 import { isPlate } from '../../model/floor';
 import { isWall, wallHeight, wallPlan, type WallElement } from '../../model/wall';
 import { fmtS } from '../format';
 import type { LabelSpec } from '../overlays';
 import type { Viewport } from '../viewport';
-import { currentOpeningType, type OpeningSettings } from './openingPanel';
+import { currentOpeningType, type OpeningSettings, type WallCategory } from './openingPanel';
 import { freeSpotInPlan, freeSpotOnFace, type FreeSpot } from './freeWall';
 import { shapeSegments } from './shapeLines';
 
@@ -63,7 +63,7 @@ export class OpeningTool {
   private last: PointerEvent | null = null;
   private problem: string | null = null;
 
-  constructor(private readonly host: OpeningHost, readonly op: FamilyCategory) {
+  constructor(private readonly host: OpeningHost, readonly op: WallCategory) {
     this.label = t(`op.${op}`);
   }
 

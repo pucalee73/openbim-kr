@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 21;
+export const MODEL_VERSION = 22;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -287,8 +287,17 @@ export interface InPlaceRecipe {
 /** 숫자 또는 수식("W/2 - 틀폭"). 수식은 src/model/expr.ts */
 export type Expr = number | string;
 /** opening = 구멍만 있는 개구부 (문 없는 통로, 익스플로드한 문·창이 남긴 자리). 형상을 갖지 않는다 */
-export const FAMILY_CATEGORIES = ['window', 'door', 'opening'] as const;
+/** 벽에 붙는 패밀리와 바닥 위에 놓는 패밀리 (결정사항 2026-12-27 (10)) */
+export const WALL_CATEGORIES = ['window', 'door', 'opening'] as const;
+export const FLOOR_CATEGORIES = ['furniture', 'sanitary', 'stair', 'railing', 'generic'] as const;
+export const FAMILY_CATEGORIES = [...WALL_CATEGORIES, ...FLOOR_CATEGORIES] as const;
 export type FamilyCategory = (typeof FAMILY_CATEGORIES)[number];
+export type FloorCategory = (typeof FLOOR_CATEGORIES)[number];
+/** 되풀이: 개수와 한 번에 옮기는 거리 [가로, 앞뒤, 높이]. 몇 번째인지는 수식에서 i (0부터) */
+export interface FamilyRepeat {
+  readonly count: Expr;
+  readonly step?: readonly [Expr, Expr, Expr];
+}
 export const FAMILY_DATA_TYPES = ['length', 'number', 'boolean', 'text', 'material', 'finish'] as const;
 export type FamilyDataType = (typeof FAMILY_DATA_TYPES)[number];
 
@@ -329,6 +338,12 @@ export interface FamilyForm {
   readonly part?: PartRole;
   /** 이 식이 참일 때만 만든다 */
   readonly when?: string;
+  readonly repeat?: FamilyRepeat;
+  /**
+   * 있으면 밀어내지 않고 이 점들을 따라 민다 [가로, 앞뒤, 높이] (손잡이). plane·from·to는 쓰지 않는다.
+   * 단면은 늘 똑바로 선다: 가로 = 나아가는 쪽의 오른쪽, 세로 = 위, 원점 = 경로
+   */
+  readonly path?: readonly (readonly [Expr, Expr, Expr])[];
 }
 
 /** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드. rect = 정면(실외 쪽)에서 본 [왼쪽, 아래, 오른쪽, 위] */
@@ -385,6 +400,7 @@ export interface FamilyNested {
   /** 안의 파라미터 key → 넘겨줄 값. 길이·숫자·예/아니오는 수식, 재료와 마감색은 바깥 파라미터의 key, 문자는 그대로. 없으면 기본값 */
   readonly values?: Readonly<Record<string, Expr | boolean>>;
   readonly when?: string;
+  readonly repeat?: FamilyRepeat;
 }
 
 export type FamilyValues = Readonly<Record<string, ParamValue>>;
@@ -394,6 +410,8 @@ export interface FamilyRecipe {
   readonly kind: 'family';
   /** 벽 요소가 없는 곳에 놓은 것(모델 인플레이스로 만든 벽 등): 실외 쪽의 방향(도, +X에서 반시계)과 벽 두께. at은 두께의 가운데. hosts 관계가 없다 */
   readonly free?: { readonly angle: number; readonly thickness: number };
+  /** 바닥 위에 놓은 것이 돌아간 각도 (도, 반시계). 벽에 붙는 것에는 쓰지 않는다 */
+  readonly angle?: number;
   /** 폭의 가운데 (레벨 평면). 벽의 선에 수직으로 내린 자리를 쓰므로 벽을 두께 방향으로 옮겨도 벽 안에 있다 */
   readonly at: Point2;
   /** 안팎을 뒤집음 */
@@ -411,8 +429,8 @@ export interface FamilyRecipe {
 export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe | CeilingRecipe | FamilyRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcCovering' | 'IfcWindow' | 'IfcDoor' | 'IfcOpeningElement';
-export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType' | 'IfcWindowType' | 'IfcDoorType' | 'IfcOpeningElementType'; // 마지막 것은 IFC에 없는 클래스라 내보내지 않는다 (유형 이름만 ObjectType으로)
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcCovering' | 'IfcWindow' | 'IfcDoor' | 'IfcOpeningElement' | 'IfcFurniture' | 'IfcSanitaryTerminal' | 'IfcStair' | 'IfcRailing';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType' | 'IfcWindowType' | 'IfcDoorType' | 'IfcFurnitureType' | 'IfcSanitaryTerminalType' | 'IfcStairType' | 'IfcRailingType' | 'IfcOpeningElementType'; // 마지막 것은 IFC에 없는 클래스라 내보내지 않는다 (유형 이름만 ObjectType으로)
 
 export interface Element extends EntityBase {
   readonly kind: 'element';

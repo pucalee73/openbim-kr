@@ -3,7 +3,7 @@
 import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
-import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, nestsFamily, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
+import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, nestsFamily, isFloorFamily, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
 import { COLOR_PATTERN } from './materials';
 import { checkProfile } from './profile';
@@ -225,7 +225,11 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       checkOneProfile(el.recipe.profile, el.id, err, '');
     } else if (el.recipe?.kind === 'family') {
       const free = el.recipe.free;
-      if (q.relatingOf('hosts', el.id).length !== (free ? 0 : 1)) err('family.host', '문·창은 벽 하나에 붙거나, 벽 없이 자리를 정해야 함', el.id);
+      const floor = isFloorFamily(el);
+      if (floor && (free || el.recipe.shift || el.recipe.noCut || el.recipe.faceFlipped || q.relatingOf('hosts', el.id).length)) err('family.host', '바닥 위에 놓는 패밀리는 벽에 붙지 않음', el.id);
+      if (!floor && el.recipe.angle !== undefined) err('family.angle', '문·창의 방향은 벽이 정함', el.id);
+      if (el.recipe.angle !== undefined && !Number.isFinite(el.recipe.angle)) err('family.angle', '각도가 유한한 숫자가 아님', el.id);
+      if (!floor && q.relatingOf('hosts', el.id).length !== (free ? 0 : 1)) err('family.host', '문·창은 벽 하나에 붙거나, 벽 없이 자리를 정해야 함', el.id);
       if (free && el.ifcClass === 'IfcOpeningElement') err('family.free', '개구부는 벽에만 둘 수 있음', el.id);
       if (free && !(Number.isFinite(free.angle) && free.thickness >= 1)) err('family.free', '벽 두께는 1 mm 이상이어야 함', el.id);
     } else checkRecipe(el, err);
@@ -244,11 +248,11 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   const wallTypeNames = new Set<string>();
   for (const type of q.all('type')) {
     checkParams(type.params, type.ifcClass, 'type', type.id, registry, err);
-    if (type.ifcClass !== 'IfcBuildingElementProxyType') {
+    if (type.ifcClass !== 'IfcBuildingElementProxyType' || type.family) {
       const key = `${type.ifcClass}|${type.family ?? ''}|${type.name}`;
       if (wallTypeNames.has(key)) err('type.nameTaken', `같은 이름의 유형: ${type.name}`, type.id);
       wallTypeNames.add(key);
-      if (type.ifcClass === 'IfcWindowType' || type.ifcClass === 'IfcDoorType' || type.ifcClass === 'IfcOpeningElementType') checkFamilyType(type, q, err);
+      if (type.family || Object.values(CLASS_OF).some((c) => type.ifcClass === `${c}Type`)) checkFamilyType(type, q, err);
       else checkLayers(type, q, err);
     } else if (type.layers) err('type.layers', '레이어는 벽·바닥·천장 유형에만', type.id);
   }
@@ -294,7 +298,7 @@ function checkOpening(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   try {
     const { width } = all.build(el);
     const { s, length } = all.frame(el)!;
-    if (!el.recipe.free && (s - width / 2 < -0.02 || s + width / 2 > length + 0.02)) err('opening.outside', `${el.name}(폭 ${width})이 벽의 끝을 벗어남`, el.id);
+    if (!el.recipe.free && !isFloorFamily(el) && (s - width / 2 < -0.02 || s + width / 2 > length + 0.02)) err('opening.outside', `${el.name}(폭 ${width})이 벽의 끝을 벗어남`, el.id);
   } catch (e) {
     if (!(e instanceof FamilyError)) throw e;
     err('family.build', `${f.name} - ${e.message}`, el.id);

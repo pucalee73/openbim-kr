@@ -1,6 +1,8 @@
 // 패밀리 편집기: 프로그램 안의 별도 작업 공간. 임시 문서(familyDoc)를 프로젝트와 같은 저장소·명령·형상 엔진으로 고치고,
 // [완료]에서 프로젝트에 family.save 명령 1회로 넣는다 (결정사항 2026-12-26 (6)).
+import { Line3, Vector3 } from 'three';
 import type * as THREE from 'three';
+import { path3dPolyline } from '../../geometry/path3d';
 import { createDefaultCommands } from '../../commands/builtin';
 import { CommandExecutor } from '../../commands/executor';
 import type { FamilySaveArgs } from '../../commands/families';
@@ -10,14 +12,14 @@ import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
-import { MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import { DEFAULT_LEVEL_H, floorFrame, onFloor, SOFT_KEYS, MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import { MATERIAL_PRESETS, PRESET_COLORS, type MaterialPreset } from '../../model/wall';
 import { profileToLoop, tessellateLoop } from '../../model/profile';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
 import { ModelStore } from '../../model/store';
-import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRing, type ParamValue, type PartRole } from '../../model/types';
+import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRepeat, type FamilyRing, type FloorCategory, type ModelDoc, type ParamValue, type PartRole } from '../../model/types';
 import { h, icon, rich } from '../dom';
 import { fmtS } from '../format';
 import { openMaterialDialog } from '../materialDialog';
@@ -27,7 +29,7 @@ import { NumberInput, Overlays } from '../overlays';
 import { finishSelect, materialSelect } from '../propsPanel';
 import { ViewCube } from '../viewCube';
 import { Viewport } from '../viewport';
-import { draftArgs, familyDoc, previewDoc } from './familyDoc';
+import { draftArgs, familyDoc, newFamilyDoc, previewDoc } from './familyDoc';
 import { solidSegments, symbolSegments } from './shapeLines';
 
 export interface FamilyEditorHost {
@@ -47,10 +49,10 @@ type Change = (args: { family: { -readonly [K in keyof FamilySaveArgs['family']]
 
 const PLANES = ['front', 'plan', 'side'] as const;
 /** 면마다 단면의 두 축과 밀어내는 축의 이름 */
-const AXES: Record<FamilyForm['plane'], readonly [TermKey, TermKey, TermKey]> = {
-  front: ['family.axis.x', 'family.axis.z', 'family.axis.y'],
-  plan: ['family.axis.x', 'family.axis.y', 'family.axis.z'],
-  side: ['family.axis.y', 'family.axis.z', 'family.axis.x'],
+const AXES: Record<FamilyForm['plane'], readonly ['x' | 'y', 'y' | 'z', 'x' | 'y' | 'z']> = {
+  front: ['x', 'z', 'y'],
+  plan: ['x', 'y', 'z'],
+  side: ['y', 'z', 'x'],
 };
 
 export class FamilyEditor {
@@ -75,6 +77,8 @@ export class FamilyEditor {
   private typeId!: GlobalId;
   private formId: GlobalId | null = null;
   private wallTypeId: GlobalId | null = null;
+  /** 견본 층 높이 (바닥 위에 놓는 패밀리) */
+  private levelH = DEFAULT_LEVEL_H;
   private shape: FamilyShape | null = null;
   /** 재료 창이 위에 열려 있다 */
   private covered = false;
@@ -123,16 +127,25 @@ export class FamilyEditor {
     return this.store;
   }
 
+  /** 바닥 위에 놓는 패밀리를 처음부터 새로 */
+  openNew(category: FloorCategory, name: string): void {
+    this.start(newFamilyDoc(this.host.query(), category, name), null, true);
+  }
+
   open(familyId: GlobalId, typeId: GlobalId | null, copyName?: string): void {
-    const q = this.host.query();
-    const d = familyDoc(q, familyId, copyName);
+    this.start(familyDoc(this.host.query(), familyId, copyName), typeId, !!copyName);
+  }
+
+  private start(d: { doc: ModelDoc; familyId: GlobalId }, typeId: GlobalId | null, isNew: boolean): void {
     this.store = new ModelStore(d.doc, this.host.registry);
     this.executor = new CommandExecutor(this.store, createDefaultCommands());
     this.familyId = d.familyId;
-    this.isNew = !!copyName;
+    this.isNew = isNew;
     const types = this.store.query().familyTypes(this.familyId);
     this.typeId = types.find((x) => x.id === typeId)?.id ?? types[0]!.id;
     this.formId = null;
+    this.span = 0;
+    this.held = [];
     this.armed = false;
     const walls = this.wallTypes();
     this.wallTypeId = walls.find((x) => x.id === this.wallTypeId)?.id ?? walls[0]!.id;
@@ -179,6 +192,7 @@ export class FamilyEditor {
 
   private undo(redo = false): void {
     this.blur();
+    this.held = [];
     if (redo ? this.store.redo() : this.store.undo()) this.say('');
     this.refresh();
   }
@@ -221,9 +235,39 @@ export class FamilyEditor {
 
   /** 고치기: 명령 1회 = 실행 취소 1단계. input = 값이 온 칸 (틀리면 그 칸을 붉게 두고 그대로 고치게 한다) */
   private edit(change: Change, input?: HTMLElement): boolean {
-    const args = structuredClone(draftArgs(this.store.query(), this.familyId)) as Parameters<Change>[0];
-    change(args);
-    return this.run({ command: 'family.save', args }, input).ok;
+    const id = input?.dataset.testid;
+    const held = this.held.filter((x) => x.id !== id);
+    const make = (list: readonly Change[]) => {
+      const args = structuredClone(draftArgs(this.store.query(), this.familyId)) as Parameters<Change>[0];
+      for (const c of list) c(args);
+      return { command: 'family.save', args };
+    };
+    // 앞서 거부된 칸과 함께라면 맞는 값일 수 있다 (사각형의 왼쪽을 오른쪽보다 먼저 옮길 때)
+    if (held.length && this.executor.execute(make([...held.map((x) => x.change), change])).ok) {
+      this.held = [];
+      this.armed = false;
+      this.say('');
+      this.refresh();
+      return true;
+    }
+    this.held = held;
+    const ok = this.run(make([change]), input).ok;
+    if (!ok && id) this.held = [...held, { id, value: (input as HTMLInputElement).value, why: this.note.textContent ?? '', change }];
+    return ok;
+  }
+
+  /** 거부된 채 남아 있는 칸: 말없이 사라지지 않게 화면을 다시 그린 뒤에도 붉게 둔다 */
+  private held: { id: string; value: string; why: string; change: Change }[] = [];
+  private heldKey = '';
+  private showHeld(): void {
+    this.held = this.held.filter((x) => {
+      const el = this.el.querySelector<HTMLInputElement>(`[data-testid="${CSS.escape(x.id)}"]`);
+      if (!el) return false;
+      el.value = x.value;
+      el.classList.add('bad');
+      this.say(x.why, true);
+      return true;
+    });
   }
 
   private run<R>(call: { command: string; args: object }, input?: HTMLElement): CommandResult<R> {
@@ -265,6 +309,10 @@ export class FamilyEditor {
 
   // ───────── 화면 ─────────
   private refresh(): void {
+    // 다른 형상이나 유형을 고르면 남아 있던 칸은 버린다
+    const key = `${this.formId}|${this.typeId}`;
+    if (key !== this.heldKey) this.held = [];
+    this.heldKey = key;
     this.drawPreview();
     const { family } = this.draft;
     this.title.textContent = tf('family.editor.title', { category: t(`element.${family.category}`), name: family.name });
@@ -275,13 +323,14 @@ export class FamilyEditor {
     this.left.replaceChildren(...this.leftPanel());
     this.right.replaceChildren(...this.rightPanel());
     [this.left.scrollTop, this.right.scrollTop] = keep as [number, number];
+    this.showHeld();
   }
 
   private drawPreview(): void {
     const q = this.store.query();
     const { family } = this.draft;
-    const size = buildFamily(family, this.type.values ?? {}, {}, sampleFrame());
-    const { doc, elementId } = previewDoc(q, this.typeId, this.wallTypeId!, size);
+    const size = buildFamily(family, this.type.values ?? {}, {}, onFloor(family.category) ? floorFrame([0, 0], 0, this.levelH) : sampleFrame());
+    const { doc, elementId } = previewDoc(q, this.typeId, this.wallTypeId!, size, this.levelH);
     if (this.preview) this.preview.reset(doc);
     else {
       this.preview = new ModelStore(doc, this.host.registry);
@@ -300,6 +349,13 @@ export class FamilyEditor {
     const s = this.shape;
     const z = isFamily(el) ? pq.baseZ(el, this.preview.registry) : 0;
     this.baseZ = z;
+    // 바닥 위에 놓는 것은 크기가 많이 달라지면(층 높이, 되풀이) 다시 맞춰 보여 준다
+    if (this.shape && onFloor(family.category)) {
+      const v = this.shape.solids.flatMap((x) => solidSegments(x.solid));
+      const span = Math.hypot(...[0, 1, 2].map((k) => { let [lo, hi] = [Infinity, -Infinity]; for (let j = k; j < v.length; j += 3) (lo = Math.min(lo, v[j]!)), (hi = Math.max(hi, v[j]!)); return hi > lo ? hi - lo : 0; }));
+      if (this.span && Math.abs(Math.log(span / this.span)) > 0.25) this.viewport.fit();
+      if (!this.span || Math.abs(Math.log(span / this.span)) > 0.25) this.span = span;
+    }
     // 안에 든 패밀리를 골랐으면 그 형상 전부
     const picked = s?.solids.filter((x) => (x.nest ?? x.id) === this.formId) ?? [];
     this.view!.ghost([], [new Float32Array([...picked.flatMap((x) => solidSegments(x.solid, z)), ...symbolSegments(s?.symbol ?? [], z)])]);
@@ -311,6 +367,7 @@ export class FamilyEditor {
     this.overlays.set(s ? [label('W', s.width, 0, z - 180), label('H', s.height, s.width / 2 + 260, z + s.height / 2)] : [], null);
   }
   private baseZ = 0;
+  private span = 0;
 
   private commitNumber: ((v: string) => void) | null = null;
   private askNumber(at: { x: number; y: number }, v: number, run: (n: number, input?: HTMLElement) => void): void {
@@ -328,6 +385,15 @@ export class FamilyEditor {
     if (hit && this.shape) {
       for (const s of this.shape.solids) {
         const f = s.solid;
+        if (f.kind === 'sweep3d') {
+          // 경로에서 단면만큼 안에 있으면 그것
+          const at = hit.point.clone();
+          at.z -= this.baseZ;
+          const R = Math.max(...profileToLoop(f.profile).map((v) => Math.hypot(v[0], v[1])));
+          const pts = path3dPolyline(f.path).map((v) => new Vector3(...v));
+          if (pts.slice(1).some((b, i) => new Line3(pts[i]!, b).closestPointToPoint(at, true, new Vector3()).distanceTo(at) <= R + 0.5) && (!best || R ** 3 < best.size)) best = { id: s.nest ?? s.id, size: R ** 3 };
+          continue;
+        }
         if (f.kind !== undefined && f.kind !== 'extrude') continue;
         const p = [hit.point.x, hit.point.y, hit.point.z - this.baseZ] as const;
         const frame = f.kind === 'extrude' ? planeFrame(f.plane) : null;
@@ -352,6 +418,35 @@ export class FamilyEditor {
   }
 
   // ───────── 입력칸 ─────────
+  /** 축 이름. 바닥 위에 놓는 패밀리의 y는 실내 → 실외가 아니라 앞 → 뒤 */
+  private axis(a: 'x' | 'y' | 'z'): string {
+    return t(a === 'y' && onFloor(this.draft.family.category) ? 'family.axis.depth' : `family.axis.${a}`);
+  }
+  /** 되풀이: 개수와 간격. 개수를 비우면 되풀이하지 않는다 */
+  private repeatFields(r: FamilyRepeat | undefined, id: string, set: (f: (now: FamilyRepeat | undefined) => FamilyRepeat | undefined, el?: HTMLElement) => void): HTMLElement[] {
+    const line = (label: string, ...v: Node[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
+    const step = [...(r?.step ?? [0, 0, 0])] as Expr[];
+    const count = this.expr(r?.count, `${id}-count`, (v, el) => set((now) => (v === '' ? undefined : { ...now, count: v }), el));
+    count.placeholder = t('family.repeat.none');
+    return [
+      h('div', { class: 'fe-sub', text: t('family.repeat') }),
+      line(t('family.repeat.count'), count),
+      ...(r ? (['x', 'y', 'z'] as const).map((a, k) => line(tf('family.repeat.step', { axis: this.axis(a) }), this.expr(step[k], `${id}-step-${a}`, (v, el) => set((now) => ({ ...(now ?? r), step: (now?.step ?? [0, 0, 0]).map((x, j) => (j === k ? v : x)) as unknown as [Expr, Expr, Expr] }), el)))) : []),
+    ];
+  }
+  /** 경로의 점들 [가로, 앞뒤, 높이] */
+  private pathFields(path: NonNullable<FamilyForm['path']>, set: (f: (now: Expr[][]) => Expr[][], el?: HTMLElement) => void): HTMLElement[] {
+    const now = path.map((p) => [...p] as Expr[]);
+    return [
+      h('div', { class: 'fe-sub', text: t('family.path') }),
+      h('div', { class: 'fe-pt3 head' }, h('span'), ...(['x', 'y', 'z'] as const).map((a) => h('span', { text: this.axis(a) })), h('span')),
+      ...now.map((p, i) => h('div', { class: 'fe-pt3' }, h('span', { text: String(i + 1) }),
+        ...p.map((e, k) => this.expr(e, `fe-path-${i}-${k}`, (v, el) => set((all) => all.map((x, j) => (j === i ? x.map((y, m) => (m === k ? v : y)) : x)), el))),
+        this.button('×', `fe-path-${i}-x`, () => set((all) => all.filter((_, j) => j !== i)), 'ibtn', { disabled: now.length < 3, title: t('family.ring.deletePoint') }))),
+      h('div', { class: 'fe-btns' }, this.button(t('family.ring.addPoint'), 'fe-path-add', () => set((all) => [...all, [...now.at(-1)!.slice(0, 2), ((z) => (typeof z === 'number' ? z + 300 : `${z} + 300`))(now.at(-1)![2]!)]]))),
+      h('div', { class: 'help' }, rich(t('family.help.path'))),
+    ];
+  }
   private text(value: string, id: string, run: (v: string, el: HTMLElement) => void, attrs: Record<string, string | boolean> = {}): HTMLInputElement {
     const el = h('input', { value, 'data-testid': id, spellcheck: 'false', autocomplete: 'off', ...attrs });
     el.addEventListener('change', () => (el.classList.remove('bad'), run(el.value, el)));
@@ -408,10 +503,15 @@ export class FamilyEditor {
           if (!this.run({ command: 'familyType.delete', args: { typeId: gone } }).ok) this.typeId = gone;
         }, 'lv-add', { disabled: types.length < 2 })),
       line(t('family.type.name'), this.text(this.type.name, 'fe-type-name', (v, el) => this.run({ command: 'familyType.edit', args: { typeId: this.typeId, name: v } }, el))),
-      line(t('family.sampleWall'), this.select(this.wallTypes().map((x) => [x.id, x.name] as const), this.wallTypeId!, 'fe-wall', (id) => {
+      ...(onFloor(family.category) ? [line(t('family.sampleLevel'), this.text(fmtS(this.levelH), 'fe-level-h', (v, el) => {
+        const n = Number(v);
+        if (!(n >= 100)) return el.classList.add('bad');
+        this.levelH = n;
+        this.refresh();
+      }, { class: 'num' }))] : [line(t('family.sampleWall'), this.select(this.wallTypes().map((x) => [x.id, x.name] as const), this.wallTypeId!, 'fe-wall', (id) => {
         this.wallTypeId = id;
         this.refresh();
-      })),
+      }))]),
       ...(family.category === 'opening' ? [] : [line(t('family.shared'), (() => {
         const box = h('input', { type: 'checkbox', 'data-testid': 'fe-shared', title: t('family.shared.title') });
         box.checked = !!family.shared;
@@ -423,7 +523,7 @@ export class FamilyEditor {
         h('div', { class: 'fe-param head' }, ...(['name', 'key', 'scope', 'value', 'formula'] as const).map((k) => h('span', { text: t(`family.col.${k}`) })), h('span')),
         ...family.params.map((p) => this.paramRow(p, own(p), q))),
       this.addParam(),
-      h('div', { class: 'help' }, ...['family.help.expr', 'family.help.host'].flatMap((k) => [rich(t(k as TermKey)), h('br')])),
+      h('div', { class: 'help' }, ...['family.help.expr', onFloor(family.category) ? 'family.help.floor' : 'family.help.host'].flatMap((k) => [rich(t(k as TermKey)), h('br')])),
     ];
   }
 
@@ -475,7 +575,7 @@ export class FamilyEditor {
       const { family } = this.draft;
       // 수식 이름은 화면 이름에서: 글자가 아닌 것은 뺀다. 한글도 쓸 수 있다
       const key = label.replace(/[^\p{L}\p{N}_]/gu, '').replace(/^\p{N}+/u, '');
-      if (!label || !NAME.test(key) || RESERVED.includes(key) || (HOST_KEYS as readonly string[]).includes(key)) {
+      if (!label || !NAME.test(key) || RESERVED.includes(key) || (HOST_KEYS as readonly string[]).includes(key) || (SOFT_KEYS as readonly string[]).includes(key)) {
         name.classList.add('bad');
         return this.say(t('family.err.name'), true);
       }
@@ -532,6 +632,7 @@ export class FamilyEditor {
       h('div', { class: 'fe-btns' },
         this.button(t('family.form.addBox'), 'fe-add-box', () => add({ plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, from: -25, to: 25, ...(mat ? { material: mat } : {}) }, t('family.form.box'))),
         this.button(t('family.form.addFrame'), 'fe-add-frame', () => add({ plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, holes: [{ rect: ['-W/2 + 50', 50, 'W/2 - 50', 'H - 50'] }], from: -50, to: 50, ...(mat ? { material: mat } : {}) }, t('family.form.frame'))),
+        this.button(t('family.form.addPath'), 'fe-add-path', () => add({ plane: 'side', outer: { rect: [-20, -20, 20, 20] }, from: 0, to: 0, path: [['-W/2', 0, 'H'], ['W/2', 0, 'H']], ...(mat ? { material: mat } : {}) }, t('family.form.path'))),
         ...(sel ? [
           this.button(t('family.form.copy'), 'fe-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, tf('wallType.copyName', { name })); }),
           this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
@@ -549,7 +650,7 @@ export class FamilyEditor {
           this.button('×', `fe-l${i}-mdel`, () => setLine(i, (x) => delete x.mid), 'ibtn', { title: t('family.symbol.straight') })) : h('div', { class: 'fe-pt' }, h('span'), this.button(t('family.symbol.arc'), `fe-l${i}-arc`, () => setLine(i, (x) => (x.mid = [0, -100])))),
         h('div', { class: 'fe-pt when' }, h('span', { text: t('family.when') }), this.text(l.when ?? '', `fe-l${i}-when`, (v, el) => setLine(i, (x) => (x.when = v), el), { class: 'fx' })))),
       h('div', { class: 'fe-btns' }, this.button(t('family.symbol.add'), 'fe-add-line', () => this.edit((a) => (a.family.symbol = [...(a.family.symbol ?? []), { a: ['-W/2', 'wallIn'], b: ['W/2', 'wallIn'] }])))),
-      h('div', { class: 'help' }, rich(t('family.help.axes'))),
+      h('div', { class: 'help' }, rich(t(onFloor(family.category) ? 'family.help.floorAxes' : 'family.help.axes'))),
     ];
   }
 
@@ -557,7 +658,7 @@ export class FamilyEditor {
   private candidates(family: Family): { family: Family; type: ElementType }[] {
     const q = this.host.query();
     const me = [family.id, ...(family.sourceId ? [family.sourceId] : [])];
-    return q.families().filter((f) => f.category !== 'opening' && !me.includes(f.id) && !(f.sourceId && me.includes(f.sourceId)) && !nestsFamily(f, me) && nestDepth(f) < MAX_NEST)
+    return q.families().filter((f) => f.category !== 'opening' && (onFloor(f.category) || !onFloor(family.category)) && !me.includes(f.id) && !(f.sourceId && me.includes(f.sourceId)) && !nestsFamily(f, me) && nestDepth(f) < MAX_NEST)
       .flatMap((f) => q.familyTypes(f.id).map((type) => ({ family: f, type })));
   }
 
@@ -632,9 +733,10 @@ export class FamilyEditor {
       line(t('props.type'),
         ...(source.length ? [this.select([...(now ? [] : [['', n.typeName] as const]), ...source.map((x) => [x.type.id, x.type.name] as const)], now?.type.id ?? '', 'fe-n-type', (id) => { const x = source.find((y) => y.type.id === id); if (x) swap(x); })] : [h('span', { class: 'fe-hint', text: n.typeName })]),
         this.button(t('family.nested.reload'), 'fe-n-reload', () => { const x = now ?? source[0]; if (x && swap(x)) this.say(tf('family.nested.reloaded', { name: x.family.name })); }, 'lv-add', { disabled: !source.length, title: t(source.length ? 'family.nested.reload.title' : 'family.nested.reload.none') })),
-      ...(['x', 'y', 'z'] as const).map((a, i) => line(t(`family.axis.${a}`), this.expr(n.at[i], `fe-n-${a}`, (v, el) => set((x) => (x.at[i] = v), el)))),
+      ...(['x', 'y', 'z'] as const).map((a, i) => line(this.axis(a), this.expr(n.at[i], `fe-n-${a}`, (v, el) => set((x) => (x.at[i] = v), el)))),
       line(t('family.nested.flip'), flip),
       line(t('family.when'), this.text(n.when ?? '', 'fe-n-when', (v, el) => set((x) => (x.when = v), el), { class: 'fx', placeholder: t('family.when.always') })),
+      ...this.repeatFields(n.repeat, 'fe-n-repeat', (f1, el) => set((x) => ((v) => (v ? (x.repeat = v) : delete x.repeat))(f1(x.repeat)), el)),
       h('div', { class: 'fe-sub', text: t('family.nested.values') }),
       ...n.family.params.filter((p) => !p.formula).map((p) => {
         const v = n.values?.[p.key];
@@ -653,6 +755,7 @@ export class FamilyEditor {
 
   /** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드 */
   private voidFields(family: Family): HTMLElement[] {
+    if (onFloor(family.category)) return []; // 벽을 뚫지 않는다
     const head = h('div', { class: 'sec', text: t('family.voids') });
     if (!family.voids?.length && family.category !== 'opening')
       return [head, h('div', { class: 'help' }, rich(t('family.help.noVoids'))), h('div', { class: 'fe-btns' }, this.button(t('family.voids.split'), 'fe-voids-split', () => {
@@ -672,14 +775,15 @@ export class FamilyEditor {
           a.materials = made;
         });
       }))];
-    const [ax, ay] = AXES.front.map((k) => t(k)) as [string, string, string];
+    const [ax, ay] = AXES.front.map((a) => this.axis(a)) as [string, string, string];
     return [
       head,
       ...VOID_PARTS.flatMap((part) => {
         const v = family.voids?.find((x) => x.part === part);
         const rect = [...(v?.rect ?? ['-W/2', 0, 'W/2', 'H'])] as Expr[];
         const at = (i: number) => this.expr(rect[i], `fe-void-${part}-${i}`, (e, el) => this.edit((a) => {
-          const next = { part, rect: rect.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };
+          const cur = a.family.voids?.find((x) => x.part === part)?.rect ?? rect;
+          const next = { part, rect: cur.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };
           a.family.voids = VOID_PARTS.flatMap((p) => (p === part ? next : (a.family.voids?.find((x) => x.part === p) ?? [])));
         }, el));
         return [
@@ -695,53 +799,56 @@ export class FamilyEditor {
   private formFields(f: FamilyForm, family: Family): HTMLElement[] {
     const set = (change: (x: any) => void, el?: HTMLElement) => this.editForm(f.id, change, el);
     const line = (label: string, ...v: Node[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
-    const [ax, ay, ad] = AXES[f.plane].map((k) => t(k)) as [string, string, string];
+    const [ax, ay, ad] = (f.path ? [t('family.path.right'), t('family.path.up'), ''] : AXES[f.plane].map((a) => this.axis(a))) as [string, string, string];
     const mats = family.params.filter((p) => p.dataType === 'material');
     const fins = family.params.filter((p) => p.dataType === 'finish');
     return [
       line(t('props.name'), this.text(f.name, 'fe-f-name', (v, el) => set((x) => (x.name = v), el))),
-      line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p)))),
+      ...(f.path ? [] : [line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p))))]),
       line(t('param.material'), this.select([['', t('material.none')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.material ?? '', 'fe-f-material', (v) => set((x) => (x.material = v)))),
       ...(fins.length ? [line(t('param.finish'), this.select([['', t('finish.none')] as const, ...fins.map((m) => [m.key, m.name] as const)], f.finish ?? '', 'fe-f-finish', (v) => set((x) => (x.finish = v))))] : []),
       line(t('param.part'), this.select(PART_ROLES.filter((p) => p !== 'none').map((p) => [p, t(`part.${p}`)] as const), (f.part ?? defaultPart(family.category)) as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
-      ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (r, el) => set((x) => (x.outer = r), el)),
-      ...(f.holes ?? []).flatMap((r, i) => this.ringFields(r, tf('family.form.hole', { n: i + 1 }), ax, ay, `fe-h${i}`, (y, el) => set((x) => (x.holes[i] = y), el), () => set((x) => x.holes.splice(i, 1)))),
+      ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (f, el) => set((x) => (x.outer = f(x.outer)), el)),
+      ...(f.holes ?? []).flatMap((r, i) => this.ringFields(r, tf('family.form.hole', { n: i + 1 }), ax, ay, `fe-h${i}`, (f, el) => set((x) => (x.holes[i] = f(x.holes[i])), el), () => set((x) => x.holes.splice(i, 1)))),
       h('div', { class: 'fe-btns' }, this.button(t('family.form.addHole'), 'fe-add-hole', () => {
         const r = 'rect' in f.outer ? f.outer.rect : null;
         const by = (e: Expr, d: number): Expr => (typeof e === 'number' ? e + d : `${e} ${d < 0 ? '-' : '+'} ${Math.abs(d)}`);
         set((x) => (x.holes = [...(x.holes ?? []), { rect: r ? [by(r[0], 50), by(r[1], 50), by(r[2], -50), by(r[3], -50)] : ['-W/2 + 50', 50, 'W/2 - 50', 'H - 50'] }]));
       })),
-      h('div', { class: 'fe-sub', text: tf('family.form.depth', { axis: ad }) }),
-      line(t('family.form.from'), this.expr(f.from, 'fe-f-from', (v, el) => set((x) => (x.from = v), el))),
-      line(t('family.form.to'), this.expr(f.to, 'fe-f-to', (v, el) => set((x) => (x.to = v), el))),
+      ...(f.path ? this.pathFields(f.path, (f1, el) => set((x) => (x.path = f1(x.path)), el)) : [
+        h('div', { class: 'fe-sub', text: tf('family.form.depth', { axis: ad }) }),
+        line(t('family.form.from'), this.expr(f.from, 'fe-f-from', (v, el) => set((x) => (x.from = v), el))),
+        line(t('family.form.to'), this.expr(f.to, 'fe-f-to', (v, el) => set((x) => (x.to = v), el))),
+      ]),
+      ...this.repeatFields(f.repeat, 'fe-f-repeat', (f1, el) => set((x) => ((v) => (v ? (x.repeat = v) : delete x.repeat))(f1(x.repeat)), el)),
       line(t('family.when'), this.text(f.when ?? '', 'fe-f-when', (v, el) => set((x) => (x.when = v), el), { class: 'fx', placeholder: t('family.when.always') })),
     ];
   }
 
   /** 닫힌 선: 사각형 네 값 또는 점 목록 */
-  private ringFields(r: FamilyRing, title: string, ax: string, ay: string, id: string, set: (r: FamilyRing, el?: HTMLElement) => boolean, remove?: () => boolean): HTMLElement[] {
+  private ringFields(r: FamilyRing, title: string, ax: string, ay: string, id: string, set: (f: (now: FamilyRing) => FamilyRing, el?: HTMLElement) => boolean, remove?: () => boolean): HTMLElement[] {
     const rect = 'rect' in r;
     const head = h('div', { class: 'fe-sub' }, h('span', { text: title }),
       this.button(t(rect ? 'family.ring.toPoints' : 'family.ring.toRect'), `${id}-kind`, () => {
         if (rect) {
           const [x0, y0, x1, y1] = r.rect;
-          set({ points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] });
-        } else set({ rect: ['-W/2', 0, 'W/2', 'H'] });
+          set(() => ({ points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }));
+        } else set(() => ({ rect: ['-W/2', 0, 'W/2', 'H'] }));
       }, 'link-btn'),
       ...(remove ? [this.button('×', `${id}-x`, remove, 'ibtn', { title: t('family.form.deleteHole') })] : []));
     if (rect) {
       const v = [...r.rect] as Expr[];
-      const at = (i: number) => this.expr(v[i], `${id}-${i}`, (e, el) => set({ rect: v.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] }, el));
+      const at = (i: number) => this.expr(v[i], `${id}-${i}`, (e, el) => set((now) => ('rect' in now ? { rect: now.rect.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] } : now), el)); // 고친 칸만: 거부돼 남아 있던 옆 칸의 값을 덮지 않게
       return [head,
         h('div', { class: 'fe-pt' }, h('span', { text: ax }), at(0), at(2), h('span')),
         h('div', { class: 'fe-pt' }, h('span', { text: ay }), at(1), at(3), h('span'))];
     }
     const pts = r.points.map((p) => [...p] as [Expr, Expr]);
-    const put = (change: (p: [Expr, Expr][]) => void, el?: HTMLElement) => {
-      const next = pts.map((p) => [...p] as [Expr, Expr]);
+    const put = (change: (p: [Expr, Expr][]) => void, el?: HTMLElement) => set((now) => {
+      const next = ('points' in now ? now.points : pts).map((p) => [...p] as [Expr, Expr]);
       change(next);
-      return set({ points: next }, el);
-    };
+      return { points: next };
+    }, el);
     return [head,
       h('div', { class: 'fe-pt' }, h('span'), h('span', { text: ax }), h('span', { text: ay }), h('span')),
       ...pts.map((p, i) => h('div', { class: 'fe-pt' }, h('span', { text: String(i + 1) }),

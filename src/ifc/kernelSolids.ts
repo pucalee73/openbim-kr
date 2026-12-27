@@ -2,6 +2,7 @@
 import type { GeometryKernel, SolidForm, SolidResult } from '../geometry/kernel';
 import type { SolidMesh } from './exportExtrusions';
 import { elementParts } from '../model/forms';
+import { bodySolids, Families, isFamily, sharedShapes } from '../model/family';
 import type { ParameterRegistry } from '../model/parameters';
 import type { ModelQuery } from '../model/query';
 import type { Element } from '../model/types';
@@ -36,6 +37,12 @@ export async function elementSolids(kernel: GeometryKernel, forms: readonly Soli
 
 /** 요소 하나: 구성이 섞였으면 구성마다 따로 */
 export async function solidsOf(kernel: GeometryKernel, el: Element, registry: ParameterRegistry, q: ModelQuery): Promise<ElementSolids> {
+  // 패밀리: 자기 좌표계의 스윕만. 순서는 몸의 솔리드들, 그다음 따로 세는 안의 패밀리들 (fromModel과 같게)
+  if (isFamily(el)) {
+    const shape = Families.of(q, registry).build(el, true);
+    const forms = [...bodySolids(shape), ...sharedShapes(shape).flatMap((x) => x.solids)].map((x) => x.solid);
+    return { volume: 0, sweepMeshes: await Promise.all(forms.map((f) => (isSweep(f) ? kernel.build({ forms: [f] }) : undefined))) };
+  }
   const parts = await Promise.all(elementParts(el, registry, q).map((p) => elementSolids(kernel, p.forms)));
   return parts.length === 1 ? parts[0]! : { volume: parts.reduce((n, p) => n + p.volume, 0), parts };
 }

@@ -1,5 +1,6 @@
 // 문·창 형상과 평면 기호를 화면의 선으로. 커널을 기다리지 않는 미리보기와 강조용.
 import * as THREE from 'three';
+import { path3dPolyline } from '../../geometry/path3d';
 import { planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
 import type { SolidForm } from '../../geometry/kernel';
 import { Families, isFamily, type FamilyShape } from '../../model/family';
@@ -12,6 +13,11 @@ import type { Viewport } from '../viewport';
 
 /** 밀어낸 솔리드의 모서리 (두 점씩, 높이는 z만큼 올려서) */
 export function solidSegments(f: SolidForm, z = 0): number[] {
+  if (f.kind === 'sweep3d') {
+    // 경로 가운데 선 하나 (단면은 형상 커널이 만든 뒤에 보인다)
+    const p = path3dPolyline(f.path);
+    return p.slice(1).flatMap((b, i) => [p[i]![0], p[i]![1], p[i]![2] + z, b[0], b[1], b[2] + z]);
+  }
   if (f.kind !== undefined && f.kind !== 'extrude') return [];
   const frame = f.kind === 'extrude' ? planeFrame(f.plane) : null;
   const at = (p: readonly number[], d: number): Vec3 => {

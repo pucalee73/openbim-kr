@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
 import { mergeResults } from '../../geometry/kernel';
+import { defaultPart } from '../../model/family';
 import { elementPart, elementParts, prismForms } from '../../model/forms';
 import { isLayered } from '../../model/floor';
 import type { GlobalId } from '../../model/globalId';
@@ -99,7 +100,7 @@ export class ToolHost {
     const q = this.app.store.query();
     const registry = this.app.store.registry;
     const baseZ = q.baseZ(el, registry);
-    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: el.recipe.kind === 'family' ? (el.ifcClass === 'IfcOpeningElement' ? 'none' : 'fenestration') : elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: el.recipe.kind === 'family' ? defaultPart(q.get(q.typeOf(el.id)?.family ?? ('' as GlobalId), 'family')?.category ?? 'generic') : elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
     try {
       const parts = elementParts(el, registry, q);
       const rs = await Promise.all(parts.map((p) => prismForms(p.forms) ?? this.app.kernel.build({ forms: p.forms })));

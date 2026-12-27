@@ -1,10 +1,10 @@
 // 패밀리 편집기의 임시 문서: 패밀리 하나와 유형들, 프로젝트의 재료와 벽 유형. 프로젝트와 같은 저장소·명령을 쓴다.
 import type { FamilySaveArgs } from '../../commands/families';
-import { addEntities, createEmptyModel, newWall, relation } from '../../model/factory';
-import { CLASS_OF, DEFAULT_SILL } from '../../model/family';
+import { addEntities, createEmptyModel, newLevel, newWall, relation } from '../../model/factory';
+import { CLASS_OF, DEFAULT_SILL, onFloor, seedFamily } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
-import type { ElementType, Entity, Family, ModelDoc } from '../../model/types';
+import type { ElementType, Entity, Family, FloorCategory, ModelDoc } from '../../model/types';
 import { t } from '../../i18n';
 
 /** 처음 들어 있는 재료·유형·패밀리를 빼고 프로젝트의 재료와 벽 유형을 넣은 빈 문서 */
@@ -25,11 +25,23 @@ export function familyDoc(q: ModelQuery, familyId: GlobalId, copyName?: string):
   return { doc: addEntities(blank(q), [{ ...rest, id, name: copyName, forms: f.forms.map((x) => ({ ...x, id: newGlobalId() })), ...(f.nested ? { nested: f.nested.map((x) => ({ ...x, id: newGlobalId() })) } : {}) }, ...types.map((x): ElementType => ({ ...x, id: newGlobalId(), family: id }))]), familyId: id };
 }
 
+/** 바닥 위에 놓는 패밀리를 새로: 상자 하나로 시작한다 */
+export function newFamilyDoc(q: ModelQuery, category: FloorCategory, name: string): { doc: ModelDoc; familyId: GlobalId } {
+  const mats = q.materials();
+  const [family, type] = seedFamily(category, name, (mats.find((m) => m.name === '목재') ?? mats[0])?.id ?? null, newGlobalId);
+  return { doc: addEntities(blank(q), [family, type]), familyId: family.id };
+}
+
 /** 미리보기 문서: 고른 유형을 견본 벽 가운데에. 벽은 문·창보다 넉넉하게 */
-export function previewDoc(q: ModelQuery, typeId: GlobalId, wallTypeId: GlobalId, size: { width: number; height: number }): { doc: ModelDoc; elementId: GlobalId } {
+export function previewDoc(q: ModelQuery, typeId: GlobalId, wallTypeId: GlobalId, size: { width: number; height: number }, levelH = 3000): { doc: ModelDoc; elementId: GlobalId } {
   const type = q.get(typeId, 'type')!;
   const family = q.get(type.family!, 'family') as Family;
   const levelId = q.levels()[0]!.id;
+  if (onFloor(family.category)) {
+    const el: Entity = { kind: 'element', ifcClass: CLASS_OF[family.category], id: newGlobalId(), name: family.name, recipe: { kind: 'family', at: [0, 0] }, params: {} };
+    const up = newLevel({ buildingId: q.all('building')[0]!.id, name: 'up', elevation: (q.levels()[0]?.elevation ?? 0) + levelH });
+    return { doc: addEntities(q.doc, [...up, el, relation('contains', levelId, el.id), relation('definesByType', typeId, el.id)]), elementId: el.id };
+  }
   const L = Math.max(1600, Math.ceil(size.width / 100) * 100 + 1200);
   const sill = DEFAULT_SILL[family.category];
   // 벽은 오른쪽에서 왼쪽으로: 처음 보는 쪽(−Y)이 실외

@@ -2,12 +2,12 @@
 import { COLOR_PATTERN } from '../model/materials';
 import { newFinish, newMaterial, relation } from '../model/factory';
 import { t } from '../i18n';
-import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, MAX_NEST, nestsFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
+import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, isFloorFamily, MAX_NEST, onFloor, nestsFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import type { ParameterRegistry } from '../model/parameters';
 import type { Transaction } from '../model/store';
-import { FAMILY_CATEGORIES, FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyDef, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
+import { FAMILY_CATEGORIES, FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyDef, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyRepeat, type Expr, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
 import { roundInput } from '../model/units';
 import { isWall, typeLayers, wallPlan, type WallElement } from '../model/wall';
 import { WallJoins } from '../model/wallJoin';
@@ -27,6 +27,8 @@ const ring: JsonSchema = {
   ],
 };
 const values: JsonSchema = { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean', 'null'] } };
+const exprPoint3: JsonSchema = { type: 'array', items: expr, minItems: 3, maxItems: 3 };
+const repeatSchema: JsonSchema = { type: 'object', properties: { count: expr, step: exprPoint3 }, required: ['count'], additionalProperties: false };
 const familyParts: Record<string, JsonSchema> = {
   params: {
     type: 'array',
@@ -41,7 +43,7 @@ const familyParts: Record<string, JsonSchema> = {
     type: 'array',
     items: {
       type: 'object',
-      properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, finish: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' } },
+      properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, finish: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' }, repeat: repeatSchema, path: { type: 'array', items: exprPoint3, minItems: 2 } },
       required: ['name', 'plane', 'outer', 'from', 'to'],
       additionalProperties: false,
     },
@@ -56,11 +58,11 @@ const nestedSchema = (level: number): JsonSchema => ({
   items: {
     type: 'object',
     properties: {
-      id: globalId, name: nonBlank, typeName: nonBlank, at: { type: 'array', items: expr, minItems: 3, maxItems: 3 }, handFlipped: { type: 'boolean' }, when: { type: 'string' },
+      id: globalId, name: nonBlank, typeName: nonBlank, at: { type: 'array', items: expr, minItems: 3, maxItems: 3 }, handFlipped: { type: 'boolean' }, when: { type: 'string' }, repeat: repeatSchema,
       values: { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean'] } },
       family: {
         type: 'object',
-        properties: { name: nonBlank, category: { enum: ['window', 'door'] }, sourceId: globalId, ...familyParts, ...(level < MAX_NEST ? { nested: nestedSchema(level + 1) } : {}) },
+        properties: { name: nonBlank, category: { enum: FAMILY_CATEGORIES.filter((c) => c !== 'opening') }, sourceId: globalId, ...familyParts, ...(level < MAX_NEST ? { nested: nestedSchema(level + 1) } : {}) },
         required: ['name', 'category', 'sourceId', 'params', 'forms'],
         additionalProperties: false,
       },
@@ -102,6 +104,8 @@ export interface FamilySaveArgs {
 
 const roundE = <T extends number | string>(e: T): T => (typeof e === 'number' ? (roundInput(e) as T) : (e.trim() as T));
 const roundP = (p: readonly [number | string, number | string]) => [roundE(p[0]), roundE(p[1])] as const;
+const roundP3 = (p: readonly Expr[]) => p.map((e) => roundE(e)) as unknown as readonly [Expr, Expr, Expr];
+const roundRepeat = (r: FamilyRepeat): FamilyRepeat => ({ count: roundE(r.count), ...(r.step?.some((e) => e !== 0) ? { step: roundP3(r.step) } : {}) });
 const roundRing = (r: FamilyRing): FamilyRing => ('rect' in r ? { rect: r.rect.map((e) => roundE(e)) as unknown as [number, number, number, number] } : { points: r.points.map(roundP) });
 const roundVoid = (v: FamilyVoid): FamilyVoid => ({ part: v.part, rect: v.rect.map((e) => roundE(e)) as unknown as FamilyVoid['rect'] });
 const roundValues = (f: Pick<Family, 'params'>, v: FamilyValues): FamilyValues =>
@@ -130,11 +134,13 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
   name: 'family.save',
   termKey: 'command.family.save',
   description:
-    '문·창 패밀리와 그 유형들을 한 번에 저장한다. family.id가 있으면 그 패밀리를 통째로 바꾸고(놓은 문·창이 따라 바뀐다), 없으면 새로 만든다. 패밀리 편집기의 [완료]와 패밀리 파일 불러오기가 쓴다. '
+    '패밀리(문·창·개구부, 또는 바닥 위에 놓는 것)와 그 유형들을 한 번에 저장한다. family.id가 있으면 그 패밀리를 통째로 바꾸고(놓은 문·창이 따라 바뀐다), 없으면 새로 만든다. 패밀리 편집기의 [완료]와 패밀리 파일 불러오기가 쓴다. '
     + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material·finish(마감색 id, null = 재료의 기본색), scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
     + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
     + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. voids는 벽의 구조(structure)·내부마감(interior)·외부마감(exterior)을 따로 뚫는 크기 {part, rect:[왼쪽,아래,오른쪽,위]}이고, 없는 것은 W × H로 뚫는다. jointIn·jointOut은 안팎 측면 마감이 만날 수 있는 범위, hasCore는 구조가 있는 벽인가. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
     + 'nested는 안에 든 패밀리: { name, family 넣을 패밀리의 복사본(name·category·sourceId 원본 id·params·forms·…, 고른 유형의 값은 params의 value에), typeName, at [가로, 안팎, 높이], values 안의 key → 바깥 파라미터로 쓴 수식(재료와 마감색은 바깥 파라미터의 key), handFlipped, when }. 세 겹까지이고 벽은 바깥 패밀리만 뚫는다. shared가 true면 다른 패밀리 안에서도 따로 센다. '
+    + 'category가 furniture(가구)·sanitary(위생기구)·stair(계단)·railing(난간)·generic(일반)이면 벽에 붙지 않고 바닥 위에 놓는다: 원점 = 바닥 가운데, 앞 = -y, voids 없음. 수식에서 levelH는 층 높이(이 레벨에서 다음 레벨까지). '
+    + 'repeat { count, step [가로, 앞뒤, 높이] }는 형상이나 안에 든 패밀리를 되풀이한다. 수식의 i는 몇 번째인지(0부터). path [[가로, 앞뒤, 높이], ..]를 주면 단면(가로 = 나아가는 쪽의 오른쪽, 세로 = 위, 원점 = 경로)을 그 점들을 따라 민다(손잡이). '
     + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. finishes(마감색)도 같다. updateMaterials가 true면 id가 같은 재료와 마감색의 내용도 바꾼다.',
   argsSchema: {
     type: 'object',
@@ -200,20 +206,20 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
         return { ...rest, key: p.key.trim(), name: p.name.trim(), value: p.dataType === 'length' && typeof p.value === 'number' ? roundInput(p.value) : mat(p, p.value), ...(formula?.trim() ? { formula: formula.trim() } : {}) };
       });
       const forms = d.forms.map((f): FamilyForm => {
-        const { holes, material, finish, when, part, ...rest } = f;
+        const { holes, material, finish, when, part, repeat, path, ...rest } = f;
         return {
           ...rest, id: f.id ?? newId(), name: f.name.trim(), outer: roundRing(f.outer), from: roundE(f.from), to: roundE(f.to),
-          ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
+          ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}), ...(repeat ? { repeat: roundRepeat(repeat) } : {}), ...(path ? { path: path.map(roundP3) } : {}),
         };
       });
       const symbol = (d.symbol ?? []).map((l): FamilyLine => ({ a: roundP(l.a), b: roundP(l.b), ...(l.mid ? { mid: roundP(l.mid) } : {}), ...(l.when?.trim() ? { when: l.when.trim() } : {}) }));
       const nested = (d.nested ?? []).map((n): FamilyNested => {
-        const { handFlipped, when, values: given, ...rest } = n;
+        const { handFlipped, when, repeat, values: given, ...rest } = n;
         const own = Object.fromEntries(Object.entries(given ?? {}).map(([k, v]) => [k, typeof v === 'boolean' ? v : roundE(v)]).filter(([, v]) => v !== ''));
         const { name, category, sourceId } = n.family;
         return {
           ...rest, id: n.id ?? newId(), name: n.name.trim(), at: n.at.map((e) => roundE(e)) as unknown as FamilyNested['at'], family: { name, category, sourceId, ...clean(n.family) },
-          ...(handFlipped ? { handFlipped: true } : {}), ...(Object.keys(own).length ? { values: own } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
+          ...(handFlipped ? { handFlipped: true } : {}), ...(Object.keys(own).length ? { values: own } : {}), ...(when?.trim() ? { when: when.trim() } : {}), ...(repeat ? { repeat: roundRepeat(repeat) } : {}),
         };
       });
       return { params, forms, ...(d.voids?.length ? { voids: d.voids.map(roundVoid) } : {}), ...(symbol.length ? { symbol } : {}), ...(d.shared ? { shared: true } : {}), ...(nested.length ? { nested } : {}) };
@@ -381,6 +387,7 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
   run(args, { tx, registry, newId }) {
     const { type, family } = familyTypeOf(tx, args.typeId);
     const q = tx.query();
+    if (onFloor(family.category)) throw new CommandError('opening.category', '바닥 위에 놓는 패밀리는 component.place로');
     if (!args.hostId === !args.free) throw new CommandError('opening.where', 'hostId(붙을 벽)와 free(벽 요소가 없는 자리) 가운데 하나를 주어야 함');
     if (family.category === 'opening' && !args.hostId) throw new CommandError('opening.needsWall', '개구부는 벽에만 둘 수 있음 (뚫을 벽이 없음)');
     const wall = args.hostId ? hostOf(q, registry, args.hostId) : null;
@@ -431,6 +438,7 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     if (!isFamily(el)) throw new CommandError('opening.notOpening', `문·창이 아님: ${args.elementId}`);
     const q = tx.query();
     const family = familyTypeOf(tx, q.typeOf(el.id)!.id).family;
+    if (onFloor(family.category)) throw new CommandError('opening.category', '바닥 위에 놓은 패밀리는 component.edit로');
     const link = q.all('relation').find((r) => r.relType === 'hosts' && r.related === el.id);
     if (args.hostId && args.free) throw new CommandError('opening.where', 'hostId와 free는 함께 쓰지 않음');
     if (family.category === 'opening' && args.free) throw new CommandError('opening.needsWall', '개구부는 벽에만 둘 수 있음 (뚫을 벽이 없음)');
@@ -462,7 +470,7 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
 export const openingSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId }, { elementIds: GlobalId[] }>({
   name: 'opening.setType',
   termKey: 'command.opening.setType',
-  description: '문·창들의 유형을 바꾼다. 다른 패밀리의 유형이어도 되지만 문은 문끼리, 창은 창끼리. 새 패밀리에 없는 인스턴스 파라미터의 값은 버린다.',
+  description: '문·창들의 유형을 바꾼다. 바닥 위에 놓은 패밀리에도 쓴다. 다른 패밀리의 유형이어도 되지만 문은 문끼리, 가구는 가구끼리. 새 패밀리에 없는 인스턴스 파라미터의 값은 버린다.',
   argsSchema: { type: 'object', properties: { ids, typeId: globalId }, required: ['ids', 'typeId'], additionalProperties: false },
   run(args, { tx, newId }) {
     const { type, family } = familyTypeOf(tx, args.typeId);
@@ -470,7 +478,7 @@ export const openingSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId 
     for (const id of list) {
       const el = tx.get(id, 'element');
       if (!isFamily(el)) throw new CommandError('opening.notOpening', `문·창이 아님: ${id}`);
-      if (el.ifcClass !== CLASS_OF[family.category]) throw new CommandError('opening.category', '문은 문, 창은 창, 개구부는 개구부 유형으로만 바꿀 수 있음');
+      if (el.ifcClass !== CLASS_OF[family.category]) throw new CommandError('opening.category', '같은 분류(문은 문, 창은 창, 가구는 가구 …)의 유형으로만 바꿀 수 있음');
       if (el.recipe.values) tx.put(withValues(el, keepValues(family, el.recipe.values, 'instance')));
     }
     for (const r of tx.query().all('relation')) if (r.relType === 'definesByType' && list.has(r.related)) tx.remove(r.id);
@@ -485,4 +493,88 @@ export function withHosted(tx: Transaction, list: readonly GlobalId[]): GlobalId
   return [...new Set([...list, ...list.flatMap((id) => q.relatedOf('hosts', id))])];
 }
 
-export const FAMILY_COMMANDS: readonly CommandDef<any, any>[] = [familySave, familyDelete, familyTypeCreate, familyTypeEdit, familyTypeDelete, openingPlace, openingEdit, openingSetType];
+// ───────── 구성요소: 바닥 위에 놓는 패밀리 ─────────
+const roundAngle = (a: number): number => Math.round((((a % 360) + 360) % 360) * 1e6) / 1e6 % 360;
+
+export interface ComponentPlaceArgs {
+  typeId: GlobalId;
+  levelId: GlobalId;
+  at: Point2;
+  /** 돌아간 각도 (도, 반시계) */
+  angle?: number;
+  /** 레벨에서 띄우는 높이 */
+  offset?: number;
+  handFlipped?: boolean;
+  values?: FamilyValues;
+  name?: string;
+}
+
+export const componentPlace = defineCommand<ComponentPlaceArgs, { elementId: GlobalId }>({
+  name: 'component.place',
+  termKey: 'command.component.place',
+  description:
+    '바닥 위에 놓는 패밀리(가구·위생기구·계단·난간·일반)를 놓는다. typeId는 패밀리의 유형, at은 패밀리의 원점 [x, y](보통 바닥 가운데), angle은 돌아간 각도(도, +X에서 반시계, 기본 0이면 앞이 -Y), offset은 레벨에서 띄우는 높이(기본 0), handFlipped는 좌우 뒤집기, values는 인스턴스 파라미터(난간의 길이 W 등). 바닥이나 벽에 붙지 않으므로 그것들이 움직여도 따라가지 않는다.',
+  argsSchema: {
+    type: 'object',
+    properties: { typeId: globalId, levelId: globalId, at: point2, angle: num, offset: num, handFlipped: { type: 'boolean' }, values, name: nonBlank },
+    required: ['typeId', 'levelId', 'at'],
+    additionalProperties: false,
+  },
+  run(args, { tx, newId }) {
+    const { type, family } = familyTypeOf(tx, args.typeId);
+    if (!onFloor(family.category)) throw new CommandError('component.category', '문·창·개구부는 opening.place로');
+    if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
+    const v = roundValues(family, args.values ?? {});
+    checkValues(family, v, 'instance');
+    const angle = roundAngle(args.angle ?? 0);
+    const offset = roundInput(args.offset ?? 0);
+    const el: Element = {
+      kind: 'element', ifcClass: CLASS_OF[family.category], id: newId(), name: args.name?.trim() ?? family.name,
+      recipe: { kind: 'family', at: roundAt(args.at), ...(angle ? { angle } : {}), ...(args.handFlipped ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      params: offset ? { baseOffset: offset } : {},
+    };
+    tx.add(el, relation('contains', args.levelId, el.id, newId), relation('definesByType', type.id, el.id, newId));
+    return { elementId: el.id };
+  },
+});
+
+export interface ComponentEditArgs {
+  elementId: GlobalId;
+  at?: Point2;
+  angle?: number;
+  offset?: number;
+  handFlipped?: boolean;
+  values?: FamilyValues;
+}
+
+export const componentEdit = defineCommand<ComponentEditArgs, { elementId: GlobalId }>({
+  name: 'component.edit',
+  termKey: 'command.component.edit',
+  description: '바닥 위에 놓은 패밀리의 자리(at), 각도(angle, 도), 레벨에서 띄운 높이(offset), 좌우 뒤집기(handFlipped), 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, at: point2, angle: num, offset: num, handFlipped: { type: 'boolean' }, values },
+    required: ['elementId'],
+    minProperties: 2,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isFamily(el) || !isFloorFamily(el)) throw new CommandError('component.notComponent', `바닥 위에 놓은 패밀리가 아님: ${args.elementId}`);
+    const { family } = familyTypeOf(tx, tx.query().typeOf(el.id)!.id);
+    const v = { ...el.recipe.values, ...roundValues(family, args.values ?? {}) };
+    checkValues(family, v, 'instance');
+    const angle = args.angle === undefined ? el.recipe.angle : roundAngle(args.angle);
+    const hand = args.handFlipped ?? el.recipe.handFlipped;
+    const { baseOffset, ...params } = el.params;
+    const offset = args.offset === undefined ? baseOffset : roundInput(args.offset);
+    tx.put({
+      ...el,
+      recipe: { kind: 'family', at: args.at ? roundAt(args.at) : el.recipe.at, ...(angle ? { angle } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      params: offset ? { ...params, baseOffset: offset } : params,
+    });
+    return { elementId: el.id };
+  },
+});
+
+export const FAMILY_COMMANDS: readonly CommandDef<any, any>[] = [familySave, familyDelete, familyTypeCreate, familyTypeEdit, familyTypeDelete, openingPlace, openingEdit, openingSetType, componentPlace, componentEdit];

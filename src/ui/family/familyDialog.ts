@@ -2,7 +2,7 @@
 import { t, tf } from '../../i18n';
 import type { GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
-import type { FamilyCategory } from '../../model/types';
+import { FAMILY_CATEGORIES, FLOOR_CATEGORIES, type FamilyCategory, type FloorCategory } from '../../model/types';
 import { h } from '../dom';
 
 export interface FamilyDialogHost {
@@ -10,6 +10,8 @@ export interface FamilyDialogHost {
   edit(familyId: GlobalId): void;
   /** 이 패밀리를 본떠 새로 (편집기가 열린다) */
   copy(familyId: GlobalId): void;
+  /** 바닥 위에 놓는 패밀리를 처음부터 (편집기가 열린다) */
+  create(category: FloorCategory): void;
   save(familyId: GlobalId): void;
   load(): Promise<boolean>;
   remove(familyId: GlobalId): boolean;
@@ -32,6 +34,7 @@ export function openFamilyDialog(root: HTMLElement, host: FamilyDialogHost): voi
   };
   const group = (c: FamilyCategory) => {
     const q = host.query();
+    if (!q.families(c).length) return [];
     return [
       h('div', { class: 'mt-head', text: t(`element.${c}`) }),
       ...q.families(c).map((f) => {
@@ -45,12 +48,14 @@ export function openFamilyDialog(root: HTMLElement, host: FamilyDialogHost): voi
       }),
     ];
   };
-  const draw = () => body.replaceChildren(...group('window'), ...group('door'), ...group('opening'), h('p', { class: 'mt-note', text: t('family.list.note') }));
+  const draw = () => body.replaceChildren(...FAMILY_CATEGORIES.flatMap(group), h('p', { class: 'mt-note', text: t('family.list.note') }));
   const load = h('button', { class: 'pbtn', text: t('family.list.load'), 'data-testid': 'fam-load' });
   load.addEventListener('click', () => void host.load().then((ok) => ok && el.isConnected && draw()));
+  const kind = h('select', { 'data-testid': 'fam-new-category' }, ...FLOOR_CATEGORIES.map((c) => h('option', { value: c, text: t(`element.${c}`) })));
+  const make = btn(t('family.list.new'), 'fam-new', () => (close(), host.create(kind.value as FloorCategory)), { title: t('family.list.new.title') });
   const ok = h('button', { class: 'pbtn primary', text: t('material.close'), 'data-testid': 'fam-close' });
   ok.addEventListener('click', close);
-  const el = h('div', { class: 'dlg show', 'data-testid': 'family-dialog' }, h('div', { class: 'box fam' }, h('header', { text: t('family.list.title') }), body, h('footer', {}, load, h('span', { class: 'info' }), ok)));
+  const el = h('div', { class: 'dlg show', 'data-testid': 'family-dialog' }, h('div', { class: 'box fam' }, h('header', { text: t('family.list.title') }), body, h('footer', {}, load, kind, make, h('span', { class: 'info' }), ok)));
   draw();
   window.addEventListener('keydown', key, true);
   root.append(el);
