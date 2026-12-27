@@ -3,7 +3,7 @@
 // 바닥 조각은 경계가 같고 높이만 다르며, 벽과의 맞물림은 floorJoin이 한 바닥처럼 푼다.
 import { t, tf } from '../i18n';
 import { newWallType, relation, type IdSource, type LayeredTypeClass } from './factory';
-import { Families, type FamilyElement, type WallOpening } from './family';
+import { CLASS_OF, Families, type FamilyElement, type NestedShape, type WallOpening } from './family';
 import { namesIn } from './expr';
 import { isFloor } from './floor';
 import type { GlobalId } from './globalId';
@@ -12,7 +12,7 @@ import type { ModelQuery } from './query';
 import type { Transaction } from './store';
 import { partName } from './parts';
 import { PART_ROLES } from './types';
-import type { BuiltinPart, Element, ElementType, Expr, Family, WallLayer } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyDef, FamilyValues, WallLayer } from './types';
 import { isHollow } from './types';
 import { isWall, lineDepth, locationDepth, typeLayers, wallPlan, wallWidth, type WallLocation } from './wall';
 
@@ -141,7 +141,7 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
   const host = all.host(el.id);
   const { baseOffset } = el.params;
   const nameOf = new Map(family.forms.map((f) => [f.id, f.name]));
-  const pieces = shape.solids.flatMap((s): Element[] => {
+  const pieces = shape.own.flatMap((s): Element[] => {
     const f = s.solid;
     if (f.kind !== undefined && f.kind !== 'extrude') return [];
     const form = { id: newId(), profile: f.profile, start: f.z0, end: f.z1 };
@@ -166,11 +166,30 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
     const [a, b] = [cut(o, part), cut(own!, part)];
     return a[0] <= b[0] + T && a[1] <= b[1] + T && a[2] >= b[2] - T && a[3] >= b[3] - T;
   });
+  // 뚫지 않는 것(own 없음)은 남길 구멍도 없다
   const covered = own && holes.some((o) => o.id !== el.id && covers(o));
-  const typeId = host && !covered ? holeType(tx, family, type, newId) : null;
+  const typeId = host && own && !covered ? holeType(tx, family, type, newId) : null;
+  // 안에 든 패밀리는 한 겹만 푼다: 제자리에 놓인 문·창이 된다. 벽은 바깥 것이 뚫은 자리를 그대로 쓴다
+  const frame = all.frame(el)!;
+  const { values: _values, noCut: _noCut, handFlipped: _hand, shift = 0, ...where } = el.recipe;
+  const inner = shape.nested.map((n) => {
+    const t2 = nestedType(tx, n, newId);
+    const [x, y, z] = n.at;
+    const [moved, up] = [shift + y, Number(baseOffset ?? 0) + z];
+    const item: Element = {
+      kind: 'element', ifcClass: CLASS_OF[n.item.family.category], id: newId(), name: `${el.name} - ${n.item.name}`,
+      recipe: {
+        ...where, at: [frame.origin[0] - frame.y[0] * shift + frame.x[0] * x, frame.origin[1] - frame.y[1] * shift + frame.x[1] * x],
+        ...(n.handFlipped ? { handFlipped: true } : {}), ...(moved ? { shift: moved } : {}), ...(host ? { noCut: true } : {}), ...(Object.keys(t2.instance).length ? { values: t2.instance } : {}),
+      },
+      params: up ? { baseOffset: up } : {},
+    };
+    return { item, typeId: t2.typeId };
+  });
   for (const r of q.all('relation')) if (r.related === el.id || r.relating === el.id) tx.remove(r.id);
   tx.remove(el.id);
   for (const p of pieces) tx.add(p, relation('contains', level.id, p.id, newId));
+  for (const { item, typeId: ty } of inner) tx.add(item, relation('contains', level.id, item.id, newId), relation('definesByType', ty, item.id, newId), ...(host ? [relation('hosts', host.id, item.id, newId)] : []));
   if (host && typeId) {
     const keys = new Set(tx.get(tx.get(typeId, 'type')!.family!, 'family')!.params.filter((p) => p.scope === 'instance').map((p) => p.key));
     const values = Object.fromEntries(Object.entries(el.recipe.values ?? {}).filter(([k]) => keys.has(k)));
@@ -178,7 +197,42 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
     const hole: Element = { kind: 'element', ifcClass: 'IfcOpeningElement', id: newId(), name: `${el.name} - ${t('element.opening')}`, recipe: { ...recipe, ...(Object.keys(values).length ? { values } : {}) }, params: baseOffset ? { baseOffset } : {} };
     tx.add(hole, relation('contains', level.id, hole.id, newId), relation('definesByType', typeId, hole.id, newId), relation('hosts', host.id, hole.id, newId));
   }
-  return pieces.map((p) => p.id);
+  return [...pieces.map((p) => p.id), ...inner.map((x) => x.item.id)];
+}
+
+/** 내용이 같은가. 적힌 순서는 보지 않는다 */
+const equal = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const canonical = (v: unknown): string => JSON.stringify(v, (_k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const freeName = (name: string, taken: (n: string) => boolean): string => {
+  let n = name;
+  while (taken(n)) n = tf('wallType.copyName', { name: n });
+  return n;
+};
+
+/** 안에 들어 있던 패밀리를 문서의 패밀리와 유형으로. 내용이 같은 것이 있으면 그것을 쓴다. 값은 모두 적어 두므로 기본값은 견주지 않는다 */
+function nestedType(tx: Transaction, n: NestedShape, newId: IdSource): { typeId: GlobalId; instance: FamilyValues } {
+  const q = tx.query();
+  const { name, sourceId, ...def } = n.item.family;
+  const shape = (f: FamilyDef) => [f.params.map((p) => [p.key, p.name, p.dataType, p.scope, p.formula ?? null]), f.forms, f.voids ?? null, f.symbol ?? null, f.nested ?? null, !!f.shared];
+  const valuesOf = (scope: 'type' | 'instance'): FamilyValues => Object.fromEntries(def.params.filter((p) => p.scope === scope && !p.formula).map((p) => [p.key, Object.hasOwn(n.values, p.key) ? n.values[p.key]! : p.value]));
+  const mine = q.families(def.category);
+  const same = mine.find((f) => equal(shape(f), shape(def)));
+  let family: Family;
+  if (same) family = same;
+  else {
+    // 원본이 문서에 있으면(그 뒤에 고친 것) 다른 패밀리다: 파일을 다시 불러올 때 헷갈리지 않게 원본 표시를 뺀다
+    const known = q.families().some((f) => f.id === sourceId || f.sourceId === sourceId);
+    family = { kind: 'family', id: newId(), name: freeName(name, (x) => mine.some((f) => f.name === x)), ...(known ? {} : { sourceId }), ...def };
+    tx.add(family);
+  }
+  const values = valuesOf('type');
+  const types = q.familyTypes(family.id);
+  const full = (x: ElementType) => Object.fromEntries(family.params.filter((p) => p.scope === 'type' && !p.formula).map((p) => [p.key, x.values && Object.hasOwn(x.values, p.key) ? x.values[p.key]! : p.value]));
+  const old = types.find((x) => equal(full(x), values));
+  if (old) return { typeId: old.id, instance: valuesOf('instance') };
+  const type: ElementType = { kind: 'type', ifcClass: `${CLASS_OF[def.category]}Type`, id: newId(), name: freeName(n.item.typeName, (x) => types.some((y) => y.name === x)), family: family.id, values, params: {} };
+  tx.add(type);
+  return { typeId: type.id, instance: valuesOf('instance') };
 }
 
 /** 그 문·창과 똑같이 벽을 뚫는 개구부 유형. 크기와 보이드에 쓰는 파라미터만 남긴 패밀리로, 같은 것이 있으면 그것을 쓴다 */
@@ -197,24 +251,17 @@ function holeType(tx: Transaction, family: Family, type: ElementType, newId: IdS
   for (const v of family.voids ?? []) v.rect.forEach(visit);
   const params = family.params.filter((p) => need.has(p.key));
   const values = Object.fromEntries(Object.entries(type.values ?? {}).filter(([k]) => params.some((p) => p.key === k)));
-  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
   // 기본값은 유형의 값이 가리므로 견주지 않는다
   const shape = (f: Family) => [f.params.map((p) => [p.key, p.scope, p.formula ?? null]), f.voids ?? null];
-  const free = (name: string, taken: (n: string) => boolean) => {
-    let n = name;
-    while (taken(n)) n = tf('wallType.copyName', { name: n });
-    return n;
-  };
-  let hole = q.families('opening').find((f) => same(shape(f), shape({ ...family, params })) && params.every((p) => Object.hasOwn(values, p.key) || f.params.find((x) => x.key === p.key)?.value === p.value));
+  let hole = q.families('opening').find((f) => equal(shape(f), shape({ ...family, params })) && params.every((p) => Object.hasOwn(values, p.key) || f.params.find((x) => x.key === p.key)?.value === p.value));
   if (!hole) {
-    hole = { kind: 'family', id: newId(), name: free(tf('explode.holeName', { name: family.name }), (n) => q.families('opening').some((f) => f.name === n)), category: 'opening', params, forms: [], ...(family.voids ? { voids: family.voids } : {}) };
+    hole = { kind: 'family', id: newId(), name: freeName(tf('explode.holeName', { name: family.name }), (n) => q.families('opening').some((f) => f.name === n)), category: 'opening', params, forms: [], ...(family.voids ? { voids: family.voids } : {}) };
     tx.add(hole);
   }
   const types = q.familyTypes(hole.id);
-  const sorted = (v: object) => Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1));
-  const old = types.find((x) => same(sorted(x.values ?? {}), sorted(values)));
+  const old = types.find((x) => equal(x.values ?? {}, values));
   if (old) return old.id;
-  const made: ElementType = { kind: 'type', ifcClass: 'IfcOpeningElementType', id: newId(), name: free(type.name, (n) => types.some((x) => x.name === n)), family: hole.id, values, params: {} };
+  const made: ElementType = { kind: 'type', ifcClass: 'IfcOpeningElementType', id: newId(), name: freeName(type.name, (n) => types.some((x) => x.name === n)), family: hole.id, values, params: {} };
   tx.add(made);
   return made.id;
 }

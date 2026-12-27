@@ -6,7 +6,8 @@ import type { ModelQuery } from '../model/query';
 import type { ElementType, Family, Finish, Material } from '../model/types';
 
 export const OBF_FORMAT = 'openbim-kr/family';
-export const OBF_VERSION = 1;
+/** 2: 안에 든 패밀리와 따로 세기. 그런 것이 없으면 1로 적어 예전 버전에서도 열린다 */
+export const OBF_VERSION = 2;
 export const OBF_EXT = '.obf';
 
 export class ObfError extends Error {
@@ -36,7 +37,7 @@ export function packFamily(q: ModelQuery, familyId: GlobalId): string {
   const f = q.get(familyId, 'family')!;
   const types = q.familyTypes(f.id);
   const { id, sourceId, ...family } = bare(f);
-  return JSON.stringify({ format: OBF_FORMAT, version: OBF_VERSION, family: { ...family, id: sourceId ?? id }, types: types.map((x) => ({ name: x.name, values: x.values ?? {} })), materials: usedMaterials(q, f, types), finishes: usedFinishes(q, f, types) }, null, 1);
+  return JSON.stringify({ format: OBF_FORMAT, version: f.nested || f.shared ? 2 : 1, family: { ...family, id: sourceId ?? id }, types: types.map((x) => ({ name: x.name, values: x.values ?? {} })), materials: usedMaterials(q, f, types), finishes: usedFinishes(q, f, types) }, null, 1);
 }
 
 /**

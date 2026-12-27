@@ -111,6 +111,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 21: 패밀리 안의 패밀리, 문·창의 두께 방향 옮기기와 뚫지 않기가 생김 (선택이라 고칠 것이 없다)
+  20: (doc) => doc,
   // 20: 사용자가 만든 요소 구분이 생김 (선택이라 고칠 것이 없다)
   19: (doc) => doc,
   // 19: 링크 파일과 도면층의 요소 구분, 뷰에서 숨긴 요소가 생김 (선택이라 고칠 것이 없다)

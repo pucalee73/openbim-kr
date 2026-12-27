@@ -22,7 +22,7 @@ export function familyDoc(q: ModelQuery, familyId: GlobalId, copyName?: string):
   if (!copyName) return { doc: addEntities(blank(q), [f, ...types]), familyId };
   const { sourceId: _s, ...rest } = f;
   const id = newGlobalId();
-  return { doc: addEntities(blank(q), [{ ...rest, id, name: copyName, forms: f.forms.map((x) => ({ ...x, id: newGlobalId() })) }, ...types.map((x): ElementType => ({ ...x, id: newGlobalId(), family: id }))]), familyId: id };
+  return { doc: addEntities(blank(q), [{ ...rest, id, name: copyName, forms: f.forms.map((x) => ({ ...x, id: newGlobalId() })), ...(f.nested ? { nested: f.nested.map((x) => ({ ...x, id: newGlobalId() })) } : {}) }, ...types.map((x): ElementType => ({ ...x, id: newGlobalId(), family: id }))]), familyId: id };
 }
 
 /** 미리보기 문서: 고른 유형을 견본 벽 가운데에. 벽은 문·창보다 넉넉하게 */

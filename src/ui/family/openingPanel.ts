@@ -14,7 +14,7 @@ export interface OpeningActions {
   /** 유형의 값 (그 유형의 문·창이 모두 바뀐다) */
   setTypeValue(typeId: GlobalId, key: string, v: ParamValue): void;
   newType(typeId: GlobalId, ids: GlobalId[]): void;
-  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
+  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; shift?: number; noCut?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
   editFamily(familyId: GlobalId, typeId: GlobalId): void;
 }
 
@@ -97,6 +97,7 @@ export function openingProps(el: FamilyElement, q: ModelQuery, registry: Paramet
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
   out.push(row(t('family.title'), ro(family.name), 'prop-family'));
   out.push(row(t('props.type'), openingTypeSelect(q, family.category, type.id, (id) => oa.setType([el.id], id))));
+  if (family.nested) out.push(row(t('family.nested'), ro(family.nested.map((n) => (n.family.shared ? tf('family.nested.counted', { name: n.name }) : n.name)).join(', ')), 'prop-nested'));
   out.push(sec(t('group.constraints')));
   out.push(row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('param.sill')} (mm)`, numberInput(Number(val('baseOffset')), (v) => (Number.isFinite(v) ? oa.edit(el.id, { sill: v }) : act.toast(t('msg.needNumber'))), 'prop-sill')));
@@ -110,6 +111,12 @@ export function openingProps(el: FamilyElement, q: ModelQuery, registry: Paramet
   out.push(row('', h('div', { class: 'btnpair' },
     button(t('opening.flipHand'), 'opening-flip-hand', () => oa.edit(el.id, { handFlipped: !el.recipe.handFlipped })),
     button(t('opening.flipFace'), 'opening-flip-face', () => oa.edit(el.id, { faceFlipped: !el.recipe.faceFlipped })))));
+  // 다른 문·창이 뚫은 자리에 끼운 것 (패밀리 안에서 나온 것)
+  const { shift = 0, noCut } = el.recipe;
+  if (shift || noCut) {
+    out.push(row(`${t('opening.shift')} (mm)`, numberInput(shift, (v) => (Number.isFinite(v) ? oa.edit(el.id, { shift: v }) : act.toast(t('msg.needNumber'))), 'prop-shift')));
+    if (!free) out.push(checkbox(t('opening.cuts'), !noCut, (v) => oa.edit(el.id, { noCut: !v }), 'prop-cuts'));
+  }
   const own = family.params.filter((p) => p.scope === 'instance');
   if (own.length) {
     out.push(sec(t('family.instanceValues')));

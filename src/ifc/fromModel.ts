@@ -1,24 +1,24 @@
 // 데이터 모델 → 임시 IFC 내보내기 입력. 작업 7에서 모델을 직접 읽는 내보내기로 교체한다.
 import type { ParameterRegistry } from '../model/parameters';
 import { elementMaterial, elementPart, elementParts, isExtrusionSolid, simpleVolume, type PartJob } from '../model/forms';
-import type { GlobalId } from '../model/globalId';
+import { derivedGlobalId, type GlobalId } from '../model/globalId';
 import { ModelQuery } from '../model/query';
 import { arcInfo, profileArea, profileHoleLoops, profileToLoop, type Loop } from '../model/profile';
 import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
-import { openingsArea, VOID_PARTS, Families, isFamily, type FamilyElement } from '../model/family';
+import { openingsArea, VOID_PARTS, Families, bodySolids, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
-import type { Element, ModelDoc, PartRole, Point2, Profile, WallLayer, WallLine } from '../model/types';
+import type { Element, FamilyDef, ModelDoc, PartRole, Point2, Profile, WallLayer, WallLine } from '../model/types';
 import { isBuiltinPart, partName } from '../model/parts';
 import { AIR } from '../model/types';
 import { t } from '../i18n';
 import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import { surfaceColor } from '../model/materials';
-import type { ExportJoin, ExportLevel, ExtrusionInput, SurfaceStyle } from './exportExtrusions';
+import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningInput, OpeningProduct, SurfaceStyle } from './exportExtrusions';
 
 /**
  * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
@@ -90,24 +90,44 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   const type = q.typeOf(el.id)!;
   const family = q.get(type.family!, 'family')!;
   const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
+  /** 문·창 하나로 나가는 것: 크기, 겉모습, 재료, 값 */
+  const product = (f: FamilyDef & { readonly name: string }, typeOf: { readonly id: GlobalId; readonly name: string }, shape: FamilyShape, solids: readonly FamilySolid[]): OpeningProduct => ({
+    category: f.category,
+    type: { id: typeOf.id, name: `${f.name} : ${typeOf.name}` },
+    width: shape.width,
+    height: shape.height,
+    formStyles: solids.map((x) => lookOf(q, { material: x.material ?? q.defaultMaterial(x.part), ...(x.finish ? { finish: x.finish } : {}) }).style),
+    materials: [...new Set(solids.flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
+    props: f.params.flatMap((p) => {
+      const v = shape.get(p.key);
+      const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : p.dataType === 'finish' ? (v ? q.get(String(v), 'finish')?.name : undefined) : v;
+      return value === undefined || value === null || value === '' ? [] : [{ name: p.name, kind: p.dataType === 'material' || p.dataType === 'finish' ? ('text' as const) : p.dataType, value }];
+    }),
+  });
+  // 따로 세는 안의 패밀리들. 자리는 이 문·창의 좌표계로 더해 간다. id는 바깥 것에서 정해지므로 다시 내보내도 같다
+  const sharedIn = (shape: FamilyShape, at: readonly number[], path: readonly string[], label: string): NonNullable<OpeningInput['shared']>[number][] =>
+    shape.nested.flatMap((n) => {
+      const here = n.at.map((v, i) => v + at[i]!) as [number, number, number];
+      const [ids, name, f] = [[...path, n.item.id], `${label} - ${n.item.name}`, n.item.family];
+      const inside = sharedIn(n.shape, here, ids, name);
+      if (!f.shared) return inside;
+      const local = n.local();
+      const solids = bodySolids(local);
+      return [{ ...product(f, { id: derivedGlobalId(f.sourceId, n.item.typeName, 'type'), name: n.item.typeName }, local, solids), id: derivedGlobalId(...ids), name, at: here, forms: solids.map((x) => x.solid) }, ...inside];
+    });
+  const solids = family.category === 'opening' ? [] : bodySolids(s);
+  const shared = sharedIn(s, [0, 0, 0], [el.id], el.name);
+  // 뚫지 않는 문·창은 벽과 이어지지 않는다
+  const cut = host && !el.recipe.noCut;
   return {
-    forms: family.category === 'opening' ? [] : s.solids.map((x) => x.solid),
+    forms: solids.map((x) => x.solid),
     opening: {
-      category: family.category,
-      type: { id: type.id, name: `${family.name} : ${type.name}` },
-      ...(host ? { hostId: host.id, hole: [Math.max(...cuts.map((v) => v[0])), Math.max(...cuts.map((v) => v[1])), Math.min(...cuts.map((v) => v[2])), Math.min(...cuts.map((v) => v[3]))] as const } : {}),
+      ...product(family, type, s, solids),
+      ...(cut ? { hostId: host.id, hole: [Math.max(...cuts.map((v) => v[0])), Math.max(...cuts.map((v) => v[1])), Math.min(...cuts.map((v) => v[2])), Math.min(...cuts.map((v) => v[3]))] as const } : {}),
       origin: frame.origin,
       dir: frame.x,
-      width: s.width,
-      height: s.height,
-      through: [frame.wallIn, frame.wallOut],
-      formStyles: (family.category === 'opening' ? [] : s.solids).map((x) => lookOf(q, { material: x.material ?? q.defaultMaterial(x.part), ...(x.finish ? { finish: x.finish } : {}) }).style),
-      materials: [...new Set((family.category === 'opening' ? [] : s.solids).flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
-      props: family.params.flatMap((p) => {
-        const v = s.get(p.key);
-        const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : p.dataType === 'finish' ? (v ? q.get(String(v), 'finish')?.name : undefined) : v;
-        return value === undefined || value === null || value === '' ? [] : [{ name: p.name, kind: p.dataType === 'material' || p.dataType === 'finish' ? ('text' as const) : p.dataType, value }];
-      }),
+      through: [frame.wallIn - (frame.shift ?? 0), frame.wallOut - (frame.shift ?? 0)],
+      ...(shared.length ? { shared } : {}),
     },
   };
 }
