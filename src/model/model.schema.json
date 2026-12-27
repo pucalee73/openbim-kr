@@ -672,15 +672,16 @@
           "description": "높이 점 (바닥 안이나 경계 위)",
           "items": { "type": "object", "required": ["at", "z"], "additionalProperties": false, "properties": { "at": { "$ref": "#/$defs/point2" }, "z": { "type": "number" } } }
         },
-        "folds": { "type": "array", "minItems": 1, "description": "접는 선: 높이 점 번호 두 개씩", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } } }
+        "folds": { "type": "array", "minItems": 1, "description": "접는 선: 높이 점 번호 두 개씩", "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } } },
+        "face": { "$ref": "#/$defs/profile", "description": "노출 측면: 맨 위 재료만의 경계" }
       },
-      "not": { "required": ["slope", "points"] }
+      "not": { "anyOf": [{ "required": ["slope", "points"] }, { "required": ["face", "points"] }] }
     },
     "ceilingRecipe": {
       "type": "object",
       "required": ["kind", "profile"],
       "additionalProperties": false,
-      "properties": { "kind": { "const": "ceiling" }, "profile": { "$ref": "#/$defs/profile" } }
+      "properties": { "kind": { "const": "ceiling" }, "profile": { "$ref": "#/$defs/profile" }, "face": { "$ref": "#/$defs/profile", "description": "노출 측면: 맨 아래 재료만의 경계" } }
     },
     "wallRecipe": {
       "type": "object",

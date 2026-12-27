@@ -308,6 +308,77 @@ describe('건식벽이 서는 면', () => {
   });
 });
 
+// 콜리(2026-12-28): 옆면이 보이는 바닥은 맨 위 재료만 따로 그려 내밀고, 그 밑에 벽을 넣는다
+describe('노출 측면', () => {
+  const sq = (x1: number): [number, number][] => [[0, 0], [x1, 0], [x1, 4000], [0, 4000]];
+  const top = (s: S, id: GlobalId) => Math.max(...s.solids(id).filter((x) => x.material === '지정마루').flatMap((x) => x.profile.outer.map((p) => p[0])));
+
+  it('맨 위 재료만 내밀고, 끄면 돌아온다. 물량과 실행 취소', () => {
+    const s = setup();
+    const id = s.floor(s.l1, { outer: sq(6000) });
+    const vol = () => s.q().derived(s.q().get(id, 'element')!, s.registry)!.volume;
+    const was = vol();
+    s.run('plate.setFace', { elementId: id });
+    expect(vol()).toBeCloseTo(was, 0);
+    s.run('plate.setFace', { elementId: id, profile: sq(6050) });
+    expect(top(s, id)).toBe(6050);
+    expect([s.at(6030, 2000, -5), s.at(6030, 2000, -30), s.at(5990, 2000, -30)]).toEqual([['지정마루'], [], ['시멘트몰탈(온수난방)']]);
+    expect(vol() - was).toBeCloseTo(50 * 4000 * 10, 0);
+    expect(s.joins().grossVolume(id)).toBeCloseTo(vol(), 0);
+    s.store.undo();
+    expect(top(s, id)).toBe(6000);
+    s.store.redo();
+    s.run('plate.setFace', { elementId: id, off: true });
+    expect((s.q().get(id, 'element')!.recipe as any).face).toBeUndefined();
+  });
+  it('내민 재료 밑에 세운 벽은 그 밑에서 멈추고, 더 올라가는 벽에서는 재료가 멈춘다', () => {
+    for (const [height, wallTop] of [[2990, 'under'], [4500, 'over']] as const) {
+      const s = setup();
+      const id = s.floor(s.l2, { outer: sq(6000) });
+      s.run('plate.setFace', { elementId: id, profile: sq(6120) });
+      const w = s.wall(s.part, s.l1, { a: [6051.5, 0], b: [6051.5, 4000] }, wallTop === 'under' ? { topLevelId: s.l2 } : { height });
+      expect(s.q().relatedOf('joins', id)).toContain(w);
+      const z = s.z2;
+      expect([s.at(6051, 2000, z - 5), s.at(6051, 2000, z - 15)], wallTop).toEqual(wallTop === 'under' ? [['지정마루'], ['스터드']] : [['스터드'], ['스터드']]);
+      expect(s.twice([5900, -50, 6200, 4050], [z - 5, z - 15, z - 100, z - 200])).toBe(0);
+    }
+  });
+  it('옮기고 돌리고, 벽을 따라오고, 익스플로드하면 맨 위 조각이 갖는다. 저장도', () => {
+    const s = setup();
+    const id = s.floor(s.l1, { outer: sq(6000) });
+    s.run('plate.setFace', { elementId: id, profile: sq(6050) });
+    s.run('elements.move', { ids: [id], delta: [1000, 0] });
+    expect(top(s, id)).toBe(7050);
+    const back = readModel(JSON.parse(JSON.stringify(s.store.doc)));
+    expect((back.entities[id] as any).recipe.face).toEqual((s.q().get(id, 'element')!.recipe as any).face);
+    const ids = s.run('elements.explode', { ids: [id] }).elementIds as GlobalId[];
+    expect(ids.map((x) => !!(s.q().get(x, 'element')!.recipe as any).face).sort()).toEqual([false, true]);
+    expect(s.at(7030, 2000, -5)).toEqual(['지정마루']);
+    expect(validateModel(s.store.doc, s.registry)).toEqual([]);
+  });
+  it('기운 바닥에서도 되고, 높이 점과는 함께 쓰지 못한다. 슬라브뿐인 바닥은 거부', () => {
+    const s = setup();
+    const id = s.floor(s.l1, { outer: sq(6000) });
+    s.run('floor.setSlope', { elementId: id, slope: { a: [0, 0], b: [6000, 0], za: 0, zb: -60 } });
+    s.run('plate.setFace', { elementId: id, profile: sq(6100) });
+    expect(s.joins().shape(id)!.solids.find((x) => x.profile.outer.some((p) => p[0] === 6100))!.z0).toBeCloseTo(-71, 1);
+    s.run('floor.setSlope', { elementId: id, slope: null });
+    expect(top(s, id)).toBe(6100);
+    expect(() => s.run('floor.setPoints', { elementId: id, points: [{ at: [3000, 2000], z: -20 }] })).toThrow('floor.facePoints');
+    const bare = s.floor(s.l1, { outer: [[0, 9000], [1000, 9000], [1000, 9900]] }, s.floorTypes[1]!.id);
+    expect(() => s.run('plate.setFace', { elementId: bare })).toThrow('plate.noFace');
+  });
+  it('천장은 맨 아래 재료: 같은 석고보드 두 겹이 함께 나간다', () => {
+    const s = setup();
+    const type = s.q().all('type').find((x) => x.ifcClass === 'IfcCoveringType')!.id;
+    const id = s.run('ceiling.create', { levelId: s.l1, typeId: type, profiles: [{ profile: sq(3000) }], height: 2400 }).elementIds[0];
+    s.run('plate.setFace', { elementId: id, profile: sq(3040) });
+    expect(s.solids(id).filter((x) => x.profile.outer.some((p) => p[0] === 3040)).map((x) => [x.z0, x.z1])).toEqual([[2400, 2419]]);
+    s.run('ceiling.edit', { elementId: id, height: 2500 });
+    expect(s.solids(id).filter((x) => x.profile.outer.some((p) => p[0] === 3040))).toHaveLength(1);
+  });
+});
+
 it('겹친 선 빼기: 세로·가로·기운 선', () => {
   expect(withoutShared([0, 0, 0, 0, 0, 10], [[0, 0, 4, 0, 0, 20]])).toEqual([0, 0, 0, 0, 0, 4]);
   expect(withoutShared([0, 0, 0, 10, 0, 0], [[2, 0, 0, 5, 0, 0], [7, 0.5, 0, 9, 0.5, 0]])).toEqual([0, 0, 0, 2, 0, 0, 5, 0, 0, 10, 0, 0]);

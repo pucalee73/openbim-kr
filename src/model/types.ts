@@ -163,11 +163,15 @@ export interface FloorRecipe {
   readonly points?: readonly FloorPoint[];
   /** 접는 선: 높이 점 번호 두 개씩 */
   readonly folds?: readonly (readonly [number, number])[];
+  /** 노출 측면: 맨 위 재료만의 경계. 높이 점과 함께 쓰지 않는다 (결정사항 2026-12-28 (3)) */
+  readonly face?: Profile;
 }
 /** 천장 (IfcCovering CEILING): 경계선만 저장한다. 밑면 = 레벨 + 천장고(baseOffset), 레이어는 위로 쌓인다 */
 export interface CeilingRecipe {
   readonly kind: 'ceiling';
   readonly profile: Profile;
+  /** 노출 측면: 맨 아래 재료만의 경계 */
+  readonly face?: Profile;
 }
 /** 두 점과 그 자리의 높이 (평평할 때의 윗면에서 mm) */
 export interface FloorSlope {

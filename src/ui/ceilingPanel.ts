@@ -8,6 +8,7 @@ import type { ParameterRegistry } from '../model/parameters';
 import type { ModelQuery } from '../model/query';
 import type { ElementType } from '../model/types';
 import { typeLayers } from '../model/wall';
+import { faceRows, type FaceActions } from './floorPanel';
 import { h } from './dom';
 import { fmtS } from './format';
 import { checkbox, help, levelSelect, numberInput, partVolumeRows, ro, row, sec, textInput, type KernelInfo, type PropsActions } from './propsPanel';
@@ -21,7 +22,7 @@ export const currentCeilingType = (id: GlobalId | null, q: ModelQuery): ElementT
   return all.find((x) => x.id === id) ?? [...all].sort((a, b) => typeLayers(b).length - typeLayers(a).length)[0];
 };
 
-export interface CeilingActions {
+export interface CeilingActions extends FaceActions {
   pickType(id: GlobalId): void;
   setType(ids: GlobalId[], typeId: GlobalId): void;
   editType(typeId: GlobalId): void;
@@ -94,7 +95,7 @@ export function ceilingProps(el: CeilingElement, q: ModelQuery, registry: Parame
     }
   }
   out.push(checkbox(t('param.closeEdges'), val('closeEdges') === true, (v) => act.setParam(el.id, 'closeEdges', v), 'prop-closeEdges'));
-  out.push(row('', button(t('floor.editSketch'), 'ceiling-edit-sketch', () => ca.editSketch(el.id))));
+  out.push(row('', button(t('floor.editSketch'), 'ceiling-edit-sketch', () => ca.editSketch(el.id))), ...faceRows(el, q, ca));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('floor.area'), ro(`${((q.derived(el, registry)?.footprintArea ?? 0) / 1e6).toFixed(4)} m²`), 'prop-footprintArea'));
   const holes = el.recipe.profile.holes?.length ?? 0;

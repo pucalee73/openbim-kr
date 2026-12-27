@@ -1,7 +1,8 @@
 // 바닥 속성창: 스케치 중의 설정, 고른 바닥, 여러 바닥.
 import { partName } from '../model/parts';
 import { t, tf, tWithIfc } from '../i18n';
-import type { FloorElement } from '../model/floor';
+import { fixedLayers } from '../model/ceiling';
+import { faceCount, isCeiling, type CeilingElement, type FloorElement } from '../model/floor';
 import { elementParts } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import type { ParameterRegistry } from '../model/parameters';
@@ -11,7 +12,7 @@ import { typeLayers, wallWidth } from '../model/wall';
 import { h } from './dom';
 import { allPoints, parseSlope, slopeInfo, slopeRatio, slopeText, type FloorGrips } from './floorGrips';
 import { fmtS } from './format';
-import { help, levelSelect, numberInput, partVolumeRows, ro, row, sec, textInput, type KernelInfo, type PropsActions } from './propsPanel';
+import { checkbox, help, levelSelect, numberInput, partVolumeRows, ro, row, sec, textInput, type KernelInfo, type PropsActions } from './propsPanel';
 import type { SketchController } from './sketch/sketchTool';
 
 export const floorTypes = (q: ModelQuery): ElementType[] =>
@@ -23,7 +24,30 @@ export const currentFloorType = (id: GlobalId | null, q: ModelQuery): ElementTyp
   return all.find((x) => x.id === id) ?? all.find((x) => typeLayers(x).length > 1) ?? all[0];
 };
 
-export interface FloorActions {
+export interface FaceActions {
+  setFace(id: GlobalId, on: boolean): void;
+  editFace(id: GlobalId): void;
+}
+
+/** 노출 측면 컨트롤 (콜리, 결정사항 2026-12-28 (3)): 맨 위(천장은 맨 아래) 재료만의 경계 */
+export function faceRows(el: FloorElement | CeilingElement, q: ModelQuery, act: FaceActions): HTMLElement[] {
+  const ceiling = isCeiling(el);
+  const layers = typeLayers(q.typeOf(el.id));
+  const list = ceiling ? [...fixedLayers(layers)].reverse() : layers;
+  const n = faceCount(ceiling ? fixedLayers(layers) : layers, ceiling);
+  const on = !!el.recipe.face;
+  if (!n && !on) return [];
+  const id = list[0] && (list[0].material ?? q.defaultMaterial(list[0].part));
+  const out = [sec(t('plate.face')), checkbox(t('plate.face.on'), on, (v) => act.setFace(el.id, v), 'prop-face')];
+  if (on) {
+    out.push(row(t('plate.face.material'), ro((id && q.get(id, 'material')?.name) || '—'), 'prop-face-material'));
+    out.push(row('', button(t('plate.face.edit'), 'face-edit', () => act.editFace(el.id))));
+  }
+  out.push(help(t(ceiling ? 'help.ceiling.face' : 'help.floor.face')));
+  return out;
+}
+
+export interface FloorActions extends FaceActions {
   /** 스케치 중인 새 바닥의 유형 */
   pickType(id: GlobalId): void;
   setType(ids: GlobalId[], typeId: GlobalId): void;
@@ -118,7 +142,7 @@ export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterR
   out.push(row(t('spatial.level'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('floor.topOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));
   out.push(row('', button(t('floor.editSketch'), 'floor-edit-sketch', () => fa.editSketch(el.id))));
-  out.push(...slopeRows(el, q, act, fa, editing));
+  out.push(...slopeRows(el, q, act, fa, editing), ...faceRows(el, q, fa));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('floor.area'), ro(`${((q.derived(el, registry)?.footprintArea ?? 0) / 1e6).toFixed(4)} m²`), 'prop-footprintArea'));
   const holes = el.recipe.profile.holes?.length ?? 0;
