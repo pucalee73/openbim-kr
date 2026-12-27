@@ -121,7 +121,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
   font: 12px ui-monospace, Menlo, monospace; box-shadow: 0 2px 6px rgba(0, 0, 0, .15); z-index: 5;
 }
 .toast {
-  position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: #2b3137; color: #fff;
+  position: absolute; left: 50%; bottom: 58px; transform: translateX(-50%); background: #2b3137; color: #fff;
   padding: 7px 14px; border-radius: 4px; font-size: 12px; opacity: 0; transition: opacity .2s; pointer-events: none; white-space: nowrap; z-index: 6;
 }
 .toast.show { opacity: .95; }
@@ -171,7 +171,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .lv-add.on { background: #e3edf9; border-color: #1f6fd1; color: #1f6fd1; }
 .lens-row { display: flex; gap: 4px; }
 .lens-row .lv-add { padding: 3px 8px; }
-.camera-bar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: none; gap: 6px; padding: 5px; background: #fffffff0; border: 1px solid #cfd6dd; border-radius: 6px; z-index: 5; }
+.camera-bar { position: absolute; left: 50%; bottom: 52px; transform: translateX(-50%); display: none; gap: 6px; padding: 5px; background: #fffffff0; border: 1px solid #cfd6dd; border-radius: 6px; z-index: 5; }
 .camera-bar.show { display: flex; }
 .lv-add:hover { border-color: #1f6fd1; color: #1f6fd1; }
 .prow select.lsel { width: 100%; font: inherit; padding: 2px 4px; }
@@ -210,6 +210,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .layers { max-height: 260px; overflow: auto; padding: 2px 10px 6px; }
 .layers label { display: flex; align-items: center; gap: 6px; padding: 1px 0; font-size: 12px; cursor: pointer; }
 .layers i { width: 10px; height: 10px; border: 1px solid #0002; flex: none; }
+.layers select { width: 92px; margin-left: auto; flex: none; font-size: 11px; padding: 1px 2px; }
 .layers span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .view-notes { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .view-notes text { font: 11px system-ui, sans-serif; user-select: none; }
@@ -252,8 +253,12 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .ibtn { border: none; background: none; color: var(--muted); cursor: pointer; font: inherit; width: 22px; padding: 2px 0; border-radius: 3px; }
 .ibtn:hover { background: var(--accent-bg); color: var(--accent); }
 /* 구성 필터 */
-.part-bar { position: absolute; left: 10px; bottom: 10px; display: flex; gap: 2px; padding: 3px; background: #fffffff0; border: 1px solid #cfd6dd; border-radius: 6px; z-index: 5; }
+.part-bar { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; background: #fffffff0; border: 1px solid #cfd6dd; border-radius: 6px; z-index: 5; }
 .part-chip { font: inherit; font-size: 12px; line-height: 20px; padding: 1px 9px; border: 0; border-radius: 4px; background: none; color: var(--text); cursor: pointer; white-space: nowrap; }
+.part-chip:disabled { color: #b4bcc5; cursor: default; background: none; }
+.part-chip.part-temp { margin-left: 4px; }
+.part-chip.part-reset, .part-chip.part-reset:hover { background: #0f9aa8; color: #fff; }
+.viewport.temp-hidden::after { content: ''; position: absolute; inset: 0; border: 3px solid #0f9aa8; pointer-events: none; z-index: 4; }
 .part-chip:hover { background: #eef4fc; }
 .part-chip.on { background: var(--accent); color: #fff; }
 .part-chip.part-dim { margin-left: 4px; color: var(--muted); }

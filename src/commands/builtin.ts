@@ -1222,7 +1222,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
 export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { enum: [...PART_ROLES, null] }, layerParts: { type: 'object', additionalProperties: { enum: [...PART_ROLES, null] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   unit?: number;
@@ -1232,6 +1232,10 @@ export interface UnderlayPlace {
   levelId?: GlobalId;
   upright?: boolean;
   page?: number;
+  /** null = 필터와 상관없이 늘 보임 */
+  part?: PartRole | null;
+  /** 바꿀 도면층만. null = 파일의 구분을 따름 */
+  layerParts?: Record<string, PartRole | null>;
   hiddenLayers?: string[];
   hidden?: boolean;
   colored?: boolean;
@@ -1249,7 +1253,9 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, ...rest } = u;
+  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, part: oldPart, layerParts: oldParts, ...rest } = u;
+  const part = a.part === undefined ? oldPart : a.part;
+  const parts = Object.entries({ ...oldParts, ...a.layerParts }).filter((e): e is [string, PartRole] => e[1] !== null).sort(([x], [y]) => (x < y ? -1 : 1));
   const page = a.page ?? oldPage ?? 1;
   const flag = (k: 'upright' | 'hidden' | 'colored' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
@@ -1265,6 +1271,8 @@ const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
     ...flag('hidden', hidden),
     ...flag('colored', colored),
     ...flag('pinned', pinned),
+    ...(part ? { part } : {}),
+    ...(parts.length ? { layerParts: Object.fromEntries(parts) } : {}),
     ...(layers?.length ? { hiddenLayers: layers } : {}),
   };
 };
@@ -1289,7 +1297,7 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
 export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
   name: 'underlay.edit',
   termKey: 'command.underlay.edit',
-  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
   argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
     const u = tx.get(args.underlayId, 'underlay');
@@ -1810,7 +1818,7 @@ export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: 
   name: 'elements.explode',
   termKey: 'command.elements.explode',
   description:
-    '문·창은 패밀리와 끊어 부재(창틀, 유리, 측면 마감 …)마다 모델 인플레이스 하나로 바꾸고, 벽의 구멍은 구멍만 있는 개구부로 남긴다. 고른 것만 바뀌고 같은 유형의 다른 것은 그대로다. 벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
+    '문·창은 패밀리와 끊어 부재(창틀, 유리, 측면 마감 …)마다 모델 인플레이스 하나로 바꾸고, 벽의 구멍은 구멍만 있는 개구부로 남긴다. 고른 것만 바뀌고 같은 유형의 다른 것은 그대로다. 나눈 문·창은 창호도와 IFC에서 문·창으로 인식되지 않으므로, 하기 전에 사용자에게 알린다. 벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
   argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     const els = elementsOf(tx, args.ids);

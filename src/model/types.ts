@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 18;
+export const MODEL_VERSION = 19;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -534,6 +534,10 @@ export interface Underlay {
   readonly upright?: true;
   /** PDF의 몇 쪽 (없으면 1) */
   readonly page?: number;
+  /** 요소 구분 (뷰의 표시 필터). 없으면 필터와 상관없이 늘 보인다 */
+  readonly part?: PartRole;
+  /** 파일과 다르게 정한 도면층(태그)의 구분 */
+  readonly layerParts?: Readonly<Record<string, PartRole>>;
   /** 끈 도면층 */
   readonly hiddenLayers?: readonly string[];
   /** 안 보이게 */

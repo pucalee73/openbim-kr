@@ -148,11 +148,11 @@ export class NumberInput {
 export class Toast {
   private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly el: HTMLElement) {}
-  show(msg: string): void {
+  show(msg: string, ms = 2200): void {
     this.el.textContent = msg;
     this.el.classList.add('show');
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => this.el.classList.remove('show'), 2200);
+    this.timer = setTimeout(() => this.el.classList.remove('show'), ms);
   }
 }
 

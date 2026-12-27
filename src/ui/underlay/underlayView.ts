@@ -4,7 +4,7 @@ import { edgePolyline, type ModelEdge } from '../../geometry/modelEdges';
 import type { Vec3 } from '../../geometry/workPlane';
 import type { GlobalId } from '../../model/globalId';
 import type { ModelStore } from '../../model/store';
-import type { Underlay, View } from '../../model/types';
+import type { PartRole, Underlay, View } from '../../model/types';
 import { placeMatrix } from '../../underlay/place';
 import type { UnderlayGeometry } from '../../underlay/types';
 import type { Viewport } from '../viewport';
@@ -26,6 +26,8 @@ interface Item {
   segEdge: Uint32Array;
   /** 화면에 켜진 도면층 */
   on: Uint8Array;
+  /** 필터로 꺼서 흐리게만 그리는 도면층 (선만, 잡히지 않음) */
+  faint: Uint8Array;
   look: string;
   matrix: THREE.Matrix4;
   /** 옮기는 중의 임시 자리 */
@@ -40,6 +42,7 @@ export interface NearEdge {
 }
 
 const GRAY = 0x8b95a1;
+const FAINT = 0xdde1e6;
 const GRAY_FACE = 0xb9c1c9;
 const GRAY_SOLID = 0xe3e7ec;
 const TEXT_MIN_PX = 5;
@@ -59,6 +62,8 @@ export class UnderlayView {
   private readonly canvas = document.createElement('canvas');
   private view: View | undefined;
   private clip: THREE.Plane[] | null = null;
+  /** 이 뷰에서 임시로 숨긴 링크 */
+  private temp: ReadonlySet<GlobalId> = new Set();
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
 
@@ -83,8 +88,9 @@ export class UnderlayView {
   }
 
   /** 문서·뷰에 맞춘다. 바뀐 것만 새로 만든다 */
-  sync(view: View | undefined, clip: THREE.Plane[] | null): void {
+  sync(view: View | undefined, clip: THREE.Plane[] | null, hidden: ReadonlySet<GlobalId> = new Set()): void {
     this.view = view;
+    this.temp = hidden;
     this.clip = clip;
     const q = this.store.query();
     const list = q.underlays();
@@ -99,7 +105,7 @@ export class UnderlayView {
     for (const u of list) {
       let it = this.items.get(u.id);
       if (!it) {
-        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, image: null, segEdge: new Uint32Array(), on: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
+        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, image: null, segEdge: new Uint32Array(), on: new Uint8Array(), faint: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
         this.items.set(u.id, it);
       }
       it.u = u;
@@ -209,7 +215,7 @@ export class UnderlayView {
   private shown(it: Item): { on: boolean; clip: boolean } {
     const { u, g } = it;
     const v = this.view;
-    if (u.hidden || !g || !v) return { on: false, clip: false };
+    if (u.hidden || this.temp.has(u.id) || !g || !v) return { on: false, clip: false };
     if (g.solid || v.viewType === '3d') return { on: true, clip: true };
     if (v.viewType === 'plan') return { on: !u.upright && v.levelId === u.levelId, clip: false };
     if (!u.upright) return { on: false, clip: false };
@@ -256,13 +262,21 @@ export class UnderlayView {
       im.blendDstAlpha = back ? THREE.OneMinusSrcAlphaFactor : null;
       im.needsUpdate = true;
     }
-    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}`;
+    const v = this.view;
+    const shows = (p: PartRole | undefined) => !p || !v?.showParts || v.showParts.includes(p);
+    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}|${u.part ?? ''}|${JSON.stringify(u.layerParts ?? {})}|${v?.showParts?.join() ?? ''}|${v?.dimOthers ? 1 : 0}`;
     if (it.look !== look) {
       it.look = look;
       const off = new Set(u.hiddenLayers);
-      it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) ? 0 : 1));
+      const partOf = (name: string) => (u.layerParts && Object.hasOwn(u.layerParts, name) ? u.layerParts[name] : u.part);
+      it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) || !shows(partOf(l.name)) ? 0 : 1));
+      it.faint = Uint8Array.from(g.layers, (l) => (v?.dimOthers && !off.has(l.name) && !shows(partOf(l.name)) ? 1 : 0));
       this.paint(it, g);
-      if (it.image) (it.image.material as THREE.MeshBasicMaterial).opacity = u.colored ? 1 : 0.5;
+      if (it.image) {
+        // 그림은 도면층이 없어 파일의 구분만 따른다
+        it.image.visible = shows(u.part) || !!v?.dimOthers;
+        (it.image.material as THREE.MeshBasicMaterial).opacity = shows(u.part) ? (u.colored ? 1 : 0.5) : 0.15;
+      }
     }
     this.vp.requestRender();
   }
@@ -270,13 +284,14 @@ export class UnderlayView {
   /** 도면층 켜고 끄기와 색 */
   private paint(it: Item, g: UnderlayGeometry): void {
     const c = new THREE.Color();
-    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number, tone: (c: number) => number = onWhite) => {
+    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number, tone: (c: number) => number = onWhite, faint = false) => {
       const col = geo.getAttribute('color') as THREE.BufferAttribute;
       const idx = new Uint32Array(n * per);
       let k = 0;
       for (let i = 0; i < n; i++) {
-        if (!it.on[layer(i)]) continue;
-        c.set(it.u.colored ? tone(color(i)) : gray);
+        const pale = faint && !!it.faint[layer(i)];
+        if (!it.on[layer(i)] && !pale) continue;
+        c.set(pale ? FAINT : it.u.colored ? tone(color(i)) : gray);
         for (let j = i * per; j < (i + 1) * per; j++) {
           idx[k++] = j;
           col.setXYZ(j, c.r, c.g, c.b);
@@ -286,7 +301,7 @@ export class UnderlayView {
       geo.setIndex(new THREE.BufferAttribute(idx.slice(0, k), 1));
     };
     const e = it.segEdge;
-    fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY);
+    fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY, onWhite, true);
     if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => g.triColor[i]!, g.solid ? GRAY_SOLID : GRAY_FACE, g.solid ? (v) => v : onWhite);
   }
 
@@ -460,7 +475,7 @@ export class UnderlayView {
       for (let i = 0; i < g.arc.length; i++) if (it.on[g.edgeLayer[i]!]) add(g.edges, i * 9), add(g.edges, i * 9 + 3), g.arc[i] && add(g.edges, i * 9 + 6);
       for (let i = 0; i < g.triLayer.length; i++) if (it.on[g.triLayer[i]!]) for (let k = 0; k < 9; k += 3) add(g.tris, i * 9 + k);
       const im = g.image;
-      if (im) for (const p of [[0, 0, 0], [im.w, im.h, 0]]) p.forEach((v, k) => pts[k]!.push(v));
+      if (im && it.image?.visible !== false) for (const p of [[0, 0, 0], [im.w, im.h, 0]]) p.forEach((v, k) => pts[k]!.push(v));
       for (const x of g.texts) if (it.on[x.layer]) x.p.forEach((v, k) => pts[k]!.push(v));
       const n = pts[0]!.length;
       if (!n) continue;
