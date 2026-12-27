@@ -6,6 +6,7 @@ import { CommandExecutor } from '../commands/executor';
 import type { CommandCall, CommandResult } from '../commands/types';
 import { t, tf } from '../i18n';
 import type { SnapLine } from '../geometry/lineSnap';
+import { refCrossings, traceOf } from '../geometry/refSnap';
 import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
@@ -14,7 +15,7 @@ import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessel
 import { ModelStore } from '../model/store';
 import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
-import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
+import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
@@ -193,6 +194,7 @@ export class App {
   private readonly hintEl: HTMLElement;
   private readonly xyEl: HTMLElement;
   private readonly orthoBtn: HTMLButtonElement;
+  private readonly refSnapBtn: HTMLButtonElement;
   private readonly toaster: Toast;
   private readonly ifcDialog: IfcDialog;
 
@@ -222,6 +224,8 @@ export class App {
   private box!: BoxSelect;
   ortho = true;
   snapInc = 10;
+  /** 참조 평면에 스냅 */
+  refSnap = true;
   /** 현재 작업 레벨 (레빗의 현재 평면도 레벨). 없거나 지워졌으면 가장 낮은 레벨 */
   private activeLevelId: GlobalId | null = null;
   private levelSel!: HTMLSelectElement;
@@ -265,6 +269,8 @@ export class App {
     this.xyEl = h('span', { class: 'xy', 'data-testid': 'status-xy', text: 'X —   Y —' });
     this.orthoBtn = h('button', { class: 'sbtn on', title: t('status.ortho.title'), 'data-testid': 'status-ortho' });
     this.orthoBtn.addEventListener('click', () => this.toggleOrtho());
+    this.refSnapBtn = h('button', { class: 'sbtn on', title: t('status.refSnap.title'), 'data-testid': 'status-refsnap' });
+    this.refSnapBtn.addEventListener('click', () => this.toggleRefSnap());
     const snapSel = h('select', { title: t('status.snap.title'), 'data-testid': 'status-snap' });
     for (const v of SNAP_STEPS) snapSel.append(h('option', { value: v, text: v ? `${v} mm` : t('status.snap.off'), selected: v === this.snapInc }));
     snapSel.addEventListener('change', () => {
@@ -284,6 +290,7 @@ export class App {
       h('span', {}, `${t('status.level')} `, this.levelSel),
       h('span', {}, `${t('status.ortho')} `, this.orthoBtn),
       h('span', {}, `${t('status.snap')} `, snapSel),
+      h('span', {}, `${t('status.refSnap')} `, this.refSnapBtn),
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
     );
     this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
@@ -359,6 +366,7 @@ export class App {
       rejected: () => this.toast(t('grip.dropped')),
       labels: (specs) => this.overlays.set(specs, null),
       alignCandidates: (except) => this.alignCandidates(except),
+      alignPlanes: () => (this.refSnap ? this.store.query().refPlanes().map((r) => ({ at: new THREE.Vector3(...r.line[0]), n: new THREE.Vector3(...refPlaneNormal(r)) })) : []),
       snapIncrement: () => this.snapInc,
     });
     this.wallGrips = new WallGrips({
@@ -366,6 +374,7 @@ export class App {
       snapPoints: (id) => [...this.elementSnapPoints(id), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])],
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
+      refLines: () => this.refLines(),
       preview: (id, line) => {
         const q = this.store.query();
         const el = q.get(id, 'element');
@@ -384,6 +393,7 @@ export class App {
       numInput: this.numInput,
       snapPoints: (id) => [...this.elementSnapPoints(id), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])],
       snapIncrement: () => this.snapInc,
+      refLines: () => this.refLines(),
       preview: (id, recipe) => {
         const el = this.store.query().get(id, 'element');
         if (!recipe || !el) return this.modelView.ghost(null);
@@ -861,6 +871,8 @@ export class App {
     if (undoBtn) undoBtn.title = this.store.undoLabel ? tf('ribbon.undo.titleWith', { name: this.store.undoLabel }) : t('ribbon.undo.title');
     this.orthoBtn.textContent = t(this.ortho ? 'status.on' : 'status.off');
     this.orthoBtn.classList.toggle('on', this.ortho);
+    this.refSnapBtn.textContent = t(this.refSnap ? 'status.on' : 'status.off');
+    this.refSnapBtn.classList.toggle('on', this.refSnap);
     this.hintEl.textContent = this.op
       ? this.op.hint()
       : sk
@@ -1219,7 +1231,8 @@ export class App {
         toast: (m) => this.toast(m),
         ortho: () => this.ortho,
         snapIncrement: () => this.snapInc,
-        elementSnapPoints: () => this.elementSnapPoints(null),
+        elementSnapPoints: () => [...this.elementSnapPoints(null), ...refCrossings(this.refLines())],
+        levelLines: () => this.refLines(),
         elementEdges: () => this.elementEdges(null),
         nearEdges: (px) => this.underlayEdges(px, null),
         changed: () => this.refresh(),
@@ -1298,6 +1311,7 @@ export class App {
         meshes: () => this.modelView.visibleMeshes(),
         levelId: () => this.activeLevel()?.id ?? null,
         snapIncrement: () => this.snapInc,
+        refLines: () => this.refLines(),
         settings: this.opening,
         labels: (specs) => this.overlays.set(specs, null),
         ghost: (segs) => this.modelView.ghost([], segs),
@@ -1330,6 +1344,8 @@ export class App {
       levelId: () => this.activeLevel()?.id ?? null,
       snapIncrement: () => this.snapInc,
       snapPoints: () => [...this.elementSnapPoints(null), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])],
+      refLines: () => this.refLines(),
+      labels: (specs) => this.overlays.set(specs, null),
       settings: this.component,
       ghost: (segs) => this.modelView.ghost([], segs),
       place: (args) => this.run({ command: 'component.place', args }).ok,
@@ -1608,6 +1624,7 @@ export class App {
         planeZ: () => z,
         ortho: () => false,
         snapIncrement: () => 0,
+        levelLines: () => [], // 방 안의 아무 자리나 가리키는 것
         snapPoints: () => [],
         axisEdges: () => [],
         preview: (T) => {
@@ -1710,7 +1727,8 @@ export class App {
         toast: (m) => this.toast(m),
         ortho: () => this.ortho,
         snapIncrement: () => this.snapInc,
-        elementSnapPoints: () => this.elementSnapPoints(editId),
+        elementSnapPoints: () => [...this.elementSnapPoints(editId), ...refCrossings(this.refLines())],
+        levelLines: () => this.refLines(),
         elementEdges: () => this.elementEdges(editId),
         nearEdges: (px) => this.underlayEdges(px, null),
         newPart: () => this.newPart(),
@@ -2211,6 +2229,7 @@ export class App {
         ...(frame ? {} : { planeZ: () => z }),
         ortho: () => false,
         snapIncrement: () => 0,
+        levelLines: () => [], // 도면의 두 점을 정확히 찍는 것
         snapPoints: () => inFrame(frame, this.underlayPoints()),
         axisEdges: () => [],
         preview: () => {},
@@ -2277,6 +2296,13 @@ export class App {
     const o = dot3(r.line[0], r.dir);
     const ts = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => (i & 1 ? b.max.x : b.min.x) * r.dir[0] + (i & 2 ? b.max.y : b.min.y) * r.dir[1] + (i & 4 ? b.max.z : b.min.z) * r.dir[2] - o);
     return [Math.min(...ts, 0) - 1000, Math.max(...ts, 0) + 1000];
+  }
+
+  /** 스냅할 참조 평면들: 작업면(없으면 평면)에서 옆으로 보이는 선 */
+  private refLines(frame: Frame | null = null): SnapLine[] {
+    if (!this.refSnap) return [];
+    const f = frame ?? planeFrame({ z: 0 });
+    return this.store.query().refPlanes().flatMap((r) => traceOf(this.refCorners(r), f, r.name) ?? []);
   }
 
   private refCorners(r: RefPlane): Vec3[] {
@@ -2518,7 +2544,8 @@ export class App {
       toast: (m) => this.toast(m),
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
-      elementSnapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(edit?.id ?? null)],
+      elementSnapPoints: () => [...this.elementSnapPoints(ip.editingId), ...this.formSnapPoints(edit?.id ?? null), ...refCrossings(this.refLines())],
+      levelLines: () => this.refLines(),
       elementEdges: () => [...this.elementEdges(ip.editingId), ...this.formEdges()],
       nearEdges: (px) => this.underlayEdges(px, null),
       opActive: () => !!this.op,
@@ -2544,7 +2571,7 @@ export class App {
       }
       const snaps = [...(kind === 'profile' ? [[0, 0] as Point2] : []), ...this.keyPoints(ip.editingId, edit?.id ?? null).map((p) => toLocal(frame, p))];
       const edges = this.projectedEdges(frame, ip.editingId);
-      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => snaps, elementEdges: () => edges, nearEdges: (px) => this.underlayEdges(px, frame), ...(kind === 'profile' ? {} : { levelLines: () => this.levelLines(frame) }) };
+      host = { ...host, vp: this.space.vp, overlays: this.space.overlays, elementSnapPoints: () => [...snaps, ...(kind === 'profile' ? [] : refCrossings([...this.levelLines(frame), ...this.refLines(frame)]))], elementEdges: () => edges, nearEdges: (px) => this.underlayEdges(px, frame), levelLines: () => (kind === 'profile' ? [] : [...this.levelLines(frame), ...this.refLines(frame)]) };
     }
     // 수평 작업면이 높이를 가지면(윗면·다른 레벨) 익스트루전은 그 높이에서 시작한다
     const pz = !edit && 'z' in plane ? plane.z : 0;
@@ -2868,6 +2895,7 @@ export class App {
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
       planeZ: () => this.opPlaneZ(),
+      levelLines: () => this.refLines(),
       done: () => this.endOp(),
       changed: () => this.refresh(),
     };
@@ -2938,7 +2966,7 @@ export class App {
   /** 화면 기준(정면·측면)이면 그 작업면으로 */
   private viewOpHost(): Omit<TransformHost, 'snapPoints' | 'axisEdges' | 'preview' | 'commit'> {
     const sp = this.opSpace;
-    return { ...this.commonOpHost(), ...(sp ? { vp: sp.vp, overlays: sp.overlays, planeZ: () => 0, viewPlane: true, levelLines: () => this.levelLines(sp.frame) } : {}) };
+    return { ...this.commonOpHost(), ...(sp ? { vp: sp.vp, overlays: sp.overlays, planeZ: () => 0, viewPlane: true, levelLines: () => [...this.levelLines(sp.frame), ...this.refLines(sp.frame)] } : {}) };
   }
 
   /** 인플레이스 형상 하나: 미리보기는 모서리, 적용은 편집 세션 1단계 (모델은 [모델 완료] 때) */
@@ -3582,6 +3610,13 @@ export class App {
       this.select(null);
       this.toast(t('msg.deleted'));
     }
+  }
+
+  toggleRefSnap(): void {
+    this.refSnap = !this.refSnap;
+    this.op?.redraw();
+    this.refresh();
+    this.toast(t(this.refSnap ? 'msg.refSnapOn' : 'msg.refSnapOff'));
   }
 
   toggleOrtho(): void {

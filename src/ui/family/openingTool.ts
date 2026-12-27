@@ -1,5 +1,7 @@
 // 문·창 놓기: 벽 위에 마우스를 올리면 그 자리에 미리 보이고, 클릭하면 놓는다. Space로 좌우·안팎을 돌려 가며 뒤집는다.
 import type * as THREE from 'three';
+import type { SnapLine } from '../../geometry/lineSnap';
+import { snapAlong } from '../../geometry/refSnap';
 import { t } from '../../i18n';
 import { buildFamily, FamilyError, freeFrame, hostFrame, isFamily, onLine, pointOnLine, type FamilyShape, type HostFrame } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
@@ -23,6 +25,8 @@ export interface OpeningHost {
   /** 놓을 레벨 (평면도의 레벨) */
   levelId(): GlobalId | null;
   snapIncrement(): number;
+  /** 참조 평면 */
+  refLines(): readonly SnapLine[];
   settings: OpeningSettings;
   labels(specs: readonly LabelSpec[]): void;
   ghost(segments: readonly Float32Array[]): void;
@@ -206,7 +210,9 @@ export class OpeningTool {
       const inc = this.host.snapIncrement();
       const edge = raw.s - half;
       const mid = Math.abs(raw.s - raw.length / 2) < 8 * this.host.vp.worldPerPixel();
-      const want = mid ? raw.length / 2 : (inc ? Math.round(edge / inc) * inc : edge) + half;
+      // 참조 평면이 먼저: 문·창의 옆이나 가운데를 맞춘다
+      const ref = line.mid ? null : snapAlong({ a: line.a, b: line.b, s: raw.s, width: first.width, lines: this.host.refLines(), near: NEAR_PX * this.host.vp.worldPerPixel() });
+      const want = ref ? ref.s : mid ? raw.length / 2 : (inc ? Math.round(edge / inc) * inc : edge) + half;
       const at = pointOnLine(line, Math.min(raw.length - half, Math.max(half, want)));
       const frame = hostFrame(q, registry, on.wall, at, settings.faceFlipped);
       const own = q.levelOf(on.wall.id)!;
