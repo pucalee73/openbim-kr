@@ -138,6 +138,7 @@ export class ToolHost {
       families: q.families().map((f) => ({ id: f.id, name: f.name, category: f.category, params: f.params, types: q.familyTypes(f.id).map((x) => x.id) })),
       materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight, ...(m.transparency ? { transparency: m.transparency } : {}), ...(m.color ? { color: m.color } : {}) })),
       finishes: q.finishes().map((f) => ({ id: f.id, name: f.name, color: f.color })),
+      customParts: q.all('part').map((p) => ({ id: p.id, name: p.name })),
       defaultMaterials: q.project().defaultMaterials ?? {},
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
       links: q.underlays().map((u) => ({ id: u.id, name: u.name, fileName: u.fileName, status: app.underlayStatus(u.id), levelId: u.levelId, origin: u.origin, angle: u.angle, unit: u.unit, pinned: !!u.pinned, ...(u.part ? { part: u.part } : {}), ...(u.layerParts ? { layerParts: u.layerParts } : {}) })),

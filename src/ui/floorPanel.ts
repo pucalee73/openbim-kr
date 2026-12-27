@@ -1,4 +1,5 @@
 // 바닥 속성창: 스케치 중의 설정, 고른 바닥, 여러 바닥.
+import { partName } from '../model/parts';
 import { t, tf, tWithIfc } from '../i18n';
 import type { FloorElement } from '../model/floor';
 import { elementParts } from '../model/forms';
@@ -73,7 +74,7 @@ function slopeRows(el: FloorElement, q: ModelQuery, act: PropsActions, fa: Floor
   if (slope || points) {
     const v = typeLayers(q.typeOf(el.id)).find((l) => l.variable);
     const id = v && (v.material ?? q.defaultMaterial(v.part));
-    out.push(row(t('floor.vary'), ro(v ? ((id && q.get(id, 'material')?.name) || t(`part.${v.part}`)) : t('floor.vary.none')), 'prop-floor-vary'));
+    out.push(row(t('floor.vary'), ro(v ? ((id && q.get(id, 'material')?.name) || partName(q, v.part)) : t('floor.vary.none')), 'prop-floor-vary'));
   }
   return out;
 }
@@ -112,7 +113,7 @@ export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterR
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc('element.floor')}` })];
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
   out.push(...typeRows(q, q.typeOf(el.id)!, fa, (id) => fa.setType([el.id], id)));
-  out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => t(`part.${p.part}`)))].join(' · ')), 'prop-floor-parts'));
+  out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => partName(q, p.part)))].join(' · ')), 'prop-floor-parts'));
   out.push(sec(t('group.constraints')));
   out.push(row(t('spatial.level'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('floor.topOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));

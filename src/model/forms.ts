@@ -18,7 +18,8 @@ import {
   type PlaneTransform,
   type ProfileProblem,
 } from './profile';
-import { PART_ROLES, type PartRole } from './types';
+import { orderedParts } from './parts';
+import type { PartRole } from './types';
 import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import type { ModelQuery } from './query';
 import type { GlobalId } from './globalId';
@@ -71,7 +72,7 @@ type Key = Pick<PartJob, 'part' | 'material' | 'finish'>;
 const withFinish = (finish: GlobalId | null | undefined): Pick<PartJob, 'finish'> => (finish ? { finish } : {});
 const keyOf = (x: Key): Key => ({ part: x.part, material: x.material, ...withFinish(x.finish) });
 function grouped<T>(list: readonly { part: PartRole; material: GlobalId | null; finish?: GlobalId | undefined; of: T }[]): (Key & { items: T[] })[] {
-  return PART_ROLES.flatMap((part) => {
+  return orderedParts(list.map((x) => x.part)).flatMap((part) => {
     const own = list.filter((x) => x.part === part);
     const out: (Key & { items: T[] })[] = [];
     for (const x of own) {

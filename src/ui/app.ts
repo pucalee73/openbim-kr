@@ -45,6 +45,8 @@ import { WallGrips } from './wallGrips';
 import { DEFAULT_LENS, EYE_HEIGHT } from '../geometry/camera';
 import { isColored } from '../model/materials';
 import { openMaterialDialog } from './materialDialog';
+import { openPartDialog } from './partDialog';
+import { allParts, partName } from '../model/parts';
 import { openWallTypeDialog } from './wallTypeDialog';
 import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
@@ -290,6 +292,7 @@ export class App {
         const v = this.activeView();
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
       },
+      editParts: () => openPartDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ partId?: GlobalId }>({ command, args }) }),
       hideTemp: () => this.hideSelected(false),
       isolate: () => this.hideSelected(true),
       endTemp: () => this.endTemp(),
@@ -3316,7 +3319,7 @@ export class App {
     if (v && !kept.length) this.revealing.delete(v.id);
     const revealing = !!v && this.revealing.has(v.id);
     const { picked } = this;
-    this.viewBar.sync(v, { temp: off.size, kept: kept.length, revealing, targets: picked.length > 0, keptTargets: revealing && picked.some((id) => kept.includes(id)) });
+    this.viewBar.sync(v, { temp: off.size, kept: kept.length, revealing, targets: picked.length > 0, keptTargets: revealing && picked.some((id) => kept.includes(id)) }, allParts(this.store.query()).map((p) => [p, partName(this.store.query(), p)] as const));
     this.vpHost.classList.toggle('temp-hidden', off.size > 0);
     this.vpHost.classList.toggle('reveal-hidden', revealing);
     const [hide, marked] = this.hiddenNow(v);

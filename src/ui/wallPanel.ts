@@ -1,4 +1,5 @@
 // 벽 속성창: 그리는 중의 설정, 고른 벽, 여러 벽.
+import { partName } from '../model/parts';
 import { t, tf, tWithIfc } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import { elementParts } from '../model/forms';
@@ -107,7 +108,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${tWithIfc('element.wall')}` })];
   out.push(row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')));
   out.push(row(t('props.type'), typeSelect(q, type.id, (id) => wa.setType([el.id], id))), row('', button(t('wallType.edit'), 'wall-edit-type', () => wa.editType(type.id))));
-  out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => t(`part.${p.part}`)))].join(' · ')), 'prop-wall-parts'));
+  out.push(row(t('param.part'), ro([...new Set(elementParts(el, registry, q).map((p) => partName(q, p.part)))].join(' · ')), 'prop-wall-parts'));
   out.push(sec(t('group.constraints')));
   out.push(row(t('param.locationLine'), locationSelect(!el.params.lineOffset ? (val('locationLine') as WallLocation) : null, (v) => wa.setLocation(el.id, v))));
   out.push(row('', button(t('wall.flip'), 'wall-flip', () => wa.flip([el.id]))));

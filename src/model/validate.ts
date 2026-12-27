@@ -8,6 +8,7 @@ import { isGlobalId } from './globalId';
 import { COLOR_PATTERN } from './materials';
 import { checkProfile } from './profile';
 import type { ParameterDef, ParameterRegistry } from './parameters';
+import { isPart, partName, partRefs } from './parts';
 import { ModelQuery } from './query';
 import { isFloor, isPlate, type FloorElement } from './floor';
 import { badFold, floorFacets, heightRange, isShaped, onFloor, SAME } from './floorShape';
@@ -112,7 +113,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const key = `${v.viewType}:${v.name}`;
     if (viewNames.has(key)) err('view.nameTaken', `같은 이름의 뷰: ${v.name}`, v.id);
     viewNames.add(key);
-    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '표시 필터가 비었거나 모르는 값이 있음', v.id);
+    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !isPart(q, p)))) err('view.showParts', '표시 필터가 비었거나 모르는 값이 있음', v.id);
     if (v.viewType === 'plan') {
       if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
       if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
@@ -143,6 +144,14 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     else if (Math.abs(Math.hypot(...r.dir) - 1) > 1e-6 || Math.hypot(...cross3(d, r.dir)) / L < 1e-3) err('refPlane.dir', '참조 평면의 방향이 선과 나란하거나 단위 벡터가 아님', r.id);
   }
 
+  // 요소 구분: 가리키는 구분이 있고, 사용자가 만든 구분의 이름은 하나씩
+  const partNames = new Set<string>(PART_ROLES.map((p) => partName(q, p)));
+  for (const p of q.all('part')) {
+    if (partNames.has(p.name)) err('part.nameTaken', `같은 이름의 요소 구분: ${p.name}`, p.id);
+    partNames.add(p.name);
+  }
+  for (const [p, e] of partRefs(q)) if (!isPart(q, p)) err('part.missing', `${e.name}: 모르는 요소 구분: ${p}`, e.id);
+
   // 링크 파일: 있는 레벨, 유한한 자리, 이름은 하나씩
   const linkNames = new Set<string>();
   for (const u of q.all('underlay')) {
@@ -150,7 +159,6 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     linkNames.add(u.name);
     if (!q.get(u.levelId, 'level')) err('underlay.level', `링크의 레벨이 없음: ${u.levelId}`, u.id);
     if (!(u.unit > 0) || ![u.unit, u.angle, ...u.base, ...u.origin].every(Number.isFinite)) err('underlay.place', '링크의 단위·자리가 유한한 숫자가 아님', u.id);
-    if ([...(u.part ? [u.part] : []), ...Object.values(u.layerParts ?? {})].some((p) => !PART_ROLES.includes(p))) err('underlay.part', '링크에 모르는 요소 구분이 있음', u.id);
   }
 
   // 재료: 이름은 하나씩, 굵기 > 0, 가리키는 재료가 있어야 함
@@ -317,7 +325,6 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
     if (l.finish && !q.get(l.finish, 'finish')) err('finish.missing', `레이어 ${i + 1}: 없는 마감색: ${l.finish}`, type.id);
     if (l.material && !q.get(l.material, 'material')) err('material.missing', `레이어 ${i + 1}: 없는 재료: ${l.material}`, type.id);
     if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
-    if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 요소 구분: ${String(l.part)}`, type.id);
   });
   const vary = ls.filter((l) => l.variable);
   if (type.ifcClass === 'IfcCoveringType') {
@@ -370,7 +377,6 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
-    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 요소 구분: ${String(f.part)}`, id);
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {
@@ -444,6 +450,7 @@ function checkValue(def: ParameterDef, value: ParamValue): string | null {
     case 'boolean':
       return typeof value === 'boolean' ? null : '예/아니오 값이 아님';
     case 'choice':
+      if (def.key === 'part' && typeof value === 'string' && isGlobalId(value)) return null; // 사용자가 만든 구분. 있는지는 partRefs로 본다
       return def.options?.some((o) => o.value === value) ? null : `고를 수 없는 값: ${String(value)}`;
     case 'elementRef':
       return typeof value === 'string' && isGlobalId(value) ? null : 'GlobalId가 아님';

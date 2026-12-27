@@ -2,7 +2,8 @@
 import { t, tf } from '../../i18n';
 import type { GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
-import { PART_ROLES, type PartRole, type Point3, type Underlay } from '../../model/types';
+import { allParts, partName } from '../../model/parts';
+import type { PartRole, Point3, Underlay } from '../../model/types';
 import type { UnderlayGeometry } from '../../underlay/types';
 import { h } from '../dom';
 import { fmtS } from '../format';
@@ -24,10 +25,10 @@ const SCALES = [1, 20, 30, 50, 60, 100, 150, 200, 250, 300, 400, 500, 600, 1000,
 const UNITS = [['mm', 1], ['cm', 10], ['m', 1000], ['inch', 25.4], ['ft', 304.8]] as const;
 
 /** 요소 구분 고르기. first = 정하지 않았을 때의 문구 */
-function partSelect(value: PartRole | undefined, first: string, set: (p: PartRole | null) => void, id: string): HTMLSelectElement {
+function partSelect(q: ModelQuery, value: PartRole | undefined, first: string, set: (p: PartRole | null) => void, id: string): HTMLSelectElement {
   const el = h('select', { class: 'lsel', 'data-testid': id });
   el.append(h('option', { value: '', text: first, selected: !value }));
-  for (const p of PART_ROLES) el.append(h('option', { value: p, text: t(`part.${p}`), selected: p === value }));
+  for (const p of allParts(q)) el.append(h('option', { value: p, text: partName(q, p), selected: p === value }));
   el.addEventListener('change', () => (el.blur(), set((el.value || null) as PartRole | null)));
   return el;
 }
@@ -68,7 +69,7 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     page.addEventListener('change', () => act.edit({ page: Number(page.value), hiddenLayers: [] }));
     out.push(row(t('underlay.page'), page));
   }
-  out.push(row(t('param.part'), partSelect(u.part, t('underlay.part.always'), (part) => act.edit({ part }), 'link-part')));
+  out.push(row(t('param.part'), partSelect(q, u.part, t('underlay.part.always'), (part) => act.edit({ part }), 'link-part')));
   out.push(sec(t('group.constraints')));
   out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level', !!u.pinned)));
   out.push(...[row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z'))].map(lock));
@@ -92,7 +93,7 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
       });
       const sw = h('i');
       sw.style.background = `#${onWhite(l.color).toString(16).padStart(6, '0')}`;
-      list.append(h('label', { title: l.name }, box, sw, h('span', { text: l.name }), partSelect(u.layerParts?.[l.name], t('underlay.part.follow'), (p) => act.edit({ layerParts: { [l.name]: p } }), `link-layer-part-${l.name}`)));
+      list.append(h('label', { title: l.name }, box, sw, h('span', { text: l.name }), partSelect(q, u.layerParts?.[l.name], t('underlay.part.follow'), (p) => act.edit({ layerParts: { [l.name]: p } }), `link-layer-part-${l.name}`)));
     }
     out.push(list);
   }

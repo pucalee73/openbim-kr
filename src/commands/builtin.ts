@@ -17,7 +17,8 @@ import { loopToProfile } from '../model/profile';
 import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import { PART_ROLES, type PartRole } from '../model/types';
+import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partName, partUse } from '../model/parts';
+import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
 import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
 import { isFamily, onLine } from '../model/family';
@@ -64,7 +65,9 @@ const threePointsUnlessArcs: JsonSchema = {
   then: { properties: { profile: { type: 'array', minItems: 3 } } },
 };
 const nonBlank: JsonSchema = { type: 'string', pattern: '\\S' };
-const part: JsonSchema = { enum: PART_ROLES };
+const builtinPart: JsonSchema = { enum: PART_ROLES };
+/** 기본 구분의 이름이나, 사용자가 만든 구분의 id */
+const part: JsonSchema = { type: 'string', pattern: `^(${PART_ROLES.join('|')}|[0-3][0-9A-Za-z_$]{21})$` };
 const paramValue: JsonSchema = { type: ['number', 'string', 'boolean', 'null'] };
 
 // ── 익스트루전 만들기 ──
@@ -264,7 +267,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   name: 'elements.setPart',
   termKey: 'command.elements.setPart',
   description:
-    '요소들의 요소 구분을 정한다: structure(구조), interior(내부마감), exterior(외부마감), fenestration(창호), furniture(가구), site(사이트: 땅·포장·주변 건물), entourage(안투라지: 사람·차·나무), none(구분없음). 모델 인플레이스는 구분을 따로 정한 형상만 빼고 이 값을 따른다(형상마다는 inPlace.edit의 forms[].part).',
+    '요소들의 요소 구분을 정한다: structure(구조), interior(내부마감), exterior(외부마감), fenestration(창호), furniture(가구), site(사이트: 땅·포장·주변 건물), entourage(안투라지: 사람·차·나무), none(구분없음), 또는 사용자가 만든 구분의 id(part.create, model_overview의 customParts). 모델 인플레이스는 구분을 따로 정한 형상만 빼고 이 값을 따른다(형상마다는 inPlace.edit의 forms[].part).',
   argsSchema: {
     type: 'object',
     properties: { ids: { type: 'array', items: globalId, minItems: 1, uniqueItems: true }, part },
@@ -407,11 +410,67 @@ export const elementsSetFinish = defineCommand<{ ids: GlobalId[]; finishId: Glob
   },
 });
 
-export const projectSetDefaultMaterial = defineCommand<{ part: PartRole; materialId: GlobalId | null }, null>({
+// ── 사용자가 만드는 요소 구분 (결정사항 2026-12-27 (8)) ──
+const partOf = (tx: Transaction, id: GlobalId): CustomPart => {
+  const p = tx.get(id, 'part');
+  if (!p) throw new CommandError('part.notFound', `없는 요소 구분: ${id} (기본 구분은 바꾸거나 지울 수 없음)`);
+  return p;
+};
+/** 다듬은 이름. 길거나 이미 있으면 거부 */
+const partNameOf = (tx: Transaction, given: string, except?: GlobalId): string => {
+  const name = given.trim();
+  const q = tx.query();
+  if ([...name].length > MAX_PART_NAME) throw new CommandError('part.nameLong', `요소 구분의 이름은 ${MAX_PART_NAME}자까지`);
+  if (allParts(q).some((p) => p !== except && partName(q, p) === name)) throw new CommandError('part.nameTaken', `같은 이름의 요소 구분이 있음: ${name}`);
+  return name;
+};
+
+export const partCreate = defineCommand<{ name: string }, { partId: GlobalId }>({
+  name: 'part.create',
+  termKey: 'command.part.create',
+  description: `요소 구분을 새로 만든다(예: "설비", "가설"). 기본 여덟 말고 ${MAX_CUSTOM_PARTS}개까지, 이름은 ${MAX_PART_NAME}자까지. 돌려받은 partId를 part와 showParts에 쓴다. 먼저 있는 구분으로 되는지 본다.`,
+  argsSchema: { type: 'object', properties: { name: nonBlank }, required: ['name'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    if (tx.query().all('part').length >= MAX_CUSTOM_PARTS) throw new CommandError('part.limit', `요소 구분은 ${MAX_CUSTOM_PARTS}개까지 더할 수 있음`);
+    const p: CustomPart = { kind: 'part', id: newId(), name: partNameOf(tx, args.name) };
+    tx.add(p);
+    return { partId: p.id };
+  },
+});
+
+export const partRename = defineCommand<{ partId: GlobalId; name: string }, null>({
+  name: 'part.rename',
+  termKey: 'command.part.rename',
+  description: '사용자가 만든 요소 구분의 이름을 바꾼다. 쓰는 곳이 모두 따라 바뀐다. 기본 구분은 바꿀 수 없다.',
+  argsSchema: { type: 'object', properties: { partId: globalId, name: nonBlank }, required: ['partId', 'name'], additionalProperties: false },
+  run(args, { tx }) {
+    const p = partOf(tx, args.partId);
+    tx.put({ ...p, name: partNameOf(tx, args.name, p.id) });
+    return null;
+  },
+});
+
+export const partDelete = defineCommand<{ partId: GlobalId }, null>({
+  name: 'part.delete',
+  termKey: 'command.part.delete',
+  description: '사용자가 만든 요소 구분을 지운다. 쓰는 요소·유형·링크가 있으면 거부한다. 뷰의 표시 필터에서는 함께 빠진다.',
+  argsSchema: { type: 'object', properties: { partId: globalId }, required: ['partId'], additionalProperties: false },
+  run(args, { tx }) {
+    const p = partOf(tx, args.partId);
+    const where = partUse(tx.query(), p.id);
+    if (where.length) throw new CommandError('part.inUse', `쓰고 있는 요소 구분: ${where.slice(0, 3).join(', ')}${where.length > 3 ? ` 외 ${where.length - 3}곳` : ''}`);
+    const views = tx.query().all('view').filter((v) => v.showParts?.includes(p.id));
+    tx.remove(p.id);
+    for (const v of views) tx.put(withFilter(tx.query(), v, { showParts: v.showParts!.filter((x) => x !== p.id) }));
+    return null;
+  },
+});
+
+export const projectSetDefaultMaterial = defineCommand<{ part: BuiltinPart; materialId: GlobalId | null }, null>({
   name: 'project.setDefaultMaterial',
   termKey: 'command.project.setDefaultMaterial',
   description: '요소 구분(part)의 기본 재료를 정한다. 재료를 따로 정하지 않은 요소·솔리드·벽 레이어가 이 재료를 따른다. null이면 기본 재료 없음.',
-  argsSchema: { type: 'object', properties: { part, materialId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['part', 'materialId'], additionalProperties: false },
+  argsSchema: { type: 'object', properties: { part: builtinPart, materialId: { type: ['string', 'null'], pattern: globalId.pattern as string } }, required: ['part', 'materialId'], additionalProperties: false },
   run(args, { tx }) {
     if (args.materialId) materialOf(tx, args.materialId);
     const p = tx.query().project();
@@ -1165,12 +1224,13 @@ function withHidden(tx: Transaction, v: View, args: Pick<ViewEditArgs, 'hide' | 
 }
 
 /** 구성 필터 바꾸기. 모두 보이면 필터가 없는 것 */
-function withFilter(v: View, args: Pick<ViewEditArgs, 'showParts' | 'dimOthers'>): View {
+function withFilter(q: ModelQuery, v: View, args: Pick<ViewEditArgs, 'showParts' | 'dimOthers'>): View {
   if (args.showParts === undefined && args.dimOthers === undefined) return v;
   const { showParts: oldShow, dimOthers: oldDim, ...rest } = v;
   const want = args.showParts === undefined ? oldShow : args.showParts;
-  const show = PART_ROLES.filter((p) => want?.includes(p));
-  const on = show.length > 0 && show.length < PART_ROLES.length;
+  const all = allParts(q);
+  const show = all.filter((p) => want?.includes(p));
+  const on = show.length > 0 && show.length < all.length;
   return { ...rest, ...(on ? { showParts: show } : {}), ...((args.dimOthers ?? oldDim) ? { dimOthers: true as const } : {}) } as View;
 }
 
@@ -1178,7 +1238,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1204,7 +1264,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const v: View = { ...withHidden(tx, withFilter(old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
+    const v: View = { ...withHidden(tx, withFilter(tx.query(), old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
@@ -1239,7 +1299,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
 export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { enum: [...PART_ROLES, null] }, layerParts: { type: 'object', additionalProperties: { enum: [...PART_ROLES, null] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { ...part, type: ['string', 'null'] }, layerParts: { type: 'object', additionalProperties: { ...part, type: ['string', 'null'] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   unit?: number;
@@ -1890,6 +1950,9 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   finishEdit,
   finishDelete,
   elementsSetFinish,
+  partCreate,
+  partRename,
+  partDelete,
   projectSetDefaultMaterial,
   elementsSetMaterial,
   floorCreate,

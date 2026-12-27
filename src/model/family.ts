@@ -8,7 +8,7 @@ import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeThrough, checkProfile, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
 import { AIR, PART_ROLES } from './types';
-import type { Element, ElementType, Expr, Family, FamilyCategory, FamilyForm, FamilyLine, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyForm, FamilyLine, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
@@ -292,7 +292,7 @@ export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms'
 export interface WallOpening {
   readonly id: GlobalId;
   /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 그 밖의 구분은 구조처럼 */
-  readonly cuts: Readonly<Record<PartRole, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
+  readonly cuts: Readonly<Record<BuiltinPart, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
   /** 폭의 가운데 (벽의 시작점에서) */
   readonly s: number;
   /** 문·창의 폭 × 높이 */
@@ -301,6 +301,9 @@ export interface WallOpening {
   readonly width: number;
   readonly height: number;
 }
+
+/** 그 구분의 레이어를 뚫는 자리. 사용자가 만든 구분은 구조처럼 */
+export const cutOf = (o: WallOpening, part: PartRole) => o.cuts[part as BuiltinPart] ?? o.cuts.structure;
 
 /** 문서 하나의 문·창 형상과 벽마다의 개구부. 문서는 바뀌지 않는 값이라 한 번만 계산한다 */
 export class Families {
@@ -377,7 +380,7 @@ export class Families {
       const z0 = this.q.baseZ(el, this.registry);
       const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
-      const rest = Object.fromEntries(PART_ROLES.map((p) => [p, structure])) as Record<PartRole, typeof structure>; // 나머지 구분은 구조처럼
+      const rest = Object.fromEntries(PART_ROLES.map((p) => [p, structure])) as Record<BuiltinPart, typeof structure>; // 나머지 구분은 구조처럼
       return [{ id, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
     });
   }

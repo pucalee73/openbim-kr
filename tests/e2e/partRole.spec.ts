@@ -203,3 +203,46 @@ test('인플레이스 편집: 솔리드마다 구성, 구성을 정한 보이드
   const el = await element(page, id);
   expect(el.recipe.forms.map((f: any) => f.part ?? null)).toEqual([null, 'exterior', 'interior', null, 'exterior']);
 });
+
+test('구분을 더해 요소에 주고 필터로 본다. 이름을 고치고, 한도까지 채워도 막대가 두 줄 안에 든다', async ({ page }) => {
+  const levelId = await level(page);
+  const a = await run(page, 'extrusion.create', { levelId, profile: rect(0, 0, 600, 600), height: 3000 });
+  await run(page, 'extrusion.create', { levelId, profile: rect(3000, 0, 3600, 600), height: 3000 });
+  const custom = () => page.evaluate(() => (window as any).__openbim.store.query().all('part').map((p: any) => ({ id: p.id, name: p.name })) as { id: string; name: string }[]);
+  await page.getByTestId('part-add').click();
+  await expect(page.getByTestId('pt-new')).toBeFocused();
+  await page.keyboard.type('mep');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('pt-count')).toContainText('1 / 8');
+  await page.getByTestId('pt-name-mep').fill('설비');
+  await page.getByTestId('pt-name-mep').press('Enter');
+  await page.getByTestId('pt-new').fill('구조'); // 기본 구분과 같은 이름
+  await page.getByTestId('pt-add').click();
+  await expect(page.getByTestId('pt-error')).toContainText('같은 이름');
+  expect(await custom()).toEqual([{ id: expect.any(String), name: '설비' }]);
+  await page.screenshot({ path: 'test-results/part-dialog.png' });
+  await page.getByTestId('pt-close').click();
+  const id = (await custom())[0]!.id;
+  await page.evaluate((a) => (window as any).__openbim.app.setSelection([a]), a);
+  await page.getByTestId('prop-part').selectOption({ label: '설비' });
+  await page.getByTestId(`part-${id}`).click();
+  expect(await visible(page)).toBe(1);
+  // 쓰는 구분은 지울 수 없다
+  await page.getByTestId('part-add').click();
+  await expect(page.getByTestId('pt-delete-설비')).toBeDisabled();
+  for (const n of ['임시', ...Array.from({ length: 6 }, (_, i) => `아주아주긴이름이다${i}`)]) {
+    await page.getByTestId('pt-new').fill(n);
+    await page.getByTestId('pt-add').click();
+  }
+  await expect(page.getByTestId('pt-new')).toBeDisabled();
+  await page.getByTestId('pt-delete-임시').click();
+  await expect(page.getByTestId('pt-new')).toBeEnabled();
+  await page.getByTestId('pt-new').fill('열글자까지되는이름임');
+  await page.getByTestId('pt-new').press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('part-dialog')).toHaveCount(0);
+  await page.screenshot({ path: 'test-results/part-full.png' });
+  const bar = await page.evaluate(() => { const b = document.querySelector('.view-bar')!; return { h: b.getBoundingClientRect().height, over: b.scrollWidth - b.clientWidth }; });
+  expect(bar.h).toBeLessThan(60);
+  expect(bar.over).toBeLessThanOrEqual(0);
+});

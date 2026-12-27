@@ -10,8 +10,9 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import type { ModelQuery } from './query';
 import type { Transaction } from './store';
+import { partName } from './parts';
 import { PART_ROLES } from './types';
-import type { Element, ElementType, Expr, Family, PartRole, WallLayer } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, WallLayer } from './types';
 import { isHollow } from './types';
 import { isWall, lineDepth, locationDepth, typeLayers, wallPlan, wallWidth, type WallLocation } from './wall';
 
@@ -47,9 +48,9 @@ function typeFor(tx: Transaction, layers: readonly WallLayer[], ifcClass: Elemen
   if (hit) return hit.id;
   const label = (l: WallLayer) => {
     const m = l.material ?? q.defaultMaterial(l.part);
-    return `${(m && q.get(m, 'material')?.name) ?? t(`part.${l.part}`)}${l.finish ? ` ${q.get(l.finish, 'finish')?.name ?? ''}` : ''} ${l.thickness}`;
+    return `${(m && q.get(m, 'material')?.name) ?? partName(q, l.part)}${l.finish ? ` ${q.get(l.finish, 'finish')?.name ?? ''}` : ''} ${l.thickness}`;
   };
-  const name = `${t(`part.${layers.find((l) => !isHollow(l))!.part}`)} - ${layers.filter((l) => !isHollow(l)).map(label).join(' + ')}`;
+  const name = `${partName(q, layers.find((l) => !isHollow(l))!.part)} - ${layers.filter((l) => !isHollow(l)).map(label).join(' + ')}`;
   const type = newWallType({ name, layers: [...layers] }, newId, ifcClass as LayeredTypeClass);
   tx.add(types.some((x) => x.name === name) ? { ...type, name: `${name} · ${type.id.slice(0, 4)}` } : type);
   return type.id;
@@ -155,7 +156,7 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
   const own = holes.find((o) => o.id === el.id);
   const along = all.frame(el)?.x ?? [1, 0];
   /** 그 구분에서 뚫는 자리 [왼쪽, 아래, 오른쪽, 위] */
-  const cut = (o: WallOpening, part: PartRole) => {
+  const cut = (o: WallOpening, part: BuiltinPart) => {
     const { region, z0, z1 } = o.cuts[part];
     const xs = region.outer.map((p) => p[0] * along[0] + p[1] * along[1]);
     return [Math.min(...xs), z0, Math.max(...xs), z1] as const;
