@@ -10,7 +10,7 @@ import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
-import { VOID_PARTS, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import { VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import { MATERIAL_PRESETS, PRESET_COLORS, type MaterialPreset } from '../../model/wall';
 import { profileToLoop, tessellateLoop } from '../../model/profile';
@@ -597,7 +597,7 @@ export class FamilyEditor {
       line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p)))),
       line(t('param.material'), this.select([['', t('material.none')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.material ?? '', 'fe-f-material', (v) => set((x) => (x.material = v)))),
       ...(fins.length ? [line(t('param.finish'), this.select([['', t('finish.none')] as const, ...fins.map((m) => [m.key, m.name] as const)], f.finish ?? '', 'fe-f-finish', (v) => set((x) => (x.finish = v))))] : []),
-      line(t('param.part'), this.select(PART_ROLES.map((p) => [p, t(`part.${p}`)] as const), (f.part ?? 'none') as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
+      line(t('param.part'), this.select(PART_ROLES.filter((p) => p !== 'none').map((p) => [p, t(`part.${p}`)] as const), (f.part ?? defaultPart(family.category)) as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
       ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (r, el) => set((x) => (x.outer = r), el)),
       ...(f.holes ?? []).flatMap((r, i) => this.ringFields(r, tf('family.form.hole', { n: i + 1 }), ax, ay, `fe-h${i}`, (y, el) => set((x) => (x.holes[i] = y), el), () => set((x) => x.holes.splice(i, 1)))),
       h('div', { class: 'fe-btns' }, this.button(t('family.form.addHole'), 'fe-add-hole', () => {

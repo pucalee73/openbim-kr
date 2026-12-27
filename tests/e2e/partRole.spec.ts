@@ -50,6 +50,39 @@ test.afterEach(async ({ page }) => {
   expect((page as any).__errors).toEqual([]);
 });
 
+test('창호·가구·사이트·안투라지: 창은 저절로 창호이고, 나머지는 속성창에서 정해 필터로 본다', async ({ page }) => {
+  const levelId = await level(page);
+  const typeId = await page.evaluate(() => (window as any).__openbim.store.query().all('type').find((x: any) => x.name.startsWith('외벽')).id as string);
+  const walls = await page.evaluate(([levelId, typeId]) => (window as any).__openbim.app.run({ command: 'wall.create', args: { levelId, typeId, height: 3000, lines: [{ a: [6000, 0], b: [0, 0] }] } }).result.elementIds as string[], [levelId, typeId] as const);
+  const win = await page.evaluate(() => { const q = (window as any).__openbim.store.query(); return q.familyTypes(q.families().find((x: any) => x.name === '두 칸 창').id)[0].id as string; });
+  await run(page, 'opening.place', { hostId: walls[0], typeId: win, at: [3000, 0] });
+  const parts: [string, number][] = [['furniture', 1500], ['site', 3000], ['entourage', 4500]];
+  for (const [part, x] of parts) {
+    await run(page, 'extrusion.create', { levelId, profile: rect(x, 2000, x + 600, 2600), height: 700 });
+    await page.evaluate(() => { const { app, store } = (window as any).__openbim; app.setSelection([store.query().all('element').at(-1).id]); });
+    await page.getByTestId('prop-part').selectOption(part);
+  }
+  await ready(page);
+  await page.evaluate(() => { const { app } = (window as any).__openbim; app.setSelection([]); app.viewport.fit?.(); });
+  await page.screenshot({ path: 'test-results/part-roles.png' });
+  const y = async (): Promise<number[]> => { const b = await box(page); return [b[1]!, b[4]!]; };
+  await page.getByTestId('part-fenestration').click();
+  expect(await visible(page)).toBe(1);
+  expect((await y())[1]).toBeLessThan(500);
+  await page.screenshot({ path: 'test-results/part-fenestration.png' });
+  await page.getByTestId('part-fenestration').click();
+  for (const [part, x] of parts) {
+    await page.getByTestId(`part-${part}`).click();
+    expect(await visible(page)).toBe(1);
+    expect((await box(page))[0]).toBe(x);
+    await page.getByTestId(`part-${part}`).click();
+  }
+  await page.getByTestId('part-structure').click();
+  expect(await visible(page)).toBe(1); // 벽의 구조만. 창틀은 빠진다
+  // 막대가 화면을 벗어나지 않는다
+  expect(await page.evaluate(() => { const b = document.querySelector('.part-bar')!.getBoundingClientRect(); return innerWidth - b.right; })).toBeGreaterThan(20);
+});
+
 test('속성창에서 구성을 정하고(여러 개도), 필터로 구조만 보기 → 저장은 뷰마다', async ({ page }) => {
   const levelId = await level(page);
   const a = await run(page, 'extrusion.create', { levelId, profile: rect(0, 0, 600, 600), height: 3000 });

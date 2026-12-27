@@ -1,11 +1,12 @@
 // 구성(구조·내부마감·외부마감·구분없음): 속성, 구성별 형상 나누기, 뷰 필터
+import { PART_ROLES } from '../../src/model/types';
 import { OcctKernel } from 'occt-wasm';
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
 import { mergeResults } from '../../src/geometry/kernel';
 import { buildSolid } from '../../src/geometry/occt/buildSolid';
-import { packObm, unpackObm } from '../../src/io/obm';
+import { packObm, readModel, unpackObm } from '../../src/io/obm';
 import { createEmptyModel, normalizeForms, type InPlaceFormInput } from '../../src/model/factory';
 import { elementParts, partJobs } from '../../src/model/forms';
 import { derivedGlobalId, isGlobalId, newGlobalId } from '../../src/model/globalId';
@@ -71,7 +72,7 @@ describe('구조·마감 구분', () => {
     expect(store.query().get(a, 'element')!.params).toEqual({ height: 3000 });
   });
 
-  it('뷰 필터: 순서를 맞추고, 비었거나 넷 다면 필터 없음. .obm에 남는다', async () => {
+  it('뷰 필터: 순서를 맞추고, 비었거나 전부면 필터 없음. .obm에 남는다', async () => {
     const { store, run } = setup();
     const id = store.query().views()[0]!.id;
     const view = () => store.query().get(id, 'view')!;
@@ -82,10 +83,21 @@ describe('구조·마감 구분', () => {
     run('view.edit', { viewId: id, name: '구조 보기' }); // 다른 것을 바꿔도 그대로
     expect(view().showParts).toEqual(['structure', 'exterior']);
     run('view.edit', { viewId: id, showParts: ['none', 'structure', 'interior', 'exterior'] });
+    expect(view().showParts).toEqual(['structure', 'interior', 'exterior', 'none']);
+    run('view.edit', { viewId: id, showParts: [...PART_ROLES].reverse() });
     expect('showParts' in view()).toBe(false);
     run('view.edit', { viewId: id, showParts: ['structure'], dimOthers: false });
     run('view.edit', { viewId: id, showParts: null });
     expect([view().showParts, view().dimOthers]).toEqual([undefined, undefined]);
+  });
+
+  it('버전 17 문서: 구분없음을 보던 뷰는 창호도 본다. 구조만 보던 뷰는 그대로', () => {
+    const { store, run } = setup();
+    const [a, b] = store.query().views().map((v) => v.id);
+    run('view.edit', { viewId: a, showParts: ['structure', 'none'] });
+    run('view.edit', { viewId: b, showParts: ['structure'] });
+    const up = readModel(JSON.parse(JSON.stringify({ ...store.doc, version: 17 })));
+    expect([a, b].map((id) => (up.entities[id!] as any).showParts)).toEqual([['structure', 'fenestration', 'none'], ['structure']]);
   });
 
   it('부분의 GlobalId는 늘 같고 서로 다르다', () => {

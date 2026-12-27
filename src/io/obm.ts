@@ -10,7 +10,7 @@ import { defaultElevations, defaultLibrary, newMaterial } from '../model/factory
 import { presetFamilies } from '../model/family';
 import { createDefaultRegistry } from '../model/parameters';
 import { newGlobalId, type GlobalId } from '../model/globalId';
-import { MODEL_VERSION, type ElementType, type Entity, type Material, type ModelDoc } from '../model/types';
+import { MODEL_VERSION, PART_ROLES, type ElementType, type Entity, type Material, type ModelDoc } from '../model/types';
 import { MATERIAL_PRESETS, PRESET_COLORS, PRESET_TRANSPARENCY, type MaterialPreset } from '../model/wall';
 import { withWallJoins } from '../model/wallJoin';
 
@@ -111,6 +111,11 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 18: 창호·가구·사이트·안투라지 구분이 생김. 문·창의 틀과 유리가 구분없음에서 창호로 바뀌므로, 구분없음을 보던 뷰는 창호도 본다
+  17: (doc) => ({
+    ...doc,
+    entities: Object.fromEntries(Object.entries(doc.entities as Record<string, Entity>).map(([id, e]) => [id, e?.kind === 'view' && e.showParts?.includes('none') ? { ...e, showParts: PART_ROLES.filter((p) => p === 'fenestration' || e.showParts!.includes(p)) } : e])),
+  }),
   // 17: 구멍만 있는 개구부가 생김 → 기본 개구부 패밀리를 더한다
   16: (doc) => {
     const entities = doc.entities as Record<string, Entity>;

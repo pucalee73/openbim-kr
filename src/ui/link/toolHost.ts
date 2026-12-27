@@ -99,7 +99,7 @@ export class ToolHost {
     const q = this.app.store.query();
     const registry = this.app.store.registry;
     const baseZ = q.baseZ(el, registry);
-    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
+    const base = { id: el.id, name: el.name, recipe: el.recipe.kind, ...(isLayered(el) ? {} : { part: el.recipe.kind === 'family' ? (el.ifcClass === 'IfcOpeningElement' ? 'none' : 'fenestration') : elementPart(el, registry) }), levelId: q.levelOf(el.id)?.id };
     try {
       const parts = elementParts(el, registry, q);
       const rs = await Promise.all(parts.map((p) => prismForms(p.forms) ?? this.app.kernel.build({ forms: p.forms })));

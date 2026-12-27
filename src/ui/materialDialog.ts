@@ -1,4 +1,4 @@
-// 재료 창: 이름, 기본색, 잘린 선 굵기, 투명도, 마감색 목록, 구조·마감 구분의 기본 재료. 바꿀 때마다 명령 1회 (실행 취소도 하나씩).
+// 재료 창: 이름, 기본색, 잘린 선 굵기, 투명도, 마감색 목록, 요소 구분의 기본 재료. 바꿀 때마다 명령 1회 (실행 취소도 하나씩).
 import { t, tf } from '../i18n';
 import type { CommandResult } from '../commands/types';
 import type { GlobalId } from '../model/globalId';
