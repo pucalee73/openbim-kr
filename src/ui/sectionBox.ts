@@ -361,10 +361,12 @@ export class SectionBox {
    * solids = 요소마다의 메시(절단선 계산), drawn = 화면에 그리는 메시(여러 요소를 묶은 것 — 그리기 명령을 줄이려고).
    * 평면 i마다: 요소 뒷면 +1 / 앞면 −1 (평면 i로만 자름) → 캡은 스텐실 ≠ 0인 곳
    */
-  rebuildCaps(solids: readonly THREE.Mesh[], drawn: readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
+  rebuildCaps(solids: readonly THREE.Mesh[], drawn: () => readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
     this.drawOutline(solids, weightOf);
     // 묶음의 geometry는 내용만 바뀌므로, 구성이 그대로면 다시 만들 것이 없다
-    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...drawn.map((m) => m.geometry.uuid)].join() : '';
+    // 자르지 않는 뷰에서는 그릴 묶음을 달라고 하지 않는다 (달라고 하면 미뤄 둔 선 계산이 명령마다 돈다)
+    const meshes = this.enabled ? drawn() : [];
+    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...meshes.map((m) => m.geometry.uuid)].join() : '';
     if (key === this.capKey) return this.vp.requestRender();
     this.capKey = key;
     for (const c of this.caps.children.slice()) {
@@ -377,7 +379,7 @@ export class SectionBox {
       if (this.planMode && i !== this.cutIndex) return;
       const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp);
       const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp);
-      for (const mesh of drawn) {
+      for (const mesh of meshes) {
         mesh.updateWorldMatrix(true, false);
         for (const [mat, k] of [[back, 0], [front, 1]] as const) {
           const s = new THREE.Mesh(mesh.geometry, mat);

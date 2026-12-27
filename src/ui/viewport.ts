@@ -106,12 +106,9 @@ export class Viewport {
   get canvas(): HTMLCanvasElement {
     return this.renderer.domElement;
   }
-  get width(): number {
-    return this.host.clientWidth;
-  }
-  get height(): number {
-    return this.host.clientHeight;
-  }
+  /** 화면 크기 (px). 크기가 바뀔 때만 잰다: 좌표를 옮길 때마다 재면 브라우저가 배치를 매번 다시 계산한다 */
+  width = 0;
+  height = 0;
 
   /** 지금 카메라로 그려 PNG(base64)로. 너비가 크면 줄인다 */
   snapshot(maxWidth = 1280): string {
@@ -334,6 +331,8 @@ export class Viewport {
   }
 
   private resize(): void {
+    this.width = this.host.clientWidth;
+    this.height = this.host.clientHeight;
     if (this.lens) {
       // 창 크기가 바뀌어도 눈은 그 자리에
       const dist = this.eyeDistance;

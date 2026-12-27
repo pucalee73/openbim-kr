@@ -54,3 +54,38 @@ test(`상자 ${COUNT}개: 띄우기·편집·모서리 모으기 시간과 그�
   for (const key of ['load', 'edit', 'planEdit', 'modelEdges'] as const) expect(r[key], key).toBeLessThan(LIMIT[key]);
   for (const key of ['3d', 'plan'] as const) expect(r.calls[key]!, `${key} 그리기 명령`).toBeLessThan(CALLS[key]);
 });
+
+test('창과 문이 많은 층: 벽을 옮기고 필터를 바꾸는 시간', async ({ page }) => {
+  test.setTimeout(180_000);
+  await page.goto('/');
+  await page.waitForFunction(() => (window as any).__openbim?.app.autosave.paused === false);
+  const r = await page.evaluate(async () => {
+    const o = (window as any).__openbim;
+    const q = () => o.store.query();
+    const go = (command: string, args: any) => { const r = o.executor.execute({ command, args }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.result; };
+    const type = (n: string) => q().all('type').find((x: any) => x.name.startsWith(n)).id;
+    const family = (n: string) => q().familyTypes(q().families().find((x: any) => x.name === n).id)[0].id;
+    const [W, D] = [40000, 15000];
+    const levelId = q().levels()[0].id;
+    const topLevelId = go('level.create', { elevation: 3300 }).levelId;
+    const wall = (t: string, lines: object[]) => go('wall.create', { levelId, topLevelId, typeId: type(t), lines }).elementIds as string[];
+    const ext = wall('외벽', [{ a: [0, 0], b: [0, D] }, { a: [0, D], b: [W, D] }, { a: [W, D], b: [W, 0] }, { a: [W, 0], b: [0, 0] }]);
+    const rooms = Array.from({ length: 9 }, (_, i) => (i + 1) * 4000).flatMap((x) => [{ a: [x, 0], b: [x, 6000] }, { a: [x, 9000], b: [x, D] }]);
+    const inner = wall('내벽', [...rooms, { a: [0, 6000], b: [W, 6000] }, { a: [0, 9000], b: [W, 9000] }]);
+    go('floor.create', { levelId, typeId: type('주택'), profiles: [{ profile: [[0, 0], [W, 0], [W, D], [0, D]] }] });
+    for (let x = 2000; x < W; x += 4000) for (const [hostId, name, y] of [[ext[1], '고정창', D], [ext[3], '두 칸 창', 0], [inner[18], '외여닫이문', 6000], [inner[19], '외여닫이문', 9000]] as const) go('opening.place', { hostId, typeId: family(name), at: [x, y] });
+    await o.app.whenDrawn(120_000);
+    const draw = () => o.viewport.renderer.render(o.viewport.scene, o.viewport.camera);
+    const time = (f: () => void) => { draw(); const s = performance.now(); f(); draw(); return Math.round(performance.now() - s); };
+    const viewId = o.app.activeView().id;
+    return {
+      elements: q().all('element').length,
+      move: time(() => go('elements.move', { ids: [inner[2]], delta: [10, 0] })),
+      filter: time(() => go('view.edit', { viewId, showParts: ['structure'] })),
+    };
+  });
+  console.log('속도', JSON.stringify(r));
+  // 선 숨기기가 모든 면을 훑던 때는 벽 하나를 옮기는 데 3,500 ms였다
+  expect(r.move).toBeLessThan(2000);
+  expect(r.filter).toBeLessThan(2500);
+});
