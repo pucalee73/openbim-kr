@@ -32,7 +32,7 @@ function setup() {
   const wall = (a: Pt, b: Pt, extra: { mid?: Pt; type?: number } = {}): GlobalId => run('wall.create', { levelId: l1, typeId: wallTypes[extra.type ?? 0]!.id, lines: [{ a, b, ...(extra.mid ? { mid: extra.mid } : {}) }], height: 3000 }).elementIds[0];
   const family = (name: string): Family => q().families().find((f) => f.name === name)!;
   // 여유와 측면 마감은 openingVoids.test.ts에서 본다. 여기서는 폭 × 높이만큼 뚫는 창으로
-  for (const f of q().families()) for (const x of q().familyTypes(f.id)) run('familyType.edit', { typeId: x.id, values: { gapCore: 0, gapIn: 0, gapOut: 0 } });
+  for (const f of q().families().filter((x) => x.category !== 'opening')) for (const x of q().familyTypes(f.id)) run('familyType.edit', { typeId: x.id, values: { gapCore: 0, gapIn: 0, gapOut: 0 } });
   const type = (name: string) => q().familyTypes(family(name).id)[0]!;
   const place = (hostId: GlobalId, name: string, at: Pt, extra: object = {}): GlobalId => run('opening.place', { hostId, typeId: q().familyTypes(family(name).id).find((x) => /^(1200|900|1800)/.test(x.name))!.id, at, ...extra }).elementId;
   const volume = (id: GlobalId) => q().derived(q().get(id, 'element')!, registry)!.volume;
@@ -64,7 +64,8 @@ describe('패밀리', () => {
     for (const f of q().families()) for (const x of q().familyTypes(f.id)) for (const hand of [true, undefined] as const) {
       const s = buildFamily(f, x.values!, { handFlipped: hand }, sampleFrame());
       expect(s.width).toBe(x.values!.W);
-      expect(s.solids.length).toBeGreaterThan(1);
+      if (f.category === 'opening') expect(s.solids).toEqual([]);
+      else expect(s.solids.length).toBeGreaterThan(1);
     }
   });
 

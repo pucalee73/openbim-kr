@@ -391,9 +391,24 @@ export class Viewport {
     return !this.clipPlanes || this.clipPlanes.every((pl) => pl.distanceToPoint(p) >= -tol);
   }
 
-  intersect(ev: { clientX: number; clientY: number }, objects: THREE.Object3D[]): THREE.Intersection | undefined {
+  /**
+   * 광선이 처음 맞히는 것. 구멍만 있는 개구부는 empty를 준 때(고르기)만 맞히고, 그 안에 다른 것이 있으면 그것이 먼저다
+   */
+  intersect(ev: { clientX: number; clientY: number }, objects: THREE.Object3D[], empty = false): THREE.Intersection | undefined {
     this.raycaster.ray.copy(this.ray(ev));
-    if (!this.clipPlanes) return this.raycaster.intersectObjects(objects, false)[0];
+    const holes = empty ? objects.filter((o) => o.userData.empty) : [];
+    const first = this.firstHit(objects.filter((o) => !o.userData.empty), !!this.clipPlanes);
+    const hole = holes.length ? this.firstHit(holes, !!this.clipPlanes) : undefined;
+    if (!hole || !first || first.distance > hole.distance) {
+      if (!hole || !first) return hole ?? first;
+      const out = this.firstHit([hole.object], true, hole.distance + 0.5); // 개구부를 빠져나가는 자리
+      return first.distance < (out?.distance ?? hole.distance) - 1 ? first : hole;
+    }
+    return first;
+  }
+
+  private firstHit(objects: THREE.Object3D[], both: boolean, after = 0): THREE.Intersection | undefined {
+    if (!both) return this.raycaster.intersectObjects(objects, false)[0];
     // 단면 상자: 잘린 면(캡)을 클릭하면 광선이 상자 안에서 처음 만나는 면은 그 솔리드의 뒷면이다 — 뒷면도 맞힌다
     const sides = new Map<THREE.Material, THREE.Side>();
     for (const o of objects) {
@@ -403,7 +418,7 @@ export class Viewport {
       m.side = THREE.DoubleSide;
     }
     try {
-      return this.raycaster.intersectObjects(objects, false).find((h) => this.unclipped(h.point));
+      return this.raycaster.intersectObjects(objects, false).find((h) => h.distance > after && (!this.clipPlanes || this.unclipped(h.point)));
     } finally {
       for (const [m, side] of sides) m.side = side;
     }

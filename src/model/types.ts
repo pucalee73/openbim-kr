@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 16;
+export const MODEL_VERSION = 17;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -276,7 +276,9 @@ export interface InPlaceRecipe {
 // ───────── 패밀리 (문·창) — 결정사항 2026-12-26 (6), src/model/family.ts ─────────
 /** 숫자 또는 수식("W/2 - 틀폭"). 수식은 src/model/expr.ts */
 export type Expr = number | string;
-export type FamilyCategory = 'window' | 'door';
+/** opening = 구멍만 있는 개구부 (문 없는 통로, 익스플로드한 문·창이 남긴 자리). 형상을 갖지 않는다 */
+export const FAMILY_CATEGORIES = ['window', 'door', 'opening'] as const;
+export type FamilyCategory = (typeof FAMILY_CATEGORIES)[number];
 export const FAMILY_DATA_TYPES = ['length', 'number', 'boolean', 'text', 'material', 'finish'] as const;
 export type FamilyDataType = (typeof FAMILY_DATA_TYPES)[number];
 
@@ -366,8 +368,8 @@ export interface FamilyRecipe {
 export type Recipe = ExtrusionRecipe | InPlaceRecipe | WallRecipe | FloorRecipe | CeilingRecipe | FamilyRecipe;
 export type RecipeKind = Recipe['kind'];
 
-export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcCovering' | 'IfcWindow' | 'IfcDoor';
-export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType' | 'IfcWindowType' | 'IfcDoorType';
+export type ElementClass = 'IfcBuildingElementProxy' | 'IfcWall' | 'IfcSlab' | 'IfcCovering' | 'IfcWindow' | 'IfcDoor' | 'IfcOpeningElement';
+export type TypeClass = 'IfcBuildingElementProxyType' | 'IfcWallType' | 'IfcSlabType' | 'IfcCoveringType' | 'IfcWindowType' | 'IfcDoorType' | 'IfcOpeningElementType'; // 마지막 것은 IFC에 없는 클래스라 내보내지 않는다 (유형 이름만 ObjectType으로)
 
 export interface Element extends EntityBase {
   readonly kind: 'element';

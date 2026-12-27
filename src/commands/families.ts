@@ -7,7 +7,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import type { ParameterRegistry } from '../model/parameters';
 import type { Transaction } from '../model/store';
-import { FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
+import { FAMILY_CATEGORIES, FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
 import { roundInput } from '../model/units';
 import { isWall, typeLayers, wallPlan, type WallElement } from '../model/wall';
 import { WallJoins } from '../model/wallJoin';
@@ -33,7 +33,7 @@ const familySchema: JsonSchema = {
     id: globalId,
     sourceId: globalId,
     name: nonBlank,
-    category: { enum: ['window', 'door'] },
+    category: { enum: FAMILY_CATEGORIES },
     params: {
       type: 'array',
       items: {
@@ -334,7 +334,7 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
   name: 'opening.place',
   termKey: 'command.opening.place',
   description:
-    '벽(hostId)에 문이나 창을 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다. '
+    '벽(hostId)에 문이나 창, 또는 구멍만 있는 개구부(문 없는 통로)를 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다. '
     + '벽 요소가 없는 곳(모델 인플레이스로 만든 벽에 직접 뚫은 자리 등)에는 hostId 대신 free { angle 실외 쪽의 방향(도, +X에서 반시계), thickness 벽 두께 }와 levelId를 준다. 이때 at은 두께의 가운데이고 아무것도 뚫지 않는다.',
   argsSchema: {
     type: 'object',
@@ -346,6 +346,7 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
     const { type, family } = familyTypeOf(tx, args.typeId);
     const q = tx.query();
     if (!args.hostId === !args.free) throw new CommandError('opening.where', 'hostId(붙을 벽)와 free(벽 요소가 없는 자리) 가운데 하나를 주어야 함');
+    if (family.category === 'opening' && !args.hostId) throw new CommandError('opening.needsWall', '개구부는 벽에만 둘 수 있음 (뚫을 벽이 없음)');
     const wall = args.hostId ? hostOf(q, registry, args.hostId) : null;
     const levelId = args.levelId ?? (wall ? q.levelOf(wall.id)?.id : undefined);
     if (!levelId || !tx.get(levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${levelId}`);
@@ -392,6 +393,7 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     const family = familyTypeOf(tx, q.typeOf(el.id)!.id).family;
     const link = q.all('relation').find((r) => r.relType === 'hosts' && r.related === el.id);
     if (args.hostId && args.free) throw new CommandError('opening.where', 'hostId와 free는 함께 쓰지 않음');
+    if (family.category === 'opening' && args.free) throw new CommandError('opening.needsWall', '개구부는 벽에만 둘 수 있음 (뚫을 벽이 없음)');
     const hostId = args.hostId ?? (args.free ? undefined : link?.relating);
     const wall = hostId ? hostOf(q, registry, hostId) : null;
     const free = wall ? undefined : args.free ? roundFree(args.free) : el.recipe.free;
@@ -425,7 +427,7 @@ export const openingSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId 
     for (const id of list) {
       const el = tx.get(id, 'element');
       if (!isFamily(el)) throw new CommandError('opening.notOpening', `문·창이 아님: ${id}`);
-      if (el.ifcClass !== CLASS_OF[family.category]) throw new CommandError('opening.category', '문은 문 유형으로, 창은 창 유형으로만 바꿀 수 있음');
+      if (el.ifcClass !== CLASS_OF[family.category]) throw new CommandError('opening.category', '문은 문, 창은 창, 개구부는 개구부 유형으로만 바꿀 수 있음');
       if (el.recipe.values) tx.put(withValues(el, keepValues(family, el.recipe.values, 'instance')));
     }
     for (const r of tx.query().all('relation')) if (r.relType === 'definesByType' && list.has(r.related)) tx.remove(r.id);

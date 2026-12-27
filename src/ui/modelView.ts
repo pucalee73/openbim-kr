@@ -291,7 +291,9 @@ export class ModelView {
       return;
     }
     const any = this.isShown(id);
-    this.putMesh(id, this.partMesh(el, any ? (p) => this.shows(p) : () => true));
+    const mesh = this.partMesh(el, any ? (p) => this.shows(p) : () => true);
+    if (el.ifcClass === 'IfcOpeningElement') mesh.userData.empty = true;
+    this.putMesh(id, mesh);
     if (any && this.dim && this.roles.get(id)!.some((p) => !this.shows(p))) {
       const m = this.partMesh(el, (p) => !this.shows(p));
       silhouettes(m);
@@ -528,7 +530,7 @@ export class ModelView {
   }
 
   pick(ev: { clientX: number; clientY: number }): GlobalId | null {
-    const hit = this.vp.intersect(ev, [...this.meshes.values()].filter((m) => m.visible));
+    const hit = this.vp.intersect(ev, [...this.meshes.values()].filter((m) => m.visible), true);
     return hit ? (hit.object.userData.id as GlobalId) : null;
   }
 

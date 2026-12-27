@@ -7,6 +7,7 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeThrough, checkProfile, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
+import { AIR } from './types';
 import type { Element, ElementType, Expr, Family, FamilyCategory, FamilyForm, FamilyLine, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
@@ -21,9 +22,9 @@ export const SIZE_KEYS = ['W', 'H'] as const;
  * hasCore = 구조가 있는 벽인가
  */
 export const HOST_KEYS = ['wallOut', 'wallIn', 'coreOut', 'coreIn', 'jointOut', 'jointIn', 'hasCore'] as const;
-export const CLASS_OF = { window: 'IfcWindow', door: 'IfcDoor' } as const satisfies Record<FamilyCategory, string>;
+export const CLASS_OF = { window: 'IfcWindow', door: 'IfcDoor', opening: 'IfcOpeningElement' } as const satisfies Record<FamilyCategory, string>;
 /** 놓을 때의 씰 높이 (mm) */
-export const DEFAULT_SILL: Readonly<Record<FamilyCategory, number>> = { window: 900, door: 0 };
+export const DEFAULT_SILL: Readonly<Record<FamilyCategory, number>> = { window: 900, door: 0, opening: 0 };
 
 export class FamilyError extends Error {}
 
@@ -336,7 +337,14 @@ export class Families {
     const frame = this.frame(el);
     if (!family) throw new FamilyError('유형의 패밀리가 없음');
     if (!frame) throw new FamilyError('붙은 벽이 없음');
-    return buildFamily(family, type.values ?? {}, el.recipe, local ? { ...frame, origin: [0, 0], x: [1, 0], y: [0, 1] } : frame);
+    const at = local ? { ...frame, origin: [0, 0] as const, x: [1, 0] as const, y: [0, 1] as const } : frame;
+    const s = buildFamily(family, type.values ?? {}, el.recipe, at);
+    if (family.category !== 'opening') return s;
+    // 구멍만 있는 개구부: 화면에서 고를 수 있게 빈 자리를 공기 덩어리로 둔다 (물량과 IFC 형상에는 없다)
+    const p = (x: number, y: number): Point2 => [at.origin[0] + at.x[0] * x + at.y[0] * y, at.origin[1] + at.x[1] * x + at.y[1] * y];
+    const w = s.width / 2;
+    const l = [p(-w, at.wallIn), p(w, at.wallIn), p(w, at.wallOut), p(-w, at.wallOut)] as LoopVertex[];
+    return { ...s, solids: [{ id: el.id, part: 'none', material: null, finish: AIR, solid: { void: false, profile: loopToProfile(loopArea(l) < 0 ? reverseLoop(l) : l), z0: 0, z1: s.height } }] };
   }
 
   shape(el: FamilyElement): FamilyShape | null {
@@ -389,7 +397,7 @@ export function openingsArea(list: readonly WallOpening[], [lo, hi]: readonly [n
 
 // ───────── 검사 ─────────
 /** 패밀리 정의의 문제. 없으면 null */
-export function familyProblem(f: Pick<Family, 'params' | 'forms' | 'symbol' | 'voids'>): string | null {
+export function familyProblem(f: Pick<Family, 'category' | 'params' | 'forms' | 'symbol' | 'voids'>): string | null {
   const keys = new Set<string>();
   const names = new Set<string>();
   for (const p of f.params) {
@@ -411,6 +419,7 @@ export function familyProblem(f: Pick<Family, 'params' | 'forms' | 'symbol' | 'v
     if (x.material && f.params.find((p) => p.key === x.material)?.dataType !== 'material') return `${x.name}: 없는 재료 파라미터: ${x.material}`;
     if (x.finish && f.params.find((p) => p.key === x.finish)?.dataType !== 'finish') return `${x.name}: 없는 마감색 파라미터: ${x.finish}`;
   }
+  if (f.category === 'opening' && f.forms.length) return '개구부 패밀리에는 형상을 둘 수 없음';
   // 꺼져 있는 형상의 수식도 읽을 수 있어야 한다
   const known = (e: Expr | undefined, label: string): string | null => {
     if (typeof e !== 'string') return null;
@@ -487,7 +496,7 @@ const SILL: Omit<FamilyForm, 'id'> = {
 
 // ── 보이드 셋과 측면 마감 (콜리, 결정사항 2026-12-27) ──
 /** 구조·내부·외부 보이드가 문·창틀의 바깥 치수보다 큰 만큼 (mm) */
-const GAPS: Readonly<Record<FamilyCategory, readonly [number, number, number]>> = { window: [30, 20, 10], door: [30, 0, 0] };
+const GAPS: Readonly<Record<FamilyCategory, readonly [number, number, number]>> = { window: [30, 20, 10], door: [30, 0, 0], opening: [0, 0, 0] };
 const around = (g: string, bottom: boolean): readonly [Expr, Expr, Expr, Expr] => [`-W/2 - ${g}`, bottom ? `-${g}` : 0, `W/2 + ${g}`, `H + ${g}`];
 /** g0만큼 큰 네모와 g1만큼 큰 네모 사이의 테두리. 문은 아래가 없다 */
 const rim = (g0: string, g1: string, bottom: boolean): Pick<FamilyForm, 'plane' | 'outer' | 'holes'> =>
@@ -587,17 +596,21 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     ],
     types: [size(900, 2100), size(800, 2100), size(1000, 2100)],
   },
+  {
+    name: '개구부', category: 'opening', params: [len('W', '폭', 900), len('H', '높이', 2100)], forms: [],
+    types: [size(900, 2100), size(1200, 2100), size(1800, 2100)],
+  },
 ];
 
 /** 처음 들어 있는 패밀리와 그 유형들 */
-export function presetFamilies(materialOf: (name: string) => GlobalId, newId: () => GlobalId): (Family | ElementType)[] {
-  return FAMILY_PRESETS.flatMap((base) => {
-    const p = withVoids(base, (name) => name as GlobalId);
+export function presetFamilies(materialOf: (name: string) => GlobalId, newId: () => GlobalId, only?: FamilyCategory): (Family | ElementType)[] {
+  return FAMILY_PRESETS.filter((p) => !only || p.category === only).flatMap((base) => {
+    const p = base.category === 'opening' ? base : withVoids(base, (name) => name as GlobalId);
     const family: Family = {
       kind: 'family', id: newId(), name: p.name, category: p.category,
       params: p.params.map((x) => (x.dataType === 'material' ? { ...x, value: materialOf(String(x.value)) } : x)),
       forms: p.forms.map((f): FamilyForm => ({ ...f, id: newId() })),
-      voids: p.voids!,
+      ...(p.voids ? { voids: p.voids } : {}),
       ...(p.symbol ? { symbol: p.symbol } : {}),
     };
     return [family, ...p.types.map((x): ElementType => ({ kind: 'type', ifcClass: `${CLASS_OF[p.category]}Type`, id: newId(), name: x.name, family: family.id, values: x.values, params: {} }))];

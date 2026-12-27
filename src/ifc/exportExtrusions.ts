@@ -3,7 +3,7 @@
 import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
 import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
-import { isHollow } from '../model/types';
+import { isHollow, type FamilyCategory } from '../model/types';
 import { t } from '../i18n';
 import type { PlaneExtrusionSolid, PrismSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
 import { prismFaces, range as planeRange, zAt } from '../geometry/prism';
@@ -48,7 +48,7 @@ export interface WallInput {
 
 /** 벽에 놓은 문·창. 형상은 forms에, 자기 좌표계(원점 = 개구부 아래 가운데, X = 폭, Y = 실외)로 */
 export interface OpeningInput {
-  readonly category: 'window' | 'door';
+  readonly category: FamilyCategory;
   readonly type: { readonly id: GlobalId; readonly name: string };
   /** 붙은 벽. 벽 요소가 없는 곳에 놓았으면 없음 */
   readonly hostId?: GlobalId;
@@ -541,18 +541,22 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       const [x0, z0, x1, z1] = o.hole ?? [-o.width / 2, 0, o.width / 2, o.height];
       const box = extruded({ outer: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }, z0, z1);
       const holeShape = E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${E(`IFCSHAPEREPRESENTATION(${referenceContext},'Reference','SweptSolid',(${box}))`)}))`);
-      hole = E(`IFCOPENINGELEMENT(${G(derivedGlobalId(el.globalId, 'opening'))},$,${stepString(`${el.name} - ${t('ifc.opening')}`)},$,$,${holePl},${holeShape},$,.OPENING.)`);
+      const bare = o.category === 'opening';
+      hole = E(`IFCOPENINGELEMENT(${G(bare ? el.globalId : derivedGlobalId(el.globalId, 'opening'))},$,${stepString(bare ? el.name : `${el.name} - ${t('ifc.opening')}`)},$,${bare ? stepString(o.type.name) : '$'},${holePl},${holeShape},$,.OPENING.)`);
       E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId!)!},${hole})`);
       own = placement(holePl);
     } else own = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
     const door = o.category === 'door';
+    const only = o.category === 'opening'; // 구멍만: 개구부 자체가 그 요소다. 공간(층)에는 넣지 않는다
     const shape = el.forms?.length ? bodyShape({ forms: el.forms, formStyles: o.formStyles, separate: true }, el.name) : '$';
-    const ref = E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
-    if (hole) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
-    storeyOf(el.levelId).products.push(ref);
-    let ty = openingTypes.get(o.type.id);
-    if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
-    ty.items.push(ref);
+    const ref = only ? hole : E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
+    if (hole && !only) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
+    if (!only) {
+      storeyOf(el.levelId).products.push(ref);
+      let ty = openingTypes.get(o.type.id);
+      if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
+      ty.items.push(ref);
+    }
     if (o.materials.length) {
       const key = JSON.stringify(o.materials);
       let set = constituents.get(key);
@@ -560,10 +564,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       set.items.push(ref);
     }
     const q = E(
-      `IFCELEMENTQUANTITY(${G()},$,'${door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
+      `IFCELEMENTQUANTITY(${G()},$,'${only ? 'Qto_OpeningElementBaseQuantities' : door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
         E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(o.width)},$)`),
         E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(o.height)},$)`),
-        E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(2 * (o.width + o.height))},$)`),
+        ...(only ? [E(`IFCQUANTITYLENGTH('Depth',$,$,${stepLength(o.through[1] - o.through[0])},$)`)] : [E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(2 * (o.width + o.height))},$)`)]),
         E(`IFCQUANTITYAREA('Area',$,$,${stepReal((o.width * o.height) / 1e6)},$)`),
       ].join(',')}))`,
     );

@@ -42,15 +42,23 @@ it('문·창: 곧은 벽, 곡면 벽, 익스플로드한 벽, 뒤집은 문', ()
   // 벽 요소 없이 놓은 창: 개구부 없이 창만
   run('opening.place', { free: { angle: 30, thickness: 250 }, levelId, typeId: type('고정창'), at: [-4000, 3000] });
 
+  // 구멍만 있는 개구부, 그리고 부재로 나눈 창과 문 (구멍은 개구부로 남는다)
+  const [bare] = run('wall.create', { levelId, typeId: types[0], height: 3000, lines: [{ a: [20000, 0], b: [12000, 0] }] }).elementIds;
+  run('opening.place', { hostId: bare, typeId: type('개구부'), at: [18500, 0] });
+  const win = run('opening.place', { hostId: bare, typeId: type('고정창'), at: [16000, 0] }).elementId;
+  const door = run('opening.place', { hostId: bare, typeId: type('외여닫이문'), at: [13500, 0] }).elementId;
+  run('elements.explode', { ids: [win, door] });
+
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(store.doc, registry), {
     projectName: '문·창 샘플', fileName: 'family.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(store.doc), joins: joinsFromModel(store.doc, registry),
   });
   const n = (s: string) => ifc.split(`=${s}(`).length - 1;
-  expect([n('IFCWINDOW'), n('IFCDOOR'), n('IFCOPENINGELEMENT'), n('IFCRELVOIDSELEMENT'), n('IFCRELFILLSELEMENT')]).toEqual([6, 2, 7, 7, 7]);
+  expect([n('IFCWINDOW'), n('IFCDOOR'), n('IFCOPENINGELEMENT'), n('IFCRELVOIDSELEMENT'), n('IFCRELFILLSELEMENT')]).toEqual([6, 2, 10, 10, 7]);
   expect(ifc).toContain("'NetSideArea'");
-  // 유리 여덟 장(고정창 넷, 두 칸 창 둘)만 투명
+  expect(ifc.split("'Qto_OpeningElementBaseQuantities'").length - 1).toBe(3);
+  // 유리 아홉 장(고정창 넷, 두 칸 창 둘, 나눈 창 하나)만 투명
   const glass = /(#\d+)=IFCSURFACESTYLESHADING\(#\d+,0\.7\);\s+(#\d+)=IFCSURFACESTYLE/.exec(ifc)![2];
-  expect(ifc.split(`,(${glass}),$)`).length - 1).toBe(8);
+  expect(ifc.split(`,(${glass}),$)`).length - 1).toBe(9);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
   mkdirSync(out, { recursive: true });
   writeFileSync(resolve(out, 'family.ifc'), ifc);

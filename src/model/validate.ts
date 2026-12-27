@@ -217,6 +217,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     } else if (el.recipe?.kind === 'family') {
       const free = el.recipe.free;
       if (q.relatingOf('hosts', el.id).length !== (free ? 0 : 1)) err('family.host', '문·창은 벽 하나에 붙거나, 벽 없이 자리를 정해야 함', el.id);
+      if (free && el.ifcClass === 'IfcOpeningElement') err('family.free', '개구부는 벽에만 둘 수 있음', el.id);
       if (free && !(Number.isFinite(free.angle) && free.thickness >= 1)) err('family.free', '벽 두께는 1 mm 이상이어야 함', el.id);
     } else checkRecipe(el, err);
   }
@@ -237,7 +238,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       const key = `${type.ifcClass}|${type.family ?? ''}|${type.name}`;
       if (wallTypeNames.has(key)) err('type.nameTaken', `같은 이름의 유형: ${type.name}`, type.id);
       wallTypeNames.add(key);
-      if (type.ifcClass === 'IfcWindowType' || type.ifcClass === 'IfcDoorType') checkFamilyType(type, q, err);
+      if (type.ifcClass === 'IfcWindowType' || type.ifcClass === 'IfcDoorType' || type.ifcClass === 'IfcOpeningElementType') checkFamilyType(type, q, err);
       else checkLayers(type, q, err);
     } else if (type.layers) err('type.layers', '레이어는 벽·바닥·천장 유형에만', type.id);
   }

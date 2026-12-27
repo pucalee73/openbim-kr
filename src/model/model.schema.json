@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 16 },
+    "version": { "const": 17 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -210,7 +210,7 @@
       "required": ["recipe", "params"],
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
-        "ifcClass": { "enum": ["IfcBuildingElementProxy", "IfcWall", "IfcSlab", "IfcCovering", "IfcWindow", "IfcDoor"] },
+        "ifcClass": { "enum": ["IfcBuildingElementProxy", "IfcWall", "IfcSlab", "IfcCovering", "IfcWindow", "IfcDoor", "IfcOpeningElement"] },
         "recipe": { "oneOf": [{ "$ref": "#/$defs/extrusionRecipe" }, { "$ref": "#/$defs/inPlaceRecipe" }, { "$ref": "#/$defs/wallRecipe" }, { "$ref": "#/$defs/floorRecipe" }, { "$ref": "#/$defs/ceilingRecipe" }, { "$ref": "#/$defs/familyRecipe" }] },
         "params": { "$ref": "#/$defs/params" },
         "psets": { "$ref": "#/$defs/psets" }
@@ -324,7 +324,7 @@
         "kind": true,
         "id": { "$ref": "#/$defs/globalId" },
         "name": { "$ref": "#/$defs/name" },
-        "category": { "enum": ["window", "door"] },
+        "category": { "enum": ["window", "door", "opening"] },
         "sourceId": { "$ref": "#/$defs/globalId" },
         "params": {
           "type": "array",
@@ -543,7 +543,7 @@
       "required": ["params"],
       "properties": {
         "kind": true, "id": true, "name": true, "description": true,
-        "ifcClass": { "enum": ["IfcBuildingElementProxyType", "IfcWallType", "IfcSlabType", "IfcCoveringType", "IfcWindowType", "IfcDoorType"] },
+        "ifcClass": { "enum": ["IfcBuildingElementProxyType", "IfcWallType", "IfcSlabType", "IfcCoveringType", "IfcWindowType", "IfcDoorType", "IfcOpeningElementType"] },
         "family": { "$ref": "#/$defs/globalId" },
         "values": { "$ref": "#/$defs/familyValues" },
         "layers": {
