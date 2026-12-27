@@ -819,6 +819,7 @@ export class App {
   // ───────── 상태 표시 ─────────
   refresh(): void {
     this.autosave.touch();
+    this.notes?.sync();
     this.applyView();
     const sk = this.sketch;
     const ip = this.inPlace;

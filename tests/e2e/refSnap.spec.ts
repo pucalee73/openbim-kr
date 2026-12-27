@@ -69,15 +69,15 @@ test('참조 평면에 붙고, 끄면 붙지 않는다', async ({ page }) => {
 
   // 벽: 시작은 두 평면이 만나는 점, 끝은 평면 위
   for (const k of 'wa') await page.keyboard.press(k);
-  expect(await app(page, (o) => !!o.app.sketch), '벽 그리기가 켜졌는가').toBe(true);
   await page.mouse.click(...(await at(page, 1003 - near / 2, 4007 + near / 2)));
   await page.mouse.click(...(await at(page, 1003 - near / 2, 1000)));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   // 모델의 순서는 그린 순서가 아니므로 자리로 찾는다
+  // 도구를 켠 바로 그 순간부터 참조 평면이 클릭을 가로채지 않는다
+  expect(await app(page, (o) => { const v = document.querySelector('[data-testid="view-notes"]')!; const off = () => v.classList.contains('off'); const before = off(); o.app.startWall(); const during = off(); o.app.finishSketch(); return [before, during, off()]; })).toEqual([false, true, false]);
   const walls = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'wall').map((e: any) => e.recipe.line));
-  // 2026-12-27 전체 검사에서 한 번, 여기서 벽이 그려지지 않았다(원인 미확인). 다시 나오면 알림 문구를 본다
-  expect(walls, await page.getByTestId('toast').textContent().catch(() => '') ?? '').toHaveLength(2);
+  expect(walls).toHaveLength(2);
   const wall = walls.find((l: any) => l.a[1] !== -2000)!;
   expect([wall.a, wall.b[0]]).toEqual([[1003, 4007], 1003]);
 
