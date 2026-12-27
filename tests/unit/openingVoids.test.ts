@@ -5,7 +5,7 @@ import { CommandExecutor } from '../../src/commands/executor';
 import { packFamily, unpackFamily } from '../../src/io/familyFile';
 import { packObm, unpackObm } from '../../src/io/obm';
 import { createEmptyModel } from '../../src/model/factory';
-import { Families, openingsArea, withVoids, type FamilyShape } from '../../src/model/family';
+import { Families, openingsArea, canWrap, withReveal, withVoids, type FamilyShape } from '../../src/model/family';
 import { FloorJoins } from '../../src/model/floorJoin';
 import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
@@ -76,18 +76,18 @@ describe('보이드 셋', () => {
     const id = win(w);
     /** 이름: [안쪽, 바깥쪽, 창틀 밖으로 나간 폭] */
     const map = () => Object.fromEntries(shape(id).solids.flatMap((s, i) => {
-      if (names(id)[i] === '유리') return [];
+      if (names(id)[i] === '유리' || names(id)[i] === '외부 창대') return [];
       const f = s.solid as any;
       return [[names(id)[i], [-f.z1, -f.z0, Math.max(...f.profile.outer.map((p: Pt) => p[0])) - 600]]];
     }));
     expect(map()).toEqual({
       창틀: [50, 150, 0],
-      '내부 측면 마감': [-150, 50, 20], '외부 측면 마감': [150, 340, 10],
+      '내부 측면 마감': [-150, 50, 20], '외부 측면 마감 (양옆과 위)': [150, 340, 10],
       '틈 채움 (구조)': [50, 100, 30], '틈 채움 (외부마감)': [100, 150, 10],
     });
     const edit = (values: object) => run('familyType.edit', { typeId: q().typeOf(id)!.id, values });
     edit({ posOut: 30, lipOut: 0 });
-    expect(map()).toMatchObject({ 창틀: [80, 180, 0], '외부 측면 마감': [180, 320, 10], '틈 채움 (외부마감)': [100, 180, 10] });
+    expect(map()).toMatchObject({ 창틀: [80, 180, 0], '외부 측면 마감 (양옆과 위)': [180, 320, 10], '틈 채움 (외부마감)': [100, 180, 10] });
     // 창틀이 모두 단열재 자리에 있으면, 내부 마감은 그 자리에서 외부 보이드의 폭으로 이어진다
     edit({ posOut: 100 });
     expect(map()).toMatchObject({ '내부 측면 마감': [-150, 100, 20], '내부 측면 마감 (외부마감 자리)': [100, 150, 10] });
@@ -148,7 +148,7 @@ describe('보이드 셋', () => {
     const id = win(w);
     const f = q().get(q().typeOf(id)!.family!, 'family')!;
     const { kind: _k, voids: _v, ...rest } = f;
-    const added = new Set(['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'lipOut', 'frameIn', 'frameOut']);
+    const added = new Set(['gapCore', 'gapIn', 'gapOut', 'lineIn', 'lineOut', 'lineInMat', 'lineInFin', 'lineOutMat', 'lineOutFin', 'fillMat', 'lipOut', 'frameIn', 'frameOut', 'wrapOut', 'wrapT', 'wrapOn', 'wrapW', 'sillFin']);
     const old = {
       ...rest, params: rest.params.filter((p) => !added.has(p.key)),
       forms: rest.forms.filter((x) => !/마감|채움/.test(x.name)).map((x) => (x.name === '외부 창대' ? { id: x.id, name: x.name, plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 20] }, from: 'pos + depth/2', to: 'wallOut + sillOut', material: 'sillMat', when: 'sill and wallOut + sillOut > pos + depth/2' } : x)),
@@ -240,5 +240,136 @@ describe('벽 요소 없이 놓기', () => {
     run('opening.edit', { elementId: id, hostId: w });
     expect((q().get(id, 'element') as any).recipe.free).toBeUndefined();
     expect(hole(w, 'structure')).toEqual([1260, 1560]);
+  });
+});
+
+// 콜리(2026-12-28): 측면 마감을 창대와 같은 재료로 내밀거나, 치장벽돌이 감아 들어오는 경우까지
+describe('바깥 측면: 판과 감아 들이기', () => {
+  const kit = (layers: readonly [string, number, PartRole][], values: object = {}) => {
+    const s = setup();
+    const mat = (n: string) => s.q().materials().find((m) => m.name === n)!.id;
+    const name = (id: GlobalId | null) => (id ? s.q().get(id, 'material')!.name : '');
+    const typeId = s.run('wallType.create', { name: '시험 외벽', layers: layers.map(([m, thickness, part]) => ({ material: mat(m), thickness, part })) }).typeId;
+    const w: GlobalId = s.run('wall.create', { levelId: s.l1, typeId, lines: [{ a: [6000, 0], b: [0, 0] }], height: 3000 }).elementIds[0];
+    const id = s.win(w);
+    const edit = (v: object) => s.run('familyType.edit', { typeId: s.q().typeOf(id)!.id, values: v });
+    if (Object.keys(values).length) edit(values);
+    const f = () => Families.of(s.q(), s.registry).frame(s.q().get(id, 'element') as any)!;
+    const inside = (p: Pt, ring: readonly (readonly number[])[]) => ring.reduce((c, a, i) => ((b) => (a[1]! > p[1] !== b[1]! > p[1] && p[0] < ((b[0]! - a[0]!) * (p[1] - a[1]!)) / (b[1]! - a[1]!) + a[0]! ? !c : c))(ring[(i + 1) % ring.length]!), false);
+    /** 창의 좌표 (x 가로, y 실외 쪽, z 창 아래에서)에 있는 것들 */
+    const at = (x: number, y: number, z: number): string[] => {
+      const { origin: o, x: ux, y: uy } = f();
+      const p: Pt = [o[0] + ux[0] * x + uy[0] * y, o[1] + ux[1] * x + uy[1] * y];
+      const h = z + 900;
+      const wall = FloorJoins.of(s.q(), s.registry).shape(w)!.solids.filter((v) => v.z0 < h && v.z1 > h && inside(p, v.profile.outer) && !(v.profile.holes ?? []).some((q) => inside(p, q.outer))).map((v) => `벽 ${name(v.material as any)}`);
+      const win = s.shape(id).solids.filter((v) => {
+        const g = v.solid as any;
+        if (g.kind === 'extrude') return y > -g.z1 && y < -g.z0 && inside([x, z], g.profile.outer) && !(g.profile.holes ?? []).some((q: any) => inside([x, z], q.outer ?? q));
+        return g.z0 < z && g.z1 > z && inside(p, g.profile.outer);
+      }).map((v) => `창 ${name(v.material)}`);
+      return [...wall, ...win];
+    };
+    /** 창 둘레를 훑어 겹친 점과 빈 점을 센다. 비어도 되는 곳은 창틀 안과 앞, 구조와의 틈 */
+    const scan = () => {
+      const [twice, empty]: [string[], string[]] = [[], []];
+      for (let y = 103.3; y < f().wallOut; y += 7.7) for (const [x, z] of [-140, -80, -31, -13, -4, 4].flatMap((d) => [[-600 + d, 700], [600 - d, 700], [100, 1500 - d], [100, d]] as const)) {
+        const here = at(x, y, z);
+        const out = x < -600 || x > 600 || z < 0 || z > 1500;
+        if (here.length > 1) twice.push(`${x},${y.toFixed(0)},${z}: ${here}`);
+        if (out && !here.length) empty.push(`${x},${y.toFixed(0)},${z}`);
+      }
+      return { twice, empty };
+    };
+    return { ...s, w, id, edit, at, scan, f, mat };
+  };
+  const BRICK = [['벽돌', 90, 'exterior'], ['공기층', 30, 'exterior'], ['단열재', 100, 'exterior'], ['콘크리트', 200, 'structure'], ['석고보드', 19, 'interior']] as const;
+  const STUCCO = [['일반석재', 10, 'exterior'], ['단열재', 140, 'exterior'], ['콘크리트', 180, 'structure'], ['석고보드', 19, 'interior']] as const;
+
+  it('판: 양옆과 위, 창대의 내밀기와 재료를 따로 정한다', () => {
+    const k = kit(BRICK as any, { lipOut: 20, sillOut: 50 });
+    expect(k.at(-605, 330, 700)).toEqual(['창 철재']); // 외벽 면(320)에서 20까지
+    expect(k.at(-605, 345, 700)).toEqual([]);
+    expect([k.at(0, 360, -5), k.at(0, 375, -5)]).toEqual([['창 철재'], []]); // 창대는 50까지
+    k.edit({ sillMat: k.mat('일반석재') });
+    expect([k.at(0, 330, -5), k.at(-605, 330, 700)]).toEqual([['창 일반석재'], ['창 철재']]);
+    expect(k.scan().twice).toEqual([]);
+  });
+
+  it('치장벽돌이 창틀까지 감아 들어온다: 두께와 재료는 벽에서, 뒤의 단열재는 물러난다', () => {
+    const k = kit(BRICK as any, { wrapOut: true });
+    expect(k.f().skin).toMatchObject({ thickness: 90 });
+    // 창틀 바깥 면 150, 벽돌 230~320. 겉 벽돌은 창틀 가장자리까지 오고, 그 뒤 150~230은 창에 든 벽돌
+    expect([k.at(-605, 300, 700), k.at(-605, 200, 700), k.at(-685, 200, 700), k.at(-695, 200, 700)]).toEqual([['벽 벽돌'], ['창 벽돌'], ['창 벽돌'], ['벽 단열재']]);
+    expect([k.at(0, 200, 1505), k.at(0, 200, 1595)]).toEqual([['창 벽돌'], ['벽 단열재']]); // 위도
+    expect([k.at(-605, 120, 700), k.at(-615, 120, 700)]).toEqual([['창 단열재'], ['벽 단열재']]); // 창틀 옆은 예전처럼 단열재
+    expect([k.at(0, 200, -5), k.at(0, 330, -5), k.at(-605, 300, -5)]).toEqual([['창 철재'], ['창 철재'], ['벽 벽돌']]); // 창대는 벽돌 사이에
+    expect(k.scan()).toEqual({ twice: [], empty: [] });
+    k.edit({ sill: false }); // 네 면 모두
+    expect([k.at(0, 200, -5), k.at(0, 300, -5)]).toEqual([['창 벽돌'], ['벽 벽돌']]);
+    expect(k.scan()).toEqual({ twice: [], empty: [] });
+  });
+
+  it('반장 쌓기처럼 감아 들이는 두께만 다르게, 벽 유형의 재료를 바꾸면 따라 바뀐다', () => {
+    const k = kit(BRICK as any, { wrapOut: true, wrapT: 45 });
+    expect([k.at(-640, 200, 700), k.at(-650, 200, 700)]).toEqual([['창 벽돌'], ['벽 단열재']]);
+    const t = k.q().typeOf(k.w)!;
+    k.run('wallType.edit', { typeId: t.id, layers: t.layers!.map((l, i) => (i ? l : { ...l, material: k.mat('일반석재') })) });
+    expect(k.at(-640, 200, 700)).toEqual(['창 일반석재']);
+    expect(k.scan()).toEqual({ twice: [], empty: [] });
+  });
+
+  it('스타코처럼 얇은 마감도, 창틀이 어디 있어도 겹치거나 비지 않는다', () => {
+    for (const posOut of [0, 60, 95, 120, -60]) {
+      const k = kit(STUCCO as any, { wrapOut: true, posOut });
+      expect(k.scan().twice, `posOut ${posOut}`).toEqual([]);
+      if (posOut >= 0) expect(k.scan().empty, `posOut ${posOut}`).toEqual([]);
+    }
+  });
+
+  it('외부마감이 없는 벽에서는 켜도 판으로 남고, 문에도 된다', () => {
+    const s = setup();
+    const a = s.win(s.wall('내벽'));
+    const before = s.names(a);
+    s.run('familyType.edit', { typeId: s.q().typeOf(a)!.id, values: { wrapOut: true } });
+    expect(s.names(a)).toEqual(before);
+    const w = s.wall('외벽', [6000, 5000], [0, 5000]);
+    const typeId = s.type('외여닫이문', '900');
+    s.run('familyType.edit', { typeId, values: { wrapOut: true } });
+    const d = s.run('opening.place', { hostId: w, typeId, at: [3000, 5000] }).elementId;
+    expect(s.names(d)).toEqual(['문틀', '문짝', '틈 채움 (구조)']); // 문틀이 외벽 면까지 와 있어 감을 자리가 없다
+    expect(s.hole(w, 'exterior')[0]).toBe(900);
+  });
+
+  it('예전 구조의 창은 모양 그대로 열리고, 새 구조로 바꾸면 기본값에서는 겉모양이 같다', () => {
+    const k = kit(BRICK as any);
+    const fam = k.q().families().find((x) => x.name === '고정창')!;
+    expect([canWrap(fam), withReveal(fam)]).toEqual([false, fam]);
+    // 2026-12-27의 구조: 측면 마감이 네 면을 두르고 밑판이 창대를 겸한다
+    const gone = new Set(['wrapOut', 'wrapT', 'wrapOn', 'wrapW', 'sillFin']);
+    const { kind: _k, ...rest } = fam;
+    const L = 'lineOut and gapOut > 0';
+    const old = {
+      ...rest, params: fam.params.filter((p) => !gone.has(p.key)),
+      forms: fam.forms.flatMap(({ skin: _s, ...x }): any[] => {
+        if (/감아|양옆/.test(x.name)) return [];
+        if (x.name === '외부 측면 마감') return [{ ...x, holes: [{ rect: ['-W/2 - 0', '-0', 'W/2 + 0', 'H + 0'] }], when: 'lineOut and not (jointIn >= wallOut) and gapOut > 0 and wallOut + lipOut > frameOut' }];
+        if (x.name !== '외부 창대') return [x];
+        const { finish: _f, ...y } = x;
+        return [{ ...y, outer: { rect: [`-W/2 - if(${L}, gapOut, 0)`, `if(${L}, -gapOut, 0)`, `W/2 + if(${L}, gapOut, 0)`, `if(${L}, 0, 20)`] }, from: `if(${L}, wallOut + lipOut, frameOut)`, when: `sill and if(${L}, not (jointIn >= wallOut) and sillOut > lipOut and wallOut + lipOut > frameOut, wallOut + sillOut > frameOut)` }];
+      }),
+      voids: fam.voids!.map((v) => (v.part === 'exterior' ? { part: v.part, rect: ['-W/2 - gapOut', '-gapOut', 'W/2 + gapOut', 'H + gapOut'] } : v)),
+    };
+    const types = k.q().familyTypes(fam.id).map((x) => ({ id: x.id, name: x.name, values: x.values }));
+    const look = () => { const out: string[] = []; for (let y = 103.3; y < 360; y += 7.7) for (const [x, z] of [[-605, 700], [605, 700], [100, 1505], [100, -5], [-605, -5], [100, 5], [-615, 700]] as const) out.push(k.at(x, y, z).join()); return out; };
+    k.run('family.save', { family: old, types });
+    const was = look();
+    const now = k.q().get(fam.id, 'family')!;
+    expect(canWrap(now)).toBe(true);
+    const { kind: _k2, ...up } = withReveal(now);
+    k.run('family.save', { family: up, types });
+    expect(canWrap(k.q().get(fam.id, 'family')!)).toBe(false);
+    expect(look()).toEqual(was);
+    k.edit({ wrapOut: true });
+    expect(k.at(-605, 200, 700)).toEqual(['창 벽돌']);
   });
 });

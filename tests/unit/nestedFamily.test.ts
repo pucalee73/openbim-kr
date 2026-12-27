@@ -178,8 +178,8 @@ describe('파일과 IFC', () => {
     const { combo, store, q, family, registry } = setup();
     const { familyId } = combo();
     const text = packFamily(q(), familyId);
-    expect(JSON.parse(text).version).toBe(2);
-    expect(JSON.parse(packFamily(q(), family('고정창').id)).version).toBe(1);
+    expect(JSON.parse(text).version).toBe(3); // 안에 든 기본 창이 벽의 겉 마감을 쓴다
+    expect(JSON.parse(packFamily(q(), family('책장').id)).version).toBe(1);
     const other = setup();
     const { args } = unpackFamily(text, other.q(), (n) => `${n} 2`);
     other.run('family.save', args);

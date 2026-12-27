@@ -7,9 +7,9 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeThrough, checkProfile, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
-import { AIR, FLOOR_CATEGORIES, PART_ROLES, WALL_CATEGORIES } from './types';
+import { AIR, isHollow, FLOOR_CATEGORIES, PART_ROLES, WALL_CATEGORIES } from './types';
 import { checkPath3d } from './forms';
-import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRepeat, FamilyRing, FloorCategory, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Point3, Profile, WallLine } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRepeat, FamilyRing, FloorCategory, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Point3, Profile, WallLayer, WallLine } from './types';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
@@ -21,8 +21,8 @@ export const onFloor = (c: FamilyCategory): c is FloorCategory => (FLOOR_CATEGOR
 /** 바닥 위에 놓은 패밀리 */
 export const isFloorFamily = (el: Element | undefined): boolean => isFamily(el) && !WALL_CATEGORIES.some((c) => CLASS_OF[c] === el.ifcClass);
 
-/** 수식에서 쓰는 이름: 층 높이(이 레벨에서 다음 레벨까지), 되풀이의 차례(0부터). 같은 이름의 파라미터가 있으면 파라미터가 먼저다 */
-export const SOFT_KEYS = ['levelH', 'i'] as const;
+/** 수식에서 쓰는 이름: 층 높이(이 레벨에서 다음 레벨까지), 되풀이의 차례(0부터), 벽의 겉 마감 두께. 같은 이름의 파라미터가 있으면 파라미터가 먼저다 */
+export const SOFT_KEYS = ['levelH', 'i', 'skin'] as const;
 /** 위에 레벨이 없을 때의 층 높이 */
 export const DEFAULT_LEVEL_H = 3000;
 export function levelHeight(q: ModelQuery, levelId: GlobalId | undefined): number {
@@ -75,6 +75,8 @@ export interface HostFrame {
   readonly shift?: number;
   /** 층 높이 (없으면 3,000) */
   readonly levelH?: number;
+  /** 벽의 겉 마감: 실외 쪽 첫 레이어가 외부마감이고 속이 찬 것일 때 */
+  readonly skin?: { readonly thickness: number; readonly material: GlobalId | null; readonly finish?: GlobalId };
 }
 
 /** 벽이 없는 곳에서 미리 계산해 볼 때 (검사, IFC의 자기 좌표계) */
@@ -120,11 +122,11 @@ export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: Wall
   const mid = side * (ref - (c0 + c1) / 2);
   // 벽 선에서 왼쪽으로 잰 두 면과 레이어마다의 가운데 (익스플로드한 다른 조각까지)
   const faces = [ref, ref - wallWidth(plan.layers)].map((v) => side * v);
-  const layers: { part: PartRole; o: number }[] = [];
+  const layers: { part: PartRole; o: number; l: WallLayer }[] = [];
   const stack = (p: typeof plan, k: number, shift: number) => {
     let d = lineDepth(p);
     for (const l of p.layers) {
-      layers.push({ part: l.part, o: k * (d - l.thickness / 2) + shift });
+      layers.push({ part: l.part, l, o: k * (d - l.thickness / 2) + shift });
       d -= l.thickness;
     }
   };
@@ -151,12 +153,14 @@ export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: Wall
   const wallOut = Math.max(...out);
   const wallIn = Math.min(...out);
   const joint: readonly [number, number] = !outer.length && both(inner) ? [wallOut, wallOut] : !inner.length && both(outer) ? [wallIn, wallIn] : hasCore ? [coreOut, coreIn] : [(Math.min(...outer) + Math.max(...inner)) / 2, (Math.min(...outer) + Math.max(...inner)) / 2];
+  const first = layers.reduce((a, b) => (across(b.o) > across(a.o) ? b : a)).l;
+  const skin = first.part === 'exterior' && !isHollow(first) ? { thickness: first.thickness, material: first.material ?? q.defaultMaterial('exterior'), ...(first.finish ? { finish: first.finish } : {}) } : null;
   const y: Point2 = [on.left[0] * side * face || 0, on.left[1] * side * face || 0];
   return {
     origin: [on.at[0] + on.left[0] * mid, on.at[1] + on.left[1] * mid],
     x: [y[1], -y[0] || 0], y,
     wallOut, wallIn, coreOut, coreIn, jointOut: joint[0], jointIn: joint[1], hasCore, swapped,
-    s: on.s, length: on.length, radius: on.radius,
+    s: on.s, length: on.length, radius: on.radius, ...(skin ? { skin } : {}),
   };
 }
 
@@ -196,6 +200,7 @@ export function lookup(family: Pick<Family, 'params'>, type: FamilyValues, insta
     if (done.has(name)) return done.get(name)!;
     const p = byKey.get(name);
     if (!p && name === 'levelH') return host.levelH ?? DEFAULT_LEVEL_H;
+    if (!p && name === 'skin') return host.skin?.thickness ?? 0;
     if (!p) throw new ExprError(`없는 파라미터: ${name}`);
     if (busy.has(name)) throw new ExprError(`수식이 서로 물고 돎: ${name}`);
     busy.add(name);
@@ -242,6 +247,8 @@ export interface NestedShape {
 export type VoidRect = readonly [number, number, number, number];
 export interface FamilyShape {
   readonly voids: Readonly<Record<FamilyVoid['part'], VoidRect>>;
+  /** 깊이에 따라 더 크게 뚫는 자리. from·to는 y */
+  readonly deep: readonly { readonly part: FamilyVoid['part']; readonly rect: VoidRect; readonly from: number; readonly to: number }[];
   readonly width: number;
   readonly height: number;
   readonly get: Lookup;
@@ -318,11 +325,20 @@ export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<
   };
   const size: VoidRect = [-width / 2, 0, width / 2, height];
   const voids: Record<FamilyVoid['part'], VoidRect> = { structure: size, interior: size, exterior: size };
+  const deep: FamilyShape['deep'][number][] = [];
+  const rectOf = (r: FamilyVoid['rect']): VoidRect => {
+    const [x0, z0, x1, z1] = r.map(num) as [number, number, number, number];
+    if (!(x1 - x0 >= 1) || !(z1 - z0 >= 1)) throw new ExprError('크기가 1 mm 미만');
+    return hand > 0 ? [x0, z0, x1, z1] : [-x1, z0, -x0, z1];
+  };
   for (const v of family.voids ?? []) {
-    voids[v.part] = within(VOID_NAMES[v.part], () => {
-      const [x0, z0, x1, z1] = v.rect.map(num) as [number, number, number, number];
-      if (!(x1 - x0 >= 1) || !(z1 - z0 >= 1)) throw new ExprError('크기가 1 mm 미만');
-      return hand > 0 ? [x0, z0, x1, z1] : [-x1, z0, -x0, z1];
+    within(VOID_NAMES[v.part], () => {
+      voids[v.part] = rectOf(v.rect);
+      for (const d of v.deep ?? []) {
+        if (!shown(d.when)) continue;
+        const [from, to] = [num(d.from), num(d.to)];
+        if (to - from >= 0.01) deep.push({ part: v.part, rect: rectOf(d.rect), from, to });
+      }
     });
   }
   const own = family.forms.flatMap((f): FamilySolid[] =>
@@ -333,8 +349,8 @@ export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<
       if (!shown(f.when)) return [];
       const outer = ring(f.outer);
       const holes = (f.holes ?? []).map(ring);
-      const material = f.material ? (get(f.material) as GlobalId | null) : null;
-      const finish = f.finish ? (get(f.finish) as GlobalId | null) : null;
+      const material = f.skin ? (host.skin?.material ?? null) : f.material ? (get(f.material) as GlobalId | null) : null;
+      const finish = f.skin ? host.skin?.finish : f.finish ? (get(f.finish) as GlobalId | null) : null;
       const base = { id: f.id, part: f.part ?? defaultPart(family.category), material, ...(finish ? { finish } : {}) };
       const make = (map: (p: Point2) => Point2): Profile => {
         const turnBack = (pts: readonly Point2[]) => {
@@ -397,7 +413,7 @@ export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<
       return [{ item: n, turn: turnAt, at: [x * hand, y, z], angle, handFlipped, values: over, shape, local: () => make({ ...host, origin: [0, 0], x: [1, 0], y: [0, 1], up: 0 }) }];
     })),
   );
-  return { width, height, get, voids, own, nested, solids: [...own, ...nested.flatMap((n) => n.shape.solids.map((s) => ({ ...s, nest: n.item.id })))], symbol: [...symbol, ...nested.flatMap((n) => n.shape.symbol)] };
+  return { width, height, get, voids, deep, own, nested, solids: [...own, ...nested.flatMap((n) => n.shape.solids.map((s) => ({ ...s, nest: n.item.id })))], symbol: [...symbol, ...nested.flatMap((n) => n.shape.symbol)] };
 }
 
 /** 따로 세는 안의 패밀리들. 자리는 바깥 것의 좌표로 더한 값, path = 안의 패밀리 id들(되풀이면 차례까지) */
@@ -438,6 +454,8 @@ export function nestCopy(f: Family, type: Pick<ElementType, 'values'>): NestedFa
 
 // ───────── 문서의 문·창 ─────────
 export interface WallOpening {
+  /** 두께의 일부만 더 크게 뚫는 자리 */
+  readonly deep: readonly { readonly part: FamilyVoid['part']; readonly region: Region; readonly z0: number; readonly z1: number }[];
   readonly id: GlobalId;
   /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 그 밖의 구분은 구조처럼 */
   readonly cuts: Readonly<Record<BuiltinPart, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
@@ -532,7 +550,13 @@ export class Families {
       const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
       const rest = Object.fromEntries(PART_ROLES.map((p) => [p, structure])) as Record<BuiltinPart, typeof structure>; // 나머지 구분은 구조처럼
-      return [{ id, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
+      const deep = s.deep.map((d) => {
+        const [x0, a, x1, b] = d.rect;
+        // 벽의 면까지 뚫는 것은 넉넉히 지나가게
+        const [y0, y1] = [d.from <= f.wallIn + 0.01 ? f.wallIn - pad : d.from, d.to >= f.wallOut - 0.01 ? f.wallOut + pad : d.to];
+        return { part: f.swapped && d.part !== 'structure' ? (d.part === 'interior' ? 'exterior' as const : 'interior' as const) : d.part, region: regionOf({ outer: [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)] }), z0: z0 + a, z1: z0 + b };
+      });
+      return [{ id, deep, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
     });
   }
 }
@@ -595,7 +619,7 @@ export function familyProblem(f: Omit<FamilyDef, 'nested'> & { readonly nested?:
   for (const p of f.params) if (p.formula) { const m = known(p.formula, p.name); if (m) return m; }
   for (const x of f.forms) for (const e of [x.from, x.to, x.when, ...ringExprs(x.outer), ...(x.holes ?? []).flatMap(ringExprs), ...(x.path ?? []).flat(), ...repeatExprs(x.repeat)]) { const m = known(e, x.name); if (m) return m; }
   if (new Set(f.voids?.map((v) => v.part)).size !== (f.voids?.length ?? 0)) return '같은 구분의 보이드가 둘 있음';
-  for (const v of f.voids ?? []) for (const e of v.rect) { const m = known(e, VOID_NAMES[v.part]); if (m) return m; }
+  for (const v of f.voids ?? []) for (const e of [...v.rect, ...(v.deep ?? []).flatMap((d) => [...d.rect, d.from, d.to, d.when])]) { const m = known(e, VOID_NAMES[v.part]); if (m) return m; }
   for (const [i, l] of (f.symbol ?? []).entries()) for (const e of [...l.a, ...l.b, ...(l.mid ?? []), l.when]) { const m = known(e, `평면 기호 ${i + 1}`); if (m) return m; }
   if (f.nested?.length && f.category === 'opening') return '개구부 패밀리에는 다른 패밀리를 넣을 수 없음';
   const nestedNames = new Set<string>();
@@ -673,12 +697,16 @@ const OLD_SILL: Omit<FamilyForm, 'id'> = { name: '외부 창대', plane: 'front'
 /** 양쪽이 모두 내부마감인 벽, 모두 외부마감인 벽 */
 const ALL_IN = 'jointIn >= wallOut';
 const ALL_OUT = 'jointOut <= wallIn';
-/** 외부 측면 마감이 있으면 그 밑판이 창대다. 창대를 더 내밀면 그만큼만 잇는다. 없으면 창틀 앞의 창대 */
+/** 예전 모양: 외부 측면 마감의 밑판이 창대를 겸하고, 더 내민 만큼만 이었다 */
 const LINED = 'lineOut and gapOut > 0';
-const SILL: Omit<FamilyForm, 'id'> = {
+const JOINED_SILL: Omit<FamilyForm, 'id'> = {
   ...OLD_SILL,
   outer: { rect: [`-W/2 - if(${LINED}, gapOut, 0)`, `if(${LINED}, -gapOut, 0)`, `W/2 + if(${LINED}, gapOut, 0)`, `if(${LINED}, 0, 20)`] },
   from: `if(${LINED}, wallOut + lipOut, frameOut)`, when: `sill and if(${LINED}, not (${ALL_IN}) and sillOut > lipOut and wallOut + lipOut > frameOut, wallOut + sillOut > frameOut)`,
+};
+const OLD_LINING: Omit<FamilyForm, 'id'> = {
+  name: '외부 측면 마감', plane: 'front', outer: { rect: ['-W/2 - gapOut', '-gapOut', 'W/2 + gapOut', 'H + gapOut'] }, holes: [{ rect: ['-W/2 - 0', '-0', 'W/2 + 0', 'H + 0'] }],
+  from: 'frameOut', to: 'wallOut + lipOut', material: 'lineOutMat', finish: 'lineOutFin', part: 'exterior', when: `lineOut and not (${ALL_IN}) and gapOut > 0 and wallOut + lipOut > frameOut`,
 };
 
 // ── 보이드 셋과 측면 마감 (콜리, 결정사항 2026-12-27) ──
@@ -728,17 +756,107 @@ export function withVoids<F extends Pick<Family, 'params' | 'voids'> & { readonl
     fill('틈 채움 (내부마감)', gIn, 'max(frameIn, wallIn)', `min(frameOut, ${zIn})`, 'interior'),
     fill('틈 채움 (외부마감)', gOut, `max(frameIn, ${zOut})`, 'min(frameOut, wallOut)', 'exterior'),
   ];
-  return {
+  return withReveal({
     ...f,
     params: [...f.params, ...params],
     forms: [
       ...f.forms.map((x) => {
         const { id, ...rest } = x;
-        return same(rest, OLD_SILL) ? { ...(id ? { id } : {}), ...SILL } : x;
+        return same(rest, OLD_SILL) ? { ...(id ? { id } : {}), ...JOINED_SILL } : x;
       }),
       ...forms.filter((x) => !f.forms.some((y) => y.name === x.name)),
     ],
-    voids: ([['structure', 'gapCore'], ['interior', 'gapIn'], ['exterior', 'gapOut']] as const).map(([part, g]) => ({ part, rect: around(g, win) })),
+    voids: has('wrapOut') && f.voids ? f.voids : ([['structure', 'gapCore'], ['interior', 'gapIn'], ['exterior', 'gapOut']] as const).map(([part, g]) => ({ part, rect: around(g, win) })),
+  });
+}
+
+// ── 바깥 측면: 판으로 두르기와 벽의 겉 마감이 감아 들어오기 (콜리, 결정사항 2026-12-28 (2)) ──
+const sorted = (x: unknown): unknown => (Array.isArray(x) ? x.map(sorted) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => [k, sorted(v)])) : x);
+const alike = (x: object, y: object) => JSON.stringify(sorted(x)) === JSON.stringify(sorted(y));
+type Revealed = Pick<Family, 'params' | 'voids'> & { readonly category: FamilyCategory; readonly forms: readonly (Omit<FamilyForm, 'id'> & { id?: GlobalId })[] };
+const bareForm = <T extends { id?: GlobalId }>({ id: _i, ...x }: T) => x;
+const OUT_SIDE = '외부 측면 마감';
+/** 문의 외부 측면 마감 (아래가 없다) */
+const DOOR_LINING = (({ holes: _h, ...x }) => ({ ...x, ...rim('0', 'gapOut', false) }))(OLD_LINING) as Omit<FamilyForm, 'id'>;
+
+/** 바깥 측면의 구조를 새것으로 바꿀 수 있는 패밀리인가: 보이드가 셋이고 바깥 측면을 고치지 않은 창과 문 */
+export const canWrap = (f: Revealed): boolean => {
+  if ((f.category !== 'window' && f.category !== 'door') || f.params.some((p) => p.key === 'wrapOut')) return false;
+  const win = f.category === 'window';
+  const side = f.forms.find((x) => x.name === OUT_SIDE);
+  const sill = f.forms.find((x) => x.name === '외부 창대');
+  const out = f.voids?.find((v) => v.part === 'exterior');
+  return !!side && alike(bareForm(side), win ? OLD_LINING : DOOR_LINING) && !!out && alike(out, { part: 'exterior', rect: around('gapOut', win) }) && (!sill || alike(bareForm(sill), JOINED_SILL))
+    && ['gapCore', 'lineOut', 'lipOut', 'frameOut', 'lineOutMat', 'lineOutFin'].every((k) => f.params.some((p) => p.key === k));
+};
+
+/** 바깥 측면을 네 가지로 고를 수 있게: 판, 판 + 창대, 겉 마감이 감아 들어오기, 감아 들어오기 + 창대. 창대는 재료·마감색·내밀기를 따로 갖는다 */
+export function withReveal<F extends Revealed>(f: F): F {
+  if (!canWrap(f)) return f;
+  const win = f.category === 'window';
+  const has = (key: string) => f.params.some((p) => p.key === key);
+  const hasSill = win && f.forms.some((x) => x.name === '외부 창대');
+  const S = hasSill ? 'sill' : 'false';
+  const zOut = 'if(hasCore, coreOut, jointOut)';
+  const BACK = 'wallOut - skin';
+  const names = new Set(f.params.map((p) => p.name));
+  const params = [
+    { key: 'wrapOut', name: '외부마감 감아 들이기', dataType: 'boolean' as const, scope: 'type' as const, value: false },
+    len('wrapT', '감아 들이는 두께 (0 = 벽 마감과 같게)', 0),
+    { key: 'wrapOn', name: '감아 들이기 적용', dataType: 'boolean' as const, scope: 'type' as const, value: false, formula: `wrapOut and skin > 0 and not (${ALL_IN}) and not (${ALL_OUT})` },
+    len('wrapW', '감아 들인 두께', 0, { formula: 'if(wrapT > 0, wrapT, skin)' }),
+    ...(hasSill && !has('sillFin') ? [fin('sillFin', '창대 마감색')] : []),
+  ].map((p) => (names.has(p.name) ? { ...p, name: `${p.name} (${p.key})` } : p));
+  /** 창대나 바닥 위에서 시작하는 ㄷ자. b = 폭 × 높이의 아래로 내려가는 만큼 */
+  const jambs = (g: string, b: Expr): Pick<FamilyForm, 'plane' | 'outer'> => ({ plane: 'front', outer: { points: [[`-W/2 - ${g}`, b], ['-W/2', b], ['-W/2', 'H'], ['W/2', 'H'], ['W/2', b], [`W/2 + ${g}`, b], [`W/2 + ${g}`, `H + ${g}`], [`-W/2 - ${g}`, `H + ${g}`]] } });
+  const ringed = (g: string): Pick<FamilyForm, 'plane' | 'outer' | 'holes'> => ({ plane: 'front', outer: { rect: around(g, true) }, holes: [{ rect: ['-W/2', 0, 'W/2', 'H'] }] });
+  const plate = { from: 'frameOut', to: 'wallOut + lipOut', material: 'lineOutMat', finish: 'lineOutFin', part: 'exterior' } as const;
+  const plated = `lineOut and not wrapOn and not (${ALL_IN}) and gapOut > 0 and wallOut + lipOut > frameOut`;
+  const wrap = (name: string, shape: Pick<FamilyForm, 'plane' | 'outer' | 'holes'>, from: string, to: string, more = ''): Omit<FamilyForm, 'id'> => ({ name, ...shape, from, to, skin: true, part: 'exterior', when: `wrapOn${more} and ${to} > ${from}` });
+  const [near, core] = [`max(frameOut, ${zOut})`, 'min(wrapW, gapCore)'];
+  const [WRAP, IN_CORE] = ['외부마감 감아 들이기', '외부마감 감아 들이기 (구조 자리)'];
+  const forms: Omit<FamilyForm, 'id'>[] = win
+    ? [
+      { name: OUT_SIDE, ...ringed('gapOut'), ...plate, when: hasSill ? `not sill and ${plated}` : plated },
+      wrap(WRAP, ringed('wrapW'), near, BACK, hasSill ? ' and not sill' : ''),
+      wrap(IN_CORE, ringed(core), 'frameOut', zOut, `${hasSill ? ' and not sill' : ''} and gapCore > 0`),
+      ...(hasSill ? [
+        { name: `${OUT_SIDE} (양옆과 위)`, ...jambs('gapOut', 0), ...plate, when: `sill and ${plated}` },
+        wrap(`${WRAP} (양옆과 위)`, jambs('wrapW', '-gapOut'), near, BACK, ' and sill'),
+        wrap(`${IN_CORE} (양옆과 위)`, jambs(core, '-gapOut'), 'frameOut', zOut, ' and sill and gapCore > 0'),
+      ] : []),
+    ]
+    : [
+      { name: OUT_SIDE, ...jambs('gapOut', 0), ...plate, when: plated },
+      wrap(WRAP, jambs('wrapW', 0), near, BACK),
+      wrap(IN_CORE, jambs(core, 0), 'frameOut', zOut, ' and gapCore > 0'),
+    ];
+  // 창대: 판을 둘렀거나 감아 들였으면 창틀 밑으로, 아니면 예전처럼 창틀 앞에
+  const BELOW = 'gapOut > 0 and (lineOut or wrapOn)';
+  const sill: Omit<FamilyForm, 'id'> = {
+    ...OLD_SILL, finish: 'sillFin', from: 'frameOut',
+    outer: { rect: [`-W/2 - if(${BELOW} and not wrapOn, gapOut, 0)`, `if(${BELOW}, -gapOut, 0)`, `W/2 + if(${BELOW} and not wrapOn, gapOut, 0)`, `if(${BELOW}, 0, 20)`] },
+    when: `sill and not (lineOut and ${ALL_IN}) and wallOut + sillOut > frameOut`,
+  };
+  // 감아 들이면 겉 마감은 창틀에 바짝, 그 뒤의 레이어는 감아 들인 두께만큼 물러난다
+  const low = win ? (hasSill ? `if(sill, gapOut, wrapW)` : 'wrapW') : '';
+  const exterior: FamilyVoid = {
+    part: 'exterior',
+    rect: ['-W/2 - if(wrapOn, 0, gapOut)', win ? (hasSill ? '-if(wrapOn and not sill, 0, gapOut)' : '-if(wrapOn, 0, gapOut)') : 0, 'W/2 + if(wrapOn, 0, gapOut)', 'H + if(wrapOn, 0, gapOut)'],
+    deep: [
+      { rect: around('gapOut', win), from: zOut, to: 'min(frameOut, wallOut)', when: 'wrapOn' },
+      { rect: ['-W/2 - wrapW', win ? `-${low}` : 0, 'W/2 + wrapW', 'H + wrapW'], from: near, to: BACK, when: 'wrapOn' },
+    ],
+  };
+  return {
+    ...f,
+    params: [...f.params, ...params],
+    forms: f.forms.flatMap((x) => {
+      const id = x.id ? { id: x.id } : {};
+      if (x.name === OUT_SIDE) return forms.map((y, i) => ({ ...(i ? {} : id), ...y }));
+      return x.name === '외부 창대' ? [{ ...id, ...sill }] : [x];
+    }),
+    voids: f.voids!.map((v) => (v.part === 'exterior' ? exterior : v)),
   };
 }
 const glass = (name: string, rect: readonly [Expr, Expr, Expr, Expr]): Omit<FamilyForm, 'id'> => ({ name, plane: 'front', outer: { rect }, from: 'pos - glassT/2', to: 'pos + glassT/2', material: 'glassMat' });

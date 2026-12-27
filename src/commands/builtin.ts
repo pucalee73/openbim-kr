@@ -7,11 +7,11 @@ import { transformPoint, transformProfile, type HoleInput, type PlaneTransform }
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
-import { canExplode, isCeiling, isFloor, isLayered } from '../model/floor';
+import { canExplode, faceCount, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
 import { ModelQuery } from '../model/query';
 import { transformShape, withProfile } from '../model/floorShape';
 import { movedFloors, roomAt } from '../model/floorJoin';
-import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
+import { CEILING_HEIGHT, ceilingThickness, fixedLayers } from '../model/ceiling';
 import { newCeiling } from '../model/factory';
 import { loopToProfile } from '../model/profile';
 import { movedWalls } from '../model/wallJoin';
@@ -554,7 +554,7 @@ function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
   if (r.kind === 'floor') return { ...el, recipe: transformShape(r, transformProfile(r.profile, T), T) };
-  if (r.kind === 'ceiling') return { ...el, recipe: { kind: 'ceiling', profile: transformProfile(r.profile, T) } };
+  if (r.kind === 'ceiling') return { ...el, recipe: { kind: 'ceiling', profile: transformProfile(r.profile, T), ...(r.face ? { face: transformProfile(r.face, T) } : {}) } };
   if (r.kind === 'wall') {
     const { a, b, mid } = r.line;
     const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
@@ -1662,7 +1662,7 @@ export const floorSetSlope = defineCommand<{ elementId: GlobalId; slope: FloorSl
     if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
     const xy = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
     const s = args.slope;
-    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(s ? { slope: { a: xy(s.a), b: xy(s.b), za: roundInput(s.za), zb: roundInput(s.zb) } } : {}) } });
+    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(el.recipe.face ? { face: el.recipe.face } : {}), ...(s ? { slope: { a: xy(s.a), b: xy(s.b), za: roundInput(s.za), zb: roundInput(s.zb) } } : {}) } });
     return { elementId: el.id };
   },
 });
@@ -1685,8 +1685,37 @@ export const floorSetPoints = defineCommand<{ elementId: GlobalId; points: Floor
   run(args, { tx }) {
     const el = tx.get(args.elementId, 'element');
     if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
+    if (args.points.length && el.recipe.face) throw new CommandError('floor.facePoints', '노출 측면을 따로 그린 바닥에는 높이 점을 줄 수 없음');
     const points = args.points.map((p): FloorPoint => ({ at: [roundInput(p.at[0]), roundInput(p.at[1])], z: roundInput(p.z) }));
-    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(points.length ? { points } : {}), ...(args.folds?.length ? { folds: args.folds } : {}) } });
+    tx.put({ ...el, recipe: { kind: 'floor', profile: el.recipe.profile, ...(el.recipe.face ? { face: el.recipe.face } : {}), ...(points.length ? { points } : {}), ...(args.folds?.length ? { folds: args.folds } : {}) } });
+    return { elementId: el.id };
+  },
+});
+
+export const plateSetFace = defineCommand<{ elementId: GlobalId; profile?: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[]; off?: true }, { elementId: GlobalId }>({
+  name: 'plate.setFace',
+  termKey: 'command.plate.setFace',
+  description:
+    '노출 측면: 바닥의 맨 위 재료(천장은 맨 아래 재료)만의 경계를 따로 정한다. 슬라브 끝이 보이는 곳에서 마감재를 몇 cm 더 내밀고, 그 밑에 벽을 만들어 넣어 옆면을 가린다. profile을 빼면 지금 경계로 켠다. holes는 넣으면 바꾸고 빼면 바닥의 구멍을 따른다. off: true면 끄고 전체 경계로 돌아간다. 높이 점이 있는 바닥에는 쓸 수 없다.',
+  argsSchema: {
+    type: 'object',
+    properties: { elementId: globalId, profile, arcs, holes: { ...holes, minItems: 0 }, off: { const: true } },
+    required: ['elementId'],
+    dependentRequired: { arcs: ['profile'], holes: ['profile'] },
+    ...threePointsUnlessArcs,
+    additionalProperties: false,
+  },
+  run(args, { tx }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isPlate(el)) throw new CommandError('plate.notPlate', `바닥이나 천장이 아님: ${args.elementId}`);
+    const { face, ...recipe } = el.recipe;
+    if (args.off) {
+      tx.put({ ...el, recipe } as Element);
+      return { elementId: el.id };
+    }
+    if (isFloor(el) && el.recipe.points) throw new CommandError('floor.facePoints', '높이 점이 있는 바닥의 노출 측면은 따로 그릴 수 없음');
+    if (!faceCount(isFloor(el) ? tx.query().typeOf(el.id)?.layers ?? [] : fixedLayers(tx.query().typeOf(el.id)?.layers ?? []), !isFloor(el))) throw new CommandError('plate.noFace', '맨 위(천장은 맨 아래)에 마감 재료가 없음');
+    tx.put({ ...el, recipe: { ...recipe, face: args.profile ? editedProfile(face ?? el.recipe.profile, args) : (face ?? el.recipe.profile) } } as Element);
     return { elementId: el.id };
   },
 });
@@ -1830,7 +1859,7 @@ export const ceilingEdit = defineCommand<{ elementId: GlobalId; profile?: Point2
   },
   run(args, { tx }) {
     const el = ceilingOf(tx, args.elementId);
-    tx.put({ ...el, recipe: args.profile ? { kind: 'ceiling', profile: editedProfile(el.recipe.profile, args) } : el.recipe, params: args.height === undefined ? el.params : { ...el.params, baseOffset: roundInput(args.height) } });
+    tx.put({ ...el, recipe: args.profile ? { ...el.recipe, profile: editedProfile(el.recipe.profile, args) } : el.recipe, params: args.height === undefined ? el.params : { ...el.params, baseOffset: roundInput(args.height) } });
     return { elementId: el.id };
   },
 });
@@ -1962,6 +1991,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   floorSetType,
   floorSetSlope,
   floorSetPoints,
+  plateSetFace,
   floorTypeCreate,
   floorTypeEdit,
   floorTypeDelete,

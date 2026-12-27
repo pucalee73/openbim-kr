@@ -3,7 +3,7 @@
 // 벽에 닿지 않고 끝나는 가장자리에는 슬라브 밑면까지 막음판을 세운다. 형상은 저장하지 않는다.
 import { intersect, profileOf, regionArea, regionOf, subtract, unite, type Region } from '../geometry/clip';
 import { apart, boxOf, isLevel, level, range, type SlopePlane } from '../geometry/prism';
-import type { FloorTypePreset } from './floor';
+import { faceCount, type FloorTypePreset } from './floor';
 import type { GlobalId } from './globalId';
 import type { PartRole, Point2, Profile, WallLayer } from './types';
 import { AIR, isHollow } from './types';
@@ -66,6 +66,8 @@ export interface CeilingInput {
   readonly beside: readonly Region[];
   readonly over: readonly Underside[];
   readonly closeEdges: boolean;
+  /** 노출 측면: 맨 아래 재료만의 경계 */
+  readonly face?: Profile;
 }
 
 /** 천장의 솔리드들 (절대 높이) */
@@ -76,14 +78,21 @@ export function ceilingSolids(c: CeilingInput): CeilingSolid[] {
   const cut = near.length ? subtract([whole], near) : [whole];
   const same = Math.abs(regionArea([whole]) - regionArea(cut)) < 1;
   const profiles = same ? [c.profile] : cut.map(profileOf);
+  const faces = ((f) => {
+    if (!f) return profiles;
+    const r = regionOf(f);
+    const walls = c.walls.filter((w) => !apart(boxOf(r), boxOf(w), 5));
+    return walls.length ? subtract([r], walls).map(profileOf) : [f];
+  })(c.face);
+  const n = faceCount(fixedLayers(c.layers), true);
   const of = (l: WallLayer) => ({ part: l.part, material: c.material(l), ...(l.air ? { finish: AIR } : l.finish ? { finish: l.finish } : {}) });
   const out: CeilingSolid[] = [];
   let z = c.base;
   /** 밑에서부터 이어진 판의 윗면: 막음판은 그 위에 선다 */
   let top: number | null = null;
-  for (const l of [...fixedLayers(c.layers)].reverse()) {
+  for (const [i, l] of [...fixedLayers(c.layers)].reverse().entries()) {
     if (isHollow(l)) top ??= z;
-    if (!l.gap) for (const profile of profiles) out.push({ ...of(l), profile, z0: z, z1: z + l.thickness });
+    if (!l.gap) for (const profile of i < n ? faces : profiles) out.push({ ...of(l), profile, z0: z, z1: z + l.thickness });
     z += l.thickness;
   }
   top ??= z;

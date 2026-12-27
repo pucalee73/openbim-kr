@@ -12,7 +12,7 @@ import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
-import { DEFAULT_LEVEL_H, floorFrame, onFloor, SOFT_KEYS, MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import { DEFAULT_LEVEL_H, floorFrame, onFloor, SOFT_KEYS, MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, withReveal, canWrap, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import { MATERIAL_PRESETS, PRESET_COLORS, type MaterialPreset } from '../../model/wall';
 import { profileToLoop, tessellateLoop } from '../../model/profile';
@@ -783,16 +783,40 @@ export class FamilyEditor {
         const v = family.voids?.find((x) => x.part === part);
         const rect = [...(v?.rect ?? ['-W/2', 0, 'W/2', 'H'])] as Expr[];
         const at = (i: number) => this.expr(rect[i], `fe-void-${part}-${i}`, (e, el) => this.edit((a) => {
-          const cur = a.family.voids?.find((x) => x.part === part)?.rect ?? rect;
-          const next = { part, rect: cur.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };
+          const was = a.family.voids?.find((x) => x.part === part);
+          const cur = was?.rect ?? rect;
+          const next = { ...was, part, rect: cur.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };
           a.family.voids = VOID_PARTS.flatMap((p) => (p === part ? next : (a.family.voids?.find((x) => x.part === p) ?? [])));
         }, el));
         return [
           h('div', { class: 'fe-sub', text: t(`family.void.${part}`) }),
           h('div', { class: 'fe-pt' }, h('span', { text: ax }), at(0), at(2), h('span')),
           h('div', { class: 'fe-pt' }, h('span', { text: ay }), at(1), at(3), h('span')),
+          ...(v?.deep ?? []).flatMap((d, k) => {
+            const put = (change: (d: any) => void, el: HTMLElement) => this.edit((a) => {
+              a.family.voids = (a.family.voids ?? []).map((x) => {
+                if (x.part !== part) return x;
+                const deep = structuredClone(x.deep ?? []) as any[];
+                change(deep[k]);
+                return { ...x, deep };
+              });
+            }, el);
+            const side = (i: number) => this.expr(d.rect[i], `fe-deep-${part}-${k}-${i}`, (e, el) => put((x) => (x.rect[i] = e), el));
+            const end = (key: 'from' | 'to') => this.expr(d[key], `fe-deep-${part}-${k}-${key}`, (e, el) => put((x) => (x[key] = e), el));
+            const [, , ad] = AXES.front.map((a) => this.axis(a)) as [string, string, string];
+            return [
+              h('div', { class: 'fe-sub', text: tf('family.void.deep', { name: t(`family.void.${part}`), n: k + 1 }) }),
+              h('div', { class: 'fe-pt' }, h('span', { text: ax }), side(0), side(2), h('span')),
+              h('div', { class: 'fe-pt' }, h('span', { text: ay }), side(1), side(3), h('span')),
+              h('div', { class: 'fe-pt' }, h('span', { text: ad }), end('from'), end('to'), h('span')),
+              h('div', { class: 'fe-line' }, h('label', { text: t('family.when') }), h('div', {}, this.text(d.when ?? '', `fe-deep-${part}-${k}-when`, (s, el) => put((x) => (s.trim() ? (x.when = s) : delete x.when), el), { class: 'fx', placeholder: t('family.when.always') }))),
+            ];
+          }),
         ];
       }),
+      ...(canWrap(family) ? [h('div', { class: 'help' }, rich(t('family.help.canWrap'))), h('div', { class: 'fe-btns' }, this.button(t('family.voids.wrap'), 'fe-voids-wrap', () => {
+        this.edit((a) => (a.family = withReveal(a.family)));
+      }))] : []),
       h('div', { class: 'help' }, rich(t('family.help.voids'))),
     ];
   }
@@ -806,7 +830,7 @@ export class FamilyEditor {
     return [
       line(t('props.name'), this.text(f.name, 'fe-f-name', (v, el) => set((x) => (x.name = v), el))),
       ...(f.path ? [] : [line(t('family.form.plane'), this.select(PLANES.map((p) => [p, t(`family.plane.${p}`)] as const), f.plane, 'fe-f-plane', (p) => set((x) => (x.plane = p))))]),
-      line(t('param.material'), this.select([['', t('material.none')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.material ?? '', 'fe-f-material', (v) => set((x) => (x.material = v)))),
+      line(t('param.material'), this.select([['', t('material.none')] as const, ['@skin', t('family.form.skin')] as const, ...mats.map((m) => [m.key, m.name] as const)], f.skin ? '@skin' : (f.material ?? ''), 'fe-f-material', (v) => set((x) => (v === '@skin' ? ((x.skin = true), (x.material = x.finish = '')) : (delete x.skin, (x.material = v)))))),
       ...(fins.length ? [line(t('param.finish'), this.select([['', t('finish.none')] as const, ...fins.map((m) => [m.key, m.name] as const)], f.finish ?? '', 'fe-f-finish', (v) => set((x) => (x.finish = v))))] : []),
       line(t('param.part'), this.select(PART_ROLES.filter((p) => p !== 'none').map((p) => [p, t(`part.${p}`)] as const), (f.part ?? defaultPart(family.category)) as PartRole, 'fe-f-part', (v) => set((x) => (x.part = v)))),
       ...this.ringFields(f.outer, t('family.form.outer'), ax, ay, 'fe-o', (f, el) => set((x) => (x.outer = f(x.outer)), el)),

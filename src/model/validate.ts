@@ -218,11 +218,13 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
       if (el.ifcClass !== 'IfcSlab') err('recipe.class', `바닥 레시피는 IfcSlab에만: ${el.ifcClass}`, el.id);
       if (!q.typeOf(el.id)?.layers) err('floor.type', '바닥 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
+      if (el.recipe.face) checkOneProfile(el.recipe.face, el.id, err, '노출 측면: ');
       if (!issues.some((i) => i.severity === 'error')) checkShape(el as FloorElement, q, err);
     } else if (el.recipe?.kind === 'ceiling') {
       if (el.ifcClass !== 'IfcCovering') err('recipe.class', `천장 레시피는 IfcCovering에만: ${el.ifcClass}`, el.id);
       if (!q.typeOf(el.id)?.layers) err('ceiling.type', '천장 유형이 지정되지 않음', el.id);
       checkOneProfile(el.recipe.profile, el.id, err, '');
+      if (el.recipe.face) checkOneProfile(el.recipe.face, el.id, err, '노출 측면: ');
     } else if (el.recipe?.kind === 'family') {
       const free = el.recipe.free;
       const floor = isFloorFamily(el);

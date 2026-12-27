@@ -138,7 +138,7 @@ test('패밀리 편집기: 파라미터를 만들어 수식에 쓰고, 재료를
     return { w: type.values.W, forms: f.forms.map((x: any) => x.name), mat: q.get(type.values.frameMat, 'material').name, mats: q.materials().filter((m: any) => m.name === '목재').length };
   }, win);
   expect(await app(page, (o) => o.store.query().materials().find((m: any) => m.name === '유리').transparency)).toBe(50);
-  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '내부 측면 마감', '내부 측면 마감 (외부마감 자리)', '내부 측면 마감 (반대쪽)', '외부 측면 마감', '외부 측면 마감 (반대쪽)', '틈 채움 (구조)', '틈 채움 (내부마감)', '틈 채움 (외부마감)', '가로살'], mat: '목재', mats: 1 });
+  expect(got).toEqual({ w: 1800, forms: ['창틀', '유리', '외부 창대', '내부 측면 마감', '내부 측면 마감 (외부마감 자리)', '내부 측면 마감 (반대쪽)', '외부 측면 마감', '외부마감 감아 들이기', '외부마감 감아 들이기 (구조 자리)', '외부 측면 마감 (양옆과 위)', '외부마감 감아 들이기 (양옆과 위)', '외부마감 감아 들이기 (구조 자리) (양옆과 위)', '외부 측면 마감 (반대쪽)', '틈 채움 (구조)', '틈 채움 (내부마감)', '틈 채움 (외부마감)', '가로살'], mat: '목재', mats: 1 });
   await page.waitForTimeout(1500);
   await page.screenshot({ path: 'test-results/family-project.png' });
 

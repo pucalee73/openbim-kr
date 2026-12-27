@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 23;
+export const MODEL_VERSION = 24;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -163,11 +163,15 @@ export interface FloorRecipe {
   readonly points?: readonly FloorPoint[];
   /** 접는 선: 높이 점 번호 두 개씩 */
   readonly folds?: readonly (readonly [number, number])[];
+  /** 노출 측면: 맨 위 재료만의 경계. 높이 점과 함께 쓰지 않는다 (결정사항 2026-12-28 (3)) */
+  readonly face?: Profile;
 }
 /** 천장 (IfcCovering CEILING): 경계선만 저장한다. 밑면 = 레벨 + 천장고(baseOffset), 레이어는 위로 쌓인다 */
 export interface CeilingRecipe {
   readonly kind: 'ceiling';
   readonly profile: Profile;
+  /** 노출 측면: 맨 아래 재료만의 경계 */
+  readonly face?: Profile;
 }
 /** 두 점과 그 자리의 높이 (평평할 때의 윗면에서 mm) */
 export interface FloorSlope {
@@ -341,6 +345,8 @@ export interface FamilyForm {
   /** 이 식이 참일 때만 만든다 */
   readonly when?: string;
   readonly repeat?: FamilyRepeat;
+  /** 재료와 마감색을 벽의 겉 마감(바깥쪽 첫 레이어)에서 가져온다. material·finish는 쓰지 않는다 */
+  readonly skin?: true;
   /**
    * 있으면 밀어내지 않고 이 점들을 따라 민다 [가로, 앞뒤, 높이] (손잡이). plane·from·to는 쓰지 않는다.
    * 단면은 늘 똑바로 선다: 가로 = 나아가는 쪽의 오른쪽, 세로 = 위, 원점 = 경로
@@ -352,6 +358,14 @@ export interface FamilyForm {
 export interface FamilyVoid {
   readonly part: 'structure' | 'interior' | 'exterior';
   readonly rect: readonly [Expr, Expr, Expr, Expr];
+  /** 깊이(안팎)에 따라 더 크게 뚫는 자리. from → to는 두께 방향의 범위, when이 참일 때만 */
+  readonly deep?: readonly FamilyDeepVoid[];
+}
+export interface FamilyDeepVoid {
+  readonly rect: readonly [Expr, Expr, Expr, Expr];
+  readonly from: Expr;
+  readonly to: Expr;
+  readonly when?: string;
 }
 
 /** 평면 기호의 선 (x, y). mid가 있으면 그 점을 지나는 호. 문 열리는 표시 */

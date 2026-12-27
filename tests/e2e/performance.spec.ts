@@ -1,8 +1,24 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 // 큰 모델의 속도 (결정사항 2026-12-23 (10)). 상한은 넉넉하다: 개수의 제곱으로 느려지는 실수를 잡는 용도
 const COUNT = 3000;
 const LIMIT = { load: 5000, edit: 1000, planEdit: 1000, modelEdges: 1000 }; // ms
+/** 느린 기계에서 도는 만큼 상한을 늘린다: 정해진 계산에 걸린 시간 ÷ 보통 기계의 시간 (CI 기계가 5배 느린 날이 있었다) */
+const NORMAL = 15; // ms
+const slowness = async (page: Page) => {
+  const ms = await page.evaluate(() => {
+    const once = () => {
+      const s = performance.now();
+      const m = new Map<string, number[]>();
+      for (let i = 0; i < 100_000; i++) m.set(`k${i % 5000}`, [i, Math.sqrt(i), Math.sin(i)]);
+      [...m.values()].sort((a, b) => a[2]! - b[2]!);
+      return performance.now() - s;
+    };
+    return [once(), once(), once(), once(), once()].sort((a, b) => a - b)[2]!;
+  });
+  console.log('기준 계산', Math.round(ms));
+  return Math.max(1, ms / NORMAL);
+};
 const CALLS = { '3d': 60, plan: 100 }; // 한 화면의 그리기 명령 수 (묶어 그리기: 결정사항 2026-12-24 (6))
 
 test(`상자 ${COUNT}개: 띄우기·편집·모서리 모으기 시간과 그리기 명령 수`, async ({ page }) => {
@@ -51,7 +67,8 @@ test(`상자 ${COUNT}개: 띄우기·편집·모서리 모으기 시간과 그�
   }, COUNT);
   console.log('속도', JSON.stringify(r));
   expect(r.elements).toBe(COUNT);
-  for (const key of ['load', 'edit', 'planEdit', 'modelEdges'] as const) expect(r[key], key).toBeLessThan(LIMIT[key]);
+  const slow = await slowness(page);
+  for (const key of ['load', 'edit', 'planEdit', 'modelEdges'] as const) expect(r[key], key).toBeLessThan(LIMIT[key] * slow);
   for (const key of ['3d', 'plan'] as const) expect(r.calls[key]!, `${key} 그리기 명령`).toBeLessThan(CALLS[key]);
 });
 
@@ -86,6 +103,7 @@ test('창과 문이 많은 층: 벽을 옮기고 필터를 바꾸는 시간', as
   });
   console.log('속도', JSON.stringify(r));
   // 선 숨기기가 모든 면을 훑던 때는 벽 하나를 옮기는 데 3,500 ms였다
-  expect(r.move).toBeLessThan(2000);
-  expect(r.filter).toBeLessThan(2500);
+  const slow = await slowness(page);
+  expect(r.move).toBeLessThan(2000 * slow);
+  expect(r.filter).toBeLessThan(2500 * slow);
 });

@@ -3,7 +3,7 @@
 import cdt2d from 'cdt2d';
 import { regionOf, unite, type Region } from '../geometry/clip';
 import { level, zAt, type SlopePlane } from '../geometry/prism';
-import { arcInfo, arcPoints, profileHoleLoops, profileToLoop, transformPoint, xy, type Loop, type LoopVertex, type PlaneTransform } from './profile';
+import { arcInfo, arcPoints, profileHoleLoops, profileToLoop, transformPoint, transformProfile, xy, type Loop, type LoopVertex, type PlaneTransform } from './profile';
 import type { FloorPoint, FloorRecipe, FloorSlope, Point2, Profile } from './types';
 import { roundInput } from './units';
 
@@ -213,6 +213,7 @@ export function transformShape(r: FloorRecipe, profile: Profile, T: PlaneTransfo
   return {
     ...r,
     profile,
+    ...(r.face ? { face: transformProfile(r.face, T) } : {}),
     ...(r.slope ? { slope: { ...r.slope, a: at(r.slope.a), b: at(r.slope.b) } } : {}),
     ...(r.points ? { points: r.points.map((p) => ({ ...p, at: at(p.at) })) } : {}),
   };

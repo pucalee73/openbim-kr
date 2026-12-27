@@ -46,6 +46,9 @@ it.each([['floor', false], ['floor-slope', true], ['explode', false], ['explode-
   const ceiling = store.query().all('type').find((x) => x.ifcClass === 'IfcCoveringType')!.id;
   run('ceiling.createInRoom', { levelId: l1, typeId: ceiling, at: [2000, 2500] });
   run('ceiling.create', { levelId: l1, typeId: ceiling, height: 2200, profiles: [{ profile: [[1000, 1000], [3000, 1000], [3000, 3000], [1000, 3000]] }] });
+  // 노출 측면: 뚫린 곳으로 마루를 30 내밀고, 천장은 석고보드를 20 내민다
+  if (!shape) run('plate.setFace', { elementId: f2, ...base, holes: [{ profile: [[5030, 530], [5970, 530], [5970, 2970], [5030, 2970]] }] });
+  run('plate.setFace', { elementId: store.query().all('element').filter((x) => x.recipe.kind === 'ceiling').at(-1)!.id, profile: [[980, 980], [3020, 980], [3020, 3020], [980, 3020]] });
   const explode = file.startsWith('explode');
   if (explode) run('elements.explode', { ids: store.query().all('element').filter((x) => x.id !== f1 && x.recipe.kind !== 'ceiling').map((x) => x.id) });
   const doc = store.doc;

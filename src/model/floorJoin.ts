@@ -15,7 +15,7 @@ import { floorFacets, heightRange, isShaped, mapPoints, SAME } from './floorShap
 import { relation, type IdSource } from './factory';
 import { Families, cutOf } from './family';
 import { ceilingSolids, ceilingThickness, lowestOver, type Underside } from './ceiling';
-import { isCeiling, isFloor, isPlate } from './floor';
+import { faceCount, isCeiling, isFloor, isPlate } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, checkProfile, loopToProfile, normalizeProfile, profileArea, profileHoleLoops, profileToLoop, type Loop, type LoopVertex } from './profile';
@@ -62,6 +62,8 @@ interface Floor {
   readonly slab: readonly [number, number] | null;
   /** 경사나 높이 점이 있으면 */
   readonly facets: readonly FloorFacet[] | null;
+  /** 노출 측면: 맨 위 재료만의 도형과 높이 (없으면 null) */
+  readonly face: { readonly region: Region; readonly lo: SlopePlane } | null;
   /** 가장 높은 윗면, 가장 낮은 아랫면 (평평하면 top·bottom) */
   readonly max: number;
   readonly min: number;
@@ -96,21 +98,24 @@ function floorInfo(id: GlobalId, q: ModelQuery, registry: ParameterRegistry): Fl
   const after = list.findIndex((l) => l.afterWalls) + 1; // 없으면 0 = 마감 윗면
   const stand = top - depth[after]!;
   const of = (l: WallLayer) => ({ part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.air ? { finish: AIR } : l.finish ? { finish: l.finish } : {}) });
+  const own = el.recipe.face;
+  const n = own ? faceCount(list) : 0;
   if (!isShaped(el.recipe)) {
-    const layers = list.flatMap((l, i): Solid[] => (l.gap ? [] : [{ ...of(l), profile, z0: top - depth[i + 1]!, z1: top - depth[i]! }]));
-    return { profile, region, layers, top, bottom, stand, slab, facets: null, max: top, min: bottom };
+    const layers = list.flatMap((l, i): Solid[] => (l.gap ? [] : [{ ...of(l), profile: i < n ? own! : profile, z0: top - depth[i + 1]!, z1: top - depth[i]! }]));
+    return { profile, region, layers, top, bottom, stand, slab, facets: null, face: n ? { region: regionOf(own!), lo: level(top - depth[n]!) } : null, max: top, min: bottom };
   }
   // 두께가 변하는 레이어가 있으면 그 윗면까지만 기울고 아래는 평평하다
   const shapes = floorFacets(el.recipe);
   const k = list.findIndex((l) => l.variable);
   const edge = (h: SlopePlane, i: number): SlopePlane => (k >= 0 && i > k ? level(top - depth[i]!) : raised(h, top - depth[i]!));
   const layers = list.flatMap((l, i): Solid[] =>
-    l.gap ? [] : shapes.map((f) => ({ ...of(l), profile: shapes.length > 1 ? profileOf(f.region) : profile, ...flat(f.region, { lo: edge(f.h, i + 1), hi: edge(f.h, i) }) })),
+    l.gap ? [] : i < n && shapes[0] ? [{ ...of(l), profile: own!, ...flat(regionOf(own!), { lo: edge(shapes[0].h, i + 1), hi: edge(shapes[0].h, i) }) }] : shapes.map((f) => ({ ...of(l), profile: shapes.length > 1 ? profileOf(f.region) : profile, ...flat(f.region, { lo: edge(f.h, i + 1), hi: edge(f.h, i) }) })),
   );
   const [low, high] = heightRange(shapes);
   return {
     profile, region, layers, top, bottom, stand, slab,
     facets: shapes.map((f) => ({ region: f.region, top: edge(f.h, 0), bottom: edge(f.h, list.length), stand: edge(f.h, after), slab: slab && [edge(f.h, s1 + 1), edge(f.h, s0)] })),
+    face: n && shapes[0] ? { region: regionOf(own!), lo: edge(shapes[0].h, n) } : null,
     max: top + high,
     min: k >= 0 ? bottom : bottom + low,
   };
@@ -244,6 +249,7 @@ export class FloorJoins {
     // 바닥 속까지 내려간 건식벽: 문턱 아래도 비워 바닥 마감이 지나간다
     const under = (z: number) => (z <= base + TOUCH && this.dry(id) ? -1e6 : z);
     for (const c of cuts) list = list.flatMap((x) => carve(x, [cutOf(c, x.part).region], under(cutOf(c, x.part).z0), cutOf(c, x.part).z1));
+    for (const d of cuts.flatMap((c) => c.deep)) list = list.flatMap((x) => (x.part === d.part ? carve(x, [d.region], under(d.z0), d.z1) : [x]));
     return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
   }
 
@@ -265,6 +271,8 @@ export class FloorJoins {
     const top = base + Math.max(...raw.solids.map((x) => x.z1));
     let low = base;
     for (const f of floors) {
+      // 벽이 노출 측면으로 내민 재료에만 걸쳐 있으면 바닥 위에 선 것이 아니다
+      if (f.face && !raw.solids.some((s) => regionArea(intersect([regionOf(s.profile)], [f.region])) > 1)) continue;
       const to = dry ? f.stand : f.slab ? f.slab[1] : f.bottom;
       if (base > f.max + TOUCH || base < (f.facets ? f.min : dry ? to - TOL : to + TOL)) continue;
       low = Math.min(low, f.facets ? f.min : to);
@@ -304,6 +312,13 @@ export class FloorJoins {
         const range = hard && f.slab ? ([f.slab[0], top > f.top + TOUCH ? f.slab[1] : f.top] as const) : hard ? null : ([f.bottom, dry && top > f.top + TOUCH ? f.stand : f.top] as const);
         return range ? carve(s, [f.region], ...range) : [s];
       });
+    }
+    // 노출 측면으로 내민 재료 밑에 세운 벽은 그 밑에서 멈춘다. 바닥보다 높이 올라가는 벽은 바닥 재료가 멈춘다
+    for (const f of floors) {
+      if (!f.face || top > f.max + TOUCH) continue;
+      const out = subtract([f.face.region], [f.region]);
+      const { lo } = f.face;
+      if (regionArea(out) > 1) list = list.flatMap((s) => (dry || s.part !== 'structure' ? carvePrisms(s, out.map((region): Prism => ({ region, lo, hi: level(f.max + 1e6) }))) : [s]));
     }
     const solids = merged(list).map((s): WallSolid => lifted(s, -base));
     return solids.length ? { solids, seams: raw.seams.map((s) => (s.z0 < TOL ? { ...s, z0: low - base } : s)) } : raw;
@@ -397,7 +412,7 @@ export class FloorJoins {
         return z0 < top - TOL && z1 > base + TOL && !apart(box, boxOf(r), 5) ? [r] : [];
       });
       const closeEdges = this.registry.valueOf(el.params, 'closeEdges') === true;
-      const list = ceilingSolids({ profile: el.recipe.profile, layers, base, walls, beside, closeEdges, over: closeEdges ? this.undersides(id) : [], material: (l) => l.material ?? this.q.defaultMaterial(l.part) });
+      const list = ceilingSolids({ profile: el.recipe.profile, layers, base, walls, beside, closeEdges, over: closeEdges ? this.undersides(id) : [], material: (l) => l.material ?? this.q.defaultMaterial(l.part), ...(el.recipe.face ? { face: el.recipe.face } : {}) });
       s = { solids: merged(list).map((x) => lifted(x, -base)), seams: [] };
     }
     this.shapes.set(id, s);
@@ -432,8 +447,11 @@ export class FloorJoins {
     if (!f) return 0;
     const net = Math.abs(profileArea(f.profile));
     const all = Math.abs(profileArea({ outer: f.profile.outer, ...(f.profile.arcs ? { arcs: f.profile.arcs } : {}) }));
-    if (!f.facets) return all * (f.top - f.bottom);
-    return f.facets.reduce((n, c) => n + prismVolume({ region: c.region, lo: c.bottom, hi: c.top }), 0) + (all - net) * (f.top - f.bottom);
+    const own = (this.q.get(id, 'element') as { recipe: FloorRecipe }).recipe.face;
+    const n = own ? faceCount(typeLayers(this.q.typeOf(id))) : 0;
+    const more = n ? (Math.abs(profileArea({ outer: own!.outer, ...(own!.arcs ? { arcs: own!.arcs } : {}) })) - all) * wallWidth(typeLayers(this.q.typeOf(id)).slice(0, n)) : 0;
+    if (!f.facets) return all * (f.top - f.bottom) + more;
+    return f.facets.reduce((n, c) => n + prismVolume({ region: c.region, lo: c.bottom, hi: c.top }), 0) + (all - net) * (f.top - f.bottom) + more;
   }
 
   /** 조각들 (절대 높이, 재료와 마감색마다. 열쇠 = surfaceKey). 필터에 보이는 구분만 */
@@ -589,15 +607,20 @@ export function movedFloors(before: ModelQuery, after: ModelQuery, registry: Par
       });
     });
     if (!faces.some((f) => Math.hypot(...f.move) > 1e-6)) continue;
-    const p = el.recipe.profile;
-    const rings = [profileToLoop(p), ...profileHoleLoops(p)].map((l) => movedRing(l, faces));
-    if (rings.every((r) => !r)) continue;
-    const loops = [profileToLoop(p), ...profileHoleLoops(p)].map((l, i) => loopToProfile(rings[i]?.loop ?? l));
-    const input = (r: Profile) => ({ profile: r.outer, ...(r.arcs ? { arcs: r.arcs } : {}) });
-    const next = normalizeProfile(loops[0]!.outer, loops[0]!.arcs, loops.slice(1).map(input));
-    if (checkProfile(next).length) continue; // 모양이 깨지면 그대로 둔다
-    if (isCeiling(el)) out.set(el.id, { kind: 'ceiling', profile: next });
-    else out.set(el.id, mapPoints(el.recipe, next, (at) => rings.reduce<Point2 | null>((r, x) => r ?? x?.move(at) ?? null, null) ?? at));
+    const moved = (p: Profile) => {
+      const rings = [profileToLoop(p), ...profileHoleLoops(p)].map((l) => movedRing(l, faces));
+      if (rings.every((r) => !r)) return null;
+      const loops = [profileToLoop(p), ...profileHoleLoops(p)].map((l, i) => loopToProfile(rings[i]?.loop ?? l));
+      const input = (r: Profile) => ({ profile: r.outer, ...(r.arcs ? { arcs: r.arcs } : {}) });
+      const next = normalizeProfile(loops[0]!.outer, loops[0]!.arcs, loops.slice(1).map(input));
+      return checkProfile(next).length ? null : { next, rings }; // 모양이 깨지면 그대로 둔다
+    };
+    const own = moved(el.recipe.profile);
+    if (!own) continue;
+    const { next, rings } = own;
+    const face = el.recipe.face && { face: moved(el.recipe.face)?.next ?? el.recipe.face };
+    if (isCeiling(el)) out.set(el.id, { kind: 'ceiling', profile: next, ...face });
+    else out.set(el.id, mapPoints({ ...el.recipe, ...face }, next, (at) => rings.reduce<Point2 | null>((r, x) => r ?? x?.move(at) ?? null, null) ?? at));
   }
   return out;
 }
@@ -713,11 +736,13 @@ export function syncFloorJoins(tx: Transaction, registry: ParameterRegistry, new
     const ceiling = isCeiling(el) && q.levelOf(el.id) ? ((z) => ({ region: regionOf(el.recipe.profile), min: z, max: z + ceilingThickness(typeLayers(q.typeOf(el.id))) }))(q.baseZ(el, registry)) : null;
     const f = ceiling ?? floorInfo(el.id, q, registry);
     if (!f) continue;
-    const box = boxOf(f.region);
+    // 노출 측면으로 내민 재료에 걸친 벽도 만난 것이다
+    const own = isPlate(el) && el.recipe.face ? regionOf(el.recipe.face) : null;
+    const regions = own ? [f.region, own] : [f.region];
     for (const w of walls) {
       if (!touched.has(el.id) && !touched.has(w.id)) continue;
       // 천장은 벽의 마감면에 닿기만 해도 만난 것이다
-      const meets = ceiling ? w.z1 > f.min + TOL && w.z0 < f.max - TOL && !apart(box, w.box, 2) && near(f.region, w.region) : w.z1 > f.min - TOUCH && w.z0 < f.max + TOUCH && !apart(box, w.box) && regionArea(intersect([w.region], [f.region])) > 1;
+      const meets = ceiling ? w.z1 > f.min + TOL && w.z0 < f.max - TOL && regions.some((r) => !apart(boxOf(r), w.box, 2) && near(r, w.region)) : w.z1 > f.min - TOUCH && w.z0 < f.max + TOUCH && regions.some((r) => !apart(boxOf(r), w.box) && regionArea(intersect([w.region], [r])) > 1);
       const old = have.get(`${el.id}|${w.id}`);
       if (meets && !old) tx.add(relation('joins', el.id, w.id, newId));
       else if (!meets && old) tx.remove(old);

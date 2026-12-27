@@ -22,6 +22,7 @@ export interface RibbonGroup {
 }
 
 export const RIBBON: readonly RibbonGroup[] = [
+  { mode: 'idle', caption: 'ribbon.group.select', buttons: [{ id: 'select', label: 'ribbon.select', title: 'ribbon.select.title', icon: I.modify }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.file',
@@ -136,6 +137,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     ],
   },
   // 모델 인플레이스 편집 모드
+  { mode: 'inPlace', caption: 'ribbon.group.select', buttons: [{ id: 'ip-select', label: 'ribbon.select', title: 'ribbon.select.title', icon: I.modify }] },
   {
     mode: 'inPlace',
     caption: 'ribbon.group.inPlaceForms',

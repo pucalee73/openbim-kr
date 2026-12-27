@@ -5,7 +5,7 @@ import { t, tf } from '../i18n';
 import { newWallType, relation, type IdSource, type LayeredTypeClass } from './factory';
 import { CLASS_OF, Families, onFloor, type FamilySolid, type FamilyElement, type NestedShape, type WallOpening } from './family';
 import { namesIn } from './expr';
-import { isFloor } from './floor';
+import { faceCount, isFloor } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import type { ModelQuery } from './query';
@@ -119,7 +119,10 @@ function planOf(el: Element, q: ModelQuery, registry: ParameterRegistry): Plan |
     const { baseOffset, ...params } = el.params;
     const z = Math.round((Number(baseOffset ?? 0) - from) * 100) / 100;
     // 두께가 변하는 층보다 아래는 평평하다
-    const recipe = vary >= 0 && g[0] > vary ? { kind: 'floor' as const, profile: el.recipe.profile } : el.recipe;
+    const flatRecipe = vary >= 0 && g[0] > vary ? { kind: 'floor' as const, profile: el.recipe.profile } : el.recipe;
+    // 노출 측면은 맨 위 재료가 든 조각에만
+    const { face, ...rest } = flatRecipe;
+    const recipe = face && g[0] < faceCount(layers) ? { ...rest, face } : rest;
     return { ...el, recipe, params: z ? { ...params, baseOffset: z } : params };
   };
   return { el, level: level.id, ifcClass: type.ifcClass, main, pieces: groups.map((g, i) => ({ piece: place(g, i), layers: layers.slice(...g) })) };
@@ -263,7 +266,8 @@ function holeType(tx: Transaction, family: Family, type: ElementType, newId: IdS
     }
   };
   for (const k of ['W', 'H']) visit(family.params.find((p) => p.key === k)?.formula);
-  for (const v of family.voids ?? []) v.rect.forEach(visit);
+  for (const v of family.voids ?? []) for (const x of [v, ...(v.deep ?? [])]) x.rect.forEach(visit);
+  for (const d of (family.voids ?? []).flatMap((v) => v.deep ?? [])) [d.from, d.to, d.when].forEach(visit);
   const params = family.params.filter((p) => need.has(p.key));
   const values = Object.fromEntries(Object.entries(type.values ?? {}).filter(([k]) => params.some((p) => p.key === k)));
   // 기본값은 유형의 값이 가리므로 견주지 않는다

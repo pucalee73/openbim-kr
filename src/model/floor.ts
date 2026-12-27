@@ -1,5 +1,5 @@
 // 바닥 (IfcSlab, 결정사항 2026-12-26): 경계선 + 유형의 레이어(위 → 아래). 윗면 = 레벨 + 기준 간격띄우기. 형상은 저장하지 않는다.
-import type { CeilingRecipe, Element, FloorRecipe, WallLayer } from './types';
+import { isHollow, type CeilingRecipe, type Element, type FloorRecipe, type WallLayer } from './types';
 import { isWall, type MaterialPreset } from './wall';
 
 export type FloorElement = Element & { readonly recipe: FloorRecipe };
@@ -12,6 +12,15 @@ export const isPlate = (el: Element | undefined): el is FloorElement | CeilingEl
 export const isLayered = (el: Element | undefined): boolean => isWall(el) || isPlate(el);
 /** 익스플로드할 수 있는 요소 */
 export const canExplode = (el: Element | undefined): boolean => isWall(el) || isFloor(el) || (el?.recipe.kind === 'family' && el.ifcClass !== 'IfcOpeningElement');
+
+/** 노출 측면을 따로 그리는 맨 위(천장은 맨 아래) 재료의 레이어 수: 재료와 마감색이 같은 이웃 레이어는 함께 */
+export function faceCount(layers: readonly WallLayer[], ceiling = false): number {
+  const list = ceiling ? [...layers].reverse() : layers;
+  const first = list[0];
+  if (!first || isHollow(first) || first.part === 'structure') return 0;
+  const n = list.findIndex((l) => isHollow(l) || l.material !== first.material || l.finish !== first.finish || l.part !== first.part);
+  return n < 0 ? list.length : n;
+}
 
 export interface FloorTypePreset {
   readonly name: string;
