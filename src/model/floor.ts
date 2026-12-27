@@ -25,7 +25,7 @@ export const FLOOR_PRESETS: readonly FloorTypePreset[] = [
     layers: [
       { material: '지정마루', thickness: 10, part: 'interior' },
       { material: '시멘트몰탈(온수난방)', thickness: 50, part: 'interior' },
-      { material: '경량기포', thickness: 60, part: 'interior' },
+      { material: '경량기포', thickness: 60, part: 'interior', afterWalls: true },
       slab,
     ],
   },

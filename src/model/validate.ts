@@ -335,6 +335,9 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
   if (type.ifcClass === 'IfcCoveringType') {
     if (vary.length && (!ls[0]!.variable || vary.length > 1 || !ls[0]!.gap)) err('ceilingType.plenum', '플레넘은 맨 위에 하나만, 비운 레이어로', type.id);
   } else if (vary.length && (type.ifcClass !== 'IfcSlabType' || vary.length > 1 || isHollow(vary[0]!))) err('floorType.variable', '두께가 변하는 레이어는 바닥 유형에 하나만, 속이 찬 것으로', type.id);
+  const after = ls.findIndex((l) => l.afterWalls);
+  if (after >= 0 && (type.ifcClass !== 'IfcSlabType' || ls.filter((l) => l.afterWalls).length > 1 || ls.slice(0, after + 1).some((l) => l.part === 'structure')))
+    err('floorType.afterWalls', '건식벽 뒤에 까는 레이어의 표시는 바닥 유형에서 구조보다 위의 레이어 하나에만', type.id);
   if (ls.every(isHollow)) err('wallType.allGap', '공기나 빈 자리만으로는 만들 수 없음', type.id);
 }
 

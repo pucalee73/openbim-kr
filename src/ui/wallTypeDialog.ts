@@ -37,10 +37,11 @@ interface Draft {
   fill: 'solid' | 'air' | 'gap';
   /** 바닥: 경사를 이 레이어의 두께로. 천장: 플레넘 (맨 위, 비움) */
   variable: boolean;
+  afterWalls: boolean;
 }
 
 export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void {
-  const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, finish: l.finish ?? null, thickness: l.thickness, part: l.part, fill: l.gap ? 'gap' : l.air ? 'air' : 'solid', variable: !!l.variable }));
+  const rows: Draft[] = host.type.layers!.map((l) => ({ material: l.material ?? null, finish: l.finish ?? null, thickness: l.thickness, part: l.part, fill: l.gap ? 'gap' : l.air ? 'air' : 'solid', variable: !!l.variable, afterWalls: !!l.afterWalls }));
   const pre = host.ceiling ? 'ceilingType' : host.floor ? 'floorType' : 'wallType';
   const width = () => wallWidth(rows.filter((r) => !(host.ceiling && r.variable)));
   let asNew = false;
@@ -67,7 +68,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     return null;
   };
   /** 플레넘은 하나만 */
-  const addPlenum = () => (rows.unshift({ material: null, finish: null, thickness: 300, part: 'interior', fill: 'gap', variable: true }), draw());
+  const addPlenum = () => (rows.unshift({ material: null, finish: null, thickness: 300, part: 'interior', fill: 'gap', variable: true, afterWalls: false }), draw());
   const status = () => {
     const bad = problem();
     info.textContent = bad ?? tf(asNew ? 'wallType.infoNew' : `${pre}.info`, { w: fmtS(width()), n: host.used });
@@ -79,8 +80,11 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     return b;
   };
   const draw = () => {
+    // 순서나 구분을 바꿔 구조 아래로 간 표시는 지운다
+    const core = rows.findIndex((r) => r.part === 'structure');
+    if (core >= 0) for (const r of rows.slice(core)) r.afterWalls = false;
     list.replaceChildren(
-      h('div', { class: 'wt-row head' }, ...(host.floor ? (['part', 'material', 'finish', 'thickness', 'fill', 'variable'] as const) : (['part', 'material', 'finish', 'thickness', 'fill'] as const)).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
+      h('div', { class: 'wt-row head' }, ...(host.floor ? (['part', 'material', 'finish', 'thickness', 'fill', 'variable', 'afterWalls'] as const) : (['part', 'material', 'finish', 'thickness', 'fill'] as const)).map((k) => h('span', { text: t(`wallType.col.${k}`) }))),
       h('div', { class: 'wt-side', text: t(`${pre}.outside`) }),
       ...rows.map((r, i) => {
         const q = host.query();
@@ -100,8 +104,11 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
         const vr = h('input', { type: 'checkbox', title: t('floorType.variable.title'), 'data-testid': `wt-variable-${i}`, disabled: r.fill !== 'solid' });
         vr.checked = r.variable;
         vr.addEventListener('change', () => (rows.forEach((x) => (x.variable = x === r && vr.checked)), draw())); // 하나만
+        const aw = h('input', { type: 'checkbox', title: t('floorType.afterWalls.title'), 'data-testid': `wt-after-${i}`, disabled: rows.slice(0, i + 1).some((x) => x.part === 'structure') });
+        aw.checked = r.afterWalls;
+        aw.addEventListener('change', () => (rows.forEach((x) => (x.afterWalls = x === r && aw.checked)), draw())); // 하나만
         const swap = (k: number) => () => void ([rows[i], rows[k]] = [rows[k]!, rows[i]!]);
-        return h('div', { class: 'wt-row' }, pt, mt, fn, th, gp, ...(host.floor ? [vr] : []),
+        return h('div', { class: 'wt-row' }, pt, mt, fn, th, gp, ...(host.floor ? [vr, aw] : []),
           ibtn('↑', t(`${pre}.up`), `wt-up-${i}`, swap(i - 1), i === 0 || (!!host.ceiling && rows[i - 1]!.variable)),
           ibtn('↓', t(`${pre}.down`), `wt-down-${i}`, swap(i + 1), i === rows.length - 1),
           ibtn('×', t('wallType.removeLayer'), `wt-remove-${i}`, () => rows.splice(i, 1), rows.length === 1));
@@ -116,7 +123,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     b.addEventListener('click', run);
     return b;
   };
-  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ material: null, finish: null, thickness: 10, part: rows.at(-1)?.part ?? 'interior', fill: 'solid', variable: false }), draw()));
+  const add = pbtn(t('wallType.addLayer'), 'wt-add', () => (rows.push({ material: null, finish: null, thickness: 10, part: rows.at(-1)?.part ?? 'interior', fill: 'solid', variable: false, afterWalls: false }), draw()));
   const plenum = pbtn(t('ceiling.plenum.add'), 'wt-plenum-add', addPlenum);
   const mats = pbtn(t('wallType.materials'), 'wt-materials', () => {
     covered = true;
@@ -141,7 +148,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   del.title = host.used ? tf(`${pre}.inUse`, { n: host.used }) : '';
   const ok = pbtn(t('wallType.ok'), 'wt-ok', () => {
     if (problem()) return;
-    const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), ...(r.finish ? { finish: r.finish } : {}), thickness: r.thickness, part: r.part, ...(r.fill === 'solid' ? {} : { [r.fill]: true }), ...(r.variable ? { variable: true } : {}) }));
+    const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), ...(r.finish ? { finish: r.finish } : {}), thickness: r.thickness, part: r.part, ...(r.fill === 'solid' ? {} : { [r.fill]: true }), ...(r.variable ? { variable: true } : {}), ...(r.afterWalls ? { afterWalls: true } : {}) }));
     if (host.save(name.value.trim(), layers, asNew)) close();
   }, 'pbtn primary');
   name.addEventListener('input', status);

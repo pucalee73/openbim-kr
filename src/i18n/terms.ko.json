@@ -132,6 +132,8 @@
   "msg.floorFold": { "label": "접는 선이 바닥 밖으로 나가거나 다른 접는 선과 엇갈립니다. 엇갈리는 자리에는 점을 먼저 찍어 주세요" },
   "msg.floorThin": { "label": "낮은 곳에서 두께가 변하는 층이 남지 않습니다. 높이를 줄이거나 층을 두껍게 해 주세요" },
   "wallType.col.variable": { "label": "두께 변함" },
+  "wallType.col.afterWalls": { "label": "건식벽 뒤" },
+  "floorType.afterWalls.title": { "label": "이 층부터 위는 건식벽을 세운 뒤에 깝니다. 건식벽은 이 층 밑(슬라브나 무근 위)에 섭니다. 몰탈 없이 칠하거나 바르는 마감뿐이면 끄세요" },
   "floorType.variable.title": { "label": "바닥에 경사를 주면 이 층의 두께로 받습니다. 아래 층은 평평하게 남습니다" },
   "ribbon.wall": { "label": "벽" },
   "ribbon.wall.title": { "label": "벽 그리기 (WA): 구조와 마감을 한 번에" },

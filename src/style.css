@@ -320,8 +320,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .wall-grip.off { border-radius: 2px; background: #fff; border-color: #1f6fd1; }
 
 /* 바닥: 경사 화살표와 높이 점 */
-.dlg .box.wt.floor .wt-row { grid-template-columns: 108px 1fr 128px 84px 66px 60px 24px 24px 24px; }
-.dlg .box.wt.floor { width: min(820px, 94vw); }
+.dlg .box.wt.floor .wt-row { grid-template-columns: 108px 1fr 128px 84px 66px 60px 60px 24px 24px 24px; }
+.dlg .box.wt.floor { width: min(884px, 94vw); }
 .floor-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .floor-lines path { fill: none; stroke: #1f6fd1; stroke-width: 2; }
 .floor-lines .slope-arrow { stroke-width: 2.5; }

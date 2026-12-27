@@ -43,7 +43,7 @@ export function layerGroups(layers: readonly WallLayer[]): (readonly [number, nu
 function typeFor(tx: Transaction, layers: readonly WallLayer[], ifcClass: ElementType['ifcClass'], newId: IdSource): GlobalId {
   const q = tx.query();
   const types = q.all('type').filter((x) => x.ifcClass === ifcClass);
-  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.finish ?? null, l.thickness, l.part, !!l.gap, !!l.air, !!l.variable]));
+  const key = (ls: readonly WallLayer[]) => JSON.stringify(ls.map((l) => [l.material ?? null, l.finish ?? null, l.thickness, l.part, !!l.gap, !!l.air, !!l.variable, !!l.afterWalls]));
   const hit = types.find((x) => x.layers && key(x.layers) === key(layers));
   if (hit) return hit.id;
   const label = (l: WallLayer) => {

@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 22 },
+    "version": { "const": 23 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -686,7 +686,8 @@
               "part": { "$ref": "#/$defs/partRole" },
               "gap": { "const": true },
               "air": { "const": true },
-              "variable": { "const": true, "description": "바닥 유형: 경사를 이 레이어의 두께로 받는다. 천장 유형: 플레넘(위 슬라브 밑면까지)" }
+              "variable": { "const": true, "description": "바닥 유형: 경사를 이 레이어의 두께로 받는다. 천장 유형: 플레넘(위 슬라브 밑면까지)" },
+              "afterWalls": { "const": true, "description": "바닥 유형: 이 레이어부터 위는 건식벽을 세운 뒤에 깐다. 건식벽은 이 레이어 밑에 선다" }
             }
           }
         },

@@ -138,7 +138,7 @@ export function newWallType(input: { name: string; layers: readonly WallLayer[] 
 }
 
 export const normalizeLayers = (layers: readonly WallLayer[]): WallLayer[] =>
-  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), ...(l.finish && !isHollow(l) ? { finish: l.finish } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : l.air ? { air: true as const } : {}), ...(l.variable ? { variable: true as const } : {}) }));
+  layers.map((l) => ({ ...(l.material ? { material: l.material } : {}), ...(l.finish && !isHollow(l) ? { finish: l.finish } : {}), thickness: roundInput(l.thickness), part: l.part, ...(l.gap ? { gap: true as const } : l.air ? { air: true as const } : {}), ...(l.variable ? { variable: true as const } : {}), ...(l.afterWalls ? { afterWalls: true as const } : {}) }));
 
 export interface NewWallInput {
   levelId: GlobalId;

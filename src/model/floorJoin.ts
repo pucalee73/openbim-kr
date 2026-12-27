@@ -4,7 +4,9 @@
 // - 바닥 마감(기포·몰탈·마루)은 벽의 구조와 외부마감에서 멈춘다
 // - 벽의 내부마감은 바닥 전체 두께에서 비운다: 아래층 벽은 슬라브 밑까지, 위층 벽은 마감면 위부터
 // - 마감 두께 안에서 끝나는 벽(레벨까지 올린 아래층 벽)은 슬라브 밑에서 멈춘다
-// - 바닥이 기울면 벽도 조각조각 그 면을 따라 멈추고 내려온다 (마감과 칸막이는 마감면까지)
+// - 바닥이 기울면 벽도 조각조각 그 면을 따라 멈추고 내려온다 (마감은 마감면까지)
+// - 건식벽(구조도 외부마감도 없는 벽)은 바닥 유형에서 afterWalls인 레이어(몰탈 등) 밑, 곧 슬라브나 무근 위에 서고
+//   그 위의 바닥 레이어는 건식벽에서 멈춘다. 그런 레이어가 없으면 마감면 위에 선다 (결정사항 2026-12-28)
 // - 익스플로드해 위아래로 맞붙은 바닥 조각들은 벽이 볼 때 한 바닥이다
 // - 바닥 마감면에 세운 벽의 구조는 슬라브 윗면까지 내려온다 → 콘크리트끼리 붙는다
 import { intersect, profileOf, regionArea, regionOf, subtract, unite, type Region } from '../geometry/clip';
@@ -45,6 +47,7 @@ interface FloorFacet {
   readonly region: Region;
   readonly top: SlopePlane;
   readonly bottom: SlopePlane;
+  readonly stand: SlopePlane;
   readonly slab: readonly [SlopePlane, SlopePlane] | null;
 }
 interface Floor {
@@ -53,6 +56,8 @@ interface Floor {
   readonly layers: readonly Solid[];
   readonly top: number;
   readonly bottom: number;
+  /** 건식벽이 서는 면 */
+  readonly stand: number;
   /** 슬라브의 아래·위. 구조가 없으면 null */
   readonly slab: readonly [number, number] | null;
   /** 경사나 높이 점이 있으면 */
@@ -88,10 +93,12 @@ function floorInfo(id: GlobalId, q: ModelQuery, registry: ParameterRegistry): Fl
   const bottom = top - depth.at(-1)!;
   const [s0, s1] = [list.findIndex((l) => l.part === 'structure'), list.map((l) => l.part).lastIndexOf('structure')];
   const slab = s0 < 0 ? null : ([top - depth[s1 + 1]!, top - depth[s0]!] as const);
+  const after = list.findIndex((l) => l.afterWalls) + 1; // 없으면 0 = 마감 윗면
+  const stand = top - depth[after]!;
   const of = (l: WallLayer) => ({ part: l.part, material: l.material ?? q.defaultMaterial(l.part), ...(l.air ? { finish: AIR } : l.finish ? { finish: l.finish } : {}) });
   if (!isShaped(el.recipe)) {
     const layers = list.flatMap((l, i): Solid[] => (l.gap ? [] : [{ ...of(l), profile, z0: top - depth[i + 1]!, z1: top - depth[i]! }]));
-    return { profile, region, layers, top, bottom, slab, facets: null, max: top, min: bottom };
+    return { profile, region, layers, top, bottom, stand, slab, facets: null, max: top, min: bottom };
   }
   // 두께가 변하는 레이어가 있으면 그 윗면까지만 기울고 아래는 평평하다
   const shapes = floorFacets(el.recipe);
@@ -102,8 +109,8 @@ function floorInfo(id: GlobalId, q: ModelQuery, registry: ParameterRegistry): Fl
   );
   const [low, high] = heightRange(shapes);
   return {
-    profile, region, layers, top, bottom, slab,
-    facets: shapes.map((f) => ({ region: f.region, top: edge(f.h, 0), bottom: edge(f.h, list.length), slab: slab && [edge(f.h, s1 + 1), edge(f.h, s0)] })),
+    profile, region, layers, top, bottom, stand, slab,
+    facets: shapes.map((f) => ({ region: f.region, top: edge(f.h, 0), bottom: edge(f.h, list.length), stand: edge(f.h, after), slab: slab && [edge(f.h, s1 + 1), edge(f.h, s0)] })),
     max: top + high,
     min: k >= 0 ? bottom : bottom + low,
   };
@@ -203,11 +210,13 @@ export class FloorJoins {
     const last = list.at(-1)!;
     const slab = list.find((f) => f.slab)?.slab ?? null;
     const shaped = list.find((f) => f.facets);
-    const facet = (f: Floor, i: number): Omit<FloorFacet, 'region'> => f.facets?.[i] ?? { top: level(f.top), bottom: level(f.bottom), slab: f.slab && [level(f.slab[0]), level(f.slab[1])] };
+    // 가장 아래에서 afterWalls인 조각이 정한다. 없으면 맨 위 조각의 윗면
+    const low = [...list].reverse().find((f) => f.stand < f.top - TOL) ?? first;
+    const facet = (f: Floor, i: number): Omit<FloorFacet, 'region'> => f.facets?.[i] ?? { top: level(f.top), bottom: level(f.bottom), stand: level(f.stand), slab: f.slab && [level(f.slab[0]), level(f.slab[1])] };
     return {
-      ...first, bottom: last.bottom, slab,
+      ...first, bottom: last.bottom, stand: low.stand, slab,
       layers: list.flatMap((f) => f.layers),
-      facets: shaped ? shaped.facets!.map((c, i) => ({ region: c.region, top: facet(first, i).top, bottom: facet(last, i).bottom, slab: list.map((f) => facet(f, i).slab).find((s) => s) ?? null })) : null,
+      facets: shaped ? shaped.facets!.map((c, i) => ({ region: c.region, top: facet(first, i).top, bottom: facet(last, i).bottom, stand: facet(low, i).stand, slab: list.map((f) => facet(f, i).slab).find((s) => s) ?? null })) : null,
       max: Math.max(...list.map((f) => f.max)),
       min: Math.min(...list.map((f) => f.min)),
     };
@@ -232,8 +241,17 @@ export class FloorJoins {
     if (!s || !cuts.length) return s;
     const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
     let list: Solid[] = s.solids.map((x) => lifted(x, base));
-    for (const c of cuts) list = list.flatMap((x) => carve(x, [cutOf(c, x.part).region], cutOf(c, x.part).z0, cutOf(c, x.part).z1));
+    // 바닥 속까지 내려간 건식벽: 문턱 아래도 비워 바닥 마감이 지나간다
+    const under = (z: number) => (z <= base + TOUCH && this.dry(id) ? -1e6 : z);
+    for (const c of cuts) list = list.flatMap((x) => carve(x, [cutOf(c, x.part).region], under(cutOf(c, x.part).z0), cutOf(c, x.part).z1));
     return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
+  }
+
+  /** 건식벽인가: 구조와 외부마감이 없고, 익스플로드한 구조 벽의 마감 조각도 아닌 벽 */
+  private dry(id: GlobalId): boolean {
+    const own = (x: GlobalId) => typeLayers(this.q.typeOf(x));
+    const layers = own(id);
+    return layers.length > 0 && !layers.some((l) => l.part === 'structure' || l.part === 'exterior') && !WallJoins.of(this.q, this.registry).mates(id).some((m) => own(m.id).some((l) => l.part === 'structure'));
   }
 
   private wallOnFloors(id: GlobalId): WallShape | null {
@@ -242,12 +260,13 @@ export class FloorJoins {
     if (!raw || !floors.length) return raw;
     const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
     let list: Solid[] = raw.solids.map((s) => ({ ...s, z0: s.z0 + base, z1: s.z1 + base }));
-    // 바닥 마감 위에 선 구조를 슬라브까지 내린다
+    const dry = this.dry(id);
+    // 바닥 마감 위에 선 구조를 슬라브까지, 건식벽을 서는 면까지 내린다
     const top = base + Math.max(...raw.solids.map((x) => x.z1));
     let low = base;
     for (const f of floors) {
-      const to = f.slab ? f.slab[1] : f.bottom;
-      if (base > f.max + TOUCH || base < (f.facets ? f.min : to + TOL)) continue;
+      const to = dry ? f.stand : f.slab ? f.slab[1] : f.bottom;
+      if (base > f.max + TOUCH || base < (f.facets ? f.min : dry ? to - TOL : to + TOL)) continue;
       low = Math.min(low, f.facets ? f.min : to);
       if (f.facets) {
         // 구조는 기운 슬라브 윗면에, 마감과 칸막이는 기운 마감면에 닿게
@@ -257,7 +276,7 @@ export class FloorJoins {
             const own = asPrism(s);
             const on = intersect([own.region], [c.region]);
             if (regionArea(on) < 1) return [s];
-            const lo = s.part === 'structure' ? (c.slab?.[1] ?? c.bottom) : c.top;
+            const lo = dry ? c.stand : s.part === 'structure' ? (c.slab?.[1] ?? c.bottom) : c.top;
             return [...subtract([own.region], [c.region]).map((region) => asSolid(s, { ...own, region })), ...between(on, [lo], [own.hi]).map((p) => asSolid(s, p))];
           });
         }
@@ -265,7 +284,7 @@ export class FloorJoins {
       }
       if (base - to < TOL) continue;
       list = list.flatMap((s) => {
-        if (s.part !== 'structure' || Math.abs(s.z0 - base) > TOL) return [s];
+        if ((!dry && s.part !== 'structure') || Math.abs(s.z0 - base) > TOL) return [s];
         const own = regionOf(s.profile);
         const on = intersect([own], [f.region]);
         const a = regionArea(on);
@@ -280,9 +299,9 @@ export class FloorJoins {
         const hard = s.part === 'structure' || s.part === 'exterior';
         if (f.facets) {
           const ends = top <= f.max + TOUCH;
-          return carvePrisms(s, f.facets.flatMap((c): Prism[] => (hard ? (c.slab ? [{ region: c.region, lo: c.slab[0], hi: ends ? level(top + f.max + 1e6) : c.slab[1] }] : []) : [{ region: c.region, lo: c.bottom, hi: ends ? level(top + f.max + 1e6) : c.top }])));
+          return carvePrisms(s, f.facets.flatMap((c): Prism[] => (hard ? (c.slab ? [{ region: c.region, lo: c.slab[0], hi: ends ? level(top + f.max + 1e6) : c.slab[1] }] : []) : [{ region: c.region, lo: c.bottom, hi: ends ? level(top + f.max + 1e6) : dry ? c.stand : c.top }])));
         }
-        const range = hard && f.slab ? ([f.slab[0], top > f.top + TOUCH ? f.slab[1] : f.top] as const) : hard ? null : ([f.bottom, f.top] as const);
+        const range = hard && f.slab ? ([f.slab[0], top > f.top + TOUCH ? f.slab[1] : f.top] as const) : hard ? null : ([f.bottom, dry && top > f.top + TOUCH ? f.stand : f.top] as const);
         return range ? carve(s, [f.region], ...range) : [s];
       });
     }
@@ -300,7 +319,7 @@ export class FloorJoins {
         const el = this.q.get(w, 'element');
         if (!isWall(el)) return [];
         const base = this.q.baseZ(el, this.registry);
-        return (this.wall(w)?.solids ?? []).filter((x) => x.part === 'structure' || x.part === 'exterior').map((x) => lifted(x, base));
+        return (this.wall(w)?.solids ?? []).filter((x) => this.dry(w) || x.part === 'structure' || x.part === 'exterior').map((x) => lifted(x, base));
       });
       const solids = f.layers.flatMap((l) => {
         let list: Solid[] = [l];
