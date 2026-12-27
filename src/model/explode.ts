@@ -263,7 +263,8 @@ function holeType(tx: Transaction, family: Family, type: ElementType, newId: IdS
     }
   };
   for (const k of ['W', 'H']) visit(family.params.find((p) => p.key === k)?.formula);
-  for (const v of family.voids ?? []) v.rect.forEach(visit);
+  for (const v of family.voids ?? []) for (const x of [v, ...(v.deep ?? [])]) x.rect.forEach(visit);
+  for (const d of (family.voids ?? []).flatMap((v) => v.deep ?? [])) [d.from, d.to, d.when].forEach(visit);
   const params = family.params.filter((p) => need.has(p.key));
   const values = Object.fromEntries(Object.entries(type.values ?? {}).filter(([k]) => params.some((p) => p.key === k)));
   // 기본값은 유형의 값이 가리므로 견주지 않는다

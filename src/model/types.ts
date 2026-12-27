@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 23;
+export const MODEL_VERSION = 24;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -341,6 +341,8 @@ export interface FamilyForm {
   /** 이 식이 참일 때만 만든다 */
   readonly when?: string;
   readonly repeat?: FamilyRepeat;
+  /** 재료와 마감색을 벽의 겉 마감(바깥쪽 첫 레이어)에서 가져온다. material·finish는 쓰지 않는다 */
+  readonly skin?: true;
   /**
    * 있으면 밀어내지 않고 이 점들을 따라 민다 [가로, 앞뒤, 높이] (손잡이). plane·from·to는 쓰지 않는다.
    * 단면은 늘 똑바로 선다: 가로 = 나아가는 쪽의 오른쪽, 세로 = 위, 원점 = 경로
@@ -352,6 +354,14 @@ export interface FamilyForm {
 export interface FamilyVoid {
   readonly part: 'structure' | 'interior' | 'exterior';
   readonly rect: readonly [Expr, Expr, Expr, Expr];
+  /** 깊이(안팎)에 따라 더 크게 뚫는 자리. from → to는 두께 방향의 범위, when이 참일 때만 */
+  readonly deep?: readonly FamilyDeepVoid[];
+}
+export interface FamilyDeepVoid {
+  readonly rect: readonly [Expr, Expr, Expr, Expr];
+  readonly from: Expr;
+  readonly to: Expr;
+  readonly when?: string;
 }
 
 /** 평면 기호의 선 (x, y). mid가 있으면 그 점을 지나는 호. 문 열리는 표시 */

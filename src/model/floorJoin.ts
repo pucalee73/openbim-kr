@@ -244,6 +244,7 @@ export class FloorJoins {
     // 바닥 속까지 내려간 건식벽: 문턱 아래도 비워 바닥 마감이 지나간다
     const under = (z: number) => (z <= base + TOUCH && this.dry(id) ? -1e6 : z);
     for (const c of cuts) list = list.flatMap((x) => carve(x, [cutOf(c, x.part).region], under(cutOf(c, x.part).z0), cutOf(c, x.part).z1));
+    for (const d of cuts.flatMap((c) => c.deep)) list = list.flatMap((x) => (x.part === d.part ? carve(x, [d.region], under(d.z0), d.z1) : [x]));
     return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
   }
 
