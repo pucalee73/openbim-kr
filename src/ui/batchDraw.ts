@@ -8,6 +8,8 @@ export const COLOR = 0xd6d6d6;
 const COLOR_SELECTED = 0xa9c8f5;
 export const EDGE_COLOR = 0x1e2328;
 const EDGE_SELECTED = 0x1f6fd1;
+/** 뷰에서 숨긴 것을 표시할 때의 선 */
+export const EDGE_HIDDEN = 0xc2287f;
 
 /** 묶음 하나에 담는 양. 크면 그리기 명령이 줄고, 작으면 요소 하나를 고칠 때 다시 만드는 양이 준다 */
 const MAX_ITEMS = 200;
@@ -214,7 +216,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
       }
     }
     v += it.verts;
-    const line = it.selected ? EDGE_SELECTED : EDGE_COLOR;
+    const line = it.selected ? EDGE_SELECTED : it.mesh.userData.marked ? EDGE_HIDDEN : EDGE_COLOR;
     const ep = edgeOf(it);
     if (ep) {
       copyUp(epos, e, ep.array, ep.count, z);

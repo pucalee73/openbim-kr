@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { create } from 'openskp';
 import { planDxf } from '../fixtures/planDxf';
 
-// 요소 숨기기(HH)·분리(HI)·다시 보이기(HR), 링크 파일과 도면층의 표시 필터
+// 요소 숨기기(HH)·분리(HI)·다시 보이기(HR), 뷰에서 숨기기(EH·RH·EU), 링크 파일과 도면층의 표시 필터
 
 const app = <T>(page: Page, f: (o: any, a: any) => T, a?: any): Promise<T> => page.evaluate(([src, a]) => new Function('o', 'a', `return (${src})(o, a)`)((window as any).__openbim, a), [f.toString(), a] as const) as Promise<T>;
 const press = async (page: Page, keys: string) => { for (const k of keys) await page.keyboard.press(k); };
@@ -38,12 +38,12 @@ test('고른 것을 숨기고, 그것만 남기고, 다시 보인다. 뷰마다 
   await press(page, 'hh');
   expect(await shown(page)).toBe(2);
   expect(await app(page, (o) => o.app.selection.length)).toBe(0);
-  await expect(page.getByTestId('view-unhide')).toContainText('1개');
+  await expect(page.getByTestId('view-unhide')).toHaveText('1');
   await page.screenshot({ path: 'test-results/hide.png' });
   // 다른 뷰는 그대로
   await page.getByTestId('browser-view-레벨 1').click();
   expect(await shown(page)).toBe(3);
-  await expect(page.getByTestId('view-unhide')).toBeHidden();
+  await expect(page.getByTestId('view-unhide')).toBeDisabled();
   await page.getByTestId('browser-view-3D 뷰').click();
   expect(await shown(page)).toBe(2);
   // 분리: 숨긴 것에 더해 나머지도 숨는다. 고른 것은 골라진 채로
@@ -60,7 +60,7 @@ test('고른 것을 숨기고, 그것만 남기고, 다시 보인다. 뷰마다 
   await page.getByTestId('part-all').click();
   await press(page, 'hr');
   expect(await shown(page)).toBe(4);
-  await expect(page.getByTestId('view-unhide')).toBeHidden();
+  await expect(page.getByTestId('view-unhide')).toBeDisabled();
 });
 
 test('링크한 도면: 파일과 도면층에 구분을 주면 표시 필터로 켜고 끈다', async ({ page }) => {
@@ -128,4 +128,62 @@ test('창을 익스플로드하면 창호도에서 빠질 수 있다고 알린�
   await pick(page, [wall]);
   await press(page, 'xp');
   await expect(page.getByTestId('toast')).not.toContainText('인식되지');
+});
+
+test('뷰에서 숨기기: 저장되고, 실행 취소되고, 표시해서 골라 다시 보인다', async ({ page }) => {
+  const [a, b, c] = await boxes(page) as [string, string, string];
+  await page.getByTestId('browser-view-레벨 1').click();
+  const hidden = () => app(page, (o) => [...(o.app.activeView().hidden ?? [])]);
+  await expect(page.getByTestId('view-hide-in-view')).toBeDisabled();
+  await expect(page.getByTestId('view-reveal')).toBeDisabled();
+  await pick(page, [a]);
+  await page.getByTestId('view-hide-in-view').click();
+  expect([await shown(page), await hidden()]).toEqual([2, [a]]);
+  await page.keyboard.press('Control+z');
+  expect([await shown(page), await hidden()]).toEqual([3, []]);
+  await page.keyboard.press('Control+y');
+  expect(await shown(page)).toBe(2);
+  await page.getByTestId('browser-view-3D 뷰').click(); // 다른 뷰는 그대로
+  expect(await shown(page)).toBe(3);
+  await page.getByTestId('browser-view-레벨 1').click();
+  // 임시로 분리한 상태를 그대로 저장
+  await pick(page, [b]);
+  await press(page, 'hi');
+  await page.getByTestId('view-keep').click();
+  expect((await hidden()).sort()).toEqual([a, c].sort());
+  await expect(page.getByTestId('view-unhide')).toBeDisabled();
+  await expect(page.getByTestId('view-reveal')).toHaveText('2');
+  // 숨긴 것 표시 → 눌러서 고르고 → 다시 보이기
+  await press(page, 'rh');
+  expect(await shown(page)).toBe(3);
+  await press(page, 'zf');
+  await page.screenshot({ path: 'test-results/reveal.png' });
+  const at = await app(page, (o) => { const v = o.viewport; const r = v.canvas.getBoundingClientRect(); const s = v.toScreen(500, 500, 1000); return [s.x + r.left, s.y + r.top] as [number, number]; });
+  await page.mouse.click(...at);
+  expect(await app(page, (o) => o.app.selection)).toEqual([a]);
+  await page.getByTestId('view-unhide-in-view').click();
+  expect(await hidden()).toEqual([c]);
+  await page.getByTestId('view-reveal').click();
+  expect(await shown(page)).toBe(2);
+  // 숨긴 요소를 지워도 탈이 없다
+  await app(page, (o, c) => o.executor.execute({ command: 'elements.delete', args: { ids: [c] } }), c);
+  await expect(page.getByTestId('view-reveal')).toBeDisabled();
+  expect(await app(page, (o) => o.store.issues.filter((i: any) => i.severity === 'error').length)).toBe(0);
+});
+
+test('단축키마다 단추가 있다. 막대는 좁은 화면에서도 한 줄이고 잘리지 않는다', async ({ page }) => {
+  const missing = await app(page, (o) => {
+    const titles = [...document.querySelectorAll('[title]')].map((x) => x.getAttribute('title')!);
+    return Object.keys(o.app.keyCommands).filter((k) => !titles.some((s) => new RegExp(`\\b${k}\\b`).test(s)));
+  });
+  expect(missing.filter((k) => k !== 'PN' && k !== 'UP')).toEqual([]); // 고정과 해제는 링크의 속성창에 있다
+  await page.getByTestId('part-structure').click();
+  for (const width of [1280, 1600]) {
+    await page.setViewportSize({ width, height: 720 });
+    const r = await page.evaluate(() => { const b = document.querySelector('.view-bar')!; return { h: b.getBoundingClientRect().height, over: b.scrollWidth - b.clientWidth, room: b.getBoundingClientRect().right - b.lastElementChild!.getBoundingClientRect().right }; });
+    expect(r.h).toBeLessThan(34);
+    expect(r.over).toBeLessThanOrEqual(0);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.screenshot({ path: 'test-results/view-bar.png' });
 });

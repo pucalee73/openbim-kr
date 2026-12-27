@@ -99,6 +99,7 @@
         "viewType": { "enum": ["plan", "3d", "section", "elevation"] },
         "showParts": { "$ref": "#/$defs/showParts" },
         "dimOthers": { "const": true },
+        "hidden": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/globalId" } },
         "colored": { "type": "boolean", "description": "재료의 색으로 그리기. 없으면 3D 뷰만 색" }
       },
       "allOf": [

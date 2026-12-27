@@ -1147,6 +1147,21 @@ export interface ViewEditArgs {
   dimOthers?: boolean;
   /** 재료의 색으로 그리기 */
   colored?: boolean;
+  /** 이 뷰에서 숨길 요소와 링크 */
+  hide?: GlobalId[];
+  /** 이 뷰에서 다시 보일 것 */
+  unhide?: GlobalId[];
+}
+
+/** 이 뷰에서 숨긴 것 바꾸기. 지운 요소의 id는 이때 함께 턴다 */
+function withHidden(tx: Transaction, v: View, args: Pick<ViewEditArgs, 'hide' | 'unhide'>): View {
+  if (!args.hide && !args.unhide) return v;
+  const real = (id: GlobalId) => !!tx.get(id, 'element') || !!tx.get(id, 'underlay');
+  const missing = args.hide?.find((id) => !real(id));
+  if (missing) throw new CommandError('element.notFound', `없는 요소나 링크: ${missing}`);
+  const { hidden, ...rest } = v;
+  const next = [...new Set([...(hidden ?? []), ...(args.hide ?? [])])].filter((id) => real(id) && !args.unhide?.includes(id));
+  return { ...rest, ...(next.length ? { hidden: next } : {}) } as View;
 }
 
 /** 구성 필터 바꾸기. 모두 보이면 필터가 없는 것 */
@@ -1163,11 +1178,13 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
       viewId: globalId,
+      hide: ids,
+      unhide: ids,
       name: nonBlank,
       cutHeight: { type: 'number' },
       viewDepth: { type: 'number' },
@@ -1187,7 +1204,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const v: View = { ...withFilter(old, args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
+    const v: View = { ...withHidden(tx, withFilter(old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부

@@ -79,8 +79,6 @@ test('창호·가구·사이트·안투라지: 창은 저절로 창호이고, �
   }
   await page.getByTestId('part-structure').click();
   expect(await visible(page)).toBe(1); // 벽의 구조만. 창틀은 빠진다
-  // 막대가 화면을 벗어나지 않는다
-  expect(await page.evaluate(() => { const b = document.querySelector('.part-bar')!.getBoundingClientRect(); return innerWidth - b.right; })).toBeGreaterThan(20);
 });
 
 test('속성창에서 구성을 정하고(여러 개도), 필터로 구조만 보기 → 저장은 뷰마다', async ({ page }) => {

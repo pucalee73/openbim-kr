@@ -8,6 +8,7 @@ import type { PartRole, Underlay, View } from '../../model/types';
 import { placeMatrix } from '../../underlay/place';
 import type { UnderlayGeometry } from '../../underlay/types';
 import type { Viewport } from '../viewport';
+import { EDGE_HIDDEN } from '../batchDraw';
 import type { UnderlayFiles } from './files';
 
 export type UnderlayStatus = 'loading' | 'ready' | 'missing' | 'failed';
@@ -62,7 +63,9 @@ export class UnderlayView {
   private readonly canvas = document.createElement('canvas');
   private view: View | undefined;
   private clip: THREE.Plane[] | null = null;
-  /** 이 뷰에서 임시로 숨긴 링크 */
+  /** 숨긴 것을 표시하는 동안 다른 색으로 그릴 링크 */
+  private marked: ReadonlySet<GlobalId> = new Set();
+  /** 이 뷰에서 숨긴 링크 */
   private temp: ReadonlySet<GlobalId> = new Set();
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
@@ -88,9 +91,10 @@ export class UnderlayView {
   }
 
   /** 문서·뷰에 맞춘다. 바뀐 것만 새로 만든다 */
-  sync(view: View | undefined, clip: THREE.Plane[] | null, hidden: ReadonlySet<GlobalId> = new Set()): void {
+  sync(view: View | undefined, clip: THREE.Plane[] | null, hidden: ReadonlySet<GlobalId> = new Set(), marked: ReadonlySet<GlobalId> = new Set()): void {
     this.view = view;
     this.temp = hidden;
+    this.marked = marked;
     this.clip = clip;
     const q = this.store.query();
     const list = q.underlays();
@@ -264,7 +268,7 @@ export class UnderlayView {
     }
     const v = this.view;
     const shows = (p: PartRole | undefined) => !p || !v?.showParts || v.showParts.includes(p);
-    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}|${u.part ?? ''}|${JSON.stringify(u.layerParts ?? {})}|${v?.showParts?.join() ?? ''}|${v?.dimOthers ? 1 : 0}`;
+    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}|${u.part ?? ''}|${JSON.stringify(u.layerParts ?? {})}|${v?.showParts?.join() ?? ''}|${v?.dimOthers ? 1 : 0}|${this.marked.has(u.id) ? 1 : 0}`;
     if (it.look !== look) {
       it.look = look;
       const off = new Set(u.hiddenLayers);
@@ -289,9 +293,10 @@ export class UnderlayView {
       const idx = new Uint32Array(n * per);
       let k = 0;
       for (let i = 0; i < n; i++) {
+        const mark = faint && this.marked.has(it.u.id);
         const pale = faint && !!it.faint[layer(i)];
         if (!it.on[layer(i)] && !pale) continue;
-        c.set(pale ? FAINT : it.u.colored ? tone(color(i)) : gray);
+        c.set(pale ? FAINT : mark ? EDGE_HIDDEN : it.u.colored ? tone(color(i)) : gray);
         for (let j = i * per; j < (i + 1) * per; j++) {
           idx[k++] = j;
           col.setXYZ(j, c.r, c.g, c.b);

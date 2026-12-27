@@ -83,7 +83,7 @@ import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions,
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
-import { PartBar } from './partBar';
+import { ViewBar } from './viewBar';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -96,7 +96,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', HH: 'hide', HI: 'isolate', HR: 'unhide', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -140,6 +140,8 @@ interface FormJob {
 }
 
 export class App {
+  /** 단축키 → 명령 (시험: 단추 없는 단축키가 없는지) */
+  readonly keyCommands: Readonly<Record<string, string>> = KEY_COMMANDS;
   readonly registry = createDefaultRegistry();
   readonly store: ModelStore;
   readonly executor: CommandExecutor;
@@ -182,7 +184,7 @@ export class App {
   private readonly dock: Dock;
   private readonly browser: ProjectBrowser;
   private vpHost!: HTMLElement;
-  private partBar!: PartBar;
+  private viewBar!: ViewBar;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -283,7 +285,20 @@ export class App {
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
     );
     this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
-    root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, status, this.ifcDialog.el);
+    this.viewBar = new ViewBar({
+      change: (c) => {
+        const v = this.activeView();
+        if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
+      },
+      hideTemp: () => this.hideSelected(false),
+      isolate: () => this.hideSelected(true),
+      endTemp: () => this.endTemp(),
+      keepTemp: () => this.keepTemp(),
+      hideInView: () => this.hideInView(),
+      reveal: () => this.toggleReveal(),
+      unhideInView: () => this.unhideInView(),
+    });
+    root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, this.viewBar.el, status, this.ifcDialog.el);
     const tools = new ToolHost(this);
     this.link = new ClaudeLink({ tools: tools.tools, call: (name, args) => tools.call(name, args), title: () => document.title, changed: (s, end) => this.linkChanged(s, end) });
     this.linkDialog = new LinkDialog(() => (this.link.state === 'off' ? this.link.start() : this.link.stop()));
@@ -297,10 +312,6 @@ export class App {
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
     new ViewCube(this.viewport, vpHost);
-    this.partBar = new PartBar(vpHost, (c) => {
-      const v = this.activeView();
-      if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
-    }, { hide: () => this.hideSelected(false), isolate: () => this.hideSelected(true), reset: () => this.unhideAll() });
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
@@ -3206,7 +3217,7 @@ export class App {
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
-    this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, this.hiddenHere());
+    this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, ...this.hiddenNow(v));
   }
 
   // ───────── 임시 숨기기와 분리 (레빗 HH · HI · HR) ─────────
@@ -3238,20 +3249,79 @@ export class App {
     this.toast(tf(isolate ? 'msg.isolated' : 'msg.hidden', { n: picked.length }));
   }
 
-  private unhideAll(): void {
+  private endTemp(): void {
     const off = this.hiddenHere();
     if (!off.size) return;
     off.clear();
     this.refresh();
   }
 
+  // ───────── 뷰에 저장되는 숨기기 (레빗 EH · EU · RH). 명령으로 바꾸고 실행 취소가 된다 ─────────
+  /** 숨긴 것을 표시하고 있는 뷰들 (파일에는 저장하지 않음) */
+  private readonly revealing = new Set<GlobalId>();
+  private get picked(): GlobalId[] {
+    return this.sketch || this.inPlace ? [] : this.underSel ? [this.underSel] : [...this.selection];
+  }
+
+  /** [숨길 것, 숨긴 것을 표시하는 중이라 다른 색으로 그릴 것] */
+  private hiddenNow(v: View | undefined): [Set<GlobalId>, Set<GlobalId>] {
+    const kept = v?.hidden ?? [];
+    return v && this.revealing.has(v.id) ? [new Set(this.hiddenHere()), new Set(kept)] : [new Set([...this.hiddenHere(), ...kept]), new Set()];
+  }
+
+  private hideInView(): void {
+    const v = this.activeView();
+    if (!v || this.sketch || this.inPlace) return;
+    const ids = this.picked;
+    if (!ids.length) return this.toast(t('msg.hide.select'));
+    this.endOp();
+    this.underSel = null;
+    this.setSelection([]);
+    if (this.run({ command: 'view.edit', args: { viewId: v.id, hide: ids } }).ok) this.toast(tf('msg.hiddenInView', { n: ids.length, view: v.name }));
+  }
+
+  /** 임시로 숨긴 상태 그대로를 뷰에 저장한다 */
+  private keepTemp(): void {
+    const v = this.activeView();
+    const off = this.hiddenHere();
+    if (!v || !off.size || this.sketch || this.inPlace) return;
+    const ids = [...off];
+    if (!this.run({ command: 'view.edit', args: { viewId: v.id, hide: ids } }).ok) return;
+    off.clear();
+    this.refresh();
+    this.toast(tf('msg.hiddenInView', { n: ids.length, view: v.name }));
+  }
+
+  private toggleReveal(): void {
+    const v = this.activeView();
+    if (!v) return;
+    if (this.revealing.has(v.id)) this.revealing.delete(v.id);
+    else if (v.hidden?.length) this.revealing.add(v.id);
+    else return this.toast(t('msg.reveal.none'));
+    this.refresh();
+  }
+
+  private unhideInView(): void {
+    const v = this.activeView();
+    const ids = this.picked.filter((id) => v?.hidden?.includes(id));
+    if (!v || !ids.length) return this.toast(t('msg.unhide.select'));
+    if (this.run({ command: 'view.edit', args: { viewId: v.id, unhide: ids } }).ok) this.toast(tf('msg.unhiddenInView', { n: ids.length }));
+  }
+
   /** 열린 뷰의 구성 필터: 가려진 요소는 고른 것에서 뺀다 */
   private applyPartFilter(v: View | undefined): void {
     const off = this.hiddenHere();
     for (const id of off) if (!this.store.doc.entities[id]) off.delete(id); // 그사이 지운 것
-    this.partBar.sync(v, { count: off.size, targets: !this.sketch && !this.inPlace && (this.selection.length > 0 || !!this.underSel) });
+    const kept = (v?.hidden ?? []).filter((id) => this.store.doc.entities[id]);
+    if (v && !kept.length) this.revealing.delete(v.id);
+    const revealing = !!v && this.revealing.has(v.id);
+    const { picked } = this;
+    this.viewBar.sync(v, { temp: off.size, kept: kept.length, revealing, targets: picked.length > 0, keptTargets: revealing && picked.some((id) => kept.includes(id)) });
     this.vpHost.classList.toggle('temp-hidden', off.size > 0);
-    this.modelView.setHidden(new Set(off));
+    this.vpHost.classList.toggle('reveal-hidden', revealing);
+    const [hide, marked] = this.hiddenNow(v);
+    this.modelView.setHidden(hide);
+    this.modelView.setMarked(marked);
     this.modelView.setColored(isColored(v));
     if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
     const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
@@ -3676,7 +3746,10 @@ export class App {
       else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
       else if (cmd === 'explode') this.explodeSelected();
       else if (cmd === 'hide' || cmd === 'isolate') this.hideSelected(cmd === 'isolate');
-      else if (cmd === 'unhide') this.unhideAll();
+      else if (cmd === 'endTemp') this.endTemp();
+      else if (cmd === 'hideInView') this.hideInView();
+      else if (cmd === 'unhideInView') this.unhideInView();
+      else if (cmd === 'reveal') this.toggleReveal();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();

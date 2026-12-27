@@ -438,6 +438,8 @@ interface ViewBase {
   readonly dimOthers?: true;
   /** 재료의 색으로 그리기. 없으면 3D 뷰는 색, 도면 뷰는 회색 */
   readonly colored?: boolean;
+  /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
+  readonly hidden?: readonly GlobalId[];
 }
 
 /** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */

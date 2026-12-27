@@ -133,7 +133,7 @@ export class ModelView {
     return true;
   }
 
-  /** 열린 뷰에서 임시로 숨긴 요소들 (숨기기 HH, 분리 HI). 구성 필터와는 따로 */
+  /** 열린 뷰에서 숨긴 요소들 (임시 숨기기·분리와 뷰에 저장된 숨기기). 구성 필터와는 따로 */
   private temp: ReadonlySet<GlobalId> = new Set();
   setHidden(ids: ReadonlySet<GlobalId>): void {
     const old = this.temp;
@@ -144,6 +144,21 @@ export class ModelView {
     for (const id of changed) this.refilter(id);
     this.vp.requestRender();
     this.onMeshesChanged?.();
+  }
+
+  /** 뷰에서 숨긴 것을 표시하는 동안 다른 색으로 그릴 요소들 */
+  private marked: ReadonlySet<GlobalId> = new Set();
+  setMarked(ids: ReadonlySet<GlobalId>): void {
+    const old = this.marked;
+    if (!old.size && !ids.size) return;
+    this.marked = new Set(ids);
+    for (const id of new Set([...old, ...ids])) {
+      const m = this.meshes.get(id);
+      if (!m || !!m.userData.marked === ids.has(id)) continue;
+      m.userData.marked = ids.has(id);
+      this.draw.touch(id);
+      this.vp.requestRender();
+    }
   }
 
   private colored = false;
@@ -467,6 +482,7 @@ export class ModelView {
 
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
+    m.userData.marked = this.marked.has(id);
     silhouettes(m);
     if (m.material !== pickMat) (m.material as THREE.Material).dispose();
     m.material = pickMat;
