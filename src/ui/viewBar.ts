@@ -4,13 +4,15 @@
 import { t, tf } from '../i18n';
 import type { TermKey } from '../i18n';
 import { isColored } from '../model/materials';
-import { PART_ROLES, type PartRole, type View } from '../model/types';
+import type { PartRole, View } from '../model/types';
 import { h } from './dom';
 import { VIEW_ICONS } from './icons';
 
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
   change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean }): void;
+  /** 요소 구분 더하기와 고치기 */
+  editParts(): void;
   /** 임시로 숨기기 · 고른 것만 남기기 · 끝내기 · 숨긴 상태를 뷰에 저장 */
   hideTemp(): void;
   isolate(): void;
@@ -47,7 +49,11 @@ function iconButton(icon: string, title: TermKey, id: string): HTMLButtonElement
 export class ViewBar {
   private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
   private readonly all = chip('', 'part.all', 'part.bar.all', 'part-all');
-  private readonly chips = PART_ROLES.map((p) => [p, chip(`part-${p}`, `part.${p}`, 'part.bar.title', `part-${p}`)] as const);
+  private chips: readonly (readonly [PartRole, HTMLButtonElement])[] = [];
+  private chipKey = '';
+  /** 구분들과 [+]가 놓이는 자리 */
+  private readonly parts = h('div', { class: 'vb-chips' });
+  private readonly add = chip('part-add', 'part.add', 'part.add.title', 'part-add');
   private readonly dim = chip('part-dim', 'part.bar.dim', 'part.bar.dimTitle', 'part-dim');
   private readonly hide = iconButton(VIEW_ICONS.hideTemp, 'view.hide.title', 'view-hide');
   private readonly isolate = iconButton(VIEW_ICONS.isolate, 'view.isolate.title', 'view-isolate');
@@ -61,17 +67,12 @@ export class ViewBar {
   private dimmed = false;
   readonly el: HTMLElement;
 
-  constructor(act: ViewBarActions) {
+  constructor(private readonly act: ViewBarActions) {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
     on(this.all, () => this.show && act.change({ showParts: null }));
     on(this.dim, () => act.change({ dimOthers: !this.dimmed }));
-    for (const [p, b] of this.chips) {
-      on(b, () => {
-        const cur = this.show ?? [];
-        act.change({ showParts: cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p] });
-      });
-    }
+    on(this.add, () => act.editParts());
     on(this.hide, () => act.hideTemp());
     on(this.isolate, () => act.isolate());
     on(this.end, () => act.endTemp());
@@ -83,12 +84,30 @@ export class ViewBar {
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
       group('vb-look', this.color),
-      group('vb-parts', this.all, ...this.chips.map(([, b]) => b), this.dim),
+      group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView));
   }
 
-  sync(v: View | undefined, s: HideState): void {
+  /** 구분을 더하거나 이름을 바꾸면 단추를 다시 만든다 */
+  private syncParts(parts: readonly (readonly [PartRole, string])[]): void {
+    const key = JSON.stringify(parts);
+    if (key === this.chipKey) return;
+    this.chipKey = key;
+    this.chips = parts.map(([p, text]) => {
+      const b = h('button', { class: `part-chip part-${p}`, text, title: `${text} — ${t('part.bar.title')}`, 'data-testid': `part-${p}` });
+      b.addEventListener('click', () => {
+        b.blur();
+        const cur = this.show ?? [];
+        this.act.change({ showParts: cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p] });
+      });
+      return [p, b] as const;
+    });
+    this.parts.replaceChildren(...this.chips.map(([, b]) => b));
+  }
+
+  sync(v: View | undefined, s: HideState, parts: readonly (readonly [PartRole, string])[]): void {
+    this.syncParts(parts);
     this.hide.disabled = this.isolate.disabled = this.hideView.disabled = !s.targets;
     this.end.disabled = this.keep.disabled = !s.temp;
     this.end.classList.toggle('on', s.temp > 0);

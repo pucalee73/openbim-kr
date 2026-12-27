@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 19;
+export const MODEL_VERSION = 20;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -33,7 +33,7 @@ export interface Project extends EntityBase {
   /** 길이 단위는 mm 고정. 파일을 읽는 쪽이 확인할 수 있게 명시한다. */
   readonly lengthUnit: 'mm';
   /** 요소 구분마다의 기본 재료 (재료를 따로 정하지 않은 곳에 쓴다) */
-  readonly defaultMaterials?: Readonly<Partial<Record<PartRole, GlobalId>>>;
+  readonly defaultMaterials?: Readonly<Partial<Record<BuiltinPart, GlobalId>>>;
 }
 
 /** 재료 (결정사항 2026-12-25 (3), 색은 2026-12-26 (9)). 해치는 나중에 여기에 */
@@ -104,7 +104,16 @@ export interface Profile extends ProfileRing {
  */
 /** 순서 = 화면에 늘어놓는 순서이자, 한 요소 안에서 겹칠 때 이기는 순서 */
 export const PART_ROLES = ['structure', 'interior', 'exterior', 'fenestration', 'furniture', 'site', 'entourage', 'none'] as const;
-export type PartRole = (typeof PART_ROLES)[number];
+export type BuiltinPart = (typeof PART_ROLES)[number];
+/** 기본 구분이거나 사용자가 만든 구분(CustomPart)의 id */
+export type PartRole = BuiltinPart | GlobalId;
+
+/** 사용자가 만든 요소 구분 (결정사항 2026-12-27 (8)) */
+export interface CustomPart {
+  readonly kind: 'part';
+  readonly id: GlobalId;
+  readonly name: string;
+}
 
 /**
  * 벽·바닥·천장의 레이어 하나. 자재가 아닌 자리는 두 가지 (결정사항 2026-12-26 (11)):
@@ -551,7 +560,7 @@ export interface Underlay {
 }
 
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

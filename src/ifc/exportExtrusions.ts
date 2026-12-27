@@ -2,6 +2,7 @@
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
 import { profileArea, reverseRing } from '../model/profile';
+import { isBuiltinPart } from '../model/parts';
 import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
 import { isHollow, type FamilyCategory } from '../model/types';
 import { t } from '../i18n';
@@ -102,11 +103,13 @@ export interface ExtrusionInput {
   name: string;
   /** 구성 (OpenBIM_Identity.Composition). 구분없음이면 쓰지 않는다 */
   part?: PartRole;
+  /** 구분의 이름 (사용자가 만든 구분은 이것을 쓴다) */
+  partName?: string;
   /**
    * 구성이 섞인 모델 인플레이스: 구성마다 IfcBuildingElementPart로 쓰고 요소가 그것을 모은다(IfcRelAggregates).
    * 있으면 요소 자체의 형상은 쓰지 않는다
    */
-  parts?: readonly (BodyInput & { readonly part: PartRole; readonly material?: string; readonly style?: SurfaceStyle; readonly finish?: string; /** 같은 구분에 재료나 색이 여럿일 때 GlobalId를 나누는 값 */ readonly key?: string })[];
+  parts?: readonly (BodyInput & { readonly part: PartRole; readonly partName?: string; readonly material?: string; readonly style?: SurfaceStyle; readonly finish?: string; /** 같은 구분에 재료나 색이 여럿일 때 GlobalId를 나누는 값 */ readonly key?: string })[];
   /** 반시계 방향 닫힌 프로파일 꼭짓점 (마지막 점은 첫 점과 다르게) */
   profile: readonly Point2[];
   /** 호 변 (시작·중간·끝 세 점). 있으면 IfcIndexedPolyCurve로 쓴다 */
@@ -365,9 +368,9 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     ];
   };
   /** 구성과 마감색마다 속성 묶음 하나를 여러 부재가 함께 쓴다 */
-  const composed = new Map<string, { part?: PartRole; finish?: string; products: string[] }>();
-  const compose = (product: string, own?: PartRole, finish?: string) => {
-    const part = own === 'none' ? undefined : own;
+  const composed = new Map<string, { part?: string; finish?: string; products: string[] }>();
+  const compose = (product: string, own?: PartRole, finish?: string, name?: string) => {
+    const part = !own || own === 'none' ? undefined : isBuiltinPart(own) ? own.toUpperCase() : name;
     if (!part && !finish) return;
     const k = `${part ?? ''}|${finish ?? ''}`;
     const g = composed.get(k) ?? { part, finish, products: [] };
@@ -484,18 +487,19 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     };
     if ((w || el.floor) && el.forms) {
       const ref = proxyOf(bodyShape({ forms: el.forms, style: el.style, separate: true }, el.name, w ? [wallAxis(w.line)] : []));
-      compose(ref, el.part, el.finish);
+      compose(ref, el.part, el.finish, el.partName);
       st.products.push(ref);
       continue;
     }
     if (el.parts) {
       const proxy = proxyOf(w ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${wallAxis(w.line)}))`) : '$');
       const parts = el.parts.map((p) => {
-        const name = `${el.name} - ${t(`part.${p.part}`)}${p.key && p.material ? ` - ${p.material}` : ''}${p.key && p.finish ? ` - ${p.finish}` : ''}`;
+        const role = isBuiltinPart(p.part) ? t(`part.${p.part}`) : (p.partName ?? '');
+        const name = `${el.name} - ${role}${p.key && p.material ? ` - ${p.material}` : ''}${p.key && p.finish ? ` - ${p.finish}` : ''}`;
         const id = el.globalId ? derivedGlobalId(el.globalId, p.part, ...(p.key ? [p.key] : [])) : undefined;
-        const ref = E(`IFCBUILDINGELEMENTPART(${G(id)},$,${stepString(name)},$,${stepString(t(`part.${p.part}`))},${placement(elPl)},${bodyShape(p, name)},$,.USERDEFINED.)`);
+        const ref = E(`IFCBUILDINGELEMENTPART(${G(id)},$,${stepString(name)},$,${stepString(role)},${placement(elPl)},${bodyShape(p, name)},$,.USERDEFINED.)`);
         quantitySet(ref, bodyQuantities(p));
-        compose(ref, p.part, p.finish);
+        compose(ref, p.part, p.finish, p.partName);
         useMaterial(ref, p.material);
         return ref;
       });
@@ -515,7 +519,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal((area * el.height) / 1000)},$)`),
       ]);
     }
-    compose(proxy, el.part, el.finish);
+    compose(proxy, el.part, el.finish, el.partName);
     useMaterial(proxy, el.material);
     st.products.push(proxy);
   }
@@ -594,7 +598,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   }
   for (const { part, finish, products } of composed.values()) {
     const props = [
-      ...(part ? [E(`IFCPROPERTYSINGLEVALUE('Composition',$,IFCLABEL('${part.toUpperCase()}'),$)`)] : []),
+      ...(part ? [E(`IFCPROPERTYSINGLEVALUE('Composition',$,IFCLABEL(${stepString(part)}),$)`)] : []),
       ...(finish ? [E(`IFCPROPERTYSINGLEVALUE('Finish',$,IFCLABEL(${stepString(finish)}),$)`)] : []),
     ];
     const pset = E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Identity',$,(${props.join(',')}))`);

@@ -1,6 +1,7 @@
 // 벽·바닥 유형 편집 창: 바깥 → 안(바닥은 위 → 아래) 순서의 레이어 표 (레빗 "조합 편집"). [확인] 때 명령 1회.
 import { t, tf } from '../i18n';
-import { PART_ROLES, type ElementType, type PartRole, type WallLayer } from '../model/types';
+import { allParts, partName } from '../model/parts';
+import type { ElementType, PartRole, WallLayer } from '../model/types';
 import { wallWidth } from '../model/wall';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
@@ -91,7 +92,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
         const th = h('input', { type: 'number', step: '0.01', value: String(r.thickness), 'data-testid': `wt-thickness-${i}` });
         th.addEventListener('input', () => ((r.thickness = parseFloat(th.value)), status()));
         const pt = h('select', { 'data-testid': `wt-part-${i}` });
-        for (const p of PART_ROLES) pt.append(h('option', { value: p, text: t(`part.${p}`), selected: p === r.part }));
+        for (const p of allParts(host.query())) pt.append(h('option', { value: p, text: partName(host.query(), p), selected: p === r.part }));
         pt.addEventListener('change', () => ((r.part = pt.value as PartRole), draw())); // 자동 재료가 따라 바뀐다
         const gp = h('select', { title: t('wallType.fill.title'), 'data-testid': `wt-fill-${i}` });
         for (const f of ['solid', 'air', 'gap'] as const) gp.append(h('option', { value: f, text: t(`wallType.fill.${f}`), selected: f === r.fill }));

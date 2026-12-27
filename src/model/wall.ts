@@ -4,7 +4,7 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, arcMid, bulgeOf, bulgeThrough, loopArea, loopToProfile, reverseLoop, type Loop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
-import type { Element, ElementType, PartRole, Point2, Profile, WallLayer, WallLine, WallRecipe } from './types';
+import type { BuiltinPart, Element, ElementType, PartRole, Point2, Profile, WallLayer, WallLine, WallRecipe } from './types';
 import { roundInput } from './units';
 
 /** 위치선: 그린 선이 벽 두께의 어디인가 */
@@ -160,7 +160,7 @@ export const PRESET_COLORS: Partial<Record<MaterialPreset, string>> = {
   '시멘트몰탈(온수난방)': '#a8a6a1', 지정마루: '#bb8e62', 'PVC 창틀': '#f2f2ef', 유리: '#b9d6df', 목재: '#ae7c50', 철재: '#5c6167',
 };
 /** 요소 구분의 기본 재료 (12-25 콜리) */
-export const DEFAULT_MATERIALS = { structure: '콘크리트', exterior: '일반석재', interior: '석고보드' } as const satisfies Partial<Record<PartRole, MaterialPreset>>;
+export const DEFAULT_MATERIALS = { structure: '콘크리트', exterior: '일반석재', interior: '석고보드' } as const satisfies Partial<Record<BuiltinPart, MaterialPreset>>;
 
 /** 처음 들어 있는 벽 유형 (12-25 콜리: 외벽 벽돌 90 + 공기층 30 + 단열재 100, 콘크리트에서 내부 마감면까지 50) */
 export interface WallTypePreset {

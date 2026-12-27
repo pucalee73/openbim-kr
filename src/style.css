@@ -255,6 +255,14 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 /* 구성 필터 */
 .view-bar { grid-column: 2; display: flex; flex-wrap: wrap; align-items: center; min-width: 0; padding: 2px 4px; background: #f6f8fa; border-top: 1px solid var(--line); }
 .vb-group { display: flex; align-items: center; gap: 1px; padding: 0 6px; border-right: 1px solid #d5dbe1; }
+/* 구분이 많으면 단추 하나하나가 다음 줄로 넘어간다 */
+.vb-parts, .vb-chips { display: contents; }
+.vb-temp { border-left: 1px solid #d5dbe1; }
+.vb-chips .part-chip { max-width: 76px; overflow: hidden; text-overflow: ellipsis; }
+.view-bar .part-add { color: var(--accent); font-weight: 600; }
+.mt-row.part { grid-template-columns: 1fr 24px; }
+.mt-row.part-new { grid-template-columns: 1fr auto; margin-top: 8px; }
+.pt-error { color: #c0392b; font-size: 12px; min-height: 18px; }
 .vb-group:last-child { border-right: 0; }
 .vb-cap { font-size: 11px; color: var(--muted); margin-right: 3px; white-space: nowrap; }
 .vb-icon { display: inline-flex; align-items: center; gap: 2px; height: 22px; padding: 0 3px; border: 0; border-radius: 4px; background: none; color: var(--text); font: inherit; font-size: 11px; cursor: pointer; }

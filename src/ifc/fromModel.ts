@@ -11,7 +11,8 @@ import { FloorJoins } from '../model/floorJoin';
 import { openingsArea, VOID_PARTS, Families, isFamily, type FamilyElement } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
-import type { Element, ModelDoc, Point2, Profile, WallLayer, WallLine } from '../model/types';
+import type { Element, ModelDoc, PartRole, Point2, Profile, WallLayer, WallLine } from '../model/types';
+import { isBuiltinPart, partName } from '../model/parts';
 import { AIR } from '../model/types';
 import { t } from '../i18n';
 import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
@@ -24,6 +25,8 @@ import type { ExportJoin, ExportLevel, ExtrusionInput, SurfaceStyle } from './ex
  */
 export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegistry, solids?: ReadonlyMap<GlobalId, ElementSolids>): ExtrusionInput[] {
   const q = new ModelQuery(doc);
+  /** 사용자가 만든 구분은 id라서 이름을 함께 준다 */
+  const named = <T extends { readonly part?: PartRole }>(x: T): T => (x.part && !isBuiltinPart(x.part) ? { ...x, partName: partName(q, x.part) } : x);
   return q.levels().flatMap((level) =>
     q.elementsOn(level.id).map((el): ExtrusionInput => {
       const base = { globalId: el.id, name: el.name, baseElevation: q.baseZ(el, registry), levelId: level.id, part: elementPart(el, registry) };
@@ -42,7 +45,7 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
       if (isFamily(el)) return { ...base, profile: [], height: 0, ...openingInput(el, q, registry) };
       if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
       return { ...base, material: nameOf(elementMaterial(el, registry, q)), ...lookOf(q, elementParts(el, registry, q)[0]!), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
-    }),
+    }).map((x) => named(x.parts ? { ...x, parts: x.parts.map(named) } : x)),
   );
 }
 
@@ -61,7 +64,7 @@ const withKeys = (parts: readonly PartJob[]): (PartJob & { key?: string })[] =>
 
 const layerName = (l: WallLayer, q: ModelQuery): string => {
   const id = l.material ?? q.defaultMaterial(l.part);
-  return (id && q.get(id, 'material')?.name) || t(`part.${l.part}`);
+  return (id && q.get(id, 'material')?.name) || partName(q, l.part);
 };
 
 /** 벽·바닥·천장의 구분·재료마다의 솔리드들. 공기로 채운 자리는 레이어로만 쓴다 (자재가 아니라 체적이 부풀지 않게) */

@@ -27,6 +27,8 @@ import type {
   Finish,
   Material,
   Family,
+  BuiltinPart,
+  CustomPart,
   PartRole,
 } from './types';
 
@@ -44,6 +46,7 @@ type ByKind = {
   material: Material;
   finish: Finish;
   family: Family;
+  part: CustomPart;
 };
 
 export class ModelQuery {
@@ -125,7 +128,7 @@ export class ModelQuery {
 
   /** 요소 구분의 기본 재료 */
   defaultMaterial(part: PartRole): GlobalId | null {
-    return this.project().defaultMaterials?.[part] ?? null;
+    return this.project().defaultMaterials?.[part as BuiltinPart] ?? null;
   }
 
   project(): Project {

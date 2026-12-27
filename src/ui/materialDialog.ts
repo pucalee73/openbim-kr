@@ -4,7 +4,7 @@ import type { CommandResult } from '../commands/types';
 import type { GlobalId } from '../model/globalId';
 import { finishUse, materialUse } from '../model/materials';
 import type { ModelQuery } from '../model/query';
-import type { PartRole } from '../model/types';
+import type { BuiltinPart } from '../model/types';
 import { h } from './dom';
 
 export interface MaterialHost {
@@ -13,7 +13,7 @@ export interface MaterialHost {
   closed?(): void;
 }
 
-const DEFAULT_ROLES: readonly PartRole[] = ['structure', 'interior', 'exterior'];
+const DEFAULT_ROLES: readonly BuiltinPart[] = ['structure', 'interior', 'exterior'];
 
 /** 색을 정하지 않은 재료의 회색 */
 const NO_COLOR = '#d6d6d6';

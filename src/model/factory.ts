@@ -29,6 +29,7 @@ import {
   type Relation,
   type RelationType,
   type Site,
+  type BuiltinPart,
   type PartRole,
   type WallLayer,
   type Finish,
@@ -108,7 +109,7 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
 }
 
 /** 처음 들어 있는 재료·벽 유형·기본 재료 */
-export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<PartRole, GlobalId>> } {
+export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<BuiltinPart, GlobalId>> } {
   const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name], color: PRESET_COLORS[name] }, newId));
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));

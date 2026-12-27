@@ -9,7 +9,8 @@ import { arcInfo, bulgeOf, profileToLoop } from '../model/profile';
 import type { ModelQuery } from '../model/query';
 import { elementPart, formMaterial } from '../model/forms';
 import { fieldOfView, LENS_RANGE, LENSES } from '../geometry/camera';
-import { PART_ROLES, type PartRole } from '../model/types';
+import { allParts, partName } from '../model/parts';
+import type { PartRole } from '../model/types';
 import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child } from './dom';
@@ -78,7 +79,7 @@ export const partVolumeRows = (parts: readonly PartVolume[] | undefined, id: str
     ? parts!.map((p, i) => {
         const m = [p.material && q.get(p.material, 'material')?.name, p.finish && q.get(p.finish, 'finish')?.name].filter(Boolean).join(' ') || null;
         const again = parts!.findIndex((x) => x.part === p.part) < i; // 같은 구분의 둘째 재료부터
-        return row(`　${tf('part.volumeOf', { name: m ? `${t(`part.${p.part}`)} · ${m}` : t(`part.${p.part}`) })}`, ro(`${(p.volume / 1e9).toFixed(4)} m³`), `${id}-${p.part}${again ? `-${m ?? 'none'}` : ''}`);
+        return row(`　${tf('part.volumeOf', { name: m ? `${partName(q, p.part)} · ${m}` : partName(q, p.part) })}`, ro(`${(p.volume / 1e9).toFixed(4)} m³`), `${id}-${p.part}${again ? `-${m ?? 'none'}` : ''}`);
       })
     : [];
 
@@ -104,10 +105,10 @@ export function finishSelect(q: ModelQuery, value: GlobalId | null, onChange: (i
 }
 
 /** 구성 고르기. value가 null이면 first(따름·여러 값)가 골라져 있다 */
-function partSelect(value: PartRole | null, onChange: (p: PartRole | null) => void, testid: string, first?: { readonly text: string; readonly disabled?: boolean }, label = (p: PartRole) => t(`part.${p}`)): HTMLSelectElement {
+function partSelect(q: ModelQuery, value: PartRole | null, onChange: (p: PartRole | null) => void, testid: string, first?: { readonly text: string; readonly disabled?: boolean }, label = (p: PartRole) => partName(q, p)): HTMLSelectElement {
   const el = h('select', { 'data-testid': testid, class: 'lsel' });
   if (first) el.append(h('option', { value: '', text: first.text, selected: value === null, disabled: first.disabled }));
-  for (const p of PART_ROLES) el.append(h('option', { value: p, text: label(p), selected: p === value }));
+  for (const p of allParts(q)) el.append(h('option', { value: p, text: label(p), selected: p === value }));
   el.addEventListener('change', () => {
     onChange((el.value || null) as PartRole | null);
     el.blur();
@@ -121,7 +122,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
   const s = ip.forms.filter((f) => !f.void).length;
   out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: ip.forms.length - s })), 'prop-ip-forms'));
   out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'), ...partVolumeRows(ip.partVolumes, 'prop-ip-volume', q));
-  out.push(row(t('part.elementDefault'), ro(t(`part.${ip.part}`)), 'prop-ip-part'));
+  out.push(row(t('part.elementDefault'), ro(partName(q, ip.part)), 'prop-ip-part'));
   const planeRow: HTMLElement[] = [ro(act.planeLabel ?? tf('props.workPlane.value', { name: ip.setup.levelName, z: fmtS(ip.setup.baseZ) }))];
   if (act.planeLabel) {
     const b = h('button', { class: 'ibtn', text: '×', title: t('props.workPlane.reset'), 'data-testid': 'ip-plane-reset' });
@@ -139,8 +140,8 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
       kind.blur();
     });
     out.push(row(t('props.formKind'), kind));
-    const all = f.void ? t('part.voidAll') : tf('part.follow', { name: t(`part.${ip.part}`) });
-    out.push(row(t('param.part'), partSelect(f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: t(`part.${p}`) }) : undefined)));
+    const all = f.void ? t('part.voidAll') : tf('part.follow', { name: partName(q, ip.part) });
+    out.push(row(t('param.part'), partSelect(q, f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: partName(q, p) }) : undefined)));
     if (!f.void) out.push(row(t('param.material'), materialSelect(q, f.material ?? null, formMaterial({ ...f, material: undefined } as typeof f, ip.base), (material) => act.formParam({ material }), 'prop-form-material')), row(t('param.finish'), finishSelect(q, f.finish ?? null, (finish) => act.formParam({ finish }), 'prop-form-finish')));
     out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined || f.kind === 'extrude') {
@@ -321,7 +322,7 @@ export function elementProps(el: Element, q: ModelQuery, registry: ParameterRegi
   const type = q.typeOf(el.id);
   out.push(row(t('props.type'), ro(type?.name ?? t('props.none'))));
   out.push(row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)?.id ?? null, (id) => act.setElementLevel([el.id], id), 'prop-level')));
-  out.push(row(t('param.part'), partSelect(elementPart(el, registry), (p) => p && act.setPart([el.id], p), 'prop-part')));
+  out.push(row(t('param.part'), partSelect(q, elementPart(el, registry), (p) => p && act.setPart([el.id], p), 'prop-part')));
   out.push(row(t('param.material'), materialSelect(q, registry.valueOf(el.params, 'material') as GlobalId | null, q.defaultMaterial(elementPart(el, registry)), (m) => act.setMaterial([el.id], m), 'prop-material')));
   out.push(row(t('param.finish'), finishSelect(q, registry.valueOf(el.params, 'finish') as GlobalId | null, (f) => act.setFinish([el.id], f), 'prop-finish')));
   if (r.kind === 'inPlace' && r.forms.some((f) => f.part)) out.push(help(t('help.part.mixed')));
@@ -485,7 +486,7 @@ export function multiProps(els: readonly Element[], q: ModelQuery, registry: Par
   const walls = els.some((e) => isLayered(e) || e.recipe.kind === 'family');
   const parts = new Set(els.map((e) => elementPart(e, registry)));
   const one = parts.size === 1 ? [...parts][0]! : null;
-  if (!walls) out.push(row(t('param.part'), partSelect(one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
+  if (!walls) out.push(row(t('param.part'), partSelect(q, one, (p) => p && act.setPart(els.map((e) => e.id), p), 'prop-part', one ? undefined : { text: t('part.mixed'), disabled: true })));
   if (!walls) {
     const own = new Set(els.map((e) => registry.valueOf(e.params, 'material') as GlobalId | null));
     out.push(row(t('param.material'), materialSelect(q, own.size === 1 ? [...own][0]! : null, one ? q.defaultMaterial(one) : null, (m) => act.setMaterial(els.map((e) => e.id), m), 'prop-material', own.size > 1)));
