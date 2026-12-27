@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 18;
+export const MODEL_VERSION = 19;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -438,6 +438,8 @@ interface ViewBase {
   readonly dimOthers?: true;
   /** 재료의 색으로 그리기. 없으면 3D 뷰는 색, 도면 뷰는 회색 */
   readonly colored?: boolean;
+  /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
+  readonly hidden?: readonly GlobalId[];
 }
 
 /** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */
@@ -534,6 +536,10 @@ export interface Underlay {
   readonly upright?: true;
   /** PDF의 몇 쪽 (없으면 1) */
   readonly page?: number;
+  /** 요소 구분 (뷰의 표시 필터). 없으면 필터와 상관없이 늘 보인다 */
+  readonly part?: PartRole;
+  /** 파일과 다르게 정한 도면층(태그)의 구분 */
+  readonly layerParts?: Readonly<Record<string, PartRole>>;
   /** 끈 도면층 */
   readonly hiddenLayers?: readonly string[];
   /** 안 보이게 */

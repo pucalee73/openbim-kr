@@ -1,0 +1,110 @@
+// 뷰 조절 막대 (화면 아래, 레빗의 "뷰 컨트롤 막대"): 열린 뷰를 어떻게 보일지 정하는 단추들. 단추마다 단축키가 있으면 툴팁에 적는다.
+// 묶음: 표시 방식(재료 색) | 표시 필터(요소 구분) | 임시 숨기기·분리 | 이 뷰에서 숨기기. 새 표시 설정은 첫 묶음에 더한다.
+// 표시 필터: 모두 보일 때 하나를 누르면 그것만, 그 뒤로는 누를 때마다 더하고 뺀다. 다 빼거나 다 더하면 다시 모두.
+import { t, tf } from '../i18n';
+import type { TermKey } from '../i18n';
+import { isColored } from '../model/materials';
+import { PART_ROLES, type PartRole, type View } from '../model/types';
+import { h } from './dom';
+import { VIEW_ICONS } from './icons';
+
+export interface ViewBarActions {
+  /** 열린 뷰의 속성 바꾸기 */
+  change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean }): void;
+  /** 임시로 숨기기 · 고른 것만 남기기 · 끝내기 · 숨긴 상태를 뷰에 저장 */
+  hideTemp(): void;
+  isolate(): void;
+  endTemp(): void;
+  keepTemp(): void;
+  /** 뷰에 저장되는 숨기기 · 숨긴 것 표시 · 해제 */
+  hideInView(): void;
+  reveal(): void;
+  unhideInView(): void;
+}
+
+export interface HideState {
+  /** 임시로 숨긴 개수 */
+  readonly temp: number;
+  /** 뷰에 저장된 숨긴 개수 */
+  readonly kept: number;
+  readonly revealing: boolean;
+  /** 숨길 것을 골랐는가 */
+  readonly targets: boolean;
+  /** 뷰에서 숨긴 것을 골랐는가 (숨긴 것을 표시하는 동안) */
+  readonly keptTargets: boolean;
+}
+
+const chip = (cls: string, text: TermKey, title: TermKey, id: string) => h('button', { class: `part-chip ${cls}`, text: t(text), title: t(title), 'data-testid': id });
+
+function iconButton(icon: string, title: TermKey, id: string): HTMLButtonElement & { count: HTMLElement } {
+  const count = h('span', { class: 'n' });
+  const b = h('button', { class: 'vb-icon', title: t(title), 'aria-label': t(title), 'data-testid': id });
+  b.innerHTML = icon;
+  b.append(count);
+  return Object.assign(b, { count });
+}
+
+export class ViewBar {
+  private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
+  private readonly all = chip('', 'part.all', 'part.bar.all', 'part-all');
+  private readonly chips = PART_ROLES.map((p) => [p, chip(`part-${p}`, `part.${p}`, 'part.bar.title', `part-${p}`)] as const);
+  private readonly dim = chip('part-dim', 'part.bar.dim', 'part.bar.dimTitle', 'part-dim');
+  private readonly hide = iconButton(VIEW_ICONS.hideTemp, 'view.hide.title', 'view-hide');
+  private readonly isolate = iconButton(VIEW_ICONS.isolate, 'view.isolate.title', 'view-isolate');
+  private readonly end = iconButton(VIEW_ICONS.endTemp, 'view.unhide.title', 'view-unhide');
+  private readonly keep = iconButton(VIEW_ICONS.keepTemp, 'view.keep.title', 'view-keep');
+  private readonly hideView = iconButton(VIEW_ICONS.hideInView, 'view.hideInView.title', 'view-hide-in-view');
+  private readonly reveal = iconButton(VIEW_ICONS.reveal, 'view.reveal.title', 'view-reveal');
+  private readonly unhideView = iconButton(VIEW_ICONS.unhideInView, 'view.unhideInView.title', 'view-unhide-in-view');
+  private colored = false;
+  private show: readonly PartRole[] | null = null;
+  private dimmed = false;
+  readonly el: HTMLElement;
+
+  constructor(act: ViewBarActions) {
+    const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
+    on(this.color, () => act.change({ colored: !this.colored }));
+    on(this.all, () => this.show && act.change({ showParts: null }));
+    on(this.dim, () => act.change({ dimOthers: !this.dimmed }));
+    for (const [p, b] of this.chips) {
+      on(b, () => {
+        const cur = this.show ?? [];
+        act.change({ showParts: cur.includes(p) ? cur.filter((x) => x !== p) : [...cur, p] });
+      });
+    }
+    on(this.hide, () => act.hideTemp());
+    on(this.isolate, () => act.isolate());
+    on(this.end, () => act.endTemp());
+    on(this.keep, () => act.keepTemp());
+    on(this.hideView, () => act.hideInView());
+    on(this.reveal, () => act.reveal());
+    on(this.unhideView, () => act.unhideInView());
+    const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
+    const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
+    this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
+      group('vb-look', this.color),
+      group('vb-parts', this.all, ...this.chips.map(([, b]) => b), this.dim),
+      group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
+      group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView));
+  }
+
+  sync(v: View | undefined, s: HideState): void {
+    this.hide.disabled = this.isolate.disabled = this.hideView.disabled = !s.targets;
+    this.end.disabled = this.keep.disabled = !s.temp;
+    this.end.classList.toggle('on', s.temp > 0);
+    this.end.count.textContent = s.temp ? String(s.temp) : '';
+    this.reveal.disabled = !s.kept && !s.revealing;
+    this.reveal.classList.toggle('on', s.revealing);
+    this.reveal.count.textContent = s.kept ? String(s.kept) : '';
+    this.reveal.title = s.kept ? tf('view.reveal.titleWith', { n: s.kept }) : t('view.reveal.title');
+    this.unhideView.disabled = !s.keptTargets;
+    this.show = v?.showParts ?? null;
+    this.dimmed = !!v?.dimOthers;
+    this.colored = isColored(v);
+    this.color.classList.toggle('on', this.colored);
+    this.all.classList.toggle('on', !this.show);
+    for (const [p, b] of this.chips) b.classList.toggle('on', !!this.show?.includes(p));
+    this.dim.classList.toggle('on', this.dimmed);
+    this.dim.style.display = this.show ? '' : 'none';
+  }
+}

@@ -91,6 +91,23 @@ describe('구조·마감 구분', () => {
     expect([view().showParts, view().dimOthers]).toEqual([undefined, undefined]);
   });
 
+  it('뷰에서 숨기기: 더하고 빼고, 모르는 id는 거부, 지운 요소는 다음에 바꿀 때 턴다', () => {
+    const { store, ex, run, levelId } = setup();
+    const box = () => run('extrusion.create', { levelId, profile: rect(0, 0, 1000, 1000), height: 3000 }).elementId as string;
+    const [a, b, c] = [box(), box(), box()];
+    const id = store.query().views()[0]!.id;
+    const hidden = () => store.query().get(id, 'view')!.hidden;
+    run('view.edit', { viewId: id, hide: [a, b] });
+    run('view.edit', { viewId: id, hide: [b, c], unhide: [a] });
+    expect(hidden()).toEqual([b, c]);
+    expect(ex.execute({ command: 'view.edit', args: { viewId: id, hide: [levelId] } }).ok).toBe(false);
+    run('elements.delete', { ids: [b] });
+    run('view.edit', { viewId: id, hide: [a] });
+    expect(hidden()).toEqual([c, a]);
+    run('view.edit', { viewId: id, unhide: [a, c] });
+    expect(hidden()).toBeUndefined();
+  });
+
   it('버전 17 문서: 구분없음을 보던 뷰는 창호도 본다. 구조만 보던 뷰는 그대로', () => {
     const { store, run } = setup();
     const [a, b] = store.query().views().map((v) => v.id);

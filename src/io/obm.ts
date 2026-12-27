@@ -111,6 +111,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 19: 링크 파일과 도면층의 요소 구분, 뷰에서 숨긴 요소가 생김 (선택이라 고칠 것이 없다)
+  18: (doc) => doc,
   // 18: 창호·가구·사이트·안투라지 구분이 생김. 문·창의 틀과 유리가 구분없음에서 창호로 바뀌므로, 구분없음을 보던 뷰는 창호도 본다
   17: (doc) => ({
     ...doc,

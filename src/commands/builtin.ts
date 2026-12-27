@@ -1147,6 +1147,21 @@ export interface ViewEditArgs {
   dimOthers?: boolean;
   /** 재료의 색으로 그리기 */
   colored?: boolean;
+  /** 이 뷰에서 숨길 요소와 링크 */
+  hide?: GlobalId[];
+  /** 이 뷰에서 다시 보일 것 */
+  unhide?: GlobalId[];
+}
+
+/** 이 뷰에서 숨긴 것 바꾸기. 지운 요소의 id는 이때 함께 턴다 */
+function withHidden(tx: Transaction, v: View, args: Pick<ViewEditArgs, 'hide' | 'unhide'>): View {
+  if (!args.hide && !args.unhide) return v;
+  const real = (id: GlobalId) => !!tx.get(id, 'element') || !!tx.get(id, 'underlay');
+  const missing = args.hide?.find((id) => !real(id));
+  if (missing) throw new CommandError('element.notFound', `없는 요소나 링크: ${missing}`);
+  const { hidden, ...rest } = v;
+  const next = [...new Set([...(hidden ?? []), ...(args.hide ?? [])])].filter((id) => real(id) && !args.unhide?.includes(id));
+  return { ...rest, ...(next.length ? { hidden: next } : {}) } as View;
 }
 
 /** 구성 필터 바꾸기. 모두 보이면 필터가 없는 것 */
@@ -1163,11 +1178,13 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
       viewId: globalId,
+      hide: ids,
+      unhide: ids,
       name: nonBlank,
       cutHeight: { type: 'number' },
       viewDepth: { type: 'number' },
@@ -1187,7 +1204,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const v: View = { ...withFilter(old, args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
+    const v: View = { ...withHidden(tx, withFilter(old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
@@ -1222,7 +1239,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
 export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
+const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { enum: [...PART_ROLES, null] }, layerParts: { type: 'object', additionalProperties: { enum: [...PART_ROLES, null] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   unit?: number;
@@ -1232,6 +1249,10 @@ export interface UnderlayPlace {
   levelId?: GlobalId;
   upright?: boolean;
   page?: number;
+  /** null = 필터와 상관없이 늘 보임 */
+  part?: PartRole | null;
+  /** 바꿀 도면층만. null = 파일의 구분을 따름 */
+  layerParts?: Record<string, PartRole | null>;
   hiddenLayers?: string[];
   hidden?: boolean;
   colored?: boolean;
@@ -1249,7 +1270,9 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, ...rest } = u;
+  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, part: oldPart, layerParts: oldParts, ...rest } = u;
+  const part = a.part === undefined ? oldPart : a.part;
+  const parts = Object.entries({ ...oldParts, ...a.layerParts }).filter((e): e is [string, PartRole] => e[1] !== null).sort(([x], [y]) => (x < y ? -1 : 1));
   const page = a.page ?? oldPage ?? 1;
   const flag = (k: 'upright' | 'hidden' | 'colored' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
@@ -1265,6 +1288,8 @@ const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
     ...flag('hidden', hidden),
     ...flag('colored', colored),
     ...flag('pinned', pinned),
+    ...(part ? { part } : {}),
+    ...(parts.length ? { layerParts: Object.fromEntries(parts) } : {}),
     ...(layers?.length ? { hiddenLayers: layers } : {}),
   };
 };
@@ -1289,7 +1314,7 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
 export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
   name: 'underlay.edit',
   termKey: 'command.underlay.edit',
-  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
   argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
     const u = tx.get(args.underlayId, 'underlay');
@@ -1810,7 +1835,7 @@ export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: 
   name: 'elements.explode',
   termKey: 'command.elements.explode',
   description:
-    '문·창은 패밀리와 끊어 부재(창틀, 유리, 측면 마감 …)마다 모델 인플레이스 하나로 바꾸고, 벽의 구멍은 구멍만 있는 개구부로 남긴다. 고른 것만 바뀌고 같은 유형의 다른 것은 그대로다. 벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
+    '문·창은 패밀리와 끊어 부재(창틀, 유리, 측면 마감 …)마다 모델 인플레이스 하나로 바꾸고, 벽의 구멍은 구멍만 있는 개구부로 남긴다. 고른 것만 바뀌고 같은 유형의 다른 것은 그대로다. 나눈 문·창은 창호도와 IFC에서 문·창으로 인식되지 않으므로, 하기 전에 사용자에게 알린다. 벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
   argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     const els = elementsOf(tx, args.ids);

@@ -150,6 +150,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     linkNames.add(u.name);
     if (!q.get(u.levelId, 'level')) err('underlay.level', `링크의 레벨이 없음: ${u.levelId}`, u.id);
     if (!(u.unit > 0) || ![u.unit, u.angle, ...u.base, ...u.origin].every(Number.isFinite)) err('underlay.place', '링크의 단위·자리가 유한한 숫자가 아님', u.id);
+    if ([...(u.part ? [u.part] : []), ...Object.values(u.layerParts ?? {})].some((p) => !PART_ROLES.includes(p))) err('underlay.part', '링크에 모르는 요소 구분이 있음', u.id);
   }
 
   // 재료: 이름은 하나씩, 굵기 > 0, 가리키는 재료가 있어야 함

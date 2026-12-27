@@ -139,6 +139,14 @@ describe('명령과 저장', () => {
     expect(u()).not.toHaveProperty('upright');
     expect(u()).not.toHaveProperty('hiddenLayers');
     expect(run('underlay.edit', { underlayId: id, unit: 0 }).ok).toBe(false);
+    // 요소 구분: 파일 하나에, 도면층마다. 넣은 도면층만 바뀌고 null이면 지운다
+    const parts = () => { const u = store.query().get(id, 'underlay')!; return [u.part, u.layerParts]; };
+    expect(run('underlay.edit', { underlayId: id, part: 'site', layerParts: { 나무: 'entourage', 벽: 'structure' } }).ok).toBe(true);
+    expect(run('underlay.edit', { underlayId: id, layerParts: { 벽: null } }).ok).toBe(true);
+    expect(parts()).toEqual(['site', { 나무: 'entourage' }]);
+    expect(run('underlay.edit', { underlayId: id, part: null, layerParts: { 나무: null } }).ok).toBe(true);
+    expect(parts()).toEqual([undefined, undefined]);
+    expect(run('underlay.edit', { underlayId: id, part: '대지' }).ok).toBe(false);
     run('level.create', { elevation: 3000 });
     expect(run('level.delete', { levelId }).ok).toBe(false); // 링크가 있는 레벨
     expect(run('underlay.delete', { underlayId: id }).ok).toBe(true);

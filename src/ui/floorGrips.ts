@@ -80,8 +80,11 @@ export class FloorGrips {
     } else if (target.points) {
       const pts = allPoints(target.recipe);
       if (this.pick?.kind === 'point' && this.pick.i >= pts.length) this.pick = null;
-      (target.recipe.folds ?? []).forEach((_, i) => {
-        const el = this.path(this.pick?.kind === 'fold' && this.pick.i === i ? 'fold-line on' : 'fold-line');
+      const folds = target.recipe.folds ?? [];
+      folds.forEach((_, i) => this.svg.append(this.path(this.pick?.kind === 'fold' && this.pick.i === i ? 'fold-line on' : 'fold-line')));
+      // 점선의 빈틈을 눌러도 골라지게, 누르는 것은 안 보이는 실선이 받는다
+      folds.forEach((_, i) => {
+        const el = this.path('fold-hit');
         el.dataset.testid = `fold-${i}`;
         el.addEventListener('pointerdown', (e) => (e.stopPropagation(), e.preventDefault(), this.select({ kind: 'fold', i })));
         this.svg.append(el);
@@ -159,7 +162,12 @@ export class FloorGrips {
       const [ux, uy] = [(q.x - p.x) / L, (q.y - p.y) / L];
       const head = [1, -1].map((k) => `M${q.x - ux * 9} ${q.y - uy * 9}L${q.x - ux * 24 - uy * 8 * k} ${q.y - uy * 24 + ux * 8 * k}`).join('');
       lines[0]?.setAttribute('d', `M${p.x} ${p.y}L${q.x} ${q.y}${head}`);
-    } else (tg.recipe.folds ?? []).forEach(([a, b], i) => at[a] && at[b] && lines[i]?.setAttribute('d', `M${at[a]!.x} ${at[a]!.y}L${at[b]!.x} ${at[b]!.y}`));
+    } else {
+      const folds = tg.recipe.folds ?? [];
+      folds.forEach(([a, b], i) => {
+        if (at[a] && at[b]) for (const l of [lines[i], lines[folds.length + i]]) l?.setAttribute('d', `M${at[a]!.x} ${at[a]!.y}L${at[b]!.x} ${at[b]!.y}`);
+      });
+    }
   }
 
   /** 옆이나 비스듬히 보는 중이면 화면에서 1 mm 위로 = 몇 px */

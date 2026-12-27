@@ -137,3 +137,14 @@ export const ICONS = {
   finish: svg(round(GREEN, 'M10 16.600l4.300 4.300L22.300 12')),
   cancel: svg(round('#d64545', 'M11.300 11.300l9.400 9.400M20.700 11.300l-9.400 9.400')),
 } as const;
+
+/** 뷰 조절 막대의 작은 그림. 청록 = 임시, 자주 = 뷰에 저장 */
+export const VIEW_ICONS = {
+  hideTemp: svg('<path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#0f8a96"/><circle cx="16" cy="16" r="4" fill="#0f8a96" stroke="none"/><path d="M6 27L26 5" stroke="#fff" stroke-width="5"/><path d="M6 27L26 5" stroke="#0f8a96" stroke-width="2.400"/>'),
+  isolate: svg('<path d="M3 3h8v8H3zM21 3h8v8h-8zM3 21h8v8H3zM21 21h8v8h-8z" stroke="#9aa7b4" stroke-dasharray="2.600 2.400"/><path d="M9.500 9.500h13v13h-13z" fill="#bfe8ec" stroke="#0f8a96" stroke-width="2.400"/>'),
+  endTemp: svg('<path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#0f8a96"/><circle cx="16" cy="16" r="4" fill="#0f8a96" stroke="none"/>'),
+  keepTemp: svg('<path d="M4 15v13h24V15" stroke="#b3246f" stroke-width="2.400"/><path d="M16 3v16M9.500 13L16 19.500 22.500 13" stroke="#0f8a96" stroke-width="2.600"/>'),
+  hideInView: svg('<path d="M4 4h24v24H4z" fill="#fbe9f2" stroke="#b3246f" stroke-width="1.600"/><g transform="translate(5 5) scale(.69)"><path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#b3246f"/><circle cx="16" cy="16" r="4" fill="#b3246f" stroke="none"/><path d="M6 27L26 5" stroke="#fff" stroke-width="5"/><path d="M6 27L26 5" stroke="#b3246f" stroke-width="2.400"/></g>'),
+  reveal: svg('<path d="M11 21c-3-2-4.500-4.600-4.500-7.800A9.500 9.500 0 0 1 16 3.500a9.500 9.500 0 0 1 9.500 9.700c0 3.200-1.500 5.800-4.500 7.800v2.500H11z" fill="#fff3b8" stroke="#b3246f" stroke-width="2"/><path d="M12 26.500h8M13.500 29.500h5" stroke="#b3246f" stroke-width="2"/>'),
+  unhideInView: svg('<path d="M4 4h24v24H4z" fill="#fbe9f2" stroke="#b3246f" stroke-width="1.600"/><g transform="translate(5 5) scale(.69)"><path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#b3246f"/><circle cx="16" cy="16" r="4" fill="#b3246f" stroke="none"/></g>'),
+} as const;

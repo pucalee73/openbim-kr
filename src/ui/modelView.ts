@@ -133,6 +133,34 @@ export class ModelView {
     return true;
   }
 
+  /** 열린 뷰에서 숨긴 요소들 (임시 숨기기·분리와 뷰에 저장된 숨기기). 구성 필터와는 따로 */
+  private temp: ReadonlySet<GlobalId> = new Set();
+  setHidden(ids: ReadonlySet<GlobalId>): void {
+    const old = this.temp;
+    if (old === ids || (!old.size && !ids.size)) return;
+    this.temp = new Set(ids);
+    const changed = [...new Set([...old, ...ids])].filter((id) => old.has(id) !== ids.has(id) && this.meshes.has(id));
+    if (!changed.length) return;
+    for (const id of changed) this.refilter(id);
+    this.vp.requestRender();
+    this.onMeshesChanged?.();
+  }
+
+  /** 뷰에서 숨긴 것을 표시하는 동안 다른 색으로 그릴 요소들 */
+  private marked: ReadonlySet<GlobalId> = new Set();
+  setMarked(ids: ReadonlySet<GlobalId>): void {
+    const old = this.marked;
+    if (!old.size && !ids.size) return;
+    this.marked = new Set(ids);
+    for (const id of new Set([...old, ...ids])) {
+      const m = this.meshes.get(id);
+      if (!m || !!m.userData.marked === ids.has(id)) continue;
+      m.userData.marked = ids.has(id);
+      this.draw.touch(id);
+      this.vp.requestRender();
+    }
+  }
+
   private colored = false;
   /** 재료의 색으로 그리기. 끄면 회색 */
   setColored(on: boolean): void {
@@ -149,6 +177,7 @@ export class ModelView {
 
   /** 필터에 조금이라도 보이는 요소인가 */
   isShown(id: GlobalId): boolean {
+    if (this.temp.has(id)) return false;
     return !this.show || (this.roles.get(id) ?? []).some((r) => this.shows(r));
   }
 
@@ -160,6 +189,7 @@ export class ModelView {
 
   /** 필터에 보이는 형상들 (요소 기준면 좌표). 스냅용 */
   formsOf(el: Element): SolidForm[] {
+    if (this.temp.has(el.id)) return [];
     if (el.recipe.kind === 'wall' || el.recipe.kind === 'floor' || el.recipe.kind === 'ceiling') return elementParts(el, this.store.registry, this.store.query()).flatMap((p) => (this.shows(p.part) ? p.forms : []));
     if (!this.show || el.recipe.kind === 'extrusion' || el.recipe.kind === 'family') return this.isShown(el.id) ? elementForms(el, this.store.registry, this.store.query()) : [];
     const base = elementPart(el, this.store.registry);
@@ -376,7 +406,7 @@ export class ModelView {
   private applyVisible(id: GlobalId): void {
     const m = this.meshes.get(id);
     if (!m) return;
-    const off = this.off.has(id);
+    const off = this.off.has(id) || this.temp.has(id);
     const visible = !off && this.isShown(id);
     if (m.visible !== visible) {
       m.visible = visible;
@@ -452,6 +482,7 @@ export class ModelView {
 
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
+    m.userData.marked = this.marked.has(id);
     silhouettes(m);
     if (m.material !== pickMat) (m.material as THREE.Material).dispose();
     m.material = pickMat;
