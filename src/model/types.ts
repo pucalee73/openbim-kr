@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 17;
+export const MODEL_VERSION = 18;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -32,7 +32,7 @@ export interface Project extends EntityBase {
   readonly ifcClass: 'IfcProject';
   /** 길이 단위는 mm 고정. 파일을 읽는 쪽이 확인할 수 있게 명시한다. */
   readonly lengthUnit: 'mm';
-  /** 구조·마감 구분마다의 기본 재료 (재료를 따로 정하지 않은 곳에 쓴다) */
+  /** 요소 구분마다의 기본 재료 (재료를 따로 정하지 않은 곳에 쓴다) */
   readonly defaultMaterials?: Readonly<Partial<Record<PartRole, GlobalId>>>;
 }
 
@@ -99,10 +99,11 @@ export interface Profile extends ProfileRing {
 
 /** 일반 익스트루전: 레벨 평면의 프로파일을 위로 높이만큼 압출 */
 /**
- * 구조·마감 구분 (결정사항 2026-12-25. 코드의 주석에서는 줄여서 "구성"): 구조 · 내부마감 · 외부마감 · 구분없음. 모든 요소가 하나를 갖고(파라미터 part),
+ * 요소 구분 (결정사항 2026-12-25. 코드의 주석에서는 줄여서 "구성"): 구조 · 내부마감 · 외부마감 · 창호 · 가구 · 사이트 · 안투라지 · 구분없음. 모든 요소가 하나를 갖고(파라미터 part),
  * 모델 인플레이스는 형상마다 다르게 줄 수 있다. 순서 = 겹칠 때 이기는 순서(구조가 마감을 파낸다)와 화면에 늘어놓는 순서.
  */
-export const PART_ROLES = ['structure', 'interior', 'exterior', 'none'] as const;
+/** 순서 = 화면에 늘어놓는 순서이자, 한 요소 안에서 겹칠 때 이기는 순서 */
+export const PART_ROLES = ['structure', 'interior', 'exterior', 'fenestration', 'furniture', 'site', 'entourage', 'none'] as const;
 export type PartRole = (typeof PART_ROLES)[number];
 
 /**
@@ -111,7 +112,7 @@ export type PartRole = (typeof PART_ROLES)[number];
  * gap = 비운 자리: 두께만 있고 매스가 없어 다른 부재가 들어갈 수 있다 (천장 속)
  */
 export interface WallLayer {
-  /** 재료. 없으면 구조·마감 구분의 기본 재료를 따른다 */
+  /** 재료. 없으면 요소 구분의 기본 재료를 따른다 */
   readonly material?: GlobalId;
   /** 마감색. 없으면 재료의 기본색 */
   readonly finish?: GlobalId;
@@ -323,7 +324,7 @@ export interface FamilyForm {
 
 /** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드. rect = 정면(실외 쪽)에서 본 [왼쪽, 아래, 오른쪽, 위] */
 export interface FamilyVoid {
-  readonly part: Exclude<PartRole, 'none'>;
+  readonly part: 'structure' | 'interior' | 'exterior';
   readonly rect: readonly [Expr, Expr, Expr, Expr];
 }
 

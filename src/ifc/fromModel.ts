@@ -83,7 +83,7 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   const host = all.host(el.id);
   // 개구부의 크기: 벽의 모든 구분이 함께 뚫린 네모. 읽는 프로그램이 이것으로 벽의 부분들을 다시 뚫어도 더 깎이지 않는다
   const parts = new Set(host ? wallPlan(host, q, registry).layers.map((l) => l.part) : []);
-  const cuts = VOID_PARTS.filter((p) => parts.has(p) || (p === 'structure' && parts.has('none'))).map((p) => s.voids[frame.swapped && p !== 'structure' ? (p === 'interior' ? 'exterior' : 'interior') : p]);
+  const cuts = VOID_PARTS.filter((p) => parts.has(p) || (p === 'structure' && [...parts].some((x) => x !== 'interior' && x !== 'exterior'))).map((p) => s.voids[frame.swapped && p !== 'structure' ? (p === 'interior' ? 'exterior' : 'interior') : p]);
   const type = q.typeOf(el.id)!;
   const family = q.get(type.family!, 'family')!;
   const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);

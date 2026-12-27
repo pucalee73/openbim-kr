@@ -112,7 +112,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const key = `${v.viewType}:${v.name}`;
     if (viewNames.has(key)) err('view.nameTaken', `같은 이름의 뷰: ${v.name}`, v.id);
     viewNames.add(key);
-    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '구조·마감 필터가 비었거나 모르는 값이 있음', v.id);
+    if (v.showParts && (!v.showParts.length || v.showParts.some((p) => !PART_ROLES.includes(p)))) err('view.showParts', '표시 필터가 비었거나 모르는 값이 있음', v.id);
     if (v.viewType === 'plan') {
       if (!q.get(v.levelId, 'level')) err('view.level', `평면도의 레벨이 없음: ${v.levelId}`, v.id);
       if (!Number.isFinite(v.cutHeight) || !Number.isFinite(v.viewDepth) || !(v.cutHeight > v.viewDepth)) err('view.range', '절단면 높이가 뷰 깊이보다 높아야 함', v.id);
@@ -316,7 +316,7 @@ function checkLayers(type: ElementType, q: ModelQuery, err: Err) {
     if (l.finish && !q.get(l.finish, 'finish')) err('finish.missing', `레이어 ${i + 1}: 없는 마감색: ${l.finish}`, type.id);
     if (l.material && !q.get(l.material, 'material')) err('material.missing', `레이어 ${i + 1}: 없는 재료: ${l.material}`, type.id);
     if (!Number.isFinite(l.thickness) || !(l.thickness > 0)) err('wallType.thickness', `레이어 ${i + 1}: 두께가 0보다 커야 함`, type.id);
-    if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 구조·마감 구분: ${String(l.part)}`, type.id);
+    if (!PART_ROLES.includes(l.part)) err('wallType.part', `레이어 ${i + 1}: 모르는 요소 구분: ${String(l.part)}`, type.id);
   });
   const vary = ls.filter((l) => l.variable);
   if (type.ifcClass === 'IfcCoveringType') {
@@ -369,7 +369,7 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     if (!isGlobalId(f.id)) err('inPlace.formId', `${p}id 형식이 잘못됨`, id);
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
-    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 구조·마감 구분: ${String(f.part)}`, id);
+    if (f.part !== undefined && !PART_ROLES.includes(f.part)) err('inPlace.part', `${p}모르는 요소 구분: ${String(f.part)}`, id);
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if (f.kind === undefined) {

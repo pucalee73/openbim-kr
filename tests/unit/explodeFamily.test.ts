@@ -93,6 +93,7 @@ describe('문·창 익스플로드', () => {
       expect(elementIds).toHaveLength(before.parts.length);
       expect(elementIds.every((x: GlobalId) => el(x).recipe.kind === 'inPlace')).toBe(true);
       expect(parts(elementIds)).toEqual(before.parts);
+      expect(elementIds.some((x: GlobalId) => el(x).params.part === 'fenestration')).toBe(true); // 창틀과 유리는 창호로 남는다
       expect(wallShape(w)).toBe(before.wall);
       expect(els('IfcOpeningElement')).toHaveLength(1);
       store.undo();

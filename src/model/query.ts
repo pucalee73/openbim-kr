@@ -123,7 +123,7 @@ export class ModelQuery {
     return this.all('type').filter((x) => x.family === familyId).sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
-  /** 구조·마감 구분의 기본 재료 */
+  /** 요소 구분의 기본 재료 */
   defaultMaterial(part: PartRole): GlobalId | null {
     return this.project().defaultMaterials?.[part] ?? null;
   }

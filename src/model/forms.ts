@@ -36,7 +36,7 @@ export function elementForms(el: Element, registry: ParameterRegistry, q: ModelQ
   return r.forms.map(solidForm);
 }
 
-/** 한 요소 안에서 구조·마감 구분, 재료, 마감색이 같은 것끼리 묶은 형상 */
+/** 한 요소 안에서 요소 구분, 재료, 마감색이 같은 것끼리 묶은 형상 */
 export interface PartJob {
   readonly part: PartRole;
   readonly material: GlobalId | null;
@@ -98,7 +98,7 @@ export const formFinish = (f: InPlaceForm, base: PartBase): GlobalId | undefined
 /**
  * 인플레이스 형상들을 구분·재료·마감색별로 나눈다.
  * - 보이드는 모두 자른다. 구분을 정한 보이드는 그 구분만.
- * - 다른 묶음의 솔리드와 겹치면 앞선 것(구조 > 내부마감 > 외부마감 > 구분없음, 같은 구분이면 먼저 그린 재료)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
+ * - 다른 묶음의 솔리드와 겹치면 앞선 것(구조 > 내부마감 > 외부마감 > 창호 > 가구 > 사이트 > 안투라지 > 구분없음, 같은 구분이면 먼저 그린 재료)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
  */
 export function partJobs(forms: readonly InPlaceForm[], base: PartBase): PartJob[] {
   const groups = grouped(forms.filter((f) => !f.void).map((f) => ({ part: f.part ?? base.part, material: formMaterial(f, base), finish: formFinish(f, base), of: f })));

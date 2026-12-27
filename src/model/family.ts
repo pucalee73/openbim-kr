@@ -7,7 +7,7 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeThrough, checkProfile, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
-import { AIR } from './types';
+import { AIR, PART_ROLES } from './types';
 import type { Element, ElementType, Expr, Family, FamilyCategory, FamilyForm, FamilyLine, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
@@ -119,7 +119,7 @@ export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: Wall
   const [coreOut, coreIn] = [(c1 - c0) / 2, (c0 - c1) / 2];
   const at_ = (part: PartRole) => layers.filter((l) => l.part === part).map((l) => across(l.o));
   const [ext, int] = [at_('exterior'), at_('interior')];
-  const hasCore = layers.some((l) => l.part === 'structure' || l.part === 'none');
+  const hasCore = layers.some((l) => l.part !== 'interior' && l.part !== 'exterior');
   const mean = (v: readonly number[]) => v.reduce((n, x) => n + x, 0) / v.length;
   const both = (v: readonly number[]) => v.length > 0 && (!hasCore || (Math.max(...v) > coreOut && Math.min(...v) < coreIn));
   const swapped = ext.length && int.length ? mean(ext) < mean(int) : !both(ext) && !both(int) && (ext.length ? mean(ext) < 0 : int.length > 0 && mean(int) > 0);
@@ -205,8 +205,11 @@ const within = <T>(label: string, f: () => T): T => {
   }
 };
 
+/** 구분을 따로 정하지 않은 형상(창틀, 유리, 문짝)의 구분 */
+export const defaultPart = (category: FamilyCategory): PartRole => (category === 'opening' ? 'none' : 'fenestration');
+
 /** 패밀리를 그 자리에 만든다. 만들 수 없으면 FamilyError (까닭은 화면에 그대로 보여 준다) */
-export function buildFamily(family: Pick<Family, 'params' | 'forms' | 'symbol' | 'voids'>, type: FamilyValues, recipe: Pick<FamilyRecipe, 'values' | 'handFlipped'>, host: HostFrame): FamilyShape {
+export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms' | 'symbol' | 'voids'>, type: FamilyValues, recipe: Pick<FamilyRecipe, 'values' | 'handFlipped'>, host: HostFrame): FamilyShape {
   const get = lookup(family, type, recipe.values ?? {}, host);
   for (const p of family.params) within(p.name, () => get(p.key));
   const num = (e: Expr): number => {
@@ -250,7 +253,7 @@ export function buildFamily(family: Pick<Family, 'params' | 'forms' | 'symbol' |
       const holes = (f.holes ?? []).map(ring);
       const material = f.material ? (get(f.material) as GlobalId | null) : null;
       const finish = f.finish ? (get(f.finish) as GlobalId | null) : null;
-      const base = { id: f.id, part: f.part ?? ('none' as const), material, ...(finish ? { finish } : {}) };
+      const base = { id: f.id, part: f.part ?? defaultPart(family.category), material, ...(finish ? { finish } : {}) };
       const make = (map: (p: Point2) => Point2): Profile => {
         const turn = (pts: readonly Point2[]) => {
           const l = pts.map(map) as LoopVertex[];
@@ -288,7 +291,7 @@ export function buildFamily(family: Pick<Family, 'params' | 'forms' | 'symbol' |
 // ───────── 문서의 문·창 ─────────
 export interface WallOpening {
   readonly id: GlobalId;
-  /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 구분없음은 구조처럼 */
+  /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 그 밖의 구분은 구조처럼 */
   readonly cuts: Readonly<Record<PartRole, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
   /** 폭의 가운데 (벽의 시작점에서) */
   readonly s: number;
@@ -374,7 +377,8 @@ export class Families {
       const z0 = this.q.baseZ(el, this.registry);
       const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
-      return [{ id, cuts: { structure, interior, exterior, none: structure }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
+      const rest = Object.fromEntries(PART_ROLES.map((p) => [p, structure])) as Record<PartRole, typeof structure>; // 나머지 구분은 구조처럼
+      return [{ id, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
     });
   }
 }
