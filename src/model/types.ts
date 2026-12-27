@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 20;
+export const MODEL_VERSION = 21;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -345,17 +345,46 @@ export interface FamilyLine {
   readonly when?: string;
 }
 
-/** 패밀리: 문·창의 형상을 파라미터로 정의한 것. IFC로는 유형(IfcWindowType·IfcDoorType)이 나간다 */
-export interface Family extends EntityBase {
-  readonly kind: 'family';
+/** 패밀리의 내용. 문서의 패밀리와 다른 패밀리 안에 든 패밀리가 함께 쓴다 */
+export interface FamilyDef {
   readonly category: FamilyCategory;
-  /** 파일에서 불러온 패밀리: 원래 패밀리의 id. 같은 파일을 다시 불러오면 이것으로 찾아 바꾼다 */
-  readonly sourceId?: GlobalId;
+  /** 다른 패밀리 안에 들어가도 따로 센다 (레빗의 "공유"). IFC에서 별도 부재로 나간다 */
+  readonly shared?: true;
+  /** 안에 든 패밀리들 */
+  readonly nested?: readonly FamilyNested[];
   readonly params: readonly FamilyParam[];
   readonly forms: readonly FamilyForm[];
   /** 벽을 뚫는 보이드. 없는 부분은 폭 × 높이로 뚫는다 */
   readonly voids?: readonly FamilyVoid[];
   readonly symbol?: readonly FamilyLine[];
+}
+
+/** 패밀리: 문·창의 형상을 파라미터로 정의한 것. IFC로는 유형(IfcWindowType·IfcDoorType)이 나간다 */
+export interface Family extends EntityBase, FamilyDef {
+  readonly kind: 'family';
+  /** 파일에서 불러온 패밀리: 원래 패밀리의 id. 같은 파일을 다시 불러오면 이것으로 찾아 바꾼다 */
+  readonly sourceId?: GlobalId;
+}
+
+/** 패밀리 안에 든 패밀리의 내용: 넣을 때의 복사본. 원본을 고쳐도 저절로 바뀌지 않는다. 고른 유형의 값은 params의 기본값이 되어 있다 */
+export interface NestedFamily extends FamilyDef {
+  readonly name: string;
+  /** 원본 패밀리의 id (다시 불러올 때 찾는다) */
+  readonly sourceId: GlobalId;
+}
+/** 패밀리 안에 놓은 패밀리 하나 (결정사항 2026-12-27 (9)). 숫자 자리에는 바깥 패밀리의 파라미터로 쓴 수식도 된다 */
+export interface FamilyNested {
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly family: NestedFamily;
+  /** 넣을 때 고른 유형의 이름 */
+  readonly typeName: string;
+  /** 안의 원점(폭의 가운데 아래)이 놓이는 자리 [가로, 안팎, 높이] (바깥 패밀리의 좌표) */
+  readonly at: readonly [Expr, Expr, Expr];
+  readonly handFlipped?: true;
+  /** 안의 파라미터 key → 넘겨줄 값. 길이·숫자·예/아니오는 수식, 재료와 마감색은 바깥 파라미터의 key, 문자는 그대로. 없으면 기본값 */
+  readonly values?: Readonly<Record<string, Expr | boolean>>;
+  readonly when?: string;
 }
 
 export type FamilyValues = Readonly<Record<string, ParamValue>>;
@@ -371,6 +400,10 @@ export interface FamilyRecipe {
   readonly faceFlipped?: true;
   /** 좌우를 뒤집음 */
   readonly handFlipped?: true;
+  /** 벽의 두께 방향으로 옮긴 거리 (실외 쪽이 +) */
+  readonly shift?: number;
+  /** 벽을 뚫지 않음 (다른 문·창이 뚫은 자리에 끼운 것) */
+  readonly noCut?: true;
   /** 인스턴스 파라미터 값 */
   readonly values?: FamilyValues;
 }

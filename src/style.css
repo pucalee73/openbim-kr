@@ -359,6 +359,11 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .fe-line > label { color: var(--muted); font-size: 12px; }
 .fe-line > div { display: flex; gap: 4px; }
 .fe-line .lv-add { white-space: nowrap; }
+.fe-line > label { overflow: hidden; text-overflow: ellipsis; }
+.fe-line input[type=checkbox] { flex: none; }
+.fe-hint { color: var(--muted); font-size: 12px; align-self: center; }
+.fe-nest-add { flex-wrap: nowrap; }
+.fe-nest-add select { flex: 1; }
 .fe-params { padding: 4px 8px; }
 .fe-param { display: grid; grid-template-columns: 1fr 66px 78px 104px 104px 20px; gap: 4px; align-items: center; padding: 2px 0; }
 .fe-param.head { font-size: 11px; color: var(--muted); }

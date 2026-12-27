@@ -48,19 +48,24 @@ export interface WallInput {
 }
 
 /** 벽에 놓은 문·창. 형상은 forms에, 자기 좌표계(원점 = 개구부 아래 가운데, X = 폭, Y = 실외)로 */
-export interface OpeningInput {
-  readonly category: FamilyCategory;
-  readonly type: { readonly id: GlobalId; readonly name: string };
+export interface OpeningInput extends OpeningProduct {
+  /** 안에 든 패밀리 가운데 따로 세는 것들. 같은 개구부를 채우는 문·창으로 나간다 */
+  readonly shared?: readonly (OpeningProduct & { readonly id: GlobalId; readonly name: string; readonly at: readonly [number, number, number]; readonly forms: readonly SolidForm[] })[];
   /** 붙은 벽. 벽 요소가 없는 곳에 놓았으면 없음 */
   readonly hostId?: GlobalId;
   /** 벽을 뚫은 네모 [왼쪽, 아래, 오른쪽, 위] (자기 좌표) */
   readonly hole?: readonly [number, number, number, number];
   readonly origin: Point2;
   readonly dir: Point2;
-  readonly width: number;
-  readonly height: number;
   /** 벽을 뚫는 범위 (Y) */
   readonly through: readonly [number, number];
+}
+/** 문·창 하나로 나가는 것 */
+export interface OpeningProduct {
+  readonly category: FamilyCategory;
+  readonly type: { readonly id: GlobalId; readonly name: string };
+  readonly width: number;
+  readonly height: number;
   /** forms와 같은 순서의 재료 이름 */
   readonly formStyles: readonly (SurfaceStyle | undefined)[];
   /** 형상의 재료들 (이름) */
@@ -527,12 +532,47 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const openingTypes = new Map<GlobalId, { ref: string; items: string[] }>();
   const constituents = new Map<string, { ref: string; items: string[] }>();
   let referenceContext = '';
+  /** 문·창 하나 (또는 구멍만 있는 개구부의 치수와 값) */
+  const write = (o: OpeningProduct & { readonly through?: readonly [number, number] }, x: { readonly id: GlobalId; readonly name: string; readonly forms: readonly SolidForm[] }, own: string, hole: string, levelId: GlobalId | undefined): void => {
+    const door = o.category === 'door';
+    const only = o.category === 'opening'; // 구멍만: 개구부 자체가 그 요소다. 공간(층)에는 넣지 않는다
+    const depth = o.through ? o.through[1] - o.through[0] : 0;
+    const shape = x.forms.length ? bodyShape({ forms: x.forms, formStyles: o.formStyles, separate: true }, x.name) : '$';
+    const ref = only ? hole : E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(x.id)},$,${stepString(x.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
+    if (hole && !only) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
+    if (!only) {
+      storeyOf(levelId).products.push(ref);
+      let ty = openingTypes.get(o.type.id);
+      if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
+      ty.items.push(ref);
+    }
+    if (o.materials.length) {
+      const key = JSON.stringify(o.materials);
+      let set = constituents.get(key);
+      if (!set) constituents.set(key, (set = { ref: E(`IFCMATERIALCONSTITUENTSET(${stepString(o.materials.join(' + '))},$,(${o.materials.map((m) => E(`IFCMATERIALCONSTITUENT(${stepString(m)},$,${material(m)},$,$)`)).join(',')}))`), items: [] }));
+      set.items.push(ref);
+    }
+    const q = E(
+      `IFCELEMENTQUANTITY(${G()},$,'${only ? 'Qto_OpeningElementBaseQuantities' : door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
+        E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(o.width)},$)`),
+        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(o.height)},$)`),
+        ...(only ? [E(`IFCQUANTITYLENGTH('Depth',$,$,${stepLength(depth)},$)`)] : [E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(2 * (o.width + o.height))},$)`)]),
+        E(`IFCQUANTITYAREA('Area',$,$,${stepReal((o.width * o.height) / 1e6)},$)`),
+      ].join(',')}))`,
+    );
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+    const props = o.props.map((p) => {
+      const v = p.kind === 'length' ? `IFCLENGTHMEASURE(${stepLength(Number(p.value))})` : p.kind === 'number' ? `IFCREAL(${stepReal(Number(p.value))})` : p.kind === 'boolean' ? `IFCBOOLEAN(${p.value ? '.T.' : '.F.'})` : `IFCTEXT(${stepString(String(p.value))})`;
+      return E(`IFCPROPERTYSINGLEVALUE(${stepString(p.name)},$,${v},$)`);
+    });
+    if (props.length) E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Family',$,(${props.join(',')}))`)})`);
+  };
   for (const el of elements) {
     const o = el.opening;
     const host = o?.hostId ? hosts.get(o.hostId) : undefined;
     if (!o || (o.hostId && !host) || !el.globalId) continue;
     let hole = '';
-    let own: string;
+    let base: string;
     if (host) {
       const w = host.el.wall!;
       // 개구부는 벽의 좌표계에, 문·창은 개구부의 좌표계에 놓는다
@@ -548,39 +588,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       const bare = o.category === 'opening';
       hole = E(`IFCOPENINGELEMENT(${G(bare ? el.globalId : derivedGlobalId(el.globalId, 'opening'))},$,${stepString(bare ? el.name : `${el.name} - ${t('ifc.opening')}`)},$,${bare ? stepString(o.type.name) : '$'},${holePl},${holeShape},$,.OPENING.)`);
       E(`IFCRELVOIDSELEMENT(${G()},$,$,$,${wallRefs.get(o.hostId!)!},${hole})`);
-      own = placement(holePl);
-    } else own = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
-    const door = o.category === 'door';
-    const only = o.category === 'opening'; // 구멍만: 개구부 자체가 그 요소다. 공간(층)에는 넣지 않는다
-    const shape = el.forms?.length ? bodyShape({ forms: el.forms, formStyles: o.formStyles, separate: true }, el.name) : '$';
-    const ref = only ? hole : E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(el.globalId)},$,${stepString(el.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
-    if (hole && !only) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
-    if (!only) {
-      storeyOf(el.levelId).products.push(ref);
-      let ty = openingTypes.get(o.type.id);
-      if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
-      ty.items.push(ref);
-    }
-    if (o.materials.length) {
-      const key = JSON.stringify(o.materials);
-      let set = constituents.get(key);
-      if (!set) constituents.set(key, (set = { ref: E(`IFCMATERIALCONSTITUENTSET(${stepString(o.materials.join(' + '))},$,(${o.materials.map((m) => E(`IFCMATERIALCONSTITUENT(${stepString(m)},$,${material(m)},$,$)`)).join(',')}))`), items: [] }));
-      set.items.push(ref);
-    }
-    const q = E(
-      `IFCELEMENTQUANTITY(${G()},$,'${only ? 'Qto_OpeningElementBaseQuantities' : door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
-        E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(o.width)},$)`),
-        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(o.height)},$)`),
-        ...(only ? [E(`IFCQUANTITYLENGTH('Depth',$,$,${stepLength(o.through[1] - o.through[0])},$)`)] : [E(`IFCQUANTITYLENGTH('Perimeter',$,$,${stepLength(2 * (o.width + o.height))},$)`)]),
-        E(`IFCQUANTITYAREA('Area',$,$,${stepReal((o.width * o.height) / 1e6)},$)`),
-      ].join(',')}))`,
-    );
-    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
-    const props = o.props.map((p) => {
-      const v = p.kind === 'length' ? `IFCLENGTHMEASURE(${stepLength(Number(p.value))})` : p.kind === 'number' ? `IFCREAL(${stepReal(Number(p.value))})` : p.kind === 'boolean' ? `IFCBOOLEAN(${p.value ? '.T.' : '.F.'})` : `IFCTEXT(${stepString(String(p.value))})`;
-      return E(`IFCPROPERTYSINGLEVALUE(${stepString(p.name)},$,${v},$)`);
-    });
-    if (props.length) E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Family',$,(${props.join(',')}))`)})`);
+      base = holePl;
+    } else base = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
+    write(o, { id: el.globalId, name: el.name, forms: el.forms ?? [] }, placement(base), hole, el.levelId);
+    for (const s of o.shared ?? []) write(s, s, placement(base, s.at[2], [s.at[0], s.at[1]]), hole, el.levelId);
   }
   for (const ty of openingTypes.values()) E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.items.join(',')}),${ty.ref})`);
   for (const set of constituents.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${set.items.join(',')}),${set.ref})`);

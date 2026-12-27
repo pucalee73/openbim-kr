@@ -2,12 +2,12 @@
 import { COLOR_PATTERN } from '../model/materials';
 import { newFinish, newMaterial, relation } from '../model/factory';
 import { t } from '../i18n';
-import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
+import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, MAX_NEST, nestsFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import type { ParameterRegistry } from '../model/parameters';
 import type { Transaction } from '../model/store';
-import { FAMILY_CATEGORIES, FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
+import { FAMILY_CATEGORIES, FAMILY_DATA_TYPES, PART_ROLES, type Element, type ElementType, type Family, type FamilyDef, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRing, type FamilyValues, type FamilyVoid, type ParamValue, type Point2 } from '../model/types';
 import { roundInput } from '../model/units';
 import { isWall, typeLayers, wallPlan, type WallElement } from '../model/wall';
 import { WallJoins } from '../model/wallJoin';
@@ -27,34 +27,51 @@ const ring: JsonSchema = {
   ],
 };
 const values: JsonSchema = { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean', 'null'] } };
+const familyParts: Record<string, JsonSchema> = {
+  params: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { key: nonBlank, name: nonBlank, dataType: { enum: FAMILY_DATA_TYPES }, scope: { enum: ['type', 'instance'] }, value: { type: ['number', 'string', 'boolean', 'null'] }, formula: { type: 'string' } },
+      required: ['key', 'name', 'dataType', 'scope', 'value'],
+      additionalProperties: false,
+    },
+  },
+  forms: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, finish: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' } },
+      required: ['name', 'plane', 'outer', 'from', 'to'],
+      additionalProperties: false,
+    },
+  },
+  voids: { type: 'array', maxItems: 3, items: { type: 'object', properties: { part: { enum: ['structure', 'interior', 'exterior'] }, rect: { type: 'array', items: expr, minItems: 4, maxItems: 4 } }, required: ['part', 'rect'], additionalProperties: false } },
+  symbol: { type: 'array', items: { type: 'object', properties: { a: exprPoint, b: exprPoint, mid: exprPoint, when: { type: 'string' } }, required: ['a', 'b'], additionalProperties: false } },
+  shared: { type: 'boolean' },
+};
+/** 안에 든 패밀리들. 겹 수가 정해져 있어 그만큼 펼쳐 둔다 */
+const nestedSchema = (level: number): JsonSchema => ({
+  type: 'array',
+  items: {
+    type: 'object',
+    properties: {
+      id: globalId, name: nonBlank, typeName: nonBlank, at: { type: 'array', items: expr, minItems: 3, maxItems: 3 }, handFlipped: { type: 'boolean' }, when: { type: 'string' },
+      values: { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean'] } },
+      family: {
+        type: 'object',
+        properties: { name: nonBlank, category: { enum: ['window', 'door'] }, sourceId: globalId, ...familyParts, ...(level < MAX_NEST ? { nested: nestedSchema(level + 1) } : {}) },
+        required: ['name', 'category', 'sourceId', 'params', 'forms'],
+        additionalProperties: false,
+      },
+    },
+    required: ['name', 'family', 'typeName', 'at'],
+    additionalProperties: false,
+  },
+});
 const familySchema: JsonSchema = {
   type: 'object',
-  properties: {
-    id: globalId,
-    sourceId: globalId,
-    name: nonBlank,
-    category: { enum: FAMILY_CATEGORIES },
-    params: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { key: nonBlank, name: nonBlank, dataType: { enum: FAMILY_DATA_TYPES }, scope: { enum: ['type', 'instance'] }, value: { type: ['number', 'string', 'boolean', 'null'] }, formula: { type: 'string' } },
-        required: ['key', 'name', 'dataType', 'scope', 'value'],
-        additionalProperties: false,
-      },
-    },
-    forms: {
-      type: 'array',
-      items: {
-        type: 'object',
-        properties: { id: globalId, name: nonBlank, plane: { enum: ['front', 'plan', 'side'] }, outer: ring, holes: { type: 'array', items: ring }, from: expr, to: expr, material: { type: 'string' }, finish: { type: 'string' }, part: { enum: PART_ROLES }, when: { type: 'string' } },
-        required: ['name', 'plane', 'outer', 'from', 'to'],
-        additionalProperties: false,
-      },
-    },
-    voids: { type: 'array', maxItems: 3, items: { type: 'object', properties: { part: { enum: ['structure', 'interior', 'exterior'] }, rect: { type: 'array', items: expr, minItems: 4, maxItems: 4 } }, required: ['part', 'rect'], additionalProperties: false } },
-    symbol: { type: 'array', items: { type: 'object', properties: { a: exprPoint, b: exprPoint, mid: exprPoint, when: { type: 'string' } }, required: ['a', 'b'], additionalProperties: false } },
-  },
+  properties: { id: globalId, sourceId: globalId, name: nonBlank, category: { enum: FAMILY_CATEGORIES }, ...familyParts, nested: nestedSchema(2) },
   required: ['name', 'category', 'params', 'forms'],
   additionalProperties: false,
 };
@@ -70,7 +87,10 @@ export interface FamilyInput {
   forms: readonly (Omit<FamilyForm, 'id'> & { id?: GlobalId })[];
   voids?: readonly FamilyVoid[];
   symbol?: readonly FamilyLine[];
+  shared?: boolean;
+  nested?: readonly NestedInput[];
 }
+export type NestedInput = Omit<FamilyNested, 'id' | 'handFlipped'> & { id?: GlobalId; handFlipped?: boolean };
 export interface FamilySaveArgs {
   family: FamilyInput;
   types: readonly { id?: GlobalId; name: string; values?: FamilyValues }[];
@@ -114,6 +134,7 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
     + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material·finish(마감색 id, null = 재료의 기본색), scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
     + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
     + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. voids는 벽의 구조(structure)·내부마감(interior)·외부마감(exterior)을 따로 뚫는 크기 {part, rect:[왼쪽,아래,오른쪽,위]}이고, 없는 것은 W × H로 뚫는다. jointIn·jointOut은 안팎 측면 마감이 만날 수 있는 범위, hasCore는 구조가 있는 벽인가. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
+    + 'nested는 안에 든 패밀리: { name, family 넣을 패밀리의 복사본(name·category·sourceId 원본 id·params·forms·…, 고른 유형의 값은 params의 value에), typeName, at [가로, 안팎, 높이], values 안의 key → 바깥 파라미터로 쓴 수식(재료와 마감색은 바깥 파라미터의 key), handFlipped, when }. 세 겹까지이고 벽은 바깥 패밀리만 뚫는다. shared가 true면 다른 패밀리 안에서도 따로 센다. '
     + 'types의 id는 이미 있는 유형(뺀 유형은 지우고, 쓰고 있으면 거부). materials는 다른 파일에서 온 재료: 같은 이름이 있으면 그것을 쓰고 없으면 만든다. finishes(마감색)도 같다. updateMaterials가 true면 id가 같은 재료와 마감색의 내용도 바꾼다.',
   argsSchema: {
     type: 'object',
@@ -172,22 +193,37 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
       swap.set(f.id, colors.get(name)!);
     }
     const mat = (p: FamilyParam | undefined, v: ParamValue): ParamValue => ((p?.dataType === 'material' || p?.dataType === 'finish') && typeof v === 'string' ? (swap.get(v) ?? v) : v);
-    const params = input.params.map((p): FamilyParam => {
-      const { formula, ...rest } = p;
-      return { ...rest, key: p.key.trim(), name: p.name.trim(), value: p.dataType === 'length' && typeof p.value === 'number' ? roundInput(p.value) : mat(p, p.value), ...(formula?.trim() ? { formula: formula.trim() } : {}) };
-    });
-    const forms = input.forms.map((f): FamilyForm => {
-      const { holes, material, finish, when, part, ...rest } = f;
-      return {
-        ...rest, id: f.id ?? newId(), name: f.name.trim(), outer: roundRing(f.outer), from: roundE(f.from), to: roundE(f.to),
-        ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
-      };
-    });
-    const symbol = (input.symbol ?? []).map((l): FamilyLine => ({ a: roundP(l.a), b: roundP(l.b), ...(l.mid ? { mid: roundP(l.mid) } : {}), ...(l.when?.trim() ? { when: l.when.trim() } : {}) }));
+    /** 내용을 다듬는다: 반올림, 빈칸, 재료 바꿔 끼우기. 안에 든 패밀리까지 */
+    const clean = (d: Pick<FamilyInput, 'params' | 'forms' | 'voids' | 'symbol' | 'nested' | 'shared'>): Omit<FamilyDef, 'category'> => {
+      const params = d.params.map((p): FamilyParam => {
+        const { formula, ...rest } = p;
+        return { ...rest, key: p.key.trim(), name: p.name.trim(), value: p.dataType === 'length' && typeof p.value === 'number' ? roundInput(p.value) : mat(p, p.value), ...(formula?.trim() ? { formula: formula.trim() } : {}) };
+      });
+      const forms = d.forms.map((f): FamilyForm => {
+        const { holes, material, finish, when, part, ...rest } = f;
+        return {
+          ...rest, id: f.id ?? newId(), name: f.name.trim(), outer: roundRing(f.outer), from: roundE(f.from), to: roundE(f.to),
+          ...(holes?.length ? { holes: holes.map(roundRing) } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}), ...(part && part !== 'none' ? { part } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
+        };
+      });
+      const symbol = (d.symbol ?? []).map((l): FamilyLine => ({ a: roundP(l.a), b: roundP(l.b), ...(l.mid ? { mid: roundP(l.mid) } : {}), ...(l.when?.trim() ? { when: l.when.trim() } : {}) }));
+      const nested = (d.nested ?? []).map((n): FamilyNested => {
+        const { handFlipped, when, values: given, ...rest } = n;
+        const own = Object.fromEntries(Object.entries(given ?? {}).map(([k, v]) => [k, typeof v === 'boolean' ? v : roundE(v)]).filter(([, v]) => v !== ''));
+        const { name, category, sourceId } = n.family;
+        return {
+          ...rest, id: n.id ?? newId(), name: n.name.trim(), at: n.at.map((e) => roundE(e)) as unknown as FamilyNested['at'], family: { name, category, sourceId, ...clean(n.family) },
+          ...(handFlipped ? { handFlipped: true } : {}), ...(Object.keys(own).length ? { values: own } : {}), ...(when?.trim() ? { when: when.trim() } : {}),
+        };
+      });
+      return { params, forms, ...(d.voids?.length ? { voids: d.voids.map(roundVoid) } : {}), ...(symbol.length ? { symbol } : {}), ...(d.shared ? { shared: true } : {}), ...(nested.length ? { nested } : {}) };
+    };
     const sourceId = input.sourceId ?? old?.sourceId;
-    const family: Family = { kind: 'family', id: old?.id ?? newId(), name: input.name.trim(), category: input.category, ...(sourceId ? { sourceId } : {}), params, forms, ...(input.voids?.length ? { voids: input.voids.map(roundVoid) } : {}), ...(symbol.length ? { symbol } : {}) };
+    const family: Family = { kind: 'family', id: old?.id ?? newId(), name: input.name.trim(), category: input.category, ...(sourceId ? { sourceId } : {}), ...clean(input) };
+    const { params } = family;
     const bad = familyProblem(family);
     if (bad) throw new CommandError('family.invalid', bad);
+    if (nestsFamily(family, [family.id, family.sourceId])) throw new CommandError('family.self', '패밀리 안에 자기 자신을 넣을 수 없음');
     if (q.families(family.category).some((f) => f.id !== family.id && f.name === family.name)) throw new CommandError('family.nameTaken', `같은 이름의 패밀리가 있음: ${family.name}`);
     if (old) tx.put(family);
     else tx.add(family);
@@ -372,16 +408,20 @@ export interface OpeningEditArgs {
   sill?: number;
   faceFlipped?: boolean;
   handFlipped?: boolean;
+  /** 벽의 두께 방향으로 옮긴 거리 (실외 쪽이 +) */
+  shift?: number;
+  /** 벽을 뚫지 않음 */
+  noCut?: boolean;
   values?: FamilyValues;
 }
 
 export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId }>({
   name: 'opening.edit',
   termKey: 'command.opening.edit',
-  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId, 또는 벽 없이 free), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
+  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId, 또는 벽 없이 free), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 두께 방향으로 옮긴 거리(shift, 실외 쪽이 +), 벽을 뚫지 않음(noCut, 다른 문·창이 뚫은 자리에 끼울 때), 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
   argsSchema: {
     type: 'object',
-    properties: { elementId: globalId, at: point2, hostId: globalId, free: freeWall, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values },
+    properties: { elementId: globalId, at: point2, hostId: globalId, free: freeWall, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, shift: num, noCut: { type: 'boolean' }, values },
     required: ['elementId'],
     minProperties: 2,
     additionalProperties: false,
@@ -403,13 +443,16 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     }
     const { faceFlipped: f0, handFlipped: h0, values: v0, at: at0 } = el.recipe;
     const [face, hand] = [args.faceFlipped ?? f0, args.handFlipped ?? h0];
+    const shift = args.shift === undefined ? el.recipe.shift : roundInput(args.shift);
+    const noCut = args.noCut ?? el.recipe.noCut;
+    if (family.category === 'opening' && (shift || noCut)) throw new CommandError('opening.mustCut', '개구부는 벽을 뚫어야 함');
     const v = { ...v0, ...roundValues(family, args.values ?? {}) };
     checkValues(family, v, 'instance');
     const { baseOffset, ...params } = el.params;
     const sill = args.sill === undefined ? baseOffset : roundInput(args.sill);
     tx.put({
       ...el,
-      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at ?? at0) : roundAt(args.at ?? at0), ...(free ? { free } : {}), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at ?? at0) : roundAt(args.at ?? at0), ...(free ? { free } : {}), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(shift ? { shift } : {}), ...(noCut ? { noCut: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
       params: sill ? { ...params, baseOffset: sill } : params,
     });
     return { elementId: el.id };

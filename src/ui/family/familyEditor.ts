@@ -10,14 +10,14 @@ import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
-import { VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
+import { MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import { MATERIAL_PRESETS, PRESET_COLORS, type MaterialPreset } from '../../model/wall';
 import { profileToLoop, tessellateLoop } from '../../model/profile';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
 import { ModelStore } from '../../model/store';
-import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyParam, type FamilyRing, type ParamValue, type PartRole } from '../../model/types';
+import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRing, type ParamValue, type PartRole } from '../../model/types';
 import { h, icon, rich } from '../dom';
 import { fmtS } from '../format';
 import { openMaterialDialog } from '../materialDialog';
@@ -204,7 +204,7 @@ export class FamilyEditor {
     if (e.key === 'Escape' && this.formId) {
       this.formId = null;
       this.refresh();
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.formId) this.removeForm(this.formId);
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && this.formId) this.removeForm(this.formId); // 단추도 있다 (fe-delete, fe-n-delete)
   }
 
   // ───────── 모델 ─────────
@@ -245,7 +245,7 @@ export class FamilyEditor {
   }
 
   private removeForm(id: GlobalId): void {
-    if (this.edit((a) => (a.family.forms = a.family.forms.filter((f) => f.id !== id)))) {
+    if (this.edit((a) => ((a.family.forms = a.family.forms.filter((f) => f.id !== id)), (a.family.nested = a.family.nested?.filter((n) => n.id !== id))))) {
       this.formId = null;
       this.refresh();
     }
@@ -300,8 +300,9 @@ export class FamilyEditor {
     const s = this.shape;
     const z = isFamily(el) ? pq.baseZ(el, this.preview.registry) : 0;
     this.baseZ = z;
-    const picked = s?.solids.find((x) => x.id === this.formId);
-    this.view!.ghost([], [new Float32Array([...(picked ? solidSegments(picked.solid, z) : []), ...symbolSegments(s?.symbol ?? [], z)])]);
+    // 안에 든 패밀리를 골랐으면 그 형상 전부
+    const picked = s?.solids.filter((x) => (x.nest ?? x.id) === this.formId) ?? [];
+    this.view!.ghost([], [new Float32Array([...picked.flatMap((x) => solidSegments(x.solid, z)), ...symbolSegments(s?.symbol ?? [], z)])]);
     // 폭·높이 치수: 눌러서 고친다
     const label = (key: 'W' | 'H', v: number, x: number, zz: number) => {
       const p = family.params.find((y) => y.key === key)!;
@@ -342,7 +343,7 @@ export class FamilyEditor {
           return u > Math.min(...hx) + T && u < Math.max(...hx) - T && v > Math.min(...hy) + T && v < Math.max(...hy) - T;
         });
         const size = (x1 - x0) * (y1 - y0) * (f.z1 - f.z0);
-        if (!inHole && (!best || size < best.size)) best = { id: s.id, size };
+        if (!inHole && (!best || size < best.size)) best = { id: s.nest ?? s.id, size };
       }
     }
     this.blur();
@@ -411,6 +412,12 @@ export class FamilyEditor {
         this.wallTypeId = id;
         this.refresh();
       })),
+      ...(family.category === 'opening' ? [] : [line(t('family.shared'), (() => {
+        const box = h('input', { type: 'checkbox', 'data-testid': 'fe-shared', title: t('family.shared.title') });
+        box.checked = !!family.shared;
+        box.addEventListener('change', () => (box.blur(), this.edit((a) => (a.family.shared = box.checked))));
+        return box;
+      })(), h('span', { class: 'fe-hint', text: t('family.shared.title') }))]),
       h('div', { class: 'sec', text: t('family.params') }),
       h('div', { class: 'fe-params' },
         h('div', { class: 'fe-param head' }, ...(['name', 'key', 'scope', 'value', 'formula'] as const).map((k) => h('span', { text: t(`family.col.${k}`) })), h('span')),
@@ -517,7 +524,7 @@ export class FamilyEditor {
       ...(family.category === 'opening' ? [h('div', { class: 'help' }, rich(t('family.help.opening')))] : [
       h('div', { class: 'sec', text: t('family.forms') }),
       h('div', { class: 'fe-forms' }, ...family.forms.map((f, i) => {
-        const on = !!this.shape?.solids.some((s) => s.id === f.id);
+        const on = !!this.shape?.own.some((s) => s.id === f.id);
         const b = h('button', { class: `tree-item${f.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: f.name, 'data-testid': `fe-form-${i}`, title: on ? '' : t('family.form.off') });
         b.addEventListener('click', () => ((this.formId = f.id), this.refresh()));
         return b;
@@ -530,6 +537,7 @@ export class FamilyEditor {
           this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
         ] : [])),
       ...(sel ? this.formFields(sel, family) : [h('div', { class: 'help' }, rich(t('family.help.forms')))]),
+      ...this.nestedFields(family),
       ]),
       ...this.voidFields(family),
       h('div', { class: 'sec', text: t('family.symbol') }),
@@ -542,6 +550,104 @@ export class FamilyEditor {
         h('div', { class: 'fe-pt when' }, h('span', { text: t('family.when') }), this.text(l.when ?? '', `fe-l${i}-when`, (v, el) => setLine(i, (x) => (x.when = v), el), { class: 'fx' })))),
       h('div', { class: 'fe-btns' }, this.button(t('family.symbol.add'), 'fe-add-line', () => this.edit((a) => (a.family.symbol = [...(a.family.symbol ?? []), { a: ['-W/2', 'wallIn'], b: ['W/2', 'wallIn'] }])))),
       h('div', { class: 'help' }, rich(t('family.help.axes'))),
+    ];
+  }
+
+  /** 넣을 수 있는 패밀리의 유형들: 프로젝트에 있는 문·창 가운데 자기 자신이 들어 있지 않고 겹 수를 넘지 않는 것 */
+  private candidates(family: Family): { family: Family; type: ElementType }[] {
+    const q = this.host.query();
+    const me = [family.id, ...(family.sourceId ? [family.sourceId] : [])];
+    return q.families().filter((f) => f.category !== 'opening' && !me.includes(f.id) && !(f.sourceId && me.includes(f.sourceId)) && !nestsFamily(f, me) && nestDepth(f) < MAX_NEST)
+      .flatMap((f) => q.familyTypes(f.id).map((type) => ({ family: f, type })));
+  }
+
+  private nestPick = '';
+  /** 안에 든 패밀리: 목록, 넣기, 고른 것의 자리와 넘겨줄 값 */
+  private nestedFields(family: Family): HTMLElement[] {
+    const list = family.nested ?? [];
+    const all = this.candidates(family);
+    const label = (x: (typeof all)[number]) => `${x.family.name} : ${x.type.name}`;
+    const sel = list.find((n) => n.id === this.formId);
+    const free = (base: string) => {
+      let name = base;
+      while (list.some((n) => n.name === name)) name = tf('wallType.copyName', { name });
+      return name;
+    };
+    const add = (n: Omit<FamilyNested, 'id' | 'name'>, name: string) => {
+      const id = newGlobalId();
+      if (!this.edit((a) => (a.family.nested = [...(a.family.nested ?? []), { ...n, id, name: free(name) }]))) return;
+      this.formId = id;
+      this.refresh();
+    };
+    // 고르기만 해서는 화면을 다시 만들지 않으므로, 누를 때의 값을 읽는다
+    const picked = () => all.find((x) => x.type.id === this.nestPick) ?? all[0];
+    const pick = picked();
+    return [
+      h('div', { class: 'sec', text: t('family.nested') }),
+      h('div', { class: 'fe-forms' }, ...list.map((n, i) => {
+        const on = !!this.shape?.nested.some((s) => s.item.id === n.id);
+        const b = h('button', { class: `tree-item${n.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: n.family.shared ? tf('family.nested.counted', { name: n.name }) : n.name, 'data-testid': `fe-nested-${i}`, title: on ? '' : t('family.form.off') });
+        b.addEventListener('click', () => ((this.formId = n.id), this.refresh()));
+        return b;
+      })),
+      ...(pick ? [h('div', { class: 'fe-btns fe-nest-add' },
+        this.select(all.map((x) => [x.type.id, label(x)] as const), pick.type.id, 'fe-nest-pick', (id) => (this.nestPick = id)),
+        this.button(t('family.nested.add'), 'fe-nest-add', () => { const x = picked()!; add({ family: nestCopy(x.family, x.type), typeName: x.type.name, at: [0, 0, 0], values: nestValues(x.family) }, x.family.name); }))] : []),
+      ...(sel ? [
+        h('div', { class: 'fe-btns' },
+          this.button(t('family.form.copy'), 'fe-n-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, tf('wallType.copyName', { name })); }),
+          this.button(t('family.form.delete'), 'fe-n-delete', () => this.removeForm(sel.id))),
+        ...this.nestedItem(sel, family, all),
+      ] : [h('div', { class: 'help' }, rich(t('family.help.nested')))]),
+    ];
+  }
+
+  private nestedItem(n: FamilyNested, family: Family, all: { family: Family; type: ElementType }[]): HTMLElement[] {
+    const set = (change: (x: any) => void, el?: HTMLElement) => this.edit((a) => change(a.family.nested!.find((x) => x.id === n.id)), el);
+    const line = (label: string, ...v: Node[]) => h('div', { class: 'fe-line' }, h('label', { text: label, title: label }), h('div', {}, ...v));
+    /** 원본에서 다시 복사. 새 내용에 없는 파라미터로 넘기던 값은 버린다 */
+    const swap = (x: (typeof all)[number]) => set((y) => {
+      y.family = nestCopy(x.family, x.type);
+      y.typeName = x.type.name;
+      for (const k of Object.keys(y.values ?? {})) {
+        const [was, now] = [n.family, x.family].map((f) => f.params.find((p) => p.key === k));
+        if (!now || now.formula || now.dataType !== was?.dataType) delete y.values[k];
+      }
+    });
+    const source = all.filter((x) => x.family.id === n.family.sourceId || x.family.sourceId === n.family.sourceId);
+    const now = source.find((x) => x.type.name === n.typeName);
+    const put = (key: string, v: Expr | null, el?: HTMLElement) => set((x) => {
+      x.values = { ...x.values };
+      if (v === null || v === '') delete x.values[key];
+      else x.values[key] = v;
+    }, el);
+    const flip = h('input', { type: 'checkbox', 'data-testid': 'fe-n-flip' });
+    flip.checked = !!n.handFlipped;
+    flip.addEventListener('change', () => (flip.blur(), set((x) => (x.handFlipped = flip.checked))));
+    const q = this.store.query();
+    const shown = (v: ParamValue, p: FamilyParam) => (typeof v === 'number' ? fmtS(v) : typeof v === 'boolean' ? String(v) : p.dataType === 'material' ? (v ? (q.get(String(v), 'material')?.name ?? '') : t('material.none')) : p.dataType === 'finish' ? (v ? (q.get(String(v), 'finish')?.name ?? '') : t('finish.none')) : String(v ?? ''));
+    return [
+      line(t('props.name'), this.text(n.name, 'fe-n-name', (v, el) => set((x) => (x.name = v), el))),
+      line(t('family.title'), h('span', { class: 'fe-hint', text: n.family.name, 'data-testid': 'fe-n-family' })),
+      line(t('props.type'),
+        ...(source.length ? [this.select([...(now ? [] : [['', n.typeName] as const]), ...source.map((x) => [x.type.id, x.type.name] as const)], now?.type.id ?? '', 'fe-n-type', (id) => { const x = source.find((y) => y.type.id === id); if (x) swap(x); })] : [h('span', { class: 'fe-hint', text: n.typeName })]),
+        this.button(t('family.nested.reload'), 'fe-n-reload', () => { const x = now ?? source[0]; if (x && swap(x)) this.say(tf('family.nested.reloaded', { name: x.family.name })); }, 'lv-add', { disabled: !source.length, title: t(source.length ? 'family.nested.reload.title' : 'family.nested.reload.none') })),
+      ...(['x', 'y', 'z'] as const).map((a, i) => line(t(`family.axis.${a}`), this.expr(n.at[i], `fe-n-${a}`, (v, el) => set((x) => (x.at[i] = v), el)))),
+      line(t('family.nested.flip'), flip),
+      line(t('family.when'), this.text(n.when ?? '', 'fe-n-when', (v, el) => set((x) => (x.when = v), el), { class: 'fx', placeholder: t('family.when.always') })),
+      h('div', { class: 'fe-sub', text: t('family.nested.values') }),
+      ...n.family.params.filter((p) => !p.formula).map((p) => {
+        const v = n.values?.[p.key];
+        const id = `fe-n-v-${p.key}`;
+        const same = tf('family.nested.keep', { v: shown(p.value, p) });
+        if (p.dataType === 'material' || p.dataType === 'finish')
+          return line(p.name, this.select([['', same] as const, ...family.params.filter((x) => x.dataType === p.dataType).map((x) => [x.key, `= ${x.name}`] as const)], String(v ?? ''), id, (k) => put(p.key, k || null)));
+        if (p.dataType === 'text') return line(p.name, this.text(String(v ?? ''), id, (s, el) => put(p.key, s, el), { placeholder: same }));
+        const box = this.expr(v === undefined ? undefined : typeof v === 'boolean' ? String(v) : v, id, (e, el) => put(p.key, e, el));
+        box.placeholder = same;
+        return line(p.name, box);
+      }),
+      h('div', { class: 'help' }, rich(t('family.help.nestedValues'))),
     ];
   }
 

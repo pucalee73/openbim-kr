@@ -3,7 +3,7 @@
 import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
-import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
+import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, nestsFamily, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
 import { COLOR_PATTERN } from './materials';
 import { checkProfile } from './profile';
@@ -237,6 +237,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     familyNames.add(key);
     const bad = familyProblem(f);
     if (bad) err('family.invalid', `${f.name} - ${bad}`, f.id);
+    if (nestsFamily(f, [f.id, f.sourceId])) err('family.self', `패밀리 안에 자기 자신이 들어 있음: ${f.name}`, f.id);
     for (const m of familyFinishes(f)) if (!q.get(m, 'finish')) err('finish.missing', `없는 마감색: ${m}`, f.id);
     for (const m of familyMaterials(f)) if (!q.get(m, 'material')) err('material.missing', `없는 재료: ${m}`, f.id);
   }

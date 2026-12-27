@@ -8,7 +8,7 @@ import type { ParameterRegistry } from './parameters';
 import { arcInfo, bulgeThrough, checkProfile, loopArea, loopToProfile, reverseLoop, type LoopVertex } from './profile';
 import type { ModelQuery } from './query';
 import { AIR, PART_ROLES } from './types';
-import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyForm, FamilyLine, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
+import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRing, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Profile, WallLine } from './types';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
@@ -51,6 +51,10 @@ export interface HostFrame {
   readonly length: number;
   /** 곡면 벽의 반지름 (곧은 벽은 0) */
   readonly radius: number;
+  /** 기준면에서 올린 높이 (안에 든 패밀리) */
+  readonly up?: number;
+  /** 벽에서 두께 방향으로 옮긴 거리. 벽의 면들(wallOut …)은 옮기기 전의 값 그대로라, 벽에 맞춘 형상도 통째로 옮겨진다 */
+  readonly shift?: number;
 }
 
 /** 벽이 없는 곳에서 미리 계산해 볼 때 (검사, IFC의 자기 좌표계) */
@@ -180,6 +184,20 @@ export interface FamilySolid {
   readonly material: GlobalId | null;
   readonly finish?: GlobalId;
   readonly solid: SolidForm;
+  /** 안에 든 패밀리의 것이면 그것의 id (FamilyNested.id, 가장 바깥 겹) */
+  readonly nest?: GlobalId;
+}
+/** 안에 든 패밀리 하나를 만든 것 */
+export interface NestedShape {
+  readonly item: FamilyNested;
+  /** 바깥 패밀리의 좌표에서 (좌우 뒤집기까지 셈한 자리) */
+  readonly at: readonly [number, number, number];
+  readonly handFlipped: boolean;
+  /** 바깥에서 넘겨받은 값 */
+  readonly values: FamilyValues;
+  readonly shape: FamilyShape;
+  /** 자기 원점을 [0, 0, 0]에 둔 형상 (IFC) */
+  local(): FamilyShape;
 }
 /** 정면에서 본 보이드 [왼쪽, 아래, 오른쪽, 위] (자기 좌표) */
 export type VoidRect = readonly [number, number, number, number];
@@ -188,7 +206,11 @@ export interface FamilyShape {
   readonly width: number;
   readonly height: number;
   readonly get: Lookup;
+  /** 안에 든 것까지 모두 */
   readonly solids: readonly FamilySolid[];
+  /** 이 패밀리 자신의 형상만 */
+  readonly own: readonly FamilySolid[];
+  readonly nested: readonly NestedShape[];
   /** 평면 기호 (레벨 평면) */
   readonly symbol: readonly WallLine[];
 }
@@ -209,7 +231,7 @@ const within = <T>(label: string, f: () => T): T => {
 export const defaultPart = (category: FamilyCategory): PartRole => (category === 'opening' ? 'none' : 'fenestration');
 
 /** 패밀리를 그 자리에 만든다. 만들 수 없으면 FamilyError (까닭은 화면에 그대로 보여 준다) */
-export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms' | 'symbol' | 'voids'>, type: FamilyValues, recipe: Pick<FamilyRecipe, 'values' | 'handFlipped'>, host: HostFrame): FamilyShape {
+export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<FamilyRecipe, 'values' | 'handFlipped'>, host: HostFrame): FamilyShape {
   const get = lookup(family, type, recipe.values ?? {}, host);
   for (const p of family.params) within(p.name, () => get(p.key));
   const num = (e: Expr): number => {
@@ -226,6 +248,7 @@ export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms'
   const [width, height] = SIZE_KEYS.map((k) => Number(get(k))) as [number, number];
   if (!(width >= 1) || !(height >= 1)) throw new FamilyError('폭과 높이는 1 mm 이상이어야 함');
   const hand = recipe.handFlipped ? -1 : 1;
+  const up = host.up ?? 0;
   /** 자기 좌표 (x, y) → 레벨 평면 */
   const plan = (x: number, y: number): Point2 => [host.origin[0] + host.x[0] * x * hand + host.y[0] * y, host.origin[1] + host.x[1] * x * hand + host.y[1] * y];
   const ring = (r: FamilyRing): Point2[] => {
@@ -243,7 +266,7 @@ export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms'
       return hand > 0 ? [x0, z0, x1, z1] : [-x1, z0, -x0, z1];
     });
   }
-  const solids = family.forms.flatMap((f): FamilySolid[] =>
+  const own = family.forms.flatMap((f): FamilySolid[] =>
     within(f.name, () => {
       if (!shown(f.when)) return [];
       const ends = [num(f.from), num(f.to)];
@@ -264,18 +287,18 @@ export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms'
         if (bad) throw new ExprError(bad[1]);
         return p;
       };
-      if (f.plane === 'plan') return [{ ...base, solid: { void: false, profile: make((p) => plan(p[0], p[1])), z0: lo, z1: hi } }];
+      if (f.plane === 'plan') return [{ ...base, solid: { void: false, profile: make((p) => plan(p[0], p[1])), z0: lo + up, z1: hi + up } }];
       // 구멍 없는 사각형은 바닥에서 올린 상자와 같다 (형상 커널 없이 바로)
       if ('rect' in f.outer && !holes.length) {
         make((p) => p);
         const [[a0, z0], , [a1, z1]] = outer as [Point2, Point2, Point2];
         const box: Point2[] = f.plane === 'front' ? [[a0, lo], [a1, lo], [a1, hi], [a0, hi]] : [[lo, a0], [hi, a0], [hi, a1], [lo, a1]];
         const l = box.map(([x, y]) => plan(x, y)) as LoopVertex[];
-        return [{ ...base, solid: { void: false, profile: loopToProfile(loopArea(l) < 0 ? reverseLoop(l) : l), z0, z1 } }];
+        return [{ ...base, solid: { void: false, profile: loopToProfile(loopArea(l) < 0 ? reverseLoop(l) : l), z0: z0 + up, z1: z1 + up } }];
       }
       const o = host.origin;
-      if (f.plane === 'front') return [{ ...base, solid: { void: false, kind: 'extrude', profile: make((p) => [p[0] * hand, p[1]]), plane: { line: [o, [o[0] + host.x[0] * 1000, o[1] + host.x[1] * 1000]] }, z0: -hi, z1: -lo } }]; // 면의 법선이 실내 쪽
-      return [{ ...base, solid: { void: false, kind: 'extrude', profile: make((p) => p), plane: { line: [o, [o[0] + host.y[0] * 1000, o[1] + host.y[1] * 1000]] }, ...(hand > 0 ? { z0: lo, z1: hi } : { z0: -hi, z1: -lo }) } }];
+      if (f.plane === 'front') return [{ ...base, solid: { void: false, kind: 'extrude', profile: make((p) => [p[0] * hand, p[1] + up]), plane: { line: [o, [o[0] + host.x[0] * 1000, o[1] + host.x[1] * 1000]] }, z0: -hi, z1: -lo } }]; // 면의 법선이 실내 쪽
+      return [{ ...base, solid: { void: false, kind: 'extrude', profile: make((p) => [p[0], p[1] + up]), plane: { line: [o, [o[0] + host.y[0] * 1000, o[1] + host.y[1] * 1000]] }, ...(hand > 0 ? { z0: lo, z1: hi } : { z0: -hi, z1: -lo }) } }];
     }),
   );
   const symbol = (family.symbol ?? []).flatMap((l, i) =>
@@ -285,7 +308,46 @@ export function buildFamily(family: Pick<Family, 'category' | 'params' | 'forms'
       return [{ a: at(l.a), b: at(l.b), ...(l.mid ? { mid: at(l.mid) } : {}) }];
     }),
   );
-  return { width, height, get, voids, solids, symbol };
+  const nested = (family.nested ?? []).flatMap((n): NestedShape[] =>
+    within(n.name, () => {
+      if (!shown(n.when)) return [];
+      const [x, y, z] = n.at.map(num) as [number, number, number];
+      const over: Record<string, ParamValue> = {};
+      for (const p of n.family.params) {
+        const v = n.values && Object.hasOwn(n.values, p.key) ? n.values[p.key]! : undefined;
+        if (v === undefined || p.formula) continue;
+        const got = typeof v !== 'string' || p.dataType === 'text' ? v : p.dataType === 'material' || p.dataType === 'finish' ? get(v) : evaluate(v, get);
+        if (!fitsType(p, got as ParamValue)) throw new ExprError(`${p.name}: 넘겨준 값이 자료형과 맞지 않음`);
+        over[p.key] = got as ParamValue;
+      }
+      const handFlipped = hand < 0 !== !!n.handFlipped;
+      const make = (frame: HostFrame) => buildFamily(n.family, over, { values: over, ...(handFlipped ? { handFlipped: true } : {}) }, frame);
+      const shape = make({ ...host, origin: plan(x, y), up: up + z });
+      return [{ item: n, at: [x * hand, y, z], handFlipped, values: over, shape, local: () => make({ ...host, origin: [0, 0], x: [1, 0], y: [0, 1], up: 0 }) }];
+    }),
+  );
+  return { width, height, get, voids, own, nested, solids: [...own, ...nested.flatMap((n) => n.shape.solids.map((s) => ({ ...s, nest: n.item.id })))], symbol: [...symbol, ...nested.flatMap((n) => n.shape.symbol)] };
+}
+
+/** 이 부재의 몸으로 나갈 솔리드들: 자기 것과, 따로 세지 않는 안의 패밀리 것 */
+export const bodySolids = (s: FamilyShape): FamilySolid[] => [...s.own, ...s.nested.filter((n) => !n.item.family.shared).flatMap((n) => bodySolids(n.shape))];
+
+// ───────── 패밀리 안의 패밀리 ─────────
+/** 패밀리를 몇 겹까지 넣을 수 있나 (자신 포함) */
+export const MAX_NEST = 3;
+export const nestDepth = (f: Pick<FamilyDef, 'nested'>): number => 1 + Math.max(0, ...(f.nested ?? []).map((n) => nestDepth(n.family)));
+/** 처음 넣을 때 넘겨줄 값: 벽과의 보이드 여유는 0. 안에 든 창은 벽이 아니라 바깥 패밀리에 닿으므로 측면 마감과 틈 채움이 없다 */
+export const nestValues = (f: Pick<Family, 'params'>): Record<string, Expr> => Object.fromEntries(f.params.filter((p) => ['gapCore', 'gapIn', 'gapOut'].includes(p.key) && p.dataType === 'length' && !p.formula).map((p) => [p.key, 0]));
+/** 안 어딘가에 그 패밀리의 복사본이 있는가 */
+export const nestsFamily = (f: Pick<FamilyDef, 'nested'>, ids: readonly (GlobalId | undefined)[]): boolean => (f.nested ?? []).some((n) => ids.includes(n.family.sourceId) || nestsFamily(n.family, ids));
+/** 다른 패밀리에 넣을 복사본. 고른 유형의 값을 기본값으로 굳힌다 */
+export function nestCopy(f: Family, type: Pick<ElementType, 'values'>): NestedFamily {
+  const { params, forms, voids, symbol, nested, shared } = f;
+  return {
+    name: f.name, category: f.category, sourceId: f.sourceId ?? f.id, ...(shared ? { shared } : {}),
+    params: params.map((p) => (p.scope === 'type' && type.values && Object.hasOwn(type.values, p.key) ? { ...p, value: type.values[p.key]! } : p)),
+    forms, ...(voids ? { voids } : {}), ...(symbol ? { symbol } : {}), ...(nested ? { nested } : {}),
+  };
 }
 
 // ───────── 문서의 문·창 ─────────
@@ -332,6 +394,8 @@ export class Families {
     if (f === undefined) {
       const wall = this.host(el.id);
       this.frames.set(el.id, (f = wall ? hostFrame(this.q, this.registry, wall, el.recipe.at, !!el.recipe.faceFlipped) : el.recipe.free ? freeFrame(el.recipe) : null));
+      const d = el.recipe.shift;
+      if (f && d) this.frames.set(el.id, (f = { ...f, origin: [f.origin[0] + f.y[0] * d, f.origin[1] + f.y[1] * d], shift: d }));
     }
     return f;
   }
@@ -350,7 +414,7 @@ export class Families {
     const p = (x: number, y: number): Point2 => [at.origin[0] + at.x[0] * x + at.y[0] * y, at.origin[1] + at.x[1] * x + at.y[1] * y];
     const w = s.width / 2;
     const l = [p(-w, at.wallIn), p(w, at.wallIn), p(w, at.wallOut), p(-w, at.wallOut)] as LoopVertex[];
-    return { ...s, solids: [{ id: el.id, part: 'none', material: null, finish: AIR, solid: { void: false, profile: loopToProfile(loopArea(l) < 0 ? reverseLoop(l) : l), z0: 0, z1: s.height } }] };
+    return { ...s, nested: [], own: [], solids: [{ id: el.id, part: 'none', material: null, finish: AIR, solid: { void: false, profile: loopToProfile(loopArea(l) < 0 ? reverseLoop(l) : l), z0: 0, z1: s.height } }] };
   }
 
   shape(el: FamilyElement): FamilyShape | null {
@@ -373,10 +437,10 @@ export class Families {
     return walls.flatMap((w) => this.q.relatedOf('hosts', w)).flatMap((id): WallOpening[] => {
       const el = this.q.get(id, 'element');
       const s = isFamily(el) && this.shape(el);
-      if (!s || !isFamily(el) || !this.q.levelOf(id)) return [];
+      if (!s || !isFamily(el) || el.recipe.noCut || !this.q.levelOf(id)) return [];
       const f = this.frame(el)!;
       const pad = 10 + (f.radius ? s.width ** 2 / (4 * f.radius) : 0); // 휜 벽은 폭만큼 더 두껍다
-      const at = (x: number, y: number): Point2 => [f.origin[0] + f.x[0] * x + f.y[0] * y, f.origin[1] + f.x[1] * x + f.y[1] * y];
+      const at = (x: number, v: number): Point2 => { const y = v - (f.shift ?? 0); return [f.origin[0] + f.x[0] * x + f.y[0] * y, f.origin[1] + f.x[1] * x + f.y[1] * y]; };
       const z0 = this.q.baseZ(el, this.registry);
       const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
@@ -404,7 +468,7 @@ export function openingsArea(list: readonly WallOpening[], [lo, hi]: readonly [n
 
 // ───────── 검사 ─────────
 /** 패밀리 정의의 문제. 없으면 null */
-export function familyProblem(f: Pick<Family, 'category' | 'params' | 'forms' | 'symbol' | 'voids'>): string | null {
+export function familyProblem(f: Omit<FamilyDef, 'nested'> & { readonly nested?: readonly (Omit<FamilyNested, 'id'> & { readonly id?: GlobalId })[] }, level = 1): string | null {
   const keys = new Set<string>();
   const names = new Set<string>();
   for (const p of f.params) {
@@ -443,6 +507,27 @@ export function familyProblem(f: Pick<Family, 'category' | 'params' | 'forms' | 
   if (new Set(f.voids?.map((v) => v.part)).size !== (f.voids?.length ?? 0)) return '같은 구분의 보이드가 둘 있음';
   for (const v of f.voids ?? []) for (const e of v.rect) { const m = known(e, VOID_NAMES[v.part]); if (m) return m; }
   for (const [i, l] of (f.symbol ?? []).entries()) for (const e of [...l.a, ...l.b, ...(l.mid ?? []), l.when]) { const m = known(e, `평면 기호 ${i + 1}`); if (m) return m; }
+  if (f.nested?.length && f.category === 'opening') return '개구부 패밀리에는 다른 패밀리를 넣을 수 없음';
+  const nestedNames = new Set<string>();
+  for (const n of f.nested ?? []) {
+    if (level >= MAX_NEST) return `패밀리는 ${MAX_NEST}겹까지만 넣을 수 있음: ${n.name}`;
+    if (!n.name.trim()) return '안에 든 패밀리의 이름이 비어 있음';
+    if (nestedNames.has(n.name)) return `안에 든 패밀리의 이름이 겹침: ${n.name}`;
+    nestedNames.add(n.name);
+    if (n.family.category === 'opening') return `개구부는 다른 패밀리 안에 넣을 수 없음: ${n.name}`;
+    const bad = familyProblem(n.family, level + 1);
+    if (bad) return `${n.name}: ${bad}`;
+    for (const e of [...n.at, n.when]) { const m = known(e, n.name); if (m) return m; }
+    for (const [key, v] of Object.entries(n.values ?? {})) {
+      const p = n.family.params.find((x) => x.key === key);
+      if (!p || p.formula) return `${n.name}: 값을 넘길 수 없는 파라미터: ${key}`;
+      if (p.dataType === 'material' || p.dataType === 'finish') {
+        if (f.params.find((x) => x.key === v)?.dataType !== p.dataType) return `${n.name} ${p.name}: 없는 ${p.dataType === 'material' ? '재료' : '마감색'} 파라미터: ${String(v)}`;
+      } else if (p.dataType === 'text') { if (typeof v !== 'string') return `${n.name} ${p.name}: 문자가 아님`; }
+      else if (typeof v === 'string') { const m = known(v, `${n.name} ${p.name}`); if (m) return m; }
+      else if (!fitsType(p, v)) return `${n.name} ${p.name}: 값이 자료형과 맞지 않음`;
+    }
+  }
   return null;
 }
 
@@ -462,10 +547,13 @@ export const keepValues = (f: Pick<Family, 'params'>, values: FamilyValues | und
   Object.fromEntries(Object.entries(values ?? {}).filter(([k, v]) => !valuesProblem(f, { [k]: v }, scope)));
 
 /** 패밀리와 유형이 가리키는 재료들, 마감색들 */
-export const familyMaterials = (f: Pick<Family, 'params'>, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'material');
-export const familyFinishes = (f: Pick<Family, 'params'>, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'finish');
-const refs = (f: Pick<Family, 'params'>, values: FamilyValues, dataType: 'material' | 'finish'): GlobalId[] =>
-  f.params.filter((p) => p.dataType === dataType).flatMap((p) => [p.value, values[p.key]]).filter((v): v is GlobalId => typeof v === 'string');
+type WithRefs = Pick<FamilyDef, 'params'> & { readonly nested?: readonly { readonly family: WithRefs }[] };
+export const familyMaterials = (f: WithRefs, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'material');
+export const familyFinishes = (f: WithRefs, values: FamilyValues = {}): GlobalId[] => refs(f, values, 'finish');
+const refs = (f: WithRefs, values: FamilyValues, dataType: 'material' | 'finish'): GlobalId[] => [
+  ...f.params.filter((p) => p.dataType === dataType).flatMap((p) => [p.value, values[p.key]]).filter((v): v is GlobalId => typeof v === 'string'),
+  ...(f.nested ?? []).flatMap((n) => refs(n.family, {}, dataType)),
+];
 
 // ───────── 처음 들어 있는 패밀리 (치수는 루시가 정한 기본값) ─────────
 type PresetMaterial = 'PVC 창틀' | '유리' | '목재' | '철재' | '석고보드' | '단열재';
