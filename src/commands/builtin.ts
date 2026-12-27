@@ -21,7 +21,7 @@ import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partName, partUse } from '..
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
 import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';
-import { isFamily, onLine } from '../model/family';
+import { isFamily, isFloorFamily, onLine } from '../model/family';
 import { FAMILY_COMMANDS, withHosted } from './families';
 import { CommandRegistry } from './registry';
 import { CommandError, defineCommand, type CommandDef, type JsonSchema } from './types';
@@ -276,7 +276,7 @@ export const elementsSetPart = defineCommand<{ ids: GlobalId[]; part: PartRole }
   },
   run(args, { tx }) {
     for (const el of elementsOf(tx, args.ids)) {
-      if (isFamily(el)) throw new CommandError('family.part', '문·창의 요소 구분은 패밀리의 형상마다 정한다 (family.save)');
+      if (isFamily(el)) throw new CommandError('family.part', '패밀리로 놓은 것의 요소 구분은 패밀리의 형상마다 정한다 (family.save)');
       if (isLayered(el)) throw new CommandError('wall.part', '벽·바닥·천장의 요소 구분은 유형의 레이어마다 정한다 (wallType.edit, floorType.edit, ceilingType.edit)');
       const { part: _old, ...params } = el.params;
       tx.put({ ...el, params: args.part === 'none' ? params : { ...params, part: args.part } });
@@ -564,9 +564,11 @@ function transformed(el: Element, T: PlaneTransform): Element {
   if (r.kind === 'family') {
     // 붙은 벽과 함께 간다. 대칭하면 좌우가 바뀐다 (안팎은 벽을 따라간다)
     const [x, y] = transformPoint(r.at, T);
-    const { handFlipped, free, ...rest } = r;
+    const { handFlipped, free, angle, ...rest } = r;
+    // 바닥 위에 놓은 것은 +y(뒤쪽)의 방향으로 돌린 각도를 구한다. 대칭하면 좌우 뒤집기와 함께 거울상이 된다
+    const turnedTo = isFloorFamily(el) ? (turned(((angle ?? 0) + 90) % 360, r.at, T) + 270) % 360 : 0;
     const hand = T.kind === 'mirror' ? !handFlipped : handFlipped;
-    return { ...el, recipe: { ...rest, at: [roundInput(x), roundInput(y)], ...(free ? { free: { ...free, angle: turned(free.angle, r.at, T) } } : {}), ...(hand ? { handFlipped: true as const } : {}) } };
+    return { ...el, recipe: { ...rest, at: [roundInput(x), roundInput(y)], ...(free ? { free: { ...free, angle: turned(free.angle, r.at, T) } } : {}), ...(turnedTo ? { angle: turnedTo } : {}), ...(hand ? { handFlipped: true as const } : {}) } };
   }
   return { ...el, recipe: { ...r, profile: transformProfile(r.profile, T) } };
 }
@@ -1899,7 +1901,7 @@ export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: 
   argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     const els = elementsOf(tx, args.ids);
-    for (const el of els) if (!canExplode(el)) throw new CommandError('explode.notLayered', '벽, 바닥, 문·창만 익스플로드할 수 있습니다');
+    for (const el of els) if (!canExplode(el)) throw new CommandError('explode.notLayered', '벽, 바닥, 패밀리(문·창·가구·난간 …)만 익스플로드할 수 있습니다');
     // 문·창부터: 벽을 먼저 나누면 벽의 면이 달라진다
     const families = els.filter(isFamily);
     const elementIds = [...families.flatMap((el) => explodeFamily(tx, el, registry, newId)), ...explodeElements(tx, els.filter((el) => !isFamily(el)), registry, newId)];

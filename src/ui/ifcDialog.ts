@@ -82,7 +82,7 @@ export class IfcDialog {
   /** 인플레이스의 커널 결과를 받은 뒤 다시 쓴다 (스윕이 없으면 체적 없이 바로 보여 줌) */
   private async refreshSolids(): Promise<void> {
     const seq = ++this.buildSeq;
-    const els = this.store.query().all('element').filter((el) => el.recipe.kind === 'inPlace');
+    const els = this.store.query().all('element').filter((el) => el.recipe.kind === 'inPlace' || (el.recipe.kind === 'family' && needsMesh(elementForms(el, this.store.registry, this.store.query()))));
     if (!els.length) return;
     const pairs = await Promise.all(
       els.map(async (el) => {

@@ -4,10 +4,13 @@ import { FamilyError, Families, type FamilyElement } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
+import { FLOOR_CATEGORIES, type WALL_CATEGORIES } from '../../model/types';
 import type { ElementType, Family, FamilyCategory, FamilyParam, FamilyValues, ParamValue } from '../../model/types';
 import { h } from '../dom';
 import { fmtS } from '../format';
 import { checkbox, finishSelect, help, levelSelect, materialSelect, numberInput, ro, row, sec, textInput, type PropsActions } from '../propsPanel';
+
+export type WallCategory = (typeof WALL_CATEGORIES)[number];
 
 export interface OpeningActions {
   setType(ids: GlobalId[], typeId: GlobalId): void;
@@ -16,6 +19,7 @@ export interface OpeningActions {
   newType(typeId: GlobalId, ids: GlobalId[]): void;
   edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; shift?: number; noCut?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
   editFamily(familyId: GlobalId, typeId: GlobalId): void;
+  editComponent(id: GlobalId, change: { angle?: number; offset?: number; handFlipped?: boolean; values?: FamilyValues }): void;
 }
 
 /** 유형 고르기: 패밀리마다 묶어서 */
@@ -61,7 +65,7 @@ function typeRows(type: ElementType, family: Family, q: ModelQuery, act: PropsAc
 export interface OpeningSettings {
   /** 문·창마다 마지막에 쓴 유형 */
   readonly type: Partial<Record<FamilyCategory, GlobalId>>;
-  readonly sill: Record<FamilyCategory, number>;
+  readonly sill: Record<WallCategory, number>;
   faceFlipped: boolean;
   handFlipped: boolean;
 }
@@ -77,7 +81,7 @@ export function currentOpeningType(s: OpeningSettings, category: FamilyCategory,
 }
 
 /** 놓는 중 */
-export function openingPlaceProps(s: OpeningSettings, category: FamilyCategory, q: ModelQuery, act: PropsActions, oa: OpeningActions, changed: () => void): HTMLElement[] {
+export function openingPlaceProps(s: OpeningSettings, category: WallCategory, q: ModelQuery, act: PropsActions, oa: OpeningActions, changed: () => void): HTMLElement[] {
   const type = currentOpeningType(s, category, q);
   const family = type?.family && q.get(type.family, 'family');
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: t(`op.${category}`) }) })];
@@ -140,4 +144,77 @@ export function openingMultiRows(els: readonly FamilyElement[], q: ModelQuery, o
   if (cats.size !== 1) return [];
   const types = new Set(els.map((e) => q.typeOf(e.id)?.id));
   return [row(t('props.type'), openingTypeSelect(q, [...cats][0]!, types.size === 1 ? [...types][0]! : null, (id) => oa.setType(els.map((e) => e.id), id)))];
+}
+
+// ───────── 구성요소: 바닥 위에 놓는 패밀리 ─────────
+export interface ComponentSettings {
+  typeId: GlobalId | null;
+  angle: number;
+  offset: number;
+  handFlipped: boolean;
+}
+
+/** 놓을 유형 (지웠거나 정하지 않았으면 첫 패밀리의 첫 유형) */
+export function currentComponentType(s: ComponentSettings, q: ModelQuery): ElementType | undefined {
+  const own = s.typeId ? q.get(s.typeId, 'type') : undefined;
+  return own ?? FLOOR_CATEGORIES.flatMap((c) => q.families(c)).flatMap((f) => q.familyTypes(f.id))[0];
+}
+
+/** 분류와 패밀리마다 묶은 유형 목록 */
+function componentTypeSelect(q: ModelQuery, value: GlobalId, onChange: (id: GlobalId) => void): HTMLSelectElement {
+  const el = h('select', { class: 'lsel', 'data-testid': 'prop-component-type' });
+  for (const c of FLOOR_CATEGORIES) for (const f of q.families(c)) el.append(h('optgroup', { label: `${t(`element.${c}`)} — ${f.name}` }, ...q.familyTypes(f.id).map((x) => h('option', { value: x.id, text: x.name, selected: x.id === value }))));
+  el.addEventListener('change', () => (el.blur(), onChange(el.value as GlobalId)));
+  return el;
+}
+
+/** 놓는 중 */
+export function componentPlaceProps(s: ComponentSettings, q: ModelQuery, act: PropsActions, oa: OpeningActions, changed: () => void): HTMLElement[] {
+  const type = currentComponentType(s, q);
+  const family = type?.family && q.get(type.family, 'family');
+  const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: t('op.component') }) })];
+  if (!type || !family) return [...out, help(t('msg.component.none'))];
+  const put = (key: 'angle' | 'offset') => (v: number) => (Number.isFinite(v) ? ((s[key] = v), changed()) : act.toast(t('msg.needNumber')));
+  out.push(row(t('props.type'), componentTypeSelect(q, type.id, (id) => ((s.typeId = id), changed()))));
+  out.push(row(`${t('component.offset')} (mm)`, numberInput(s.offset, put('offset'), 'prop-offset')));
+  out.push(row(t('component.angle'), numberInput(s.angle, put('angle'), 'prop-angle')));
+  out.push(row('', h('div', { class: 'btnpair' },
+    button(t('component.turn'), 'component-turn', () => ((s.angle = (s.angle + 90) % 360), changed())),
+    button(t('opening.flipHand'), 'component-flip', () => ((s.handFlipped = !s.handFlipped), changed())))));
+  out.push(...typeRows(type, family, q, act, oa, []));
+  out.push(help(t('help.component.place')));
+  return out;
+}
+
+/** 고른 구성요소 하나 */
+export function componentProps(el: FamilyElement, q: ModelQuery, registry: ParameterRegistry, act: PropsActions, oa: OpeningActions): HTMLElement[] {
+  const type = q.typeOf(el.id)!;
+  const family = q.get(type.family!, 'family')!;
+  const val = (key: string) => registry.valueOf(el.params, key);
+  const angle = el.recipe.angle ?? 0;
+  const num = (key: 'angle' | 'offset') => (v: number) => (Number.isFinite(v) ? oa.editComponent(el.id, { [key]: v }) : act.toast(t('msg.needNumber')));
+  const out: HTMLElement[] = [
+    h('h3', { text: `${t('props.title')} — ${tWithIfc(`element.${family.category}`)}` }),
+    row(t('props.name'), textInput(el.name, (v) => act.rename(el.id, v), 'prop-name')),
+    row(t('family.title'), ro(family.name), 'prop-family'),
+    row(t('props.type'), openingTypeSelect(q, family.category, type.id, (id) => oa.setType([el.id], id))),
+    ...(family.nested ? [row(t('family.nested'), ro(family.nested.map((n) => (n.family.shared ? tf('family.nested.counted', { name: n.name }) : n.name)).join(', ')), 'prop-nested')] : []),
+    sec(t('group.constraints')),
+    row(t('props.baseLevel'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')),
+    row(`${t('component.offset')} (mm)`, numberInput(Number(val('baseOffset')), num('offset'), 'prop-offset')),
+    row(t('component.angle'), numberInput(angle, num('angle'), 'prop-angle')),
+    row('', h('div', { class: 'btnpair' },
+      button(t('component.turn'), 'component-turn', () => oa.editComponent(el.id, { angle: angle + 90 })),
+      button(t('opening.flipHand'), 'component-flip', () => oa.editComponent(el.id, { handFlipped: !el.recipe.handFlipped })))),
+  ];
+  const own = family.params.filter((p) => p.scope === 'instance');
+  if (own.length) {
+    out.push(sec(t('family.instanceValues')));
+    const { get } = Families.of(q, registry).build(el);
+    for (const p of own) out.push(valueRow(p, get(p.key), q, act, (v) => oa.editComponent(el.id, { values: { [p.key]: v } })));
+  }
+  out.push(...typeRows(type, family, q, act, oa, [el.id]), sec(t('group.identity')));
+  for (const key of ['mark', 'comments'] as const) out.push(row(t(`param.${key}`), textInput(String(val(key) ?? ''), (v) => act.setParam(el.id, key, v), `prop-${key}`)));
+  out.push(help(t('help.component.selected')));
+  return out;
 }

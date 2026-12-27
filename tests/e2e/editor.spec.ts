@@ -543,7 +543,7 @@ test('3D 모서리선: 접선으로 이어진 면 사이엔 선 없음, 곡면�
 
 test('스케치 리본: 1280~2240 폭에서 버튼이 하나도 잘리지 않는다', async ({ page }) => {
   const check = async (tab: string) => {
-    for (const width of [1280, 1370, 1400, 1401, 1500, 1560, 1600, 1601, 1728, 1900, 1901, 1920, 2240, 2279, 2280]) {
+    for (const width of [1280, 1370, 1400, 1450, 1451, 1560, 1600, 1660, 1661, 1728, 1920, 1960, 1961, 2240, 2339, 2340]) {
       await page.setViewportSize({ width, height: 800 });
       expect(await page.evaluate(() => { const b = document.querySelector('.ribbon .bar')!; return b.scrollWidth - b.clientWidth; }), `${tab} ${width}px`).toBeLessThanOrEqual(0);
     }

@@ -88,6 +88,7 @@ export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 
 3. 벽은 wall_create로. 방을 시계 방향으로 돌며 선을 넣으면 바깥이 밖이 된다. 유형은 model_overview의 types 가운데 wallLayers가 있는 것. 구조·마감을 한 번에 만들므로 층마다 따로 그리지 않는다. 다른 층 구성이 필요하면 wallType_create(재료 id는 model_overview의 materials).
    바닥은 floor_create로. 유형은 floorLayers가 있는 것. 경계는 외벽 구조의 바깥면까지로 하면 벽 콘크리트와 저절로 붙고 마감은 벽에서 멈춘다. 층마다 그 층 레벨에 하나씩. 경사는 floor_setSlope(한 방향)나 floor_setPoints(배수구처럼 점마다).
 4. 문과 창은 opening_place로 벽(hostId)에 놓는다. 벽은 저절로 뚫린다. 유형은 model_overview의 types 가운데 family가 있는 것(category door·window). 크기가 다르면 familyType_create로 유형을 더한다. 형상이나 파라미터를 바꾸려면 element_get과 model_overview의 families를 보고 family_save.
+   가구·위생기구·계단·난간처럼 바닥 위에 놓는 패밀리(category furniture·sanitary·stair·railing·generic)는 component_place로 놓는다. 난간의 길이처럼 놓은 것마다 다른 값은 values에. 되풀이하는 형상은 repeat, 손잡이처럼 경로를 따라가는 것은 path, 층 높이는 levelH.
 5. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점

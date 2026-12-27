@@ -1,4 +1,6 @@
 // 고른 바닥의 경사 화살표와 높이 점. 평면도에서는 자리를, 3D·입면·단면에서는 높이를 끈다. 누르면 높이를 숫자로 넣는다. 놓을 때 명령 1회.
+import { snapToLines, type SnapLine } from '../geometry/lineSnap';
+import { refCrossings } from '../geometry/refSnap';
 import * as THREE from 'three';
 import { t } from '../i18n';
 import { cornerPoints, onFloor, SAME } from '../model/floorShape';
@@ -23,6 +25,8 @@ export interface FloorGripHost {
   readonly numInput: NumberInput;
   snapPoints(except: GlobalId): Point2[];
   snapIncrement(): number;
+  /** 참조 평면 */
+  refLines(): readonly SnapLine[];
   preview(id: GlobalId, recipe: FloorRecipe | null): void;
   commitPoints(id: GlobalId, points: readonly FloorPoint[], folds: readonly (readonly [number, number])[]): void;
   commitSlope(id: GlobalId, slope: FloorSlope): void;
@@ -235,13 +239,16 @@ export class FloorGrips {
     const m = vp.local(ev);
     let best: Point2 | null = null;
     let bd = SNAP_PX;
-    for (const p of this.drag!.snaps) {
+    const lines = this.host.refLines();
+    for (const p of [...this.drag!.snaps, ...refCrossings(lines)]) {
       const s = vp.toScreen(p[0], p[1], z);
       const d = Math.hypot(s.x - m.x, s.y - m.y);
       if (d < bd) [best, bd] = [p, d];
     }
     const inc = this.host.snapIncrement();
-    return best ?? [roundTo(hit.x, inc), roundTo(hit.y, inc)];
+    if (best) return best;
+    const ref = snapToLines({ lines, mouse: m, at: [hit.x, hit.y], toScreen: (q) => vp.toScreen(q[0], q[1], z), increment: inc });
+    return ref ? [roundTo(ref.p[0], 0), roundTo(ref.p[1], 0)] : [roundTo(hit.x, inc), roundTo(hit.y, inc)];
   }
 
   private readonly up = () => {

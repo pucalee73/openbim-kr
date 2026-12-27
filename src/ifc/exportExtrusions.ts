@@ -50,7 +50,7 @@ export interface WallInput {
 /** 벽에 놓은 문·창. 형상은 forms에, 자기 좌표계(원점 = 개구부 아래 가운데, X = 폭, Y = 실외)로 */
 export interface OpeningInput extends OpeningProduct {
   /** 안에 든 패밀리 가운데 따로 세는 것들. 같은 개구부를 채우는 문·창으로 나간다 */
-  readonly shared?: readonly (OpeningProduct & { readonly id: GlobalId; readonly name: string; readonly at: readonly [number, number, number]; readonly forms: readonly SolidForm[] })[];
+  readonly shared?: readonly (OpeningProduct & { readonly id: GlobalId; readonly name: string; readonly at: readonly [number, number, number]; readonly angle: number; readonly forms: readonly SolidForm[] })[];
   /** 붙은 벽. 벽 요소가 없는 곳에 놓았으면 없음 */
   readonly hostId?: GlobalId;
   /** 벽을 뚫은 네모 [왼쪽, 아래, 오른쪽, 위] (자기 좌표) */
@@ -60,8 +60,10 @@ export interface OpeningInput extends OpeningProduct {
   /** 벽을 뚫는 범위 (Y) */
   readonly through: readonly [number, number];
 }
-/** 문·창 하나로 나가는 것 */
+/** 문·창, 바닥 위에 놓은 패밀리 하나로 나가는 것 */
 export interface OpeningProduct {
+  /** 형상과 같은 순서의 스윕 메시 */
+  readonly sweepMeshes?: readonly (SolidMesh | undefined)[] | undefined;
   readonly category: FamilyCategory;
   readonly type: { readonly id: GlobalId; readonly name: string };
   readonly width: number;
@@ -72,6 +74,15 @@ export interface OpeningProduct {
   readonly materials: readonly string[];
   readonly props: readonly { readonly name: string; readonly kind: 'length' | 'number' | 'boolean' | 'text'; readonly value: string | number | boolean }[];
 }
+
+/** 바닥 위에 놓는 패밀리의 클래스와, 유형의 끝에 붙는 값 */
+const PLAIN: Readonly<Partial<Record<FamilyCategory, { readonly cls: string; readonly type: string }>>> = {
+  furniture: { cls: 'IFCFURNITURE', type: '.NOTDEFINED.,.NOTDEFINED.' },
+  sanitary: { cls: 'IFCSANITARYTERMINAL', type: '.NOTDEFINED.' },
+  stair: { cls: 'IFCSTAIR', type: '.NOTDEFINED.' },
+  railing: { cls: 'IFCRAILING', type: '.NOTDEFINED.' },
+  generic: { cls: 'IFCBUILDINGELEMENTPROXY', type: '.NOTDEFINED.' },
+};
 
 /** 겉모습 (IfcSurfaceStyle): 재료와 마감색의 이름, 색, 투명도(%) */
 export interface SurfaceStyle {
@@ -345,8 +356,9 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (el.separate) {
       if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
       items.forEach((x, i) => !forms[i]!.void && E(`IFCSTYLEDITEM(${x},(${styleOf(el.formStyles ? el.formStyles[i] : el.style)}),$)`));
+      const sweeps = forms.filter((f) => f.kind === 'sweep' || f.kind === 'sweep3d').length;
       const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
-      return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${!breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
+      return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${sweeps === forms.length ? "'Tessellation'" : sweeps ? "'SurfaceOrSolidModel'" : !breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
     let item = whole ?? solids[0]!;
@@ -537,13 +549,15 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const door = o.category === 'door';
     const only = o.category === 'opening'; // 구멍만: 개구부 자체가 그 요소다. 공간(층)에는 넣지 않는다
     const depth = o.through ? o.through[1] - o.through[0] : 0;
-    const shape = x.forms.length ? bodyShape({ forms: x.forms, formStyles: o.formStyles, separate: true }, x.name) : '$';
-    const ref = only ? hole : E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${G(x.id)},$,${stepString(x.name)},$,${stepString(o.type.name)},${own},${shape},$,${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
+    const shape = x.forms.length ? bodyShape({ forms: x.forms, formStyles: o.formStyles, separate: true, ...(o.sweepMeshes ? { sweepMeshes: o.sweepMeshes } : {}) }, x.name) : '$';
+    const plain = PLAIN[o.category];
+    const common = `${G(x.id)},$,${stepString(x.name)},$,${stepString(o.type.name)},${own},${shape},$`;
+    const ref = only ? hole : plain ? E(`${plain.cls}(${common},.NOTDEFINED.)`) : E(`${door ? 'IFCDOOR' : 'IFCWINDOW'}(${common},${stepLength(o.height)},${stepLength(o.width)},${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,$)`);
     if (hole && !only) E(`IFCRELFILLSELEMENT(${G()},$,$,$,${hole},${ref})`);
     if (!only) {
       storeyOf(levelId).products.push(ref);
       let ty = openingTypes.get(o.type.id);
-      if (!ty) openingTypes.set(o.type.id, (ty = { ref: E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
+      if (!ty) openingTypes.set(o.type.id, (ty = { ref: plain ? E(`${plain.cls}TYPE(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${plain.type})`) : E(`${door ? 'IFCDOORTYPE' : 'IFCWINDOWTYPE'}(${G(o.type.id)},$,${stepString(o.type.name)},$,$,$,$,$,$,${door ? '.DOOR.' : '.WINDOW.'},.NOTDEFINED.,.F.,$)`), items: [] }));
       ty.items.push(ref);
     }
     if (o.materials.length) {
@@ -552,7 +566,8 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       if (!set) constituents.set(key, (set = { ref: E(`IFCMATERIALCONSTITUENTSET(${stepString(o.materials.join(' + '))},$,(${o.materials.map((m) => E(`IFCMATERIALCONSTITUENT(${stepString(m)},$,${material(m)},$,$)`)).join(',')}))`), items: [] }));
       set.items.push(ref);
     }
-    const q = E(
+    // 가구·계단 등은 표준 물량 묶음에 맞는 값을 아직 셈하지 않는다. 난간은 길이만
+    const q = plain ? (o.category === 'railing' ? E(`IFCELEMENTQUANTITY(${G()},$,'Qto_RailingBaseQuantities',$,$,(${E(`IFCQUANTITYLENGTH('Length',$,$,${stepLength(o.width)},$)`)}))`) : '') : E(
       `IFCELEMENTQUANTITY(${G()},$,'${only ? 'Qto_OpeningElementBaseQuantities' : door ? 'Qto_DoorBaseQuantities' : 'Qto_WindowBaseQuantities'}',$,$,(${[
         E(`IFCQUANTITYLENGTH('Width',$,$,${stepLength(o.width)},$)`),
         E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(o.height)},$)`),
@@ -560,7 +575,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         E(`IFCQUANTITYAREA('Area',$,$,${stepReal((o.width * o.height) / 1e6)},$)`),
       ].join(',')}))`,
     );
-    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+    if (q) E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
     const props = o.props.map((p) => {
       const v = p.kind === 'length' ? `IFCLENGTHMEASURE(${stepLength(Number(p.value))})` : p.kind === 'number' ? `IFCREAL(${stepReal(Number(p.value))})` : p.kind === 'boolean' ? `IFCBOOLEAN(${p.value ? '.T.' : '.F.'})` : `IFCTEXT(${stepString(String(p.value))})`;
       return E(`IFCPROPERTYSINGLEVALUE(${stepString(p.name)},$,${v},$)`);
@@ -591,7 +606,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       base = holePl;
     } else base = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
     write(o, { id: el.globalId, name: el.name, forms: el.forms ?? [] }, placement(base), hole, el.levelId);
-    for (const s of o.shared ?? []) write(s, s, placement(base, s.at[2], [s.at[0], s.at[1]]), hole, el.levelId);
+    for (const s of o.shared ?? []) write(s, s, placement(base, s.at[2], [s.at[0], s.at[1]], s.angle ? [Math.cos((s.angle * Math.PI) / 180), Math.sin((s.angle * Math.PI) / 180)] : undefined), hole, el.levelId);
   }
   for (const ty of openingTypes.values()) E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.items.join(',')}),${ty.ref})`);
   for (const set of constituents.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${set.items.join(',')}),${set.ref})`);

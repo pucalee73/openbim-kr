@@ -147,6 +147,8 @@ export interface GripHost {
   labels(specs: LabelSpec[]): void;
   /** 다른 요소 꼭짓점·원점 등 정렬 후보 (절대 좌표) */
   alignCandidates(exceptId: GlobalId): THREE.Vector3[];
+  /** 나란하면 맞출 평면들 (참조 평면) */
+  alignPlanes?(): { at: THREE.Vector3; n: THREE.Vector3 }[];
   snapIncrement(): number;
 }
 
@@ -342,7 +344,8 @@ export class Grips {
     if (pxPerMm <= 0) return null;
     let best: number | null = null;
     let bd = 8;
-    for (const C of this.host.alignCandidates(d.id)) {
+    const planes = (this.host.alignPlanes?.() ?? []).filter((p) => Math.abs(p.n.dot(d.n)) > 0.9999).map((p) => p.at);
+    for (const C of [...planes, ...this.host.alignCandidates(d.id)]) {
       const sc = d.n.dot(C.clone().sub(d.P0));
       const dist = Math.abs(raw - sc) * pxPerMm;
       if (dist < bd) {

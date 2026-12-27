@@ -94,8 +94,8 @@ const SLAB: ElementClass = 'IfcSlab';
 const SLAB_TYPE: TypeClass = 'IfcSlabType';
 const COVERING: ElementClass = 'IfcCovering';
 const COVERING_TYPE: TypeClass = 'IfcCoveringType';
-const OPENINGS: readonly ElementClass[] = ['IfcWindow', 'IfcDoor', 'IfcOpeningElement'];
-const OPENING_TYPES: readonly TypeClass[] = ['IfcWindowType', 'IfcDoorType', 'IfcOpeningElementType'];
+const OPENINGS: readonly ElementClass[] = ['IfcWindow', 'IfcDoor', 'IfcOpeningElement', 'IfcFurniture', 'IfcSanitaryTerminal', 'IfcStair', 'IfcRailing'];
+const OPENING_TYPES: readonly TypeClass[] = ['IfcWindowType', 'IfcDoorType', 'IfcOpeningElementType', 'IfcFurnitureType', 'IfcSanitaryTerminalType', 'IfcStairType', 'IfcRailingType'];
 
 /** 기본 제공 파라미터 */
 export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [

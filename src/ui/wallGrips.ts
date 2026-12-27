@@ -1,4 +1,6 @@
 // 고른 벽의 양 끝 그립: 끌어서 길이와 방향을 바꾼다. 놓을 때 wall.edit 1회.
+import { snapToLines, type SnapLine } from '../geometry/lineSnap';
+import { refCrossings } from '../geometry/refSnap';
 import * as THREE from 'three';
 import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
@@ -23,6 +25,8 @@ export interface WallGripHost {
   snapPoints(except: GlobalId): Point2[];
   ortho(): boolean;
   snapIncrement(): number;
+  /** 참조 평면 */
+  refLines(): readonly SnapLine[];
   preview(id: GlobalId, line: WallLine | null): void;
   commit(id: GlobalId, line: WallLine): void;
   labels(specs: LabelSpec[]): void;
@@ -118,7 +122,9 @@ export class WallGrips {
     const m = vp.local(ev);
     let best: Point2 | null = null;
     let bd = SNAP_PX;
-    for (const p of d.snaps) {
+    const lines = this.host.refLines();
+    const toRef = (ortho: number | null) => snapToLines({ lines, mouse: m, at: [hit.x, hit.y], toScreen: (q) => vp.toScreen(q[0], q[1], tg.z), anchor: d.end === 'a' ? tg.line.b : tg.line.a, ortho, increment: this.host.snapIncrement() });
+    for (const p of [...d.snaps, ...refCrossings(lines)]) {
       const s = vp.toScreen(p[0], p[1], tg.z);
       const dist = Math.hypot(s.x - m.x, s.y - m.y);
       if (dist < bd) [best, bd] = [p, dist];
@@ -134,10 +140,13 @@ export class WallGrips {
       const along = v[0] * u[0] + v[1] * u[1];
       const off = Math.abs(v[0] * u[1] - v[1] * u[0]) / vp.worldPerPixel();
       if (along <= 0 || off > 8) continue;
+      const ref = toRef(ang);
+      if (ref) return [roundTo(ref.p[0], 0), roundTo(ref.p[1], 0)];
       const L = roundTo(along, inc);
       return [roundTo(fixed[0] + u[0] * L, 0), roundTo(fixed[1] + u[1] * L, 0)];
     }
-    return [roundTo(hit.x, inc), roundTo(hit.y, inc)];
+    const ref = toRef(null);
+    return ref ? [roundTo(ref.p[0], 0), roundTo(ref.p[1], 0)] : [roundTo(hit.x, inc), roundTo(hit.y, inc)];
   }
 
   private readonly up = () => {

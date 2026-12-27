@@ -8,7 +8,7 @@ import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../m
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
-import { openingsArea, VOID_PARTS, Families, bodySolids, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
+import { openingsArea, VOID_PARTS, Families, bodySolids, sharedShapes, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, FamilyDef, ModelDoc, PartRole, Point2, Profile, WallLayer, WallLine } from '../model/types';
@@ -18,7 +18,7 @@ import { t } from '../i18n';
 import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import { surfaceColor } from '../model/materials';
-import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningInput, OpeningProduct, SurfaceStyle } from './exportExtrusions';
+import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningProduct, SurfaceStyle } from './exportExtrusions';
 
 /**
  * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
@@ -42,7 +42,7 @@ export function extrusionInputsFromModel(doc: ModelDoc, registry: ParameterRegis
       }
       if (isWall(el)) return { ...base, profile: [], height: 0, ...wallInput(el, q, registry) };
       if (isPlate(el)) return { ...base, profile: [], height: 0, ...floorInput(el, q, registry) };
-      if (isFamily(el)) return { ...base, profile: [], height: 0, ...openingInput(el, q, registry) };
+      if (isFamily(el)) return { ...base, profile: [], height: 0, ...openingInput(el, q, registry, solids?.get(el.id)?.sweepMeshes) };
       if (r.kind !== 'extrusion') throw new Error(`모르는 레시피: ${el.id}`);
       return { ...base, material: nameOf(elementMaterial(el, registry, q)), ...lookOf(q, elementParts(el, registry, q)[0]!), profile: r.profile.outer, arcs: r.profile.arcs, holes: r.profile.holes, height: Number(registry.valueOf(el.params, 'height')) };
     }).map((x) => named(x.parts ? { ...x, parts: x.parts.map(named) } : x)),
@@ -79,7 +79,7 @@ const layerBodies = (el: Element, q: ModelQuery, registry: ParameterRegistry, ma
   }));
 
 /** 문·창 → 자기 좌표계의 솔리드들과 값 */
-function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegistry): Pick<ExtrusionInput, 'opening' | 'forms'> {
+function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegistry, meshes?: ElementSolids['sweepMeshes']): Pick<ExtrusionInput, 'opening' | 'forms'> {
   const all = Families.of(q, registry);
   const frame = all.frame(el)!;
   const s = all.build(el, true);
@@ -105,24 +105,19 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
     }),
   });
   // 따로 세는 안의 패밀리들. 자리는 이 문·창의 좌표계로 더해 간다. id는 바깥 것에서 정해지므로 다시 내보내도 같다
-  const sharedIn = (shape: FamilyShape, at: readonly number[], path: readonly string[], label: string): NonNullable<OpeningInput['shared']>[number][] =>
-    shape.nested.flatMap((n) => {
-      const here = n.at.map((v, i) => v + at[i]!) as [number, number, number];
-      const [ids, name, f] = [[...path, n.item.id], `${label} - ${n.item.name}`, n.item.family];
-      const inside = sharedIn(n.shape, here, ids, name);
-      if (!f.shared) return inside;
-      const local = n.local();
-      const solids = bodySolids(local);
-      return [{ ...product(f, { id: derivedGlobalId(f.sourceId, n.item.typeName, 'type'), name: n.item.typeName }, local, solids), id: derivedGlobalId(...ids), name, at: here, forms: solids.map((x) => x.solid) }, ...inside];
-    });
   const solids = family.category === 'opening' ? [] : bodySolids(s);
-  const shared = sharedIn(s, [0, 0, 0], [el.id], el.name);
+  let from = solids.length;
+  const shared = sharedShapes(s).map(({ nested: { item }, at, angle, path, label, shape, solids: own }) => ({
+    ...product(item.family, { id: derivedGlobalId(item.family.sourceId, item.typeName, 'type'), name: item.typeName }, shape, own),
+    id: derivedGlobalId(el.id, ...path), name: `${el.name}${label}`, at, angle, forms: own.map((x) => x.solid), sweepMeshes: meshes?.slice(from, (from += own.length)),
+  }));
   // 뚫지 않는 문·창은 벽과 이어지지 않는다
   const cut = host && !el.recipe.noCut;
   return {
     forms: solids.map((x) => x.solid),
     opening: {
       ...product(family, type, s, solids),
+      sweepMeshes: meshes?.slice(0, solids.length),
       ...(cut ? { hostId: host.id, hole: [Math.max(...cuts.map((v) => v[0])), Math.max(...cuts.map((v) => v[1])), Math.min(...cuts.map((v) => v[2])), Math.min(...cuts.map((v) => v[3]))] as const } : {}),
       origin: frame.origin,
       dir: frame.x,

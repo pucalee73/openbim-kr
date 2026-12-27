@@ -7,10 +7,10 @@ import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
 import { defaultElevations, defaultLibrary, newMaterial } from '../model/factory';
-import { presetFamilies } from '../model/family';
+import { onFloor, presetFamilies } from '../model/family';
 import { createDefaultRegistry } from '../model/parameters';
 import { newGlobalId, type GlobalId } from '../model/globalId';
-import { MODEL_VERSION, PART_ROLES, type ElementType, type Entity, type Material, type ModelDoc } from '../model/types';
+import { FLOOR_CATEGORIES, MODEL_VERSION, PART_ROLES, type ElementType, type Entity, type FamilyCategory, type Material, type ModelDoc } from '../model/types';
 import { MATERIAL_PRESETS, PRESET_COLORS, PRESET_TRANSPARENCY, type MaterialPreset } from '../model/wall';
 import { withWallJoins } from '../model/wallJoin';
 
@@ -68,6 +68,23 @@ function withPresetTypes(doc: RawDoc, ifcClass: 'IfcSlabType' | 'IfcCoveringType
   return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
 }
 
+/** 기본 패밀리와 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다) */
+function withPresetFamilies(doc: Record<string, unknown>, only?: readonly FamilyCategory[]): Record<string, unknown> {
+  const entities = doc.entities as Record<string, Entity>;
+  const mine = new Map(Object.values(entities).flatMap((e) => (e?.kind === 'material' ? [[e.name, e.id] as const] : [])));
+  const added: Entity[] = [];
+  const materialOf = (name: string): GlobalId => {
+    if (!mine.has(name)) {
+      const m = newMaterial({ name, cutWeight: MATERIAL_PRESETS[name as MaterialPreset], transparency: PRESET_TRANSPARENCY[name as MaterialPreset], color: PRESET_COLORS[name as MaterialPreset] });
+      added.push(m);
+      mine.set(name, m.id);
+    }
+    return mine.get(name)!;
+  };
+  added.push(...presetFamilies(materialOf, newGlobalId, only));
+  return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
+}
+
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   // 2: 단면도·입면도가 생김 → 기본 입면도 넷을 더한다
@@ -95,22 +112,9 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     }
   },
   // 12: 문·창 패밀리가 생김 → 기본 패밀리와 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
-  11: (doc) => {
-    const entities = doc.entities as Record<string, Entity>;
-    if (Object.values(entities).some((e) => e?.kind === 'family')) return doc;
-    const mine = new Map(Object.values(entities).flatMap((e) => (e?.kind === 'material' ? [[e.name, e.id] as const] : [])));
-    const added: Entity[] = [];
-    const materialOf = (name: string): GlobalId => {
-      if (!mine.has(name)) {
-        const m = newMaterial({ name, cutWeight: MATERIAL_PRESETS[name as MaterialPreset], transparency: PRESET_TRANSPARENCY[name as MaterialPreset], color: PRESET_COLORS[name as MaterialPreset] });
-        added.push(m);
-        mine.set(name, m.id);
-      }
-      return mine.get(name)!;
-    };
-    added.push(...presetFamilies(materialOf, newGlobalId));
-    return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
-  },
+  11: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family') ? doc : withPresetFamilies(doc)),
+  // 22: 바닥 위에 놓는 패밀리가 생김 → 책장과 난간을 더한다
+  21: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family' && onFloor(e.category)) ? doc : withPresetFamilies(doc, FLOOR_CATEGORIES)),
   // 21: 패밀리 안의 패밀리, 문·창의 두께 방향 옮기기와 뚫지 않기가 생김 (선택이라 고칠 것이 없다)
   20: (doc) => doc,
   // 20: 사용자가 만든 요소 구분이 생김 (선택이라 고칠 것이 없다)
@@ -126,7 +130,7 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   16: (doc) => {
     const entities = doc.entities as Record<string, Entity>;
     if (Object.values(entities).some((e) => e?.kind === 'family' && e.category === 'opening')) return doc;
-    const added: Entity[] = presetFamilies(() => '' as GlobalId, newGlobalId, 'opening');
+    const added: Entity[] = presetFamilies(() => '' as GlobalId, newGlobalId, ['opening']);
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
   // 16: 문·창의 보이드 셋과 벽 없이 놓은 문·창이 생김 (선택이라 고칠 것이 없다)

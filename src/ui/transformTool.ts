@@ -2,6 +2,7 @@
 // 레빗처럼 먼저 선택 → 도구 → 기준점 → 목표점 (또는 대칭축). 숫자 입력: 거리(커서 방향) · x,y · @dx,dy.
 // 도구는 변환만 정하고, 적용은 호스트가 한다(3D = 명령 1회, 스케치 = 세션 1단계).
 import { sectionFrame } from '../geometry/viewPlane';
+import { refCrossings } from '../geometry/refSnap';
 import { snapToLines, type LineSnap, type SnapLine } from '../geometry/lineSnap';
 import * as THREE from 'three';
 import { DEFAULT_LENS } from '../geometry/camera';
@@ -46,7 +47,7 @@ export interface TransformHost {
   planeZ(): number;
   /** 끝점 스냅 후보 (x, y, 화면에 보일 z) */
   snapPoints(): readonly (readonly [number, number, number])[];
-  /** 옆에서 보이는 레벨 면 (화면 기준으로 움직일 때) */
+  /** 붙을 선: 옆에서 보이는 레벨 면(화면 기준으로 움직일 때)과 참조 평면 */
   levelLines?(): readonly SnapLine[];
   /** 대칭축으로 고를 수 있는 직선 변 */
   axisEdges(): readonly AxisEdge[];
@@ -185,7 +186,8 @@ export class TransformTool {
     let p: [number, number] = [hit.x, hit.y];
     let snap = false;
     let w = z;
-    for (const c of this.host.snapPoints()) {
+    const lines = this.host.levelLines?.() ?? [];
+    for (const c of [...this.host.snapPoints(), ...refCrossings(lines).map((q) => [q[0], q[1], z] as const)]) {
       const s = this.host.vp.toScreen(c[0], c[1], c[2]);
       const d = Math.hypot(s.x - m.x, s.y - m.y);
       if (d < best) {
@@ -216,7 +218,7 @@ export class TransformTool {
         if (Math.abs(Math.cos(ang)) < 1e-9) p[0] = a[0];
       }
       line = snapToLines({
-        lines: this.host.levelLines?.() ?? [],
+        lines,
         mouse: m,
         at: [hit.x, hit.y],
         toScreen: (q) => this.host.vp.toScreen(q[0], q[1], z),
