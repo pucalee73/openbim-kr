@@ -46,6 +46,7 @@ import { WallGrips } from './wallGrips';
 import { DEFAULT_LENS, EYE_HEIGHT } from '../geometry/camera';
 import { isColored } from '../model/materials';
 import { openMaterialDialog } from './materialDialog';
+import { openKnowledgeDialog } from './knowledgeDialog';
 import { openPartDialog } from './partDialog';
 import { allParts, partName } from '../model/parts';
 import { openWallTypeDialog } from './wallTypeDialog';
@@ -315,6 +316,7 @@ export class App {
     root.append(this.linkDialog.el);
     this.linkDialog.update('off');
     this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
+    this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
 
     this.viewport = new Viewport(vpHost);
     vpHost.append(toastEl);

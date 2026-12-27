@@ -388,3 +388,18 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .fe-sym { padding: 4px 0 6px; border-bottom: 1px solid #e4e7ea; }
 .ibtn:disabled { opacity: .3; cursor: default; }
 @media (max-width: 1250px) { .fe-body { grid-template-columns: 440px 1fr 290px; } }
+
+/* 지식 노트 */
+.dlg .box.kn { width: min(720px, 94vw); height: 86vh; }
+.kn-lead { margin: 12px 16px 0; color: var(--muted); font-size: 12px; }
+.kn-cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+.kn-list { flex: 1; overflow: auto; padding: 0 16px; border-top: 1px solid var(--line); }
+.kn-card { padding: 14px 0; border-bottom: 1px solid var(--line); line-height: 1.6; }
+.kn-card h3 { margin: 0 0 4px; font-size: 14px; }
+.kn-card p { margin: 2px 0; }
+.kn-basis { margin-left: 8px; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 400; background: #eef1f4; color: #4a5560; white-space: nowrap; }
+.kn-basis.law { background: #e8f1fc; color: #1b5aa8; }
+.kn-basis.general { background: #fdf3e2; color: #8a5a0c; }
+.kn-caution { color: #8a5a0c; }
+.kn-card .kn-src { color: var(--muted); font-size: 12px; }
+.dlg .box.kn footer { padding-top: 12px; }

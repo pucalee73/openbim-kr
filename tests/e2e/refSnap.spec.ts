@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 const app = <T>(page: Page, f: (o: any, a: any) => T, a?: any): Promise<T> => page.evaluate(([src, a]) => new Function('o', 'a', `return (${src})(o, a)`)((window as any).__openbim, a), [f.toString(), a] as const) as Promise<T>;
 const at = (page: Page, x: number, y: number, z = 0) => app(page, (o, [x, y, z]) => { const v = o.viewport; const r = v.canvas.getBoundingClientRect(); const s = v.toScreen(x, y, z); return [s.x + r.left, s.y + r.top] as [number, number]; }, [x, y, z]);
 const px = (page: Page) => app(page, (o) => o.viewport.worldPerPixel() as number);
-/** 마지막에 놓은 것 (모델의 순서는 놓은 순서가 아니다) */
+/** 새로 놓은 것 */
 const seen = new Set<string>();
 const last = async (page: Page) => {
   const all = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'family').map((e: any) => ({ id: e.id, at: e.recipe.at, angle: e.recipe.angle ?? 0})));
@@ -69,11 +69,16 @@ test('참조 평면에 붙고, 끄면 붙지 않는다', async ({ page }) => {
 
   // 벽: 시작은 두 평면이 만나는 점, 끝은 평면 위
   for (const k of 'wa') await page.keyboard.press(k);
+  expect(await app(page, (o) => !!o.app.sketch), '벽 그리기가 켜졌는가').toBe(true);
   await page.mouse.click(...(await at(page, 1003 - near / 2, 4007 + near / 2)));
   await page.mouse.click(...(await at(page, 1003 - near / 2, 1000)));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  const wall = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'wall').at(-1).recipe.line);
+  // 모델의 순서는 그린 순서가 아니므로 자리로 찾는다
+  const walls = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'wall').map((e: any) => e.recipe.line));
+  // 2026-12-27 전체 검사에서 한 번, 여기서 벽이 그려지지 않았다(원인 미확인). 다시 나오면 알림 문구를 본다
+  expect(walls, await page.getByTestId('toast').textContent().catch(() => '') ?? '').toHaveLength(2);
+  const wall = walls.find((l: any) => l.a[1] !== -2000)!;
   expect([wall.a, wall.b[0]]).toEqual([[1003, 4007], 1003]);
 
   // 이동: 기준점을 찍고 평면까지
