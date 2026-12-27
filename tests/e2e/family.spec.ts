@@ -260,3 +260,61 @@ test('패밀리 편집기: 예전 패밀리의 보이드를 구조·내부·외�
   const f = await app(page, (o) => { const x = o.store.query().families().find((y: any) => y.name === '고정창'); return { voids: x.voids.length, top: x.voids[0].rect[3], forms: x.forms.length }; });
   expect(f).toEqual({ voids: 3, top: 'H + gapCore + 10', forms: 10 });
 });
+
+test('개구부를 놓고, 빈 구멍을 눌러 고르고, 패밀리 편집기로 고친다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.getByTestId('browser-view-레벨 1').click();
+  await press(page, 'zf');
+  const solid = await wallVolume(page);
+  await press(page, 'op');
+  await expect(page.getByTestId('rb-opening')).toHaveClass(/on/);
+  await page.mouse.move(...(await at(page, 4000, 0)));
+  await page.mouse.click(...(await at(page, 4000, 0)));
+  // 놓은 개구부의 빈 자리도 벽의 자리다: 옆에 창을 이어 놓을 수 있다
+  await page.keyboard.press('Escape');
+  expect((await openings(page)).map((x: any) => x.cls)).toEqual(['IfcOpeningElement']);
+  expect(await wallVolume(page)).toBeLessThan(solid - 0.3);
+  await page.mouse.click(...(await at(page, 4000, 0)));
+  await expect(page.getByTestId('prop-family')).toContainText('개구부');
+  await field(page, 'prop-fv-W', '1500');
+  expect((await openings(page))[0]!.values.W).toBe(1500);
+  await page.screenshot({ path: 'test-results/opening-plan.png' });
+  await page.getByTestId('opening-edit-family').click();
+  await expect(page.getByTestId('fe-add-box')).toHaveCount(0);
+  await expect(page.getByTestId('fe-void-structure-0')).toBeVisible();
+  await page.screenshot({ path: 'test-results/opening-editor.png' });
+});
+
+test('창을 익스플로드하면 부재로 나뉘고 구멍은 개구부로 남는다. 실행 취소하면 창으로', async ({ page }) => {
+  test.setTimeout(90_000);
+  await app(page, (o) => {
+    const q = o.store.query();
+    const type = (f: string) => q.familyTypes(q.families().find((x: any) => x.name === f).id)[0].id;
+    const south = q.all('element').find((e: any) => e.recipe.kind === 'wall' && e.recipe.line.a[0] === 8000 && e.recipe.line.b[0] === 0).id;
+    for (const [f, x] of [['고정창', 2000], ['외여닫이문', 4500], ['고정창', 6500]] as const) o.executor.execute({ command: 'opening.place', args: { hostId: south, typeId: type(f), at: [x, 0] } });
+  });
+  await app(page, (o) => o.app.whenDrawn(20000));
+  await press(page, 'zf');
+  const before = await wallVolume(page);
+  await page.screenshot({ path: 'test-results/family-explode-before.png' });
+  await app(page, (o) => { const q = o.store.query(); o.app.setSelection(q.all('element').filter((e: any) => e.recipe.kind === 'family' && e.recipe.at[0] < 5000).map((e: any) => e.id)); });
+  await page.getByTestId('rb-explode').click();
+  expect((await openings(page)).map((x: any) => x.cls).sort()).toEqual(['IfcOpeningElement', 'IfcOpeningElement', 'IfcWindow']);
+  expect(await wallVolume(page)).toBeCloseTo(before, 6);
+  await app(page, (o) => o.app.whenDrawn(20000));
+  await app(page, (o) => o.app.setSelection([]));
+  await page.screenshot({ path: 'test-results/family-explode-after.png' });
+  // 부재 하나만 고르고, 부재를 지우면 그 자리의 빈 구멍을 고를 수 있다
+  const picks = await app(page, (o) => { const q = o.store.query(); o.app.setSelection(q.all('element').filter((e: any) => e.recipe.kind === 'inPlace').map((e: any) => e.id)); return o.app.selection.length; });
+  expect(picks).toBeGreaterThan(6);
+  await page.keyboard.press('Delete');
+  await app(page, (o) => o.app.setSelection([]));
+  await page.screenshot({ path: 'test-results/family-explode-hole.png' });
+  const H = (await openings(page)).find((x: any) => x.at[0] === 2000)!.values.H;
+  await page.mouse.click(...(await at(page, 2000, -320, 900 + H / 2)));
+  await page.screenshot({ path: 'test-results/family-explode-pick.png' });
+  await expect(page.getByTestId('prop-family')).toContainText('고정창 구멍');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  expect((await openings(page)).map((x: any) => x.cls)).toEqual(expect.arrayContaining(['IfcWindow', 'IfcDoor']));
+});

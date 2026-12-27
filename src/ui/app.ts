@@ -93,7 +93,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
+  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
@@ -1266,7 +1266,7 @@ export class App {
   };
 
   // ───────── 문 · 창 · 패밀리 ─────────
-  private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0 }, faceFlipped: false, handFlipped: false };
+  private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0, opening: 0 }, faceFlipped: false, handFlipped: false };
   private startOpening(category: FamilyCategory): void {
     if (this.sketch || this.inPlace) return;
     const again = this.op instanceof OpeningTool && this.op.op === category;
@@ -2969,6 +2969,7 @@ export class App {
         return this.startCeiling();
       case 'window':
       case 'door':
+      case 'opening':
         return this.startOpening(id);
       case 'family':
         return this.openFamilies();
@@ -3625,7 +3626,7 @@ export class App {
       else if (cmd === 'wall') this.startWall();
       else if (cmd === 'floor') this.startFloor();
       else if (cmd === 'ceiling') this.startCeiling();
-      else if (cmd === 'window' || cmd === 'door') this.startOpening(cmd);
+      else if (cmd === 'window' || cmd === 'door' || cmd === 'opening') this.startOpening(cmd);
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();

@@ -111,6 +111,13 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
     added.push(...presetFamilies(materialOf, newGlobalId));
     return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
   },
+  // 17: 구멍만 있는 개구부가 생김 → 기본 개구부 패밀리를 더한다
+  16: (doc) => {
+    const entities = doc.entities as Record<string, Entity>;
+    if (Object.values(entities).some((e) => e?.kind === 'family' && e.category === 'opening')) return doc;
+    const added: Entity[] = presetFamilies(() => '' as GlobalId, newGlobalId, 'opening');
+    return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
+  },
   // 16: 문·창의 보이드 셋과 벽 없이 놓은 문·창이 생김 (선택이라 고칠 것이 없다)
   15: (doc) => doc,
   // 15: 공기로 채운 레이어와 천장이 생김 → 벽의 빈 자리(공기층·각상)는 공기로 채우고, 천장 유형과 그 재료를 더한다

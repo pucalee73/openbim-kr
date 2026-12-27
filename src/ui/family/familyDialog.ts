@@ -45,7 +45,7 @@ export function openFamilyDialog(root: HTMLElement, host: FamilyDialogHost): voi
       }),
     ];
   };
-  const draw = () => body.replaceChildren(...group('window'), ...group('door'), h('p', { class: 'mt-note', text: t('family.list.note') }));
+  const draw = () => body.replaceChildren(...group('window'), ...group('door'), ...group('opening'), h('p', { class: 'mt-note', text: t('family.list.note') }));
   const load = h('button', { class: 'pbtn', text: t('family.list.load'), 'data-testid': 'fam-load' });
   load.addEventListener('click', () => void host.load().then((ok) => ok && el.isConnected && draw()));
   const ok = h('button', { class: 'pbtn primary', text: t('material.close'), 'data-testid': 'fam-close' });

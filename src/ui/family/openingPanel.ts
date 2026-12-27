@@ -129,7 +129,7 @@ export function openingProps(el: FamilyElement, q: ModelQuery, registry: Paramet
 
 /** 문만, 또는 창만 여럿 */
 export function openingMultiRows(els: readonly FamilyElement[], q: ModelQuery, oa: OpeningActions): HTMLElement[] {
-  const cats = new Set(els.map((e) => (e.ifcClass === 'IfcDoor' ? 'door' : 'window')));
+  const cats = new Set(els.map((e) => q.get(q.typeOf(e.id)!.family!, 'family')!.category));
   if (cats.size !== 1) return [];
   const types = new Set(els.map((e) => q.typeOf(e.id)?.id));
   return [row(t('props.type'), openingTypeSelect(q, [...cats][0]!, types.size === 1 ? [...types][0]! : null, (id) => oa.setType(els.map((e) => e.id), id)))];

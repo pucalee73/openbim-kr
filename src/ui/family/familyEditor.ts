@@ -513,6 +513,8 @@ export class FamilyEditor {
     const lines = family.symbol ?? [];
     const setLine = (i: number, change: (l: any) => void, el?: HTMLElement) => this.edit((a) => change(a.family.symbol![i]), el);
     return [
+      // 개구부는 구멍뿐이라 형상을 두지 않는다
+      ...(family.category === 'opening' ? [h('div', { class: 'help' }, rich(t('family.help.opening')))] : [
       h('div', { class: 'sec', text: t('family.forms') }),
       h('div', { class: 'fe-forms' }, ...family.forms.map((f, i) => {
         const on = !!this.shape?.solids.some((s) => s.id === f.id);
@@ -528,6 +530,7 @@ export class FamilyEditor {
           this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
         ] : [])),
       ...(sel ? this.formFields(sel, family) : [h('div', { class: 'help' }, rich(t('family.help.forms')))]),
+      ]),
       ...this.voidFields(family),
       h('div', { class: 'sec', text: t('family.symbol') }),
       ...lines.map((l: FamilyLine, i) => h('div', { class: 'fe-sym' },
@@ -545,7 +548,7 @@ export class FamilyEditor {
   /** 벽의 구조·내부·외부 요소를 따로 뚫는 보이드 */
   private voidFields(family: Family): HTMLElement[] {
     const head = h('div', { class: 'sec', text: t('family.voids') });
-    if (!family.voids?.length)
+    if (!family.voids?.length && family.category !== 'opening')
       return [head, h('div', { class: 'help' }, rich(t('family.help.noVoids'))), h('div', { class: 'fe-btns' }, this.button(t('family.voids.split'), 'fe-voids-split', () => {
         const mats = this.store.query().materials();
         this.edit((a) => {
@@ -567,7 +570,7 @@ export class FamilyEditor {
     return [
       head,
       ...VOID_PARTS.flatMap((part) => {
-        const v = family.voids!.find((x) => x.part === part);
+        const v = family.voids?.find((x) => x.part === part);
         const rect = [...(v?.rect ?? ['-W/2', 0, 'W/2', 'H'])] as Expr[];
         const at = (i: number) => this.expr(rect[i], `fe-void-${part}-${i}`, (e, el) => this.edit((a) => {
           const next = { part, rect: rect.map((x, k) => (k === i ? e : x)) as unknown as [Expr, Expr, Expr, Expr] };

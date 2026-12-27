@@ -5,7 +5,7 @@ import { tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
-import { explodeElements } from '../model/explode';
+import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
 import { canExplode, isCeiling, isFloor, isLayered } from '../model/floor';
 import { ModelQuery } from '../model/query';
@@ -1810,12 +1810,14 @@ export const elementsExplode = defineCommand<{ ids: GlobalId[] }, { elementIds: 
   name: 'elements.explode',
   termKey: 'command.elements.explode',
   description:
-    '벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
+    '문·창은 패밀리와 끊어 부재(창틀, 유리, 측면 마감 …)마다 모델 인플레이스 하나로 바꾸고, 벽의 구멍은 구멍만 있는 개구부로 남긴다. 고른 것만 바뀌고 같은 유형의 다른 것은 그대로다. 벽과 바닥을 구조·내부마감·외부마감 덩어리마다 따로 떨어진 벽·바닥으로 나눈다. 나눈 직후의 모양(접합, 슬라브와 맞물림, 경사)은 그대로다. 구분이 하나뿐이면 레이어마다 나누고, 공기층 같은 빈 자리는 이웃 레이어와 함께 둔다. 원래 요소(id)는 구조 조각으로 남고 나머지는 새 요소가 된다. 조각의 유형은 레이어가 같은 것이 있으면 그것을 쓰고 없으면 만든다. 나눈 조각은 따로 움직이며, 되돌리려면 실행 취소. 결과 elementIds는 조각 전부(바깥 → 안, 위 → 아래). 더 나눌 것이 없는 요소는 건너뛴다.',
   argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     const els = elementsOf(tx, args.ids);
-    for (const el of els) if (!canExplode(el)) throw new CommandError('explode.notLayered', '벽과 바닥만 익스플로드할 수 있습니다');
-    const elementIds = explodeElements(tx, els, registry, newId);
+    for (const el of els) if (!canExplode(el)) throw new CommandError('explode.notLayered', '벽, 바닥, 문·창만 익스플로드할 수 있습니다');
+    // 문·창부터: 벽을 먼저 나누면 벽의 면이 달라진다
+    const families = els.filter(isFamily);
+    const elementIds = [...families.flatMap((el) => explodeFamily(tx, el, registry, newId)), ...explodeElements(tx, els.filter((el) => !isFamily(el)), registry, newId)];
     if (!elementIds.length) throw new CommandError('explode.single', '레이어가 하나뿐이라 더 나눌 것이 없습니다');
     return { elementIds };
   },

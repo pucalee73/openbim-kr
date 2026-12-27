@@ -11,7 +11,7 @@ export const isPlate = (el: Element | undefined): el is FloorElement | CeilingEl
 /** 구분과 재료를 유형의 레이어마다 정하는 요소 */
 export const isLayered = (el: Element | undefined): boolean => isWall(el) || isPlate(el);
 /** 익스플로드할 수 있는 요소 */
-export const canExplode = (el: Element | undefined): boolean => isWall(el) || isFloor(el);
+export const canExplode = (el: Element | undefined): boolean => isWall(el) || isFloor(el) || (el?.recipe.kind === 'family' && el.ifcClass !== 'IfcOpeningElement');
 
 export interface FloorTypePreset {
   readonly name: string;

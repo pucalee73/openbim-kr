@@ -156,7 +156,7 @@ export class BatchDraw {
 }
 
 function build(b: Batch, faded: boolean, paintOf: PaintOf): void {
-  const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts);
+  const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts && (it.selected || !it.mesh.userData.empty)); // 구멍만 있는 개구부는 골랐을 때만
   const edgeOf = (it: Item) => (!it.selected && (it.mesh.userData.shownEdges as THREE.BufferAttribute | undefined)) || (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => it.mesh.userData.silCands as Float32Array | undefined;
   let [nv, ni, ne, ns] = [0, 0, 0, 0];

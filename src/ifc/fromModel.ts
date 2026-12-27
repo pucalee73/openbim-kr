@@ -88,7 +88,7 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   const family = q.get(type.family!, 'family')!;
   const nameOf = (id: GlobalId | null) => (id ? q.get(id, 'material')?.name : undefined);
   return {
-    forms: s.solids.map((x) => x.solid),
+    forms: family.category === 'opening' ? [] : s.solids.map((x) => x.solid),
     opening: {
       category: family.category,
       type: { id: type.id, name: `${family.name} : ${type.name}` },
@@ -98,8 +98,8 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
       width: s.width,
       height: s.height,
       through: [frame.wallIn, frame.wallOut],
-      formStyles: s.solids.map((x) => lookOf(q, { material: x.material ?? q.defaultMaterial(x.part), ...(x.finish ? { finish: x.finish } : {}) }).style),
-      materials: [...new Set(s.solids.flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
+      formStyles: (family.category === 'opening' ? [] : s.solids).map((x) => lookOf(q, { material: x.material ?? q.defaultMaterial(x.part), ...(x.finish ? { finish: x.finish } : {}) }).style),
+      materials: [...new Set((family.category === 'opening' ? [] : s.solids).flatMap((x) => nameOf(x.material ?? q.defaultMaterial(x.part)) ?? []))],
       props: family.params.flatMap((p) => {
         const v = s.get(p.key);
         const value = p.dataType === 'material' ? nameOf(v as GlobalId | null) : p.dataType === 'finish' ? (v ? q.get(String(v), 'finish')?.name : undefined) : v;
