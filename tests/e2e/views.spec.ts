@@ -114,3 +114,15 @@ test('도킹: 위아래 ↔ 탭, 순서 바꾸기, 경계 끌기, 새로고침�
   await page.reload();
   await expect(page.getByTestId('dock')).toHaveClass(/tabs/);
 });
+
+test('리본 [3D 뷰]: 어느 뷰에서든 기본 3D 뷰로 간다', async ({ page }) => {
+  await page.goto('/');
+  const now = () => page.evaluate(() => { const v = (window as any).__openbim.app.activeView(); return [v.viewType, !!v.camera]; });
+  await page.getByTestId('browser-view-레벨 1').click();
+  expect(await now()).toEqual(['plan', false]);
+  // 카메라로 만든 투시 뷰가 아니라 기본 3D 뷰
+  await page.evaluate(() => (window as any).__openbim.executor.execute({ command: 'view.create', args: { viewType: '3d', name: '가 투시', camera: { eye: [0, -5000, 1600], target: [0, 0, 1600], lens: 28 } } }));
+  await page.getByTestId('rb-view-3d').click();
+  expect(await now()).toEqual(['3d', false]);
+  await page.screenshot({ path: 'test-results/ribbon-3d.png' });
+});

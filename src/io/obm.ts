@@ -113,6 +113,18 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   },
   // 12: 문·창 패밀리가 생김 → 기본 패밀리와 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다)
   11: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family') ? doc : withPresetFamilies(doc)),
+  // 23: 건식벽이 서는 면이 생김 → 몰탈이나 기포가 든 바닥 유형은 그 가운데 가장 아래 레이어부터 건식벽 뒤에 까는 것으로
+  22: (doc) => {
+    const entities = doc.entities as Record<string, Entity>;
+    const wet = (id: GlobalId | undefined) => /몰탈|모르타르|기포/.test((id && (entities[id] as Material | undefined)?.name) || '');
+    const mark = (e: Entity): Entity => {
+      if (e?.kind !== 'type' || e.ifcClass !== 'IfcSlabType' || !e.layers) return e;
+      const core = e.layers.findIndex((l) => l.part === 'structure');
+      const k = e.layers.map((l, i) => (core < 0 || i < core) && wet(l.material)).lastIndexOf(true);
+      return k < 0 ? e : { ...e, layers: e.layers.map((l, i) => (i === k ? { ...l, afterWalls: true as const } : l)) };
+    };
+    return { ...doc, entities: Object.fromEntries(Object.entries(entities).map(([id, e]) => [id, mark(e)])) };
+  },
   // 22: 바닥 위에 놓는 패밀리가 생김 → 책장과 난간을 더한다
   21: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family' && onFloor(e.category)) ? doc : withPresetFamilies(doc, FLOOR_CATEGORIES)),
   // 21: 패밀리 안의 패밀리, 문·창의 두께 방향 옮기기와 뚫지 않기가 생김 (선택이라 고칠 것이 없다)

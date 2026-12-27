@@ -159,6 +159,11 @@ export class ViewNotes {
     this.drag = { id, part: part as Drag['part'], grab: [p.x, p.y], line: v.line, depth: v.depth, x: e.clientX, y: e.clientY, moved: false };
   }
 
+  /** 도구가 켜지면 곧바로 클릭을 통과시킨다. 다음 화면을 그릴 때까지 기다리면 참조 평면 위를 찍은 첫 클릭을 여기서 먹는다 */
+  sync(): void {
+    this.svg.classList.toggle('off', !this.host.interactive());
+  }
+
   private twice(id: GlobalId): boolean {
     const now = performance.now();
     const twice = this.last.id === id && now - this.last.t < 350;
@@ -298,7 +303,7 @@ export class ViewNotes {
     const lv = this.host.levels();
     if (lv) parts.push(...this.levelLines(lv));
     const html = parts.join('');
-    this.svg.classList.toggle('off', !this.host.interactive());
+    this.sync();
     if (html === this.html) return;
     this.html = html;
     this.svg.innerHTML = html;

@@ -213,13 +213,14 @@ describe('기운 바닥과 벽', () => {
     const inWall = (x: number, y: number) => x > -100 && x < 6100 && y > -100 && y < 4100 && !(x > 150 && x < 5850 && y > 150 && y < 3850);
     expect(s.probe([-350, -350, 6350, 4350], [z - 400, z - 330, z - 300, z - 200, z - 121, z - 90, z - 40, z - 5, z + 5, z + 40], inWall)).toEqual({ twice: 0, empty: 0 });
   });
-  it('높이 점: 올라가고 내려간 바닥, 칸막이도 마감면에 선다', () => {
+  it('높이 점: 올라가고 내려간 바닥, 칸막이는 기운 슬라브 위에 선다', () => {
     const s = setup();
     const { id } = house(s);
     const wall = s.run('wall.create', { levelId: s.l2, typeId: s.part, lines: [{ a: [3000, 0], b: [3000, 4000] }], height: 2400 }).elementIds[0];
     s.run('floor.setPoints', { elementId: id, points: [{ at: [3000, 2000], z: -50 }, { at: [6100, 4100], z: 40 }] });
     expect(s.at(3000, 2000, z - 48)).toEqual(['석고보드']);
-    expect(s.at(3000, 2000, z - 52)).toEqual(['지정마루']);
+    expect([-52, -168].map((d) => s.at(3000, 2000, z + d))).toEqual([['석고보드'], ['석고보드']]);
+    expect(s.at(3000, 2000, z - 172)).toEqual(['콘크리트']);
     const inside = (x: number, y: number) => x > -100 && x < 6100 && y > -100 && y < 4100 && (x < 100 || x > 5900 || y < 100 || y > 3900 || (x > 2951 && x < 3049));
     expect(s.probe([-350, -350, 6350, 4350], [z - 330, z - 200, z - 121, z - 60, z - 5, z + 5, z + 30], (x, y, h) => inside(x, y) && h > z - 230)).toEqual({ twice: 0, empty: 0 });
     expect(s.q().relatedOf('joins', id)).toContain(wall);

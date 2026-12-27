@@ -5,7 +5,7 @@ import { expect, test, type Page } from '@playwright/test';
 const app = <T>(page: Page, f: (o: any, a: any) => T, a?: any): Promise<T> => page.evaluate(([src, a]) => new Function('o', 'a', `return (${src})(o, a)`)((window as any).__openbim, a), [f.toString(), a] as const) as Promise<T>;
 const at = (page: Page, x: number, y: number, z = 0) => app(page, (o, [x, y, z]) => { const v = o.viewport; const r = v.canvas.getBoundingClientRect(); const s = v.toScreen(x, y, z); return [s.x + r.left, s.y + r.top] as [number, number]; }, [x, y, z]);
 const px = (page: Page) => app(page, (o) => o.viewport.worldPerPixel() as number);
-/** 마지막에 놓은 것 (모델의 순서는 놓은 순서가 아니다) */
+/** 새로 놓은 것 */
 const seen = new Set<string>();
 const last = async (page: Page) => {
   const all = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'family').map((e: any) => ({ id: e.id, at: e.recipe.at, angle: e.recipe.angle ?? 0})));
@@ -73,7 +73,12 @@ test('참조 평면에 붙고, 끄면 붙지 않는다', async ({ page }) => {
   await page.mouse.click(...(await at(page, 1003 - near / 2, 1000)));
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  const wall = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'wall').at(-1).recipe.line);
+  // 모델의 순서는 그린 순서가 아니므로 자리로 찾는다
+  // 도구를 켠 바로 그 순간부터 참조 평면이 클릭을 가로채지 않는다
+  expect(await app(page, (o) => { const v = document.querySelector('[data-testid="view-notes"]')!; const off = () => v.classList.contains('off'); const before = off(); o.app.startWall(); const during = off(); o.app.finishSketch(); return [before, during, off()]; })).toEqual([false, true, false]);
+  const walls = await app(page, (o) => o.store.query().all('element').filter((e: any) => e.recipe.kind === 'wall').map((e: any) => e.recipe.line));
+  expect(walls).toHaveLength(2);
+  const wall = walls.find((l: any) => l.a[1] !== -2000)!;
   expect([wall.a, wall.b[0]]).toEqual([[1003, 4007], 1003]);
 
   // 이동: 기준점을 찍고 평면까지

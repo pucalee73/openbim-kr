@@ -1409,7 +1409,7 @@ const wallLine: JsonSchema = { type: 'object', properties: { a: point2, b: point
 const wallLayers: JsonSchema = {
   type: 'array',
   minItems: 1,
-  items: { type: 'object', properties: { material: globalId, finish: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, air: { type: 'boolean' }, variable: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
+  items: { type: 'object', properties: { material: globalId, finish: globalId, thickness: positiveLength, part, gap: { type: 'boolean' }, air: { type: 'boolean' }, variable: { type: 'boolean' }, afterWalls: { type: 'boolean' } }, required: ['thickness', 'part'], additionalProperties: false },
 };
 const locationLine: JsonSchema = { enum: WALL_LOCATIONS };
 
@@ -1709,7 +1709,7 @@ export const floorSetType = defineCommand<{ ids: GlobalId[]; typeId: GlobalId },
 export const floorTypeCreate = defineCommand<{ name: string; layers: WallLayer[] }, { typeId: GlobalId }>({
   name: 'floorType.create',
   termKey: 'command.floorType.create',
-  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, air, gap, variable }. 구조 레이어(part structure)가 슬라브다. variable은 많아야 하나: 바닥에 경사를 주면 그 레이어의 두께로 받고 아래 레이어(슬라브)는 평평하게 둔다. 없으면 바닥 전체가 같은 두께로 기운다.',
+  description: '바닥 유형을 만든다. layers는 위 → 아래 순서이고 형식은 wallType.create와 같다: { material, thickness, part, air, gap, variable, afterWalls }. 구조 레이어(part structure)가 슬라브다. variable은 많아야 하나: 바닥에 경사를 주면 그 레이어의 두께로 받고 아래 레이어(슬라브)는 평평하게 둔다. 없으면 바닥 전체가 같은 두께로 기운다. afterWalls도 많아야 하나: 그 레이어부터 위를 건식벽 시공 뒤에 깐다. 몰탈이나 경량기포가 있으면 그 가운데 가장 아래 레이어에 주고(건식벽이 슬라브나 무근 위에 섬), 칠이나 무근 위에 바르는 마감뿐이면 주지 않는다(건식벽이 마감 위에 섬).',
   argsSchema: { type: 'object', properties: { name: nonBlank, layers: wallLayers }, required: ['name', 'layers'], additionalProperties: false },
   run(args, { tx, newId }) {
     floorNameFree(tx, args.name.trim());

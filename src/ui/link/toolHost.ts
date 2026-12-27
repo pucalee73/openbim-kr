@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
+import { findNotes, NOTE_CATEGORIES } from '../../knowledge';
 import { mergeResults } from '../../geometry/kernel';
 import { defaultPart } from '../../model/family';
 import { elementPart, elementParts, prismForms } from '../../model/forms';
@@ -37,6 +38,8 @@ export class ToolHost {
           return await this.elements(args);
         case 'view_capture':
           return await this.capture(args);
+        case 'knowledge_notes':
+          return text(findNotes(String(args.query ?? ''), NOTE_CATEGORIES.find((c) => c === args.category) ?? null));
         case 'selection_set':
           return this.select(args);
         case 'history_undo':

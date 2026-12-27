@@ -2,6 +2,7 @@
 // 실행은 브라우저 탭(src/ui/link/toolHost.ts)이 한다. 이 파일은 탭과 MCP 서버가 함께 쓴다(DOM 없음).
 import type { CommandInfo } from '../commands/registry';
 import type { JsonSchema } from '../commands/types';
+import { NOTE_CATEGORIES } from '../knowledge';
 
 export interface ToolDef {
   readonly name: string;
@@ -47,6 +48,12 @@ const READ: readonly ToolDef[] = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'knowledge_notes',
+    description: '프로그램에 들어 있는 건축 지식 노트를 찾는다: 규칙, 까닭, 이 프로그램에서 하는 법, 주의, 근거. basis.kind가 general이면 출처가 없는 것이므로 단정하지 않는다. law는 확인한 날(checked) 뒤에 바뀌었을 수 있다. query를 비우면 전부.',
+    inputSchema: object({ query: { type: 'string', description: '찾을 낱말 (띄어 쓰면 모두 들어 있는 것)' }, category: { type: 'string', enum: NOTE_CATEGORIES } }),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'selection_set',
     description: '사용자 화면에서 요소를 선택해 보여 준다. 빈 목록이면 선택 해제.',
     inputSchema: object({ ids: { type: 'array', items: { type: 'string' } } }, ['ids']),
@@ -80,7 +87,7 @@ export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 
 - 프로파일은 [x, y] 목록이고 마지막 점은 첫 점과 다르게 쓴다(자동으로 닫힘).
 
 작업 순서
-1. model_overview로 레벨 id와 이미 있는 요소를 본다.
+1. model_overview로 레벨 id와 이미 있는 요소를 본다. 벽, 바닥, 창, 천장, 난간을 어떻게 만나게 할지 정할 때는 knowledge_notes를 먼저 찾아본다.
 2. 형상은 주로 inPlace_create로 만든다. 요소 하나에 솔리드·보이드 형상을 여러 개 넣을 수 있고, 모두 합친 뒤 보이드를 뺀다. 의미가 다른 것(계단, 난간)은 요소를 나누고 name을 붙인다.
    - 압출: { profile, start, end } (요소 기준면에서의 높이)
    - 회전: kind "revolve", 스윕: kind "sweep"(평면 경로) · "sweep3d"(높이가 바뀌는 경로 — 난간)

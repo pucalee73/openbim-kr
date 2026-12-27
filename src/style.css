@@ -53,22 +53,27 @@ body {
 .btn:disabled svg { opacity: .32; filter: grayscale(1); }
 /* 넓은 화면에서는 더 크게 */
 /* 스케치 리본은 버튼이 많다: 노트북 폭에서는 촘촘하게 */
-@media (max-width: 1960px) {
+@media (max-width: 2010px) {
   .grp { padding: 0 4px; }
   .grp .btns { gap: 0; }
   .btn { min-width: 46px; padding: 5px 2px 3px; }
 }
 /* 작은 노트북: 글꼴이 넓은 컴퓨터에서도 넘치지 않게 여유를 둔다 */
-@media (max-width: 1660px) {
+@media (max-width: 1700px) {
   .grp { padding: 0 3px; }
   .btn { min-width: 40px; padding: 5px 0 3px; }
 }
-@media (max-width: 1450px) {
+@media (max-width: 1500px) {
   .grp { padding: 0 2px; }
-  .btn { min-width: 36px; }
+  .btn { min-width: 32px; }
   .btn .txt { font-size: 11px; }
 }
-@media (min-width: 2340px) {
+/* 가장 좁은 노트북: 아이콘도 조금 작게 */
+@media (max-width: 1360px) {
+  .btn { min-width: 34px; }
+  .btn svg { width: 30px; height: 30px; }
+}
+@media (min-width: 2400px) {
   .grp { padding: 0 8px; }
   .grp .btns { gap: 3px; }
   .btn { width: auto; min-width: 60px; max-width: 86px; }
@@ -320,8 +325,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .wall-grip.off { border-radius: 2px; background: #fff; border-color: #1f6fd1; }
 
 /* 바닥: 경사 화살표와 높이 점 */
-.dlg .box.wt.floor .wt-row { grid-template-columns: 108px 1fr 128px 84px 66px 60px 24px 24px 24px; }
-.dlg .box.wt.floor { width: min(820px, 94vw); }
+.dlg .box.wt.floor .wt-row { grid-template-columns: 108px 1fr 128px 84px 66px 60px 60px 24px 24px 24px; }
+.dlg .box.wt.floor { width: min(884px, 94vw); }
 .floor-lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
 .floor-lines path { fill: none; stroke: #1f6fd1; stroke-width: 2; }
 .floor-lines .slope-arrow { stroke-width: 2.5; }
@@ -388,3 +393,18 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .fe-sym { padding: 4px 0 6px; border-bottom: 1px solid #e4e7ea; }
 .ibtn:disabled { opacity: .3; cursor: default; }
 @media (max-width: 1250px) { .fe-body { grid-template-columns: 440px 1fr 290px; } }
+
+/* 지식 노트 */
+.dlg .box.kn { width: min(720px, 94vw); height: 86vh; }
+.kn-lead { margin: 12px 16px 0; color: var(--muted); font-size: 12px; }
+.kn-cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 16px; }
+.kn-list { flex: 1; overflow: auto; padding: 0 16px; border-top: 1px solid var(--line); }
+.kn-card { padding: 14px 0; border-bottom: 1px solid var(--line); line-height: 1.6; }
+.kn-card h3 { margin: 0 0 4px; font-size: 14px; }
+.kn-card p { margin: 2px 0; }
+.kn-basis { margin-left: 8px; padding: 1px 6px; border-radius: 3px; font-size: 11px; font-weight: 400; background: #eef1f4; color: #4a5560; white-space: nowrap; }
+.kn-basis.law { background: #e8f1fc; color: #1b5aa8; }
+.kn-basis.general { background: #fdf3e2; color: #8a5a0c; }
+.kn-caution { color: #8a5a0c; }
+.kn-card .kn-src { color: var(--muted); font-size: 12px; }
+.dlg .box.kn footer { padding-top: 12px; }

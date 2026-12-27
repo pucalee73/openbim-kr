@@ -213,3 +213,41 @@ test('기운 바닥의 단면: 벽 콘크리트와 이어지고 가로지르는 
   });
   expect(inside).toEqual([]);
 });
+
+test('건식벽이 서는 면: 기본은 슬라브 위, 유형에서 끄면 마감 위 (콜리, 2026-12-28)', async ({ page }) => {
+  await slab(page);
+  const wall = await page.evaluate(() => {
+    const { store, executor } = (window as any).__openbim;
+    const q = store.query();
+    const [levelId, typeId] = [q.levels()[0].id, q.all('type').find((x: any) => x.name.startsWith('칸막이')).id];
+    const id = executor.execute({ command: 'wall.create', args: { levelId, typeId, height: 2400, lines: [{ a: [500, 2000], b: [5500, 2000] }] } }).result.elementIds[0];
+    const door = store.query().familyTypes(store.query().families().find((f: any) => f.category === 'door').id)[0].id;
+    executor.execute({ command: 'opening.place', args: { hostId: id, typeId: door, at: [2000, 2000] } });
+    return id;
+  });
+  /** 3D 메시의 가장 낮은 높이 */
+  const low = () => page.evaluate((id) => {
+    const g = (window as any).__openbim.app.modelView.meshes.get(id).geometry;
+    g.computeBoundingBox();
+    return Math.round(g.boundingBox.min.z);
+  }, wall);
+  expect(await low()).toBe(-120);
+  await page.getByTestId('floor-edit-type').click();
+  await expect(page.getByTestId('wt-after-2')).toBeChecked();
+  await expect(page.getByTestId('wt-after-3')).toBeDisabled(); // 슬라브
+  await page.screenshot({ path: 'test-results/after-walls.png' });
+  await page.getByTestId('wt-after-2').uncheck();
+  await page.getByTestId('wt-ok').click();
+  expect(await low()).toBe(0);
+  await page.keyboard.press('Control+z');
+  expect(await low()).toBe(-120);
+  await run(page, 'view.create', { viewType: 'section', name: '단면 A', line: [[4000, -1000], [4000, 5000]], depth: 3000 });
+  await page.getByTestId('browser-view-단면 A').click();
+  for (const k of 'zf') await page.keyboard.press(k);
+  await page.waitForTimeout(600);
+  const c = await page.evaluate(() => { const v = (window as any).__openbim.viewport; const r = v.canvas.getBoundingClientRect(); const q = v.toScreen(4000, 2000, -60); return [q.x + r.left, q.y + r.top] as const; });
+  await page.mouse.move(c[0], c[1]);
+  for (let n = 0; n < 8; n++) await page.mouse.wheel(0, -240);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: 'test-results/dry-section.png' });
+});

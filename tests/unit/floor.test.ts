@@ -53,7 +53,7 @@ function setup() {
   const solids = (id?: GlobalId) =>
     q().all('element').filter((e) => !id || e.id === id).flatMap((el) => {
       const base = q().baseZ(el, registry);
-      return joins().shape(el.id)!.solids.map((s) => ({ floor: isFloor(el), part: s.part, material: q().get(s.material!, 'material')!.name, profile: s.profile, z0: s.z0 + base, z1: s.z1 + base }));
+      return (joins().shape(el.id)?.solids ?? []).map((s) => ({ floor: isFloor(el), part: s.part, material: q().get(s.material!, 'material')!.name, profile: s.profile, z0: s.z0 + base, z1: s.z1 + base }));
     });
   const at = (x: number, y: number, z: number) => solids().filter((s) => s.z0 < z && s.z1 > z && inProfile([x, y], s.profile)).map((s) => s.material);
   const twice = (box: readonly number[], zs: readonly number[]) => {
@@ -144,7 +144,7 @@ describe('바닥과 벽', () => {
     expect(s.twice([-400, -400, 6400, 4400], [z - 280, slab, z - 90, z - 30, z - 5, z + 5])).toBe(0);
   });
 
-  it('내벽과 칸막이: 내벽 콘크리트는 슬라브까지 내려오고, 칸막이는 마루 위에 선다', () => {
+  it('내벽과 칸막이: 내벽 콘크리트는 슬라브까지 내려오고, 칸막이는 슬라브 위에 선다', () => {
     const s = setup();
     house(s);
     s.wall(s.inn, s.l2, { a: [3000, 0], b: [3000, 4000] }, { height: 2700 });
@@ -152,8 +152,9 @@ describe('바닥과 벽', () => {
     s.wall(s.inn, s.l1, { a: [2000, 0], b: [2000, 4000] }, { topLevelId: s.l2 });
     const z = s.z2;
     expect([5, -5, -90, -200].map((d) => s.at(3000, 1000, z + d))).toEqual([['콘크리트'], ['콘크리트'], ['콘크리트'], ['콘크리트']]);
-    expect(s.at(4500, 2000, z - 5)).toEqual(['지정마루']);
-    expect(s.at(4500, 2000, z + 5)).toEqual(['스터드']);
+    // 몰탈은 건식벽을 세운 뒤에 깐다 (콜리, 2026-12-28)
+    expect([5, -5, -60, -119, -121].map((d) => s.at(4500, 2000, z + d))).toEqual([['스터드'], ['스터드'], ['스터드'], ['스터드'], ['콘크리트']]);
+    expect(s.at(4500, 2100, z - 5)).toEqual(['지정마루']);
     // 아래층 내벽은 슬라브 밑에서 끝나고 그 위는 바닥 마감
     expect(s.at(2000, 1000, z - 280)).toEqual(['콘크리트']);
     expect(s.at(2000, 1000, z - 200)).toEqual(['콘크리트']);
@@ -227,6 +228,83 @@ describe('바닥과 벽', () => {
     expect(s.at(2500, 2000, -60)).toEqual([]);
     expect(s.at(2500, 2000, 60)).toEqual(['콘크리트']);
     expect(s.twice([-600, 0, 6600, 4000], [-200, -60, -5, 5])).toBe(0);
+  });
+});
+
+// 콜리(2026-12-28): 몰탈이나 그 위의 마루·석재·타일은 건식벽 시공 다음. 칠이나 무근 위에 바르는 마감뿐이면 그 위에 건식벽
+describe('건식벽이 서는 면', () => {
+  const slab = (s: S) => ({ material: s.mat('콘크리트'), thickness: 150, part: 'structure' });
+  const type = (s: S, layers: object[]): GlobalId => s.run('floorType.create', { name: '시험', layers }).typeId;
+  const room: Profile = { outer: [[0, 0], [6000, 0], [6000, 4000], [0, 4000]] };
+  const base = (s: S, w: GlobalId) => Math.min(...s.solids(w).map((x) => x.z0));
+  const put = (s: S, layers: object[]) => {
+    s.floor(s.l1, room, type(s, layers));
+    return s.wall(s.part, s.l1, { a: [0, 2000], b: [6000, 2000] }, { height: 2700 });
+  };
+  const over = [[-200, -200, 6200, 4200], [-400, -200, -125, -100, -60, -20, -5, 5]] as const;
+
+  it('무근 위에 몰탈과 타일: 무근 위에 서고, 몰탈과 타일은 벽에서 멈춘다', () => {
+    const s = setup();
+    const w = put(s, [{ material: s.mat('일반석재'), thickness: 10, part: 'interior' }, { material: s.mat('시멘트몰탈(온수난방)'), thickness: 40, part: 'interior', afterWalls: true }, { material: s.mat('콘크리트'), thickness: 100, part: 'interior' }, slab(s)]);
+    expect(base(s, w)).toBeCloseTo(-50, 6);
+    expect([s.at(3000, 2000, -20), s.at(3000, 2000, -60), s.at(3000, 1000, -20)]).toEqual([['스터드'], ['콘크리트'], ['시멘트몰탈(온수난방)']]);
+    expect(s.twice(...over)).toBe(0);
+  });
+  it('무근 위에 바르는 마감뿐이면 마감 위에, 슬라브뿐이면 슬라브 위에', () => {
+    const s = setup();
+    expect(base(s, put(s, [{ material: s.mat('일반석재'), thickness: 3, part: 'interior' }, { material: s.mat('콘크리트'), thickness: 100, part: 'interior' }, slab(s)]))).toBeCloseTo(0, 6);
+    const b = setup();
+    expect(base(b, put(b, [slab(b)]))).toBeCloseTo(0, 6);
+  });
+  it('문 자리는 문턱 아래까지 비워 바닥 마감이 지나가고, 창 아래는 막혀 있다', () => {
+    const s = setup();
+    s.floor(s.l1, room);
+    const w = s.wall(s.part, s.l1, { a: [0, 2000], b: [6000, 2000] }, { height: 2700 });
+    const t = (c: string) => s.q().familyTypes(s.q().families().find((f) => f.category === c)!.id)[0]!.id;
+    s.run('opening.place', { hostId: w, typeId: t('door'), at: [1500, 2000] });
+    s.run('opening.place', { hostId: w, typeId: t('window'), at: [4500, 2000] });
+    expect([-5, -30, -90].map((z) => s.at(1500, 2000, z))).toEqual([['지정마루'], ['시멘트몰탈(온수난방)'], ['경량기포']]);
+    expect(s.at(4500, 2000, -30)).toEqual(['스터드']);
+    expect(s.twice(...over)).toBe(0);
+  });
+  it('레벨까지 올린 아래층 칸막이는 위층 바닥 밑에서 멈춘다', () => {
+    const s = setup();
+    s.floor(s.l2, room);
+    const w = s.wall(s.part, s.l1, { a: [0, 2000], b: [6000, 2000] }, { topLevelId: s.l2 });
+    expect(Math.max(...s.solids(w).map((x) => x.z1))).toBeCloseTo(s.z2 - 270, 6);
+  });
+  it('RC 벽의 내부마감은 익스플로드한 뒤에도 예전처럼 마감면 위', () => {
+    const s = setup();
+    s.floor(s.l1, room);
+    const w = s.wall(s.inn, s.l1, { a: [0, 2000], b: [6000, 2000] }, { height: 2700 });
+    const lining = () => Math.min(...s.solids().filter((x) => !x.floor && x.material === '석고보드').map((x) => x.z0));
+    expect(lining()).toBeCloseTo(0, 6);
+    s.run('elements.explode', { ids: [w] });
+    expect(lining()).toBeCloseTo(0, 6);
+    expect(s.twice(...over)).toBe(0);
+  });
+  it('바닥을 익스플로드해도 같은 자리에 선다', () => {
+    const s = setup();
+    const f = s.floor(s.l1, room);
+    const w = s.wall(s.part, s.l1, { a: [0, 2000], b: [6000, 2000] }, { height: 2700 });
+    const ids = s.run('elements.explode', { ids: [f] }).elementIds as GlobalId[];
+    expect(base(s, w)).toBeCloseTo(-120, 6);
+    s.run('elements.explode', { ids: ids.filter((id) => s.solids(id).some((x) => x.material === '지정마루')) });
+    expect(base(s, w)).toBeCloseTo(-120, 6);
+    expect(s.twice(...over)).toBe(0);
+  });
+  it('표시는 구조보다 위의 한 층에만', () => {
+    const s = setup();
+    const m = { thickness: 40, part: 'interior', afterWalls: true };
+    expect(() => type(s, [m, m, slab(s)])).toThrow('floorType.afterWalls');
+    expect(() => type(s, [slab(s), m])).toThrow('floorType.afterWalls');
+    expect(() => s.run('wallType.create', { name: '벽', layers: [m] })).toThrow('floorType.afterWalls');
+  });
+  it('버전 22 문서: 몰탈이나 기포가 든 유형에서 가장 아래 것에 표시', () => {
+    const doc = createEmptyModel();
+    const entities = Object.fromEntries(Object.entries(doc.entities).map(([id, e]) => [id, e.kind === 'type' && e.layers ? { ...e, layers: e.layers.map(({ afterWalls: _, ...l }) => l) } : e]));
+    const types = Object.values(readModel({ ...doc, version: 22, entities }).entities).flatMap((e) => (e.kind === 'type' && e.ifcClass === 'IfcSlabType' ? [e.layers!.map((l) => !!l.afterWalls)] : []));
+    expect(types).toEqual([[false, false, true, false], [false]]);
   });
 });
 

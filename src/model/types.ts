@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 22;
+export const MODEL_VERSION = 23;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -131,6 +131,8 @@ export interface WallLayer {
   readonly air?: true;
   /** 많아야 하나. 바닥 유형: 경사를 이 레이어의 두께로 받는다 (아래 레이어는 평평하게). 천장 유형: 플레넘 — 위 슬라브 밑면까지 늘고 준다 (gap과 함께, 맨 위) */
   readonly variable?: true;
+  /** 많아야 하나. 바닥 유형: 이 레이어부터 위는 건식벽을 세운 뒤에 깐다 (몰탈 등). 건식벽은 이 레이어 밑에 선다 */
+  readonly afterWalls?: true;
 }
 
 /** 자재가 없는 레이어인가 (공기로 채웠거나 비운 자리) */

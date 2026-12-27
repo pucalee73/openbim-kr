@@ -70,6 +70,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     caption: 'ribbon.group.view',
     buttons: [
       { id: 'fit', label: 'ribbon.fit', title: 'ribbon.fit.title', icon: I.fit },
+      { id: 'view-3d', label: 'ribbon.view3d', title: 'ribbon.view3d.title', icon: I.view3d },
       { id: 'view-section', label: 'op.section', title: 'op.section.title', icon: I.section },
       { id: 'view-elevation', label: 'op.elevation', title: 'op.elevation.title', icon: I.elevation },
       { id: 'view-camera', label: 'op.camera', title: 'op.camera.title', icon: I.camera },
@@ -207,6 +208,9 @@ export class Ribbon {
   /** 클로드 연결 창 열기 + 상태 표시 */
   readonly linkButton = h('button', { class: 'link-btn', title: t('link.button.title'), 'data-testid': 'link-button' });
 
+  /** 지식 노트 창 열기 */
+  readonly notesButton = h('button', { class: 'link-btn', text: t('knowledge.title'), title: t('knowledge.button.title'), 'data-testid': 'knowledge-button' });
+
   constructor(appTitle: string, onClick: (id: string) => void) {
     this.contextTab = h('div', { class: 'tab ctx', 'data-testid': 'tab-context' });
     const tabs = h(
@@ -217,6 +221,7 @@ export class Ribbon {
       this.contextTab,
       this.fileEl,
       this.autosaveEl,
+      this.notesButton,
       this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
