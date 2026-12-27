@@ -333,6 +333,8 @@
   "ribbon.redo.title": { "label": "다시 실행 (Ctrl+Y)" },
   "ribbon.delete": { "label": "삭제" },
   "ribbon.delete.title": { "label": "삭제 (Delete)" },
+  "ribbon.view3d": { "label": "3D 뷰" },
+  "ribbon.view3d.title": { "label": "기본 3D 뷰로 바로 가기" },
   "ribbon.fit": { "label": "전체 보기" },
   "ribbon.fit.title": { "label": "전체 보기 (ZF, ZE · 휠 더블클릭)" },
   "ribbon.ifc": { "label": "IFC 저장" },

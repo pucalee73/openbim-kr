@@ -3126,6 +3126,10 @@ export class App {
       case 'refPlane':
       case 'ip-refPlane':
         return this.startRefPlane();
+      case 'view-3d': {
+        const v = this.store.query().views().find((x) => x.viewType === '3d' && !x.camera);
+        return v && this.openView(v.id);
+      }
       case 'view-section':
       case 'view-elevation':
       case 'view-camera':
