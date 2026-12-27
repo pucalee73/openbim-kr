@@ -734,6 +734,7 @@ export class FamilyEditor {
         ...(source.length ? [this.select([...(now ? [] : [['', n.typeName] as const]), ...source.map((x) => [x.type.id, x.type.name] as const)], now?.type.id ?? '', 'fe-n-type', (id) => { const x = source.find((y) => y.type.id === id); if (x) swap(x); })] : [h('span', { class: 'fe-hint', text: n.typeName })]),
         this.button(t('family.nested.reload'), 'fe-n-reload', () => { const x = now ?? source[0]; if (x && swap(x)) this.say(tf('family.nested.reloaded', { name: x.family.name })); }, 'lv-add', { disabled: !source.length, title: t(source.length ? 'family.nested.reload.title' : 'family.nested.reload.none') })),
       ...(['x', 'y', 'z'] as const).map((a, i) => line(this.axis(a), this.expr(n.at[i], `fe-n-${a}`, (v, el) => set((x) => (x.at[i] = v), el)))),
+      ...(onFloor(n.family.category) ? [line(t('component.angle'), this.expr(n.angle ?? 0, 'fe-n-angle', (v, el) => set((x) => (x.angle = v), el)))] : []),
       line(t('family.nested.flip'), flip),
       line(t('family.when'), this.text(n.when ?? '', 'fe-n-when', (v, el) => set((x) => (x.when = v), el), { class: 'fx', placeholder: t('family.when.always') })),
       ...this.repeatFields(n.repeat, 'fe-n-repeat', (f1, el) => set((x) => ((v) => (v ? (x.repeat = v) : delete x.repeat))(f1(x.repeat)), el)),

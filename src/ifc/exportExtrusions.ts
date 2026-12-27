@@ -50,7 +50,7 @@ export interface WallInput {
 /** 벽에 놓은 문·창. 형상은 forms에, 자기 좌표계(원점 = 개구부 아래 가운데, X = 폭, Y = 실외)로 */
 export interface OpeningInput extends OpeningProduct {
   /** 안에 든 패밀리 가운데 따로 세는 것들. 같은 개구부를 채우는 문·창으로 나간다 */
-  readonly shared?: readonly (OpeningProduct & { readonly id: GlobalId; readonly name: string; readonly at: readonly [number, number, number]; readonly forms: readonly SolidForm[] })[];
+  readonly shared?: readonly (OpeningProduct & { readonly id: GlobalId; readonly name: string; readonly at: readonly [number, number, number]; readonly angle: number; readonly forms: readonly SolidForm[] })[];
   /** 붙은 벽. 벽 요소가 없는 곳에 놓았으면 없음 */
   readonly hostId?: GlobalId;
   /** 벽을 뚫은 네모 [왼쪽, 아래, 오른쪽, 위] (자기 좌표) */
@@ -606,7 +606,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       base = holePl;
     } else base = placement(storeyOf(el.levelId).pl, el.baseElevation - storeyOf(el.levelId).elevation, o.origin, o.dir);
     write(o, { id: el.globalId, name: el.name, forms: el.forms ?? [] }, placement(base), hole, el.levelId);
-    for (const s of o.shared ?? []) write(s, s, placement(base, s.at[2], [s.at[0], s.at[1]]), hole, el.levelId);
+    for (const s of o.shared ?? []) write(s, s, placement(base, s.at[2], [s.at[0], s.at[1]], s.angle ? [Math.cos((s.angle * Math.PI) / 180), Math.sin((s.angle * Math.PI) / 180)] : undefined), hole, el.levelId);
   }
   for (const ty of openingTypes.values()) E(`IFCRELDEFINESBYTYPE(${G()},$,$,$,(${ty.items.join(',')}),${ty.ref})`);
   for (const set of constituents.values()) E(`IFCRELASSOCIATESMATERIAL(${G()},$,$,$,(${set.items.join(',')}),${set.ref})`);

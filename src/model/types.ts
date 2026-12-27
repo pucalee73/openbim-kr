@@ -396,6 +396,8 @@ export interface FamilyNested {
   readonly typeName: string;
   /** 안의 원점(폭의 가운데 아래)이 놓이는 자리 [가로, 안팎, 높이] (바깥 패밀리의 좌표) */
   readonly at: readonly [Expr, Expr, Expr];
+  /** 돌린 각도 (도, 반시계). 바닥 위에 놓는 패밀리만 */
+  readonly angle?: Expr;
   readonly handFlipped?: true;
   /** 안의 파라미터 key → 넘겨줄 값. 길이·숫자·예/아니오는 수식, 재료와 마감색은 바깥 파라미터의 key, 문자는 그대로. 없으면 기본값 */
   readonly values?: Readonly<Record<string, Expr | boolean>>;

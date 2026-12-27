@@ -169,6 +169,13 @@ export function freeFrame(r: Pick<FamilyRecipe, 'at' | 'free' | 'faceFlipped'>):
   return { origin: r.at, x: [y[1], -y[0]], y, wallOut: h, wallIn: -h, coreOut: h, coreIn: -h, jointOut: h, jointIn: -h, hasCore: false, swapped: false, s: 0, length: Infinity, radius: 0 };
 }
 
+/** 벡터를 각도(도)만큼 돌린다 */
+const rotated = (v: Point2, angle: number): Point2 => {
+  const a = (angle * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)].map((k) => (Math.abs(k) < 1e-12 ? 0 : k)) as [number, number];
+  return [v[0] * c - v[1] * s || 0, v[0] * s + v[1] * c || 0];
+};
+
 /** 바닥 위에 놓는 자리. angle = 돌아간 각도(도). 앞 = −y */
 export function floorFrame(at: Point2, angle = 0, levelH = DEFAULT_LEVEL_H): HostFrame {
   const a = (angle * Math.PI) / 180;
@@ -223,6 +230,8 @@ export interface NestedShape {
   /** 바깥 패밀리의 좌표에서 (좌우 뒤집기까지 셈한 자리) */
   readonly at: readonly [number, number, number];
   readonly handFlipped: boolean;
+  /** 바깥 패밀리에서 돌아간 각도 (도) */
+  readonly angle: number;
   /** 바깥에서 넘겨받은 값 */
   readonly values: FamilyValues;
   readonly shape: FamilyShape;
@@ -382,23 +391,27 @@ export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<
       }
       const handFlipped = hand < 0 !== !!n.handFlipped;
       const make = (frame: HostFrame) => buildFamily(n.family, over, { values: over, ...(handFlipped ? { handFlipped: true } : {}) }, frame);
-      const shape = make({ ...host, origin: plan(x, y), up: (host.up ?? 0) + z });
-      return [{ item: n, turn: turnAt, at: [x * hand, y, z], handFlipped, values: over, shape, local: () => make({ ...host, origin: [0, 0], x: [1, 0], y: [0, 1], up: 0 }) }];
+      // 좌우를 뒤집은 것 안에서는 도는 쪽도 반대
+      const angle = (n.angle === undefined ? 0 : num(n.angle)) * hand;
+      const shape = make({ ...host, origin: plan(x, y), up: (host.up ?? 0) + z, ...(angle ? { x: rotated(host.x, angle), y: rotated(host.y, angle) } : {}) });
+      return [{ item: n, turn: turnAt, at: [x * hand, y, z], angle, handFlipped, values: over, shape, local: () => make({ ...host, origin: [0, 0], x: [1, 0], y: [0, 1], up: 0 }) }];
     })),
   );
   return { width, height, get, voids, own, nested, solids: [...own, ...nested.flatMap((n) => n.shape.solids.map((s) => ({ ...s, nest: n.item.id })))], symbol: [...symbol, ...nested.flatMap((n) => n.shape.symbol)] };
 }
 
 /** 따로 세는 안의 패밀리들. 자리는 바깥 것의 좌표로 더한 값, path = 안의 패밀리 id들(되풀이면 차례까지) */
-export function sharedShapes(s: FamilyShape, at: readonly [number, number, number] = [0, 0, 0], path: readonly string[] = [], label = ''): { readonly nested: NestedShape; readonly at: readonly [number, number, number]; readonly path: readonly string[]; readonly label: string; readonly shape: FamilyShape; readonly solids: readonly FamilySolid[] }[] {
+export function sharedShapes(s: FamilyShape, at: readonly [number, number, number] = [0, 0, 0], path: readonly string[] = [], label = '', turn = 0): { readonly angle: number; readonly nested: NestedShape; readonly at: readonly [number, number, number]; readonly path: readonly string[]; readonly label: string; readonly shape: FamilyShape; readonly solids: readonly FamilySolid[] }[] {
   return s.nested.flatMap((n) => {
-    const here = n.at.map((v, k) => v + at[k]!) as [number, number, number];
+    const [dx, dy] = rotated([n.at[0], n.at[1]], turn);
+    const here: [number, number, number] = [at[0] + dx, at[1] + dy, at[2] + n.at[2]];
+    const angle = turn + n.angle;
     const ids = [...path, n.item.id, ...(n.turn ? [String(n.turn)] : [])];
     const name = `${label} - ${n.item.name}${n.item.repeat ? ` ${n.turn + 1}` : ''}`;
-    const inside = sharedShapes(n.shape, here, ids, name);
+    const inside = sharedShapes(n.shape, here, ids, name, angle);
     if (!n.item.family.shared) return inside;
     const shape = n.local();
-    return [{ nested: n, at: here, path: ids, label: name, shape, solids: bodySolids(shape) }, ...inside];
+    return [{ angle, nested: n, at: here, path: ids, label: name, shape, solids: bodySolids(shape) }, ...inside];
   });
 }
 
@@ -595,7 +608,8 @@ export function familyProblem(f: Omit<FamilyDef, 'nested'> & { readonly nested?:
     if (onFloor(f.category) && !onFloor(n.family.category)) return `벽에 붙는 패밀리는 바닥 위에 놓는 패밀리에 넣을 수 없음: ${n.name}`;
     const bad = familyProblem(n.family, level + 1);
     if (bad) return `${n.name}: ${bad}`;
-    for (const e of [...n.at, n.when, ...repeatExprs(n.repeat)]) { const m = known(e, n.name); if (m) return m; }
+    if (n.angle !== undefined && !onFloor(n.family.category)) return `문·창은 돌려 넣을 수 없음: ${n.name}`;
+    for (const e of [...n.at, n.angle, n.when, ...repeatExprs(n.repeat)]) { const m = known(e, n.name); if (m) return m; }
     for (const [key, v] of Object.entries(n.values ?? {})) {
       const p = n.family.params.find((x) => x.key === key);
       if (!p || p.formula) return `${n.name}: 값을 넘길 수 없는 파라미터: ${key}`;

@@ -186,7 +186,7 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
     const name = `${el.name} - ${n.item.name}${n.item.repeat ? ` ${n.turn + 1}` : ''}`;
     const params: Element['params'] = up ? { baseOffset: up } : {};
     if (onFloor(n.item.family.category)) {
-      const angle = (((Math.atan2(frame.x[1], frame.x[0]) * 180) / Math.PI) % 360 + 360) % 360;
+      const angle = Math.round((((Math.atan2(frame.x[1], frame.x[0]) * 180) / Math.PI + n.angle) % 360 + 360) % 360 * 1e6) / 1e6 % 360;
       const at: Point2 = [frame.origin[0] + frame.x[0] * x + frame.y[0] * y, frame.origin[1] + frame.x[1] * x + frame.y[1] * y];
       const item: Element = { kind: 'element', ifcClass: CLASS_OF[n.item.family.category], id: newId(), name, recipe: { kind: 'family', at, ...(angle ? { angle } : {}), ...(n.handFlipped ? { handFlipped: true } : {}), ...(Object.keys(t2.instance).length ? { values: t2.instance } : {}) }, params };
       return { item, typeId: t2.typeId, wall: null };

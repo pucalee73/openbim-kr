@@ -418,6 +418,7 @@
           "name": { "$ref": "#/$defs/name" },
           "typeName": { "$ref": "#/$defs/name" },
           "at": { "$ref": "#/$defs/exprPoint3" },
+          "angle": { "$ref": "#/$defs/expr" },
           "handFlipped": { "const": true },
           "values": { "type": "object", "additionalProperties": { "type": ["number", "string", "boolean"] } },
           "when": { "$ref": "#/$defs/name" },

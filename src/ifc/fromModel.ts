@@ -107,9 +107,9 @@ function openingInput(el: FamilyElement, q: ModelQuery, registry: ParameterRegis
   // 따로 세는 안의 패밀리들. 자리는 이 문·창의 좌표계로 더해 간다. id는 바깥 것에서 정해지므로 다시 내보내도 같다
   const solids = family.category === 'opening' ? [] : bodySolids(s);
   let from = solids.length;
-  const shared = sharedShapes(s).map(({ nested: { item }, at, path, label, shape, solids: own }) => ({
+  const shared = sharedShapes(s).map(({ nested: { item }, at, angle, path, label, shape, solids: own }) => ({
     ...product(item.family, { id: derivedGlobalId(item.family.sourceId, item.typeName, 'type'), name: item.typeName }, shape, own),
-    id: derivedGlobalId(el.id, ...path), name: `${el.name}${label}`, at, forms: own.map((x) => x.solid), sweepMeshes: meshes?.slice(from, (from += own.length)),
+    id: derivedGlobalId(el.id, ...path), name: `${el.name}${label}`, at, angle, forms: own.map((x) => x.solid), sweepMeshes: meshes?.slice(from, (from += own.length)),
   }));
   // 뚫지 않는 문·창은 벽과 이어지지 않는다
   const cut = host && !el.recipe.noCut;

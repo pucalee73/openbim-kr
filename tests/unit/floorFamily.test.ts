@@ -175,6 +175,32 @@ describe('안에 넣기와 익스플로드', () => {
   });
 });
 
+describe('안에 든 것 돌리기', () => {
+  for (const hand of [false, true])
+    it(`식탁의 맞은편 의자: 풀어도 모양이 그대로이고 IFC의 자리도 같다 (뒤집기 ${hand})`, async () => {
+      const { family, run, l1, el, registry, q } = setup();
+      const nest = (name: string, more: object) => ({ name, family: { ...nestCopy(family('책장'), {}), shared: true }, typeName: 'x', values: { W: 400, H: 900 }, ...more });
+      const [f] = seedFamily('furniture', '식탁', q().materials()[0]!.id, newGlobalId);
+      const { id: _i, kind: _k, ...rest } = f;
+      const { typeIds } = run('family.save', { family: { ...rest, nested: [nest('뒤', { at: [100, 500, 0] }), nest('앞', { at: [50, -500, 0], angle: 180 }), nest('옆', { at: [700, 20, 10], angle: '-W/20', handFlipped: true })] }, types: [{ name: 'a', values: {} }] });
+      const id = run('component.place', { typeId: typeIds[0], levelId: l1, at: [1000, 2000], angle: 25, handFlipped: hand }).elementId;
+      const corners = (ids: GlobalId[]) => ids.flatMap((x) => elementForms(el(x), registry, q()).flatMap((s: any) => profileToLoop(s.profile).map((p) => [p[0], p[1], s.z0 + q().baseZ(el(x), registry)].map((v) => (Math.round(v * 10) / 10 || 0).toFixed(1)).join(',')))).sort();
+      const before = corners([id]);
+      const input = extrusionInputsFromModel(q().doc, registry)[0]!.opening!;
+      expect(input.shared!.map((s) => Math.round(s.angle))).toEqual(hand ? [0, -180, 30] : [0, 180, -30]);
+      // IFC의 자리(안의 것의 원점과 각도)로 되돌린 모서리도 화면과 같다
+      const turn = (v: readonly number[], a: number) => [v[0]! * Math.cos(a) - v[1]! * Math.sin(a), v[0]! * Math.sin(a) + v[1]! * Math.cos(a)];
+      const a0 = (25 * Math.PI) / 180;
+      const placed = input.shared!.flatMap((s) => s.forms.flatMap((g: any) => profileToLoop(g.profile).map((p) => {
+        const l = turn(p, (s.angle * Math.PI) / 180);
+        const w = turn([l[0]! + s.at[0], l[1]! + s.at[1]], a0);
+        return [w[0]! + 1000, w[1]! + 2000, g.z0 + s.at[2]].map((v) => (Math.round(v * 10) / 10 || 0).toFixed(1)).join(',');
+      })));
+      expect(placed.filter((x) => !before.includes(x))).toEqual([]);
+      expect(corners(run('elements.explode', { ids: [id] }).elementIds)).toEqual(before);
+    });
+});
+
 describe('저장', () => {
   it('.obf와 .obm으로 오가고, 버전 21 문서에는 책장과 난간이 생긴다', async () => {
     const { family, q, store, place } = setup();
