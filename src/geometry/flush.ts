@@ -27,6 +27,11 @@ interface Plane {
   readonly d: number;
   /** 아홉 수씩 */
   readonly tris: number[];
+  /** 삼각형들의 범위. 선에서 먼 면을 빨리 거른다 */
+  readonly min: [number, number, number];
+  readonly max: [number, number, number];
+  /** 삼각형이 많으면 긴 축을 따라 칸으로 나눠 둔 것 (처음 쓸 때 만든다) */
+  cells?: { readonly axis: number; readonly from: number; readonly lists: readonly number[][] };
 }
 export interface FlatFaces {
   readonly planes: readonly Plane[];
@@ -35,12 +40,14 @@ export interface FlatFaces {
 
 /** 삼각형들을 평면마다 모은다. 재료가 없는 면은 비교하지 않는다. z = 메시의 높이 */
 export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | null, cuts: readonly { readonly material: string | null; readonly start: number; readonly count: number }[], z: number): FlatFaces {
-  const planes: Plane[] = [];
+  // 조각이 많은 요소(창이 여럿 뚫린 벽)도 같은 재료의 같은 평면은 하나로 모은다
+  const planes = new Map<string, Plane[]>();
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
   for (const c of cuts) {
     if (!c.material) continue;
-    const mine: Plane[] = [];
+    let mine = planes.get(c.material);
+    if (!mine) planes.set(c.material, (mine = []));
     for (let i = c.start; i + 2 < c.start + c.count; i += 3) {
       const p: number[] = [];
       for (let k = 0; k < 3; k++) {
@@ -58,12 +65,39 @@ export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | nul
       const u: V3 = [n[0]! / L, n[1]! / L, n[2]! / L];
       const d = u[0] * p[0]! + u[1] * p[1]! + u[2] * p[2]!;
       let at = mine.find((q) => dot(q.n, u) > PARALLEL && Math.abs(q.n[0] * p[0]! + q.n[1] * p[1]! + q.n[2] * p[2]! - q.d) < FLAT);
-      if (!at) mine.push((at = { material: c.material, n: u, d, tris: [] }));
+      if (!at) mine.push((at = { material: c.material, n: u, d, tris: [], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
       at.tris.push(...p);
+      for (let k = 0; k < 9; k++) {
+        if (p[k]! < at.min[k % 3]!) at.min[k % 3] = p[k]!;
+        if (p[k]! > at.max[k % 3]!) at.max[k % 3] = p[k]!;
+      }
     }
-    planes.push(...mine);
   }
-  return { planes, box: { min: min as unknown as V3, max: max as unknown as V3 } };
+  return { planes: [...planes.values()].flat(), box: { min: min as unknown as V3, max: max as unknown as V3 } };
+}
+
+/** 선분이 그 면의 범위에 닿을 수 있는가. 선 양옆 BESIDE까지 보므로 그만큼 넉넉히 */
+const REACH = 1;
+const reaches = (q: Plane, a: V3, b: V3): boolean => {
+  for (let k = 0; k < 3; k++) if (Math.min(a[k]!, b[k]!) > q.max[k]! + REACH || Math.max(a[k]!, b[k]!) < q.min[k]! - REACH) return false;
+  return true;
+};
+
+/** 자기 면 하나와 견줄 면들: 같은 쪽·반대쪽을 보는 같은 재료의 면, 이 면을 덮을 수 있는 면(재료는 무엇이든) */
+interface Mates {
+  readonly facing: readonly Plane[];
+  readonly against: readonly Plane[];
+  readonly over: readonly Plane[];
+}
+function matesOf(p: Plane, all: readonly Plane[]): Mates {
+  const [facing, against, over]: [Plane[], Plane[], Plane[]] = [[], [], []];
+  for (const q of all) {
+    const c = dot(q.n, p.n);
+    if (Math.abs(c) < PARALLEL) continue;
+    if (c < -PARALLEL) over.push(q);
+    if (q.material === p.material) (c > 0 ? facing : against).push(q);
+  }
+  return { facing, against, over };
 }
 
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -77,15 +111,59 @@ export interface HiddenSeams {
   readonly materials: string[];
 }
 
-/** 선분들(여섯 수씩, 절대 좌표)에서 이어진 면 위의 부분을 뺀다. near = 맞닿거나 겹칠 수 있는 다른 요소들 */
-export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces, near: readonly FlatFaces[], hidden?: HiddenSeams): Float32Array {
-  const out: number[] = [];
-  const all = [own, ...near].flatMap((f) => f.planes);
+/** 선분마다의 지난 결과. 둘레가 바뀌지 않은 선분은 다시 셈하지 않는다 */
+export type FlushMemo = { readonly out: readonly number[]; readonly hidden: HiddenSeams | null }[];
+
+/**
+ * 선분들(여섯 수씩, 절대 좌표)에서 이어진 면 위의 부분을 뺀다. near = 맞닿거나 겹칠 수 있는 다른 요소들.
+ * memo = 같은 segs·own으로 지난번에 셈한 결과(비어 있으면 채운다), changed = 그 뒤로 바뀐 범위들
+ */
+export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces, near: readonly FlatFaces[], hidden?: HiddenSeams, memo?: FlushMemo, changed: readonly Box3[] = []): Float32Array {
+  const all: number[] = [];
+  const keep = (m: FlushMemo[number]) => {
+    for (const v of m.out) all.push(v);
+    if (!hidden || !m.hidden) return;
+    for (const v of m.hidden.segs) hidden.segs.push(v);
+    hidden.normals.push(...m.hidden.normals);
+    hidden.materials.push(...m.hidden.materials);
+  };
+  const of = flusher(segs, z, own, near, !!hidden);
   for (let i = 0; i < segs.length; i += 6) {
+    const k = i / 6;
+    let m = memo?.[k];
+    if (m && changed.length) {
+      const [za, zb] = [segs[i + 2]! + z, segs[i + 5]! + z];
+      const box: Box3 = { min: [Math.min(segs[i]!, segs[i + 3]!), Math.min(segs[i + 1]!, segs[i + 4]!), Math.min(za, zb)], max: [Math.max(segs[i]!, segs[i + 3]!), Math.max(segs[i + 1]!, segs[i + 4]!), Math.max(za, zb)] };
+      if (changed.some((c) => touching(c, box, 2 * REACH))) m = undefined;
+    }
+    if (!m) {
+      m = of(i);
+      if (memo) memo[k] = m;
+    }
+    keep(m);
+  }
+  return new Float32Array(all);
+}
+
+const NOTHING: FlushMemo[number] = { out: [], hidden: null };
+/** 선분 하나씩 셈하는 함수를 만든다 */
+function flusher(segs: ArrayLike<number>, z: number, own: FlatFaces, near: readonly FlatFaces[], seams: boolean): (i: number) => FlushMemo[number] {
+  // 이 요소의 범위에 닿는 면만 본다. 선은 모두 그 안에 있다
+  let every: Plane[] | null = null;
+  const all = () => (every ??= [...own.planes, ...near.flatMap((f) => f.planes.filter((q) => touching(q, own.box, REACH)))]);
+  const mates = new Map<Plane, Mates>();
+  const matesFor = (p: Plane): Mates => {
+    let m = mates.get(p);
+    if (!m) mates.set(p, (m = matesOf(p, all())));
+    return m;
+  };
+  return (i) => {
+    const out: number[] = [];
+    const hidden: HiddenSeams | null = seams ? { segs: [], normals: [], materials: [] } : null;
     const a: V3 = [segs[i]!, segs[i + 1]!, segs[i + 2]! + z];
     const b: V3 = [segs[i + 3]!, segs[i + 4]!, segs[i + 5]! + z];
     const L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    if (L < 1e-6) continue;
+    if (L < 1e-6) return NOTHING;
     const u: V3 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L, (b[2] - a[2]) / L];
     // 한 선에 두 재료의 모서리가 겹쳐 있으면 누구의 것인지 알 수 없으므로 모두 숨을 때만 숨긴다
     const hides = new Map<string, Span[]>();
@@ -93,20 +171,17 @@ export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces,
     const flat: [Plane, Span[]][] = [];
     const add = (to: Map<string, Span[]>, k: string, v: readonly Span[]) => v.length && to.set(k, [...(to.get(k) ?? []), ...v]);
     for (const p of own.planes) {
+      if (!reaches(p, a, b)) continue;
       if (Math.abs(dot(p.n, a) - p.d) > FLAT || Math.abs(dot(p.n, b) - p.d) > FLAT) continue;
       const side: V3 = [p.n[1] * u[2] - p.n[2] * u[1], p.n[2] * u[0] - p.n[0] * u[2], p.n[0] * u[1] - p.n[1] * u[0]];
-      const mine = union([BESIDE, -BESIDE].flatMap((off) => crossings(p.tris, a, u, side, off, L)));
+      const mine = union([BESIDE, -BESIDE].flatMap((off) => crossings(p, a, b, u, side, off, L)));
       if (!mine.length) continue; // 평면은 같지만 이 선에는 닿지 않는다
       add(edges, p.material, mine);
-      const facing: Plane[] = [];
-      const against: Plane[] = [];
-      for (const q of all) {
-        if (q.material !== p.material) continue;
-        const c = dot(q.n, p.n);
-        if (Math.abs(c) < PARALLEL || Math.abs(dot(q.n, a) - q.d) > FLAT) continue;
-        (c > 0 ? facing : against).push(q);
-      }
-      const cover = (list: readonly Plane[], off: number) => union(list.flatMap((q) => crossings(q.tris, a, u, side, off, L)));
+      const on = (q: Plane) => reaches(q, a, b) && Math.abs(dot(q.n, a) - q.d) <= FLAT;
+      const m = matesFor(p);
+      const facing = m.facing.filter(on);
+      const against = m.against.filter(on);
+      const cover = (list: readonly Plane[], off: number) => union(list.flatMap((q) => crossings(q, a, b, u, side, off, L)));
       let hide = both(cover(facing, BESIDE), cover(facing, -BESIDE));
       if (!hide.length) continue;
       if (against.length) {
@@ -127,8 +202,8 @@ export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces,
       for (const [p, hide] of flat) {
         // 다른 것에 덮인 면(벽 속의 단열재)은 보이지 않으므로 메우지 않는다
         const side: V3 = [p.n[1] * u[2] - p.n[2] * u[1], p.n[2] * u[0] - p.n[0] * u[2], p.n[0] * u[1] - p.n[1] * u[0]];
-        const over = all.filter((q) => dot(q.n, p.n) < -PARALLEL && Math.abs(dot(q.n, a) - q.d) <= FLAT);
-        const under = (off: number) => union(over.flatMap((q) => crossings(q.tris, a, u, side, off, L)));
+        const over = matesFor(p).over.filter((q) => reaches(q, a, b) && Math.abs(dot(q.n, a) - q.d) <= FLAT);
+        const under = (off: number) => union(over.flatMap((q) => crossings(q, a, b, u, side, off, L)));
         const buried = over.length ? both(under(BESIDE), under(-BESIDE)) : [];
         for (const [s, e] of minus(both(hide, gone), buried)) {
           put(hidden.segs, s, e);
@@ -141,32 +216,71 @@ export function withoutFlush(segs: ArrayLike<number>, z: number, own: FlatFaces,
       if (e - s < Math.min(TINY, L * 0.5)) continue;
       put(out, s, e);
     }
+    return { out, hidden: hidden?.segs.length ? hidden : null };
+  };
+}
+
+/** 삼각형이 이보다 많은 면만 칸으로 나눈다 */
+const MANY = 12;
+const CELL = 500;
+/** 선분 근처의 삼각형들 (아홉 수씩). 같은 삼각형이 두 번 나올 수 있다 (구간을 합치므로 결과는 같다) */
+function trisNear(q: Plane, a: V3, b: V3): readonly (readonly number[])[] {
+  if (q.tris.length <= MANY * 9) return [q.tris];
+  if (!q.cells) {
+    const size = q.max.map((v, k) => v - q.min[k]!);
+    const axis = size.indexOf(Math.max(...size));
+    const from = q.min[axis]!;
+    const lists: number[][] = Array.from({ length: Math.floor(size[axis]! / CELL) + 1 }, () => []);
+    for (let i = 0; i < q.tris.length; i += 9) {
+      const [x, y, z] = [q.tris[i + axis]!, q.tris[i + 3 + axis]!, q.tris[i + 6 + axis]!];
+      for (let c = Math.floor((Math.min(x, y, z) - from) / CELL); c <= Math.floor((Math.max(x, y, z) - from) / CELL); c++) for (let k = 0; k < 9; k++) lists[c]!.push(q.tris[i + k]!);
+    }
+    q.cells = { axis, from, lists };
   }
-  return new Float32Array(out);
+  const { axis, from, lists } = q.cells;
+  const lo = Math.max(0, Math.floor((Math.min(a[axis]!, b[axis]!) - REACH - from) / CELL));
+  const hi = Math.min(lists.length - 1, Math.floor((Math.max(a[axis]!, b[axis]!) + REACH - from) / CELL));
+  return hi - lo + 1 > lists.length / 2 ? [q.tris] : lists.slice(lo, hi + 1);
 }
 
 /** 선에서 side 쪽으로 off만큼 옮긴 줄이 삼각형들을 지나는 구간 */
-function crossings(tris: readonly number[], a: V3, u: V3, side: V3, off: number, L: number): Span[] {
+function crossings(q: Plane, a: V3, b: V3, u: V3, side: V3, off: number, L: number): Span[] {
   const out: Span[] = [];
-  for (let i = 0; i < tris.length; i += 9) {
-    const w: number[] = [];
-    const t: number[] = [];
-    for (let k = 0; k < 3; k++) {
-      const d: V3 = [tris[i + k * 3]! - a[0], tris[i + k * 3 + 1]! - a[1], tris[i + k * 3 + 2]! - a[2]];
-      w.push(dot(d, side) - off);
-      t.push(dot(d, u));
+  const [ax, ay, az] = a;
+  const [ux, uy, uz] = u;
+  const [sx, sy, sz] = side;
+  // 가장 많이 도는 곳이라 배열을 만들지 않고 셈한다. w = 줄에서의 거리, t = 줄 위의 자리
+  for (const tris of trisNear(q, a, b)) for (let i = 0; i < tris.length; i += 9) {
+    const x0 = tris[i]! - ax, y0 = tris[i + 1]! - ay, z0 = tris[i + 2]! - az;
+    const x1 = tris[i + 3]! - ax, y1 = tris[i + 4]! - ay, z1 = tris[i + 5]! - az;
+    const x2 = tris[i + 6]! - ax, y2 = tris[i + 7]! - ay, z2 = tris[i + 8]! - az;
+    const w0 = x0 * sx + y0 * sy + z0 * sz - off;
+    const w1 = x1 * sx + y1 * sy + z1 * sz - off;
+    const w2 = x2 * sx + y2 * sy + z2 * sz - off;
+    const p0 = w0 > 0, p1 = w1 > 0, p2 = w2 > 0;
+    if (p0 === p1 && p1 === p2) continue;
+    const t0 = x0 * ux + y0 * uy + z0 * uz;
+    const t1 = x1 * ux + y1 * uy + z1 * uz;
+    const t2 = x2 * ux + y2 * uy + z2 * uz;
+    let lo = Infinity;
+    let hi = -Infinity;
+    if (p0 !== p1) {
+      const x = t0 + ((t1 - t0) * w0) / (w0 - w1);
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
     }
-    if ((w[0]! > 0 && w[1]! > 0 && w[2]! > 0) || (w[0]! <= 0 && w[1]! <= 0 && w[2]! <= 0)) continue;
-    let [lo, hi] = [Infinity, -Infinity];
-    for (let k = 0; k < 3; k++) {
-      const j = (k + 1) % 3;
-      if (w[k]! > 0 === w[j]! > 0) continue;
-      const x = t[k]! + ((t[j]! - t[k]!) * w[k]!) / (w[k]! - w[j]!);
-      lo = Math.min(lo, x);
-      hi = Math.max(hi, x);
+    if (p1 !== p2) {
+      const x = t1 + ((t2 - t1) * w1) / (w1 - w2);
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
     }
-    lo = Math.max(0, lo);
-    hi = Math.min(L, hi);
+    if (p2 !== p0) {
+      const x = t2 + ((t0 - t2) * w2) / (w2 - w0);
+      if (x < lo) lo = x;
+      if (x > hi) hi = x;
+    }
+    if (lo < 0) lo = 0;
+    if (hi > L) hi = L;
     if (hi > lo) out.push([lo, hi]);
   }
   return out;

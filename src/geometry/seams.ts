@@ -68,8 +68,24 @@ export function withoutSplits(segs: ArrayLike<number>, zs: readonly number[]): n
     const on = Math.abs(s[2]! - s[5]!) < 1e-3 && Math.hypot(s[3]! - s[0]!, s[4]! - s[1]!) > 1e-3 && zs.some((z) => Math.abs(s[2]! - z) < 0.01);
     (on ? flat : out).push(...((on ? [s] : s) as never[]));
   }
+  // 같은 높이이고 자리가 닿는 것끼리만 견준다 (창이 많은 벽은 가로선이 수백 개다)
+  const seams = flat.map((o): SeamLine => ({ p: [o[0]!, o[1]!], q: [o[3]!, o[4]!], z0: o[2]!, z1: o[2]!, flat: false, caps: true }));
+  const level = (z: number) => Math.round(z * 10);
+  const at = new Map<number, number[]>();
   flat.forEach((s, i) => {
-    const others = flat.filter((o, j) => j !== i && Math.abs(o[2]! - s[2]!) < 0.01).map((o): SeamLine => ({ p: [o[0]!, o[1]!], q: [o[3]!, o[4]!], z0: o[2]!, z1: o[2]!, flat: false, caps: true }));
+    const k = level(s[2]!);
+    const list = at.get(k);
+    if (list) list.push(i);
+    else at.set(k, [i]);
+  });
+  const apart = (a: number, b: number, c: number, d: number) => Math.max(a, b) < Math.min(c, d) - 2 * TOL || Math.min(a, b) > Math.max(c, d) + 2 * TOL;
+  flat.forEach((s, i) => {
+    const others: SeamLine[] = [];
+    for (let z = level(s[2]!) - 1; z <= level(s[2]!) + 1; z++)
+      for (const j of at.get(z) ?? []) {
+        const o = flat[j]!;
+        if (j !== i && Math.abs(o[2]! - s[2]!) < 0.01 && !apart(s[0]!, s[3]!, o[0]!, o[3]!) && !apart(s[1]!, s[4]!, o[1]!, o[4]!)) others.push(seams[j]!);
+      }
     out.push(...withoutSeams(s, others, 'edge'));
   });
   return out;

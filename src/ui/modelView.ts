@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
 import { faceEdges, prismTriangles, visibleEdges } from '../geometry/prism';
-import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces, type HiddenSeams } from '../geometry/flush';
+import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces, type FlushMemo, type HiddenSeams } from '../geometry/flush';
 import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
 import { isLayered } from '../model/floor';
 import { FloorJoins, surfaceKey } from '../model/floorJoin';
@@ -107,6 +107,7 @@ export class ModelView {
         this.drop(id);
         this.pending.delete(id); // 지운 요소의 커널 결과는 버림
         this.results.delete(id);
+        this.made.delete(id);
         this.roles.delete(id);
         this.off.delete(id);
       }
@@ -280,12 +281,30 @@ export class ModelView {
     this.dimMeshes.delete(id);
   }
 
+  /** 요소마다 지금 메시를 만든 재료: 이것이 그대로면 다시 만들어도 같은 메시다 */
+  private readonly made = new Map<GlobalId, string>();
+  /** 메시를 정하는 것 전부: 형상과 재료, 높이, 이음선, 맞닿은 이웃의 모서리 */
+  private madeFrom(el: Element, parts: ReturnType<typeof elementParts>): string {
+    const q = this.store.query();
+    const base = q.baseZ(el, this.store.registry);
+    if (!isLayered(el)) return JSON.stringify([base, parts]);
+    const joins = FloorJoins.of(q, this.store.registry);
+    const partners = joins.partners(el.id);
+    const next = joins.sloped(el.id) ? partners.map((x) => [q.baseZ(q.get(x, 'element')!, this.store.registry), joins.shape(x)?.solids]) : partners.length ? [...joins.partnerEdges(el.id)] : [];
+    return JSON.stringify([base, parts, joins.sloped(el.id), this.seamsOf(el), this.splitsOf(el), partners, next]);
+  }
+
   private rebuild(id: GlobalId): void {
+    const el = this.store.query().get(id, 'element');
+    const parts = el ? elementParts(el, this.store.registry, this.store.query()) : [];
+    // 벽 하나를 옮기면 이웃이 모두 다시 불려 온다. 모양이 그대로인 것은 건너뛴다 (커널 계산도 그대로 쓴다)
+    const from = el && this.madeFrom(el, parts);
+    if (from && this.made.get(id) === from && this.meshes.has(id)) return;
     this.results.delete(id);
     this.pending.delete(id);
-    const el = this.store.query().get(id, 'element');
+    this.made.delete(id);
     if (!el) return this.drop(id);
-    const parts = elementParts(el, this.store.registry, this.store.query());
+    this.made.set(id, from!);
     this.roles.set(id, parts.map((p) => p.part));
     this.compose(id);
     if (!needsKernel(el)) return;
@@ -455,7 +474,8 @@ export class ModelView {
   /** 바뀐 요소와 그 둘레의 선을 다시 본다 (그리기 직전에 한 번) */
   private settleEdges(): void {
     if (!this.changed.length) return;
-    const ids = new Set(this.changed.splice(0).flatMap((b) => this.around(b)));
+    const changed = this.changed.splice(0);
+    const ids = new Set(changed.flatMap((b) => this.around(b)));
     for (const id of ids) {
       const m = this.meshes.get(id);
       const e = m && (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
@@ -463,9 +483,10 @@ export class ModelView {
       const own = this.flat.get(id)!;
       const near = this.around(own.box).filter((x) => x !== id && this.meshes.get(x)?.visible).map((x) => this.flat.get(x)!);
       const raw = m.userData.rawEdges as ArrayLike<number> | undefined;
+      const memo = (m.userData.flush ??= { edges: [], raw: [] }) as { edges: FlushMemo; raw: FlushMemo }; // 메시를 새로 만들면 비워진다
       const hidden: HiddenSeams = { segs: [], normals: [], materials: [] };
-      m.userData.shownEdges = new THREE.BufferAttribute(withoutFlush(e.array, m.position.z, own, near, raw ? undefined : hidden), 3);
-      if (raw) withoutFlush(raw, m.position.z, own, near, hidden);
+      m.userData.shownEdges = new THREE.BufferAttribute(withoutFlush(e.array, m.position.z, own, near, raw ? undefined : hidden, memo.edges, changed), 3);
+      if (raw) withoutFlush(raw, m.position.z, own, near, hidden, memo.raw, changed);
       m.userData.hiddenSeams = hidden.segs.length ? hidden : undefined;
       this.draw.touch(id);
     }
@@ -495,6 +516,7 @@ export class ModelView {
 
   /** 미리보기: 모델은 그대로 두고 메시만 바꾼다. null이면 모델대로 되돌림 */
   preview(id: GlobalId, shape: ExtrusionShape | null): void {
+    this.made.delete(id);
     this.drop(id);
     const s = shape ?? this.shapeOf(id);
     if (s) this.put(id, s);
@@ -655,7 +677,7 @@ function mergedMesh(shapes: readonly ExtrusionShape[], shared?: ReadonlyMap<stri
   const raw: number[] = [];
   parts.forEach((m, i) => {
     m.updateMatrix();
-    geos.push(m.geometry.clone().applyMatrix4(m.matrix).toNonIndexed());
+    geos.push(flatGeometry(m));
     const e = (m.children[0] as THREE.LineSegments).geometry.clone().applyMatrix4(m.matrix);
     const other = shared?.get(surfaceKey(shapes[i]!));
     if (shared) raw.push(...e.getAttribute('position').array);
@@ -693,4 +715,10 @@ function dispose(o: THREE.Object3D): void {
     const mat = m.material as THREE.Material | undefined;
     if (mat && mat !== edgeMat && mat !== pickMat) mat.dispose();
   });
+}
+
+/** 메시의 형상을 놓인 자리로 옮긴 사본. 색인이 있을 때만 푼다 (없는데 풀면 three.js가 매번 경고를 찍는다) */
+function flatGeometry(m: THREE.Mesh): THREE.BufferGeometry {
+  const g = m.geometry.clone().applyMatrix4(m.matrix);
+  return g.getIndex() ? g.toNonIndexed() : g;
 }

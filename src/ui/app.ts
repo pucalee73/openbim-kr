@@ -3500,7 +3500,7 @@ export class App {
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
     const q = this.store.query();
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], [...this.modelView.drawnMeshes(), ...extra], (id) => (id && q.get(id, 'material')?.cutWeight) || NO_MATERIAL_WEIGHT);
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], () => [...this.modelView.drawnMeshes(), ...extra], (id) => (id && q.get(id, 'material')?.cutWeight) || NO_MATERIAL_WEIGHT);
   }
 
   private deleteForm(): void {
