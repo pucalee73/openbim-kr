@@ -1,5 +1,6 @@
 // 모델 검증. 트랜잭션은 확정 전에 이 검사를 통과해야 한다(작업 3).
 // 문제는 코드(code)로 구분하고, message는 개발·로그용 설명이다. 화면 표시 문구는 이후 용어 사전에서 code로 찾는다.
+import { isDrawing, refAlive, refTarget } from './dimension';
 import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
 import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
@@ -65,7 +66,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const [key, e] of Object.entries(doc.entities)) {
     if (key !== e.id) err('id.keyMismatch', `맵 키와 id가 다름: ${key} ≠ ${e.id}`, key);
     if (!isGlobalId(e.id)) err('id.format', `GlobalId 형식이 아님: ${e.id}`, key);
-    if (e.kind !== 'relation' && (typeof e.name !== 'string' || e.name.trim() === '')) {
+    if (e.kind !== 'relation' && e.kind !== 'dimension' && (typeof e.name !== 'string' || e.name.trim() === '')) {
       err('name.empty', '이름이 비어 있음', e.id);
     }
   }
@@ -142,6 +143,20 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const L = Math.hypot(...d);
     if (![...a, ...b, ...r.dir].every(Number.isFinite) || !(L >= 1)) err('refPlane.line', '참조 평면의 선이 너무 짧음', r.id);
     else if (Math.abs(Math.hypot(...r.dir) - 1) > 1e-6 || Math.hypot(...cross3(d, r.dir)) / L < 1e-3) err('refPlane.dir', '참조 평면의 방향이 선과 나란하거나 단위 벡터가 아님', r.id);
+  }
+
+  // 치수: 뷰와 유형과 재는 것이 있어야 한다. 모델이 바뀌어 나란하지 않게 된 것은 화면에서 알린다
+  const dimNames = new Set<string>();
+  for (const d of q.all('dimensionType')) {
+    if (dimNames.has(d.name)) err('dimensionType.nameTaken', `같은 이름의 치수 유형: ${d.name}`, d.id);
+    dimNames.add(d.name);
+  }
+  for (const d of q.all('dimension')) {
+    if (!isDrawing(q.get(d.viewId, 'view'))) err('dimension.view', '치수의 뷰가 없거나 3D 뷰임', d.id);
+    if (!q.get(d.typeId, 'dimensionType')) err('dimensionType.notFound', `치수의 유형이 없음: ${d.typeId}`, d.id);
+    const lost = d.refs.find((r) => !refAlive(r, q));
+    if (lost) err('dimension.ref', `치수가 재는 것이 없음: ${refTarget(lost)}`, d.id);
+    if (Math.abs(Math.hypot(...d.dir) - 1) > 1e-6) err('dimension.dir', '치수의 방향이 단위 벡터가 아님', d.id);
   }
 
   // 요소 구분: 가리키는 구분이 있고, 사용자가 만든 구분의 이름은 하나씩

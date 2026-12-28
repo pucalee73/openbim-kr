@@ -20,6 +20,7 @@ import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
 import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
 import { FAMILY_COMMANDS, withHosted } from './families';
@@ -516,7 +517,7 @@ export const entityRename = defineCommand<EntityRenameArgs, null>({
   },
   run(args, { tx }) {
     const target = tx.entity(args.id);
-    if (!target || target.kind === 'relation') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
+    if (!target || target.kind === 'relation' || target.kind === 'dimension') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
     tx.put({ ...target, name: args.name.trim() });
     return null;
   },
@@ -1216,6 +1217,7 @@ export interface ViewEditArgs {
   dimOthers?: boolean;
   /** 재료의 색으로 그리기 */
   colored?: boolean;
+  scale?: number;
   /** 이 뷰에서 숨길 요소와 링크 */
   hide?: GlobalId[];
   /** 이 뷰에서 다시 보일 것 */
@@ -1248,7 +1250,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 3D가 아닌 뷰: scale(축척의 분모. 1:50이면 50, 처음 값 100. 치수의 크기를 정한다). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1266,6 +1268,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       showParts: { oneOf: [{ type: 'null' }, { type: 'array', items: part }] },
       dimOthers: { type: 'boolean' },
       colored: { type: 'boolean' },
+      scale: { type: 'number', minimum: 1, maximum: 10000 },
     },
     required: ['viewId'],
     minProperties: 2,
@@ -1274,7 +1277,8 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const v: View = { ...withHidden(tx, withFilter(tx.query(), old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }) };
+    const v: View = { ...withHidden(tx, withFilter(tx.query(), old, args), args), ...(args.colored === undefined ? {} : { colored: args.colored }), ...(args.scale === undefined ? {} : { scale: roundInput(args.scale) }) };
+    if (args.scale !== undefined && v.viewType === '3d') throw new CommandError('view.wrongType', `이 종류의 뷰(${v.viewType})에는 없는 속성: scale`);
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
     // 그 종류의 뷰에 없는 속성은 거부
@@ -1974,6 +1978,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   refPlaneCreate,
   refPlaneEdit,
   refPlaneDelete,
+  ...dimensionCommands,
   underlayCreate,
   underlayEdit,
   underlayDelete,

@@ -5,6 +5,7 @@
 // 커밋된 변경(Change)에는 명령 이름·인자·새로 만든 GlobalId가 남아 같은 모델에 다시 재생할 수 있다.
 import { stored as t } from '../i18n';
 import { newGlobalId, type GlobalId } from '../model/globalId';
+import { syncDimensions } from '../model/dimension';
 import { syncFloorJoins } from '../model/floorJoin';
 import { syncWallJoins } from '../model/wallJoin';
 import type { CommandRecord, ModelStore } from '../model/store';
@@ -64,6 +65,7 @@ export class CommandExecutor {
           result = entry.def.run(args, { tx, registry: this.store.registry, newId }) as R;
           syncWallJoins(tx, this.store.registry, newId); // 벽이 바뀌었으면 접합 관계를 맞춘다
           syncFloorJoins(tx, this.store.registry, newId);
+          syncDimensions(tx); // 지운 것에 붙은 치수를 정리한다
           if (replayIds && created.length !== replayIds.length) {
             throw new CommandError('replay.ids', '재생 중 기록과 다른 수의 GlobalId를 사용함');
           }

@@ -85,6 +85,10 @@ import { FamilyEditor } from './family/familyEditor';
 import { openFamilyDialog } from './family/familyDialog';
 import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions, type OpeningSettings, componentPlaceProps, componentProps, currentComponentType, type ComponentSettings, type WallCategory } from './family/openingPanel';
 import { ComponentTool } from './family/componentTool';
+import { isDrawing, sideOf, type DrawingView } from '../model/dimension';
+import { DimLayer } from './dim/dimLayer';
+import { dimensionProps, dimToolProps, openDimTypeDialog, type DimActions } from './dim/dimPanel';
+import { DimensionTool, type DimSettings } from './dim/dimTool';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
@@ -102,7 +106,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent', SP: 'tool-spline',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', DI: 'dimension', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -172,6 +176,9 @@ export class App {
   private sectionSel: GlobalId | null = null;
   /** 고른 참조 평면 */
   private refSel: GlobalId | null = null;
+  private dimSel: GlobalId | null = null;
+  private dims!: DimLayer;
+  private readonly dimSettings: DimSettings = { typeId: null, pick: 'all' };
   /** 링크 파일: 내용, 그림, 고른 것 (프로젝트 탐색기에서 고른다) */
   readonly underFiles = new UnderlayFiles();
   private under!: UnderlayView;
@@ -221,7 +228,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | null = null;
   /** 패밀리 편집기 (처음 열 때 만든다) */
   familyEditor: FamilyEditor | null = null;
   private symbols!: OpeningSymbols;
@@ -498,6 +505,16 @@ export class App {
           if (v !== z) this.run({ command: 'level.edit', args: { levelId: id, elevation: roundTo(v, 0) } });
         }),
     });
+    this.dims = new DimLayer({
+      vp: this.viewport,
+      query: () => this.store.query(),
+      registry: this.registry,
+      view: () => (this.inPlace ? undefined : this.activeView()),
+      selected: () => this.dimSel,
+      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed,
+      select: (id) => this.selectDim(id),
+      move: (dimensionId, through) => void this.run({ command: 'dimension.edit', args: { dimensionId, through } }),
+    });
     this.box = new BoxSelect(this.viewport);
     this.region = new RegionAsk({
       vp: this.viewport,
@@ -525,6 +542,7 @@ export class App {
       const q = this.store.query();
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
       if (this.refSel && !q.get(this.refSel, 'refPlane')) this.refSel = null;
+      if (this.dimSel && !q.get(this.dimSel, 'dimension')) this.dimSel = null;
       if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
       if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
@@ -866,7 +884,7 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
-    if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling') on.push(this.op.op);
+    if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension') on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (!this.op && !sk) on.push('select', 'ip-select');
@@ -1041,6 +1059,7 @@ export class App {
     };
     if (this.op instanceof OpeningTool) return this.props.replaceChildren(...openingPlaceProps(this.opening, this.op.op, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     if (this.op instanceof ComponentTool) return this.props.replaceChildren(...componentPlaceProps(this.component, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
+    if (this.op instanceof DimensionTool) return this.props.replaceChildren(...dimToolProps(this.dimSettings, q, this.dimActions));
     if (this.op?.op === 'ceiling') return this.props.replaceChildren(...ceilingPlaceProps(q, act, this.ceilingActions, this.ceilingType, this.ceilingHeight));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
@@ -1058,6 +1077,8 @@ export class App {
         ? inPlaceEditorProps(this.inPlace, q, act)
         : this.underSel
         ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.underlayActions(this.underSel))
+        : this.dimSel
+        ? dimensionProps(q.get(this.dimSel, 'dimension')!, q, this.registry, this.dimActions)
         : this.refSel
         ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : isWall(el)
@@ -1144,7 +1165,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
-    this.sectionSel = this.refSel = this.underSel = null;
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
     this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
@@ -1403,6 +1424,63 @@ export class App {
     });
     this.refresh();
   }
+
+  // ───────── 치수 ─────────
+  private startDimension(): void {
+    if (this.sketch || this.inPlace) return;
+    const again = this.op instanceof DimensionTool;
+    this.endOp();
+    if (again) return;
+    if (!isDrawing(this.activeView())) return this.toast(t('msg.dimension.view'));
+    this.select(null);
+    this.op = new DimensionTool({
+      vp: this.viewport,
+      layer: this.dims,
+      registry: this.registry,
+      settings: this.dimSettings,
+      query: () => this.store.query(),
+      view: () => this.activeView() as DrawingView,
+      shown: (id) => this.modelView.isShown(id),
+      pick: (ev) => this.modelView.pick(ev),
+      points: () => {
+        const side = sideOf(this.activeView() as DrawingView);
+        if (!side) return [...this.elementSnapPoints(null), ...this.underlayPoints().map((p): Point2 => [p[0]!, p[1]!])];
+        return [...this.keyPoints(null, null), ...this.underlayPoints()].map((p): Point2 => [p[0]! * side.u[0] + p[1]! * side.u[1], p[2] ?? 0]);
+      },
+      labels: (specs) => this.overlays.set(specs, null),
+      place: (args) => this.run({ command: 'dimension.create', args }).ok,
+      done: () => this.endOp(),
+      changed: () => {
+        this.hintEl.textContent = this.op?.hint() ?? '';
+      },
+    });
+    this.refresh();
+  }
+
+  private selectDim(id: GlobalId): void {
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+    this.dimSel = id;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  private readonly dimActions: DimActions = {
+    setType: (dimensionId, typeId) => void this.run({ command: 'dimension.edit', args: { dimensionId, typeId } }),
+    remove: (dimensionId) => {
+      if (this.run({ command: 'dimension.delete', args: { dimensionId } }).ok) this.toast(t('msg.dimensionDeleted'));
+    },
+    editType: (typeId) => openDimTypeDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run({ command, args }) }, typeId, (id) => {
+      if (this.op instanceof DimensionTool) this.dimSettings.typeId = id;
+      this.refresh();
+    }),
+    settings: (change) => {
+      Object.assign(this.dimSettings, change);
+      this.op?.redraw();
+      this.refresh();
+    },
+  };
 
   private readonly openingActions: OpeningActions = {
     setType: (ids, typeId) => void (this.run({ command: 'opening.setType', args: { ids, typeId } }).ok || this.renderPropsForce()),
@@ -2232,7 +2310,7 @@ export class App {
     this.endOp();
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = this.refSel = null;
+    this.sectionSel = this.refSel = this.dimSel = null;
     this.underSel = id;
     this.dock.show('props');
     this.refresh();
@@ -2368,7 +2446,7 @@ export class App {
   private selectRef(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = this.underSel = null;
+    this.sectionSel = this.underSel = this.dimSel = null;
     this.refSel = id;
     this.dock.show('props');
     this.refresh();
@@ -3190,6 +3268,8 @@ export class App {
         return this.pickPlane(null);
       case 'link':
         return void this.linkFile();
+      case 'dimension':
+        return this.startDimension();
       case 'refPlane':
       case 'ip-refPlane':
         return this.startRefPlane();
@@ -3293,8 +3373,8 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane') this.endOp();
-    this.sectionSel = this.refSel = this.underSel = null;
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension') this.endOp();
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -3548,7 +3628,7 @@ export class App {
   private selectSection(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.refSel = this.underSel = null;
+    this.refSel = this.underSel = this.dimSel = null;
     this.sectionSel = id;
     this.dock.show('props');
     this.refresh();
@@ -3749,7 +3829,7 @@ export class App {
         return;
       }
       this.sectionBox.select(false);
-      this.sectionSel = this.refSel = this.underSel = null;
+      this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         this.grips.noteCanvasDown(e);
@@ -3907,11 +3987,13 @@ export class App {
         return this.openingActions.edit(opening.id, { handFlipped: !hand, ...(hand ? { faceFlipped: !face } : {}) });
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.underSel) return this.deleteUnderlay();
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.dimSel) return this.dimActions.remove(this.dimSel);
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
       if (e.key === 'Escape') {
         if (this.notes.dragging) return this.notes.cancel();
+        if (this.dims.dragging) return this.dims.cancel();
         if (this.floorGrips.clearPick()) return; // 고른 높이 점부터 놓는다
         this.sectionBox.select(false);
         return this.select(null);
@@ -3935,6 +4017,7 @@ export class App {
       else if (cmd === 'inPlace' && !this.sketch && !this.inPlace) this.enterInPlace();
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();
+      else if (cmd === 'dimension') this.startDimension();
       else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
       else if (cmd === 'explode') this.explodeSelected();
       else if (cmd === 'hide' || cmd === 'isolate') this.hideSelected(cmd === 'isolate');

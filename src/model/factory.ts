@@ -1,5 +1,6 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
 // 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
+import { DIMENSION_DEFAULTS } from './dimension';
 import { refPlaneNormal } from '../geometry/workPlane';
 import { stored as t, storedf as tf } from '../i18n';
 import { normalizeProfile, type HoleInput } from './profile';
@@ -9,6 +10,7 @@ import {
   MODEL_VERSION,
   isHollow,
   type Building,
+  type DimensionType,
   type Element,
   type InPlaceForm,
   type SweepPath,
@@ -99,6 +101,7 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     level,
     type,
     ...lib.entities,
+    defaultDimensionType(),
     relation('aggregates', project.id, site.id),
     relation('aggregates', site.id, building.id),
     relation('aggregates', building.id, level.id),
@@ -108,6 +111,9 @@ export function createEmptyModel(options: EmptyModelOptions = {}): ModelDoc {
     ...defaultElevations(),
   ]);
 }
+
+/** 처음 들어 있는 치수 유형 */
+export const defaultDimensionType = (newId: IdSource = newGlobalId): DimensionType => ({ kind: 'dimensionType', id: newId(), name: '기본 치수', ...DIMENSION_DEFAULTS });
 
 /** 처음 들어 있는 재료·벽 유형·기본 재료 */
 export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<BuiltinPart, GlobalId>> } {
