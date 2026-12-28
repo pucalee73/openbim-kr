@@ -1,3 +1,6 @@
+/* 치수의 글꼴: 어느 컴퓨터에서나 같은 모양이 되게 프로그램에 넣는다 (프리텐다드 1.3.9 배포본 그대로, SIL OFL 1.1) */
+@font-face { font-family: 'BIMBLY Pretendard'; font-weight: 400; font-display: swap; src: url('./assets/fonts/Pretendard-Regular.subset.woff2') format('woff2'); }
+@font-face { font-family: 'BIMBLY Pretendard'; font-weight: 700; font-display: swap; src: url('./assets/fonts/Pretendard-Bold.subset.woff2') format('woff2'); }
 :root {
   --bg: #e9ecef;
   --panel: #f7f8f9;
@@ -439,3 +442,14 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .kn-caution { color: #8a5a0c; }
 .kn-card .kn-src { color: var(--muted); font-size: 12px; }
 .dlg .box.kn footer { padding-top: 12px; }
+
+.dim-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
+.dim-layer text { user-select: none; }
+.dim-layer .hit { stroke: transparent; stroke-width: 14; fill: none; pointer-events: stroke; cursor: pointer; }
+.dim-layer .dim text, .dim-layer .dim rect { pointer-events: all; cursor: pointer; }
+.dim-layer .dim.on .hit, .dim-layer .dim.on text { cursor: move; }
+.dim-layer.off * { pointer-events: none !important; }
+.dlg .box.dt { width: min(420px, 94vw); }
+.dt-buttons { display: flex; gap: 6px; margin: 6px 0; }
+.dt-sample { margin: 8px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 4px; font-size: 22px; text-align: center; white-space: pre; overflow: hidden; }
+.dt-sample span { display: inline-block; }

@@ -66,6 +66,7 @@ export const RIBBON: readonly RibbonGroup[] = [
   },
   { mode: 'idle', caption: 'ribbon.group.insert', buttons: [{ id: 'link', label: 'ribbon.link', title: 'ribbon.link.title', icon: I.link }] },
   { mode: 'idle', caption: 'ribbon.group.datum', buttons: [{ id: 'refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane }] },
+  { mode: 'idle', caption: 'ribbon.group.annotate', buttons: [{ id: 'dimension', label: 'op.dimension', title: 'op.dimension.title', icon: I.dimension }] },
   {
     mode: 'idle',
     caption: 'ribbon.group.view',

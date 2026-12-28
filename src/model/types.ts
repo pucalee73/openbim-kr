@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 29;
+export const MODEL_VERSION = 30;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -529,6 +529,8 @@ interface ViewBase {
   readonly colored?: boolean;
   /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
   readonly hidden?: readonly GlobalId[];
+  /** 축척의 분모 (1:100이면 100). 없으면 100. 치수처럼 출력 mm로 정한 것의 크기를 정한다. 3D 뷰에는 없다 */
+  readonly scale?: number;
 }
 
 /** 평면도: 레벨에서 절단면 높이로 자르고, 뷰 깊이까지 아래를 본다 (레빗 "뷰 범위"의 절단면·뷰 깊이) */
@@ -639,8 +641,54 @@ export interface Underlay {
   readonly pinned?: true;
 }
 
+/**
+ * 치수가 재는 자리 (결정사항 2026-12-29 (3)). 숫자가 아니라 무엇을 재는지를 저장해 모델이 바뀌면 따라간다.
+ * edge의 at = "변 번호/변의 수". point만 움직이지 않는 점 (뷰의 2D 좌표)
+ */
+export type DimensionRef =
+  | { readonly kind: 'wall'; readonly id: GlobalId; readonly at: 'coreCenter' | 'wallCenter' | 'finishExterior' | 'finishInterior' | 'coreExterior' | 'coreInterior' }
+  | { readonly kind: 'wallEnd'; readonly id: GlobalId; readonly at: 'a' | 'b' }
+  | { readonly kind: 'wallZ'; readonly id: GlobalId; readonly at: 'top' | 'bottom' }
+  | { readonly kind: 'opening'; readonly id: GlobalId; readonly at: 'left' | 'right' | 'center' | 'top' | 'bottom' }
+  | { readonly kind: 'plate'; readonly id: GlobalId; readonly at: 'top' | 'slabTop' | 'slabBottom' | 'bottom' }
+  | { readonly kind: 'edge'; readonly id: GlobalId; readonly at: string }
+  | { readonly kind: 'level'; readonly id: GlobalId }
+  | { readonly kind: 'refPlane'; readonly id: GlobalId }
+  | { readonly kind: 'point'; readonly at: Point2 };
+
+/** 치수: 그은 뷰에만 보이고 IFC로는 내보내지 않는다. 숫자는 저장하지 않고 늘 계산한다 */
+export interface Dimension {
+  readonly kind: 'dimension';
+  readonly id: GlobalId;
+  readonly viewId: GlobalId;
+  readonly typeId: GlobalId;
+  readonly refs: readonly DimensionRef[];
+  /** 만들 때의 재는 방향 (뷰의 2D 단위 벡터). 선을 재면 늘 그 선에 수직이고, 이 값은 앞뒤와 점만 잴 때의 방향을 정한다 */
+  readonly dir: Point2;
+  /** 치수선이 지나는 점 */
+  readonly through: Point2;
+}
+
+/** 치수 유형: 글꼴과 모양. 크기는 출력 mm */
+export interface DimensionType {
+  readonly kind: 'dimensionType';
+  readonly id: GlobalId;
+  readonly name: string;
+  /** 글꼴 이름. 없으면 프로그램에 든 프리텐다드 */
+  readonly font?: string;
+  readonly textSize: number;
+  readonly bold?: true;
+  /** 글자 폭 비율 */
+  readonly widthFactor: number;
+  readonly tick: 'slash' | 'dot' | 'arrow';
+  /** 소수 자리의 한도 (끝의 0은 뺀다) */
+  readonly decimals: number;
+  /** 천 단위 쉼표 끄기 */
+  readonly comma?: false;
+}
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart | Dimension | DimensionType;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

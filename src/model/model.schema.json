@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 29 },
+    "version": { "const": 30 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -70,7 +70,7 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane", "underlay", "material", "finish", "family", "part"] }
+        "kind": { "enum": ["project", "site", "building", "level", "element", "type", "relation", "view", "refPlane", "underlay", "material", "finish", "family", "part", "dimension", "dimensionType"] }
       },
       "allOf": [
         { "if": { "properties": { "kind": { "const": "project" } } }, "then": { "$ref": "#/$defs/project" } },
@@ -85,6 +85,8 @@
         { "if": { "properties": { "kind": { "const": "finish" } } }, "then": { "$ref": "#/$defs/finish" } },
         { "if": { "properties": { "kind": { "const": "family" } } }, "then": { "$ref": "#/$defs/family" } },
         { "if": { "properties": { "kind": { "const": "part" } } }, "then": { "$ref": "#/$defs/customPart" } },
+        { "if": { "properties": { "kind": { "const": "dimension" } } }, "then": { "$ref": "#/$defs/dimension" } },
+        { "if": { "properties": { "kind": { "const": "dimensionType" } } }, "then": { "$ref": "#/$defs/dimensionType" } },
         { "if": { "properties": { "kind": { "const": "relation" } } }, "then": { "$ref": "#/$defs/relation" } },
         { "if": { "properties": { "kind": { "const": "view" } } }, "then": { "$ref": "#/$defs/view" } }
       ]
@@ -101,7 +103,8 @@
         "showParts": { "$ref": "#/$defs/showParts" },
         "dimOthers": { "const": true },
         "hidden": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/globalId" } },
-        "colored": { "type": "boolean", "description": "재료의 색으로 그리기. 없으면 3D 뷰만 색" }
+        "colored": { "type": "boolean", "description": "재료의 색으로 그리기. 없으면 3D 뷰만 색" },
+        "scale": { "type": "number", "minimum": 1, "maximum": 10000, "description": "축척의 분모. 없으면 100" }
       },
       "allOf": [
         {
@@ -605,6 +608,49 @@
         "hidden": { "const": true },
         "colored": { "const": true },
         "pinned": { "const": true }
+      }
+    },
+    "dimension": {
+      "type": "object",
+      "description": "치수: 뷰에 붙는 주석. IFC로는 내보내지 않음 (결정사항 2026-12-29 (3))",
+      "required": ["kind", "id", "viewId", "typeId", "refs", "dir", "through"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": true,
+        "id": { "$ref": "#/$defs/globalId" },
+        "viewId": { "$ref": "#/$defs/globalId" },
+        "typeId": { "$ref": "#/$defs/globalId" },
+        "refs": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "oneOf": [
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "wall" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "enum": ["coreCenter", "wallCenter", "finishExterior", "finishInterior", "coreExterior", "coreInterior"] } } },
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "wallEnd" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "enum": ["a", "b"] } } },
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "wallZ" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "enum": ["top", "bottom"] } } },
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "opening" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "enum": ["left", "right", "center", "top", "bottom"] } } },
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "plate" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "enum": ["top", "slabTop", "slabBottom", "bottom"] } } },
+          { "type": "object", "required": ["kind", "id", "at"], "additionalProperties": false, "properties": { "kind": { "const": "edge" }, "id": { "$ref": "#/$defs/globalId" }, "at": { "type": "string", "pattern": "^\\d+/\\d+$" } } },
+          { "type": "object", "required": ["kind", "id"], "additionalProperties": false, "properties": { "kind": { "const": "level" }, "id": { "$ref": "#/$defs/globalId" } } },
+          { "type": "object", "required": ["kind", "id"], "additionalProperties": false, "properties": { "kind": { "const": "refPlane" }, "id": { "$ref": "#/$defs/globalId" } } },
+          { "type": "object", "required": ["kind", "at"], "additionalProperties": false, "properties": { "kind": { "const": "point" }, "at": { "$ref": "#/$defs/point2" } } }
+        ] } },
+        "dir": { "$ref": "#/$defs/point2" },
+        "through": { "$ref": "#/$defs/point2" }
+      }
+    },
+    "dimensionType": {
+      "type": "object",
+      "description": "치수 유형: 글꼴과 모양. 크기는 출력 mm",
+      "required": ["kind", "id", "name", "textSize", "widthFactor", "tick", "decimals"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": true,
+        "id": { "$ref": "#/$defs/globalId" },
+        "name": { "$ref": "#/$defs/name" },
+        "font": { "type": "string", "pattern": "\\S", "maxLength": 100 },
+        "textSize": { "type": "number", "minimum": 0.5, "maximum": 50 },
+        "bold": { "const": true },
+        "widthFactor": { "type": "number", "minimum": 0.3, "maximum": 3 },
+        "tick": { "enum": ["slash", "dot", "arrow"] },
+        "decimals": { "type": "integer", "minimum": 0, "maximum": 2 },
+        "comma": { "const": false }
       }
     },
     "refPlane": {

@@ -1,4 +1,5 @@
 // 클로드가 부른 도구를 이 탭의 모델에서 실행한다. 모델을 바꾸는 것은 모두 등록된 명령으로만.
+import { dimensionLayout, viewScale } from '../../model/dimension';
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
@@ -148,7 +149,9 @@ export class ToolHost {
       defaultMaterials: q.project().defaultMaterials ?? {},
       refPlanes: q.refPlanes().map((r) => ({ id: r.id, name: r.name, line: r.line, dir: r.dir })),
       links: q.underlays().map((u) => ({ id: u.id, name: u.name, fileName: u.fileName, status: app.underlayStatus(u.id), levelId: u.levelId, origin: u.origin, angle: u.angle, unit: u.unit, pinned: !!u.pinned, ...(u.part ? { part: u.part } : {}), ...(u.layerParts ? { layerParts: u.layerParts } : {}) })),
-      views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.viewType === '3d' && v.camera ? { camera: v.camera } : {}), ...(v.id === app.activeView()?.id ? { open: true } : {}) })),
+      views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.viewType === '3d' ? {} : { scale: viewScale(v) }), ...(v.viewType === '3d' && v.camera ? { camera: v.camera } : {}), ...(v.id === app.activeView()?.id ? { open: true } : {}) })),
+      dimensionTypes: q.dimensionTypes().map(({ kind: _k, ...x }) => x),
+      dimensions: q.all('dimension').map((d) => ({ id: d.id, viewId: d.viewId, values: dimensionLayout(d, q, app.store.registry)?.values ?? null })),
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
       selection: app.selection,

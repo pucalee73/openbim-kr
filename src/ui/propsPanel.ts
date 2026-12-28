@@ -20,6 +20,8 @@ import type { FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEdi
 import type { EdgePicker } from './edgePicker';
 import type { OpeningTool } from './family/openingTool';
 import type { FacePicker } from './facePicker';
+import type { DimensionTool } from './dim/dimTool';
+import { viewScale } from '../model/dimension';
 import { refPlaneToWork } from '../geometry/workPlane';
 import type { Path3DTool } from './path3dTool';
 import type { SectionBox } from './sectionBox';
@@ -46,7 +48,7 @@ export interface PropsActions {
   setFinish(ids: GlobalId[], finishId: GlobalId | null): void;
   /** 뷰 */
   readonly activeView: View | undefined;
-  editView(change: { name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number; camera?: { eye?: Point3; target?: Point3; lens?: number; upright?: boolean } }): void;
+  editView(change: { scale?: number; name?: string; cutHeight?: number; viewDepth?: number; line?: [Point2, Point2]; depth?: number; angle?: number; camera?: { eye?: Point3; target?: Point3; lens?: number; upright?: boolean } }): void;
   /** 지금 3D 화면을 투시 뷰로 */
   makeCamera(): void;
   /** 평면도에서 고른 단면선이면 여는 함수 (이미 열린 뷰면 null) */
@@ -388,6 +390,7 @@ function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   if (!v) return [];
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t(v.viewType === '3d' && v.camera ? 'props.view.camera' : `props.view.${v.viewType}`)}` })];
   out.push(row(t('props.view.name'), textInput(v.name, (s) => act.editView({ name: s }), 'prop-view-name')));
+  if (v.viewType !== '3d') out.push(row(t('props.view.scale'), textInput(fmtS(viewScale(v)), (s) => (Number(s) >= 1 && Number(s) <= 10000 ? act.editView({ scale: Number(s) }) : act.toast(t('msg.needNumber'))), 'prop-view-scale')));
   if (v.viewType === 'plan') {
     const level = q.get(v.levelId, 'level');
     out.push(row(t('spatial.level'), ro(level ? `${shown(level.name)} (${fmtS(level.elevation)})` : '—'), 'prop-view-level'));
@@ -546,7 +549,7 @@ function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () 
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | DimensionTool, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'move') out.push(checkbox(t('op.opt.detach'), opt.detach, (v) => ((opt.detach = v), changed()), 'opt-detach'));
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
@@ -556,7 +559,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
   if (op.op === 'calibrate') return [...out, help(t('help.calibrate'))];
   if (op.op === 'floorSlope') return [...out, help(t('help.floor.slope'))];
   if (op.op === 'floorPoint' || op.op === 'floorFold') return [...out, help(t('help.floor.points'))];
-  if (op.op === 'ceiling') return [];
+  if (op.op === 'ceiling' || op.op === 'dimension') return [];
   if (op.op === 'camera') return [...out, help(t('help.camera'))];
   if (op.op === 'refPlane') return [...out, help(t('help.refPlane'))];
   if (op.op === 'section' || op.op === 'elevation') {

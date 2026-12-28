@@ -29,6 +29,8 @@ import type {
   Family,
   BuiltinPart,
   CustomPart,
+  Dimension,
+  DimensionType,
   PartRole,
 } from './types';
 
@@ -47,6 +49,8 @@ type ByKind = {
   finish: Finish;
   family: Family;
   part: CustomPart;
+  dimension: Dimension;
+  dimensionType: DimensionType;
 };
 
 export class ModelQuery {
@@ -104,6 +108,11 @@ export class ModelQuery {
   /** 참조 평면 (이름순) */
   refPlanes(): RefPlane[] {
     return this.all('refPlane').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+
+  /** 치수 유형 (이름순) */
+  dimensionTypes(): DimensionType[] {
+    return this.all('dimensionType').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
   }
 
   /** 재료 (이름순) */
@@ -205,5 +214,5 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
 }
 
 export function entityLabel(e: Entity): string {
-  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : `${e.kind} "${e.name}"`;
+  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : e.kind === 'dimension' ? `dimension(${e.id})` : `${e.kind} "${e.name}"`;
 }
