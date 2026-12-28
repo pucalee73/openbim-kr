@@ -1,10 +1,11 @@
 // 편집기: 모델 저장소·명령 실행기 위에 뷰포트, 리본, 속성창, 스케치, 그립을 묶는다.
 // 모델은 명령으로만 바꾼다 (결정사항 2026-12-17). UI 상태(선택, 모드, 도구)는 모델 밖에 둔다.
 import * as THREE from 'three';
+import { failText } from './failText';
 import { createDefaultCommands } from '../commands/builtin';
 import { CommandExecutor } from '../commands/executor';
 import type { CommandCall, CommandResult } from '../commands/types';
-import { t, tf } from '../i18n';
+import { t, tf, lang, setLang, shown, stored, storedf, type Lang } from '../i18n';
 import type { SnapLine } from '../geometry/lineSnap';
 import { refCrossings, traceOf } from '../geometry/refSnap';
 import { arcCenters } from '../geometry/sketch2d';
@@ -16,7 +17,7 @@ import { ModelStore } from '../model/store';
 import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
-import { h } from './dom';
+import { h, retranslate } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
@@ -243,6 +244,7 @@ export class App {
   private readonly drafts = new DraftBox<EditDraft>();
   private autosave!: Autosave<EditDraft>;
   private autosaveWarned = false;
+  private readonly cube: ViewCube;
   private linkDialog!: LinkDialog;
   /** 클로드(MCP) 연결. 사용자가 켰을 때만 */
   private link!: ClaudeLink;
@@ -316,6 +318,7 @@ export class App {
     root.append(this.linkDialog.el);
     this.linkDialog.update('off');
     this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
+    this.ribbon.onLang = (next) => this.switchLang(next);
     this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
 
     this.viewport = new Viewport(vpHost);
@@ -323,7 +326,7 @@ export class App {
     this.toaster = new Toast(toastEl);
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
-    new ViewCube(this.viewport, vpHost);
+    this.cube = new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
@@ -659,7 +662,7 @@ export class App {
   run<R = unknown>(call: CommandCall): CommandResult<R> {
     const r = this.executor.execute<R>(call);
     const bad = !r.ok && r.reason === 'invalidModel' ? r.issues.find((i) => i.severity === 'error') : undefined;
-    if (!r.ok) this.toast(r.reason === 'invalidModel' ? (/^(family|opening)\./.test(bad?.code ?? '') ? bad!.message : t(WALL_ERRORS[bad?.code ?? ''] ?? 'msg.invalidModel')) : r.reason === 'invalidArgs' ? t('msg.invalidArgs') : r.message);
+    if (!r.ok) this.toast(r.reason === 'invalidModel' ? (/^(family|opening)\./.test(bad?.code ?? '') ? failText(r) : t(WALL_ERRORS[bad?.code ?? ''] ?? 'msg.invalidModel')) : failText(r));
     return r;
   }
 
@@ -668,6 +671,23 @@ export class App {
   }
 
   // ───────── 클로드 연결 ─────────
+  /** 화면의 언어를 바꾼다. 모델과 하던 편집은 그대로 (결정사항 2026-12-28 (5)) */
+  private switchLang(next: Lang): void {
+    if (next === lang()) return;
+    setLang(next);
+    document.documentElement.lang = next;
+    retranslate(document.body);
+    this.ribbon.relabel();
+    this.toaster.hide(); // 앞의 언어로 남은 알림
+    this.linkDialog.update(this.link.state);
+    this.cube.relabel();
+    this.familyEditor?.relabel();
+    this.refresh();
+    this.renderPropsForce();
+    this.op?.redraw?.();
+    this.viewport.requestRender();
+  }
+
   private linkChanged(state: LinkState, end?: LinkEnd): void {
     this.linkDialog.update(state, end === 'blocked');
     this.ribbon.setLink(state);
@@ -739,7 +759,7 @@ export class App {
     this.fileBusy = true;
     const doc = this.store.doc;
     try {
-      const base = this.fileName ?? `${safeName(this.store.query().project().name)}${OBM_EXT}`;
+      const base = this.fileName ?? `${safeName(shown(this.store.query().project().name))}${OBM_EXT}`;
       const name = await this.files.save(base, as, () => packObm(doc, t('app.title'), new Date(), this.underFiles.bytes));
       if (name === null) return false;
       this.savedDoc = doc;
@@ -1374,8 +1394,8 @@ export class App {
     newType: (typeId, ids) => {
       const q = this.store.query();
       const type = q.get(typeId, 'type')!;
-      let name = tf('wallType.copyName', { name: type.name });
-      while (q.familyTypes(type.family!).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+      let name = storedf('wallType.copyName', { name: type.name });
+      while (q.familyTypes(type.family!).some((x) => x.name === name)) name = storedf('wallType.copyName', { name });
       const r = this.run<{ typeId: GlobalId }>({ command: 'familyType.create', args: { familyId: type.family!, name, values: type.values ?? {} } });
       if (!r.ok) return;
       if (ids.length) this.run({ command: 'opening.setType', args: { ids, typeId: r.result.typeId } });
@@ -1430,7 +1450,7 @@ export class App {
       query: () => this.store.query(),
       finish: (args) => {
         const r = this.executor.execute({ command: 'family.save', args });
-        if (!r.ok) this.familyEditor!.say(r.reason === 'invalidModel' ? (r.issues.find((i) => i.severity === 'error')?.message ?? r.message) : r.message, true);
+        if (!r.ok) this.familyEditor!.say(failText(r), true);
         else this.toast(tf('msg.family.saved', { name: args.family.name }));
         return r.ok;
       },
@@ -1442,8 +1462,8 @@ export class App {
     const free = (id: GlobalId) => {
       const q = this.store.query();
       const f = q.get(id, 'family')!;
-      let name = tf('wallType.copyName', { name: f.name });
-      while (q.families(f.category).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+      let name = storedf('wallType.copyName', { name: f.name });
+      while (q.families(f.category).some((x) => x.name === name)) name = storedf('wallType.copyName', { name });
       return name;
     };
     openFamilyDialog(this.vpHost.parentElement!, {
@@ -1452,14 +1472,14 @@ export class App {
       copy: (id) => this.editFamily(id, null, free(id)),
       create: (category) => {
         const q = this.store.query();
-        let name = tf('family.new.name', { category: t(`element.${category}`) });
-        while (q.families(category).some((x) => x.name === name)) name = tf('wallType.copyName', { name });
+        let name = storedf('family.new.name', { category: stored(`element.${category}`) });
+        while (q.families(category).some((x) => x.name === name)) name = storedf('wallType.copyName', { name });
         this.openEditor().openNew(category, name);
       },
       save: (id) => {
         const q = this.store.query();
         const url = URL.createObjectURL(new Blob([packFamily(q, id)], { type: 'application/json' }));
-        h('a', { href: url, download: `${safeName(q.get(id, 'family')!.name)}${OBF_EXT}` }).click();
+        h('a', { href: url, download: `${safeName(shown(q.get(id, 'family')!.name))}${OBF_EXT}` }).click();
         setTimeout(() => URL.revokeObjectURL(url), 10_000);
       },
       load: async () => {
@@ -1930,7 +1950,7 @@ export class App {
     }
     const r = ip.finish();
     if (!r.ok) {
-      this.toast(r.reason === 'rejected' && r.code === 'inPlace.noSolid' ? t('msg.inPlaceNoSolid') : r.reason === 'rejected' ? r.message : t('msg.invalidModel'));
+      this.toast(r.reason === 'rejected' && r.code === 'inPlace.noSolid' ? t('msg.inPlaceNoSolid') : r.reason === 'rejected' ? failText(r) : t('msg.invalidModel'));
       return;
     }
     this.exitInPlace();
@@ -2396,9 +2416,9 @@ export class App {
     if (!this.inPlace) this.selectRef(id);
     const at = this.viewport.toScreen(...r.line[1]);
     const inside = { x: Math.min(Math.max(at.x, 100), this.viewport.width - 100), y: Math.min(Math.max(at.y - 18, 20), this.viewport.height - 20) };
-    this.numInput.edit(inside, { width: this.viewport.width, height: this.viewport.height }, r.name, t('op.refPlane.name'), (str) => {
+    this.numInput.edit(inside, { width: this.viewport.width, height: this.viewport.height }, shown(r.name), t('op.refPlane.name'), (str) => {
       const name = str.trim();
-      if (!name || name === r.name) return;
+      if (!name || name === r.name || name === shown(r.name)) return;
       const res = this.run({ command: 'refPlane.edit', args: { refPlaneId: id, name } });
       if (res.ok) this.toast(tf('msg.refPlaneNamed', { name }));
     });

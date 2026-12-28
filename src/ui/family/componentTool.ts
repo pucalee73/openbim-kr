@@ -1,7 +1,7 @@
 // 구성요소(바닥 위에 놓는 패밀리) 놓기: 마우스가 가리키는 자리에 미리 보이고 클릭하면 놓는다. Space로 90°씩 돌린다.
 import type { SnapLine } from '../../geometry/lineSnap';
 import { snapBody } from '../../geometry/refSnap';
-import { t } from '../../i18n';
+import { t, errorText, shown } from '../../i18n';
 import { buildFamily, FamilyError, floorFrame, levelHeight, type FamilyShape } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
@@ -131,13 +131,13 @@ export class ComponentTool {
         }
         // 붙은 평면의 이름은 물체를 가리지 않게 그 아래에
         const low = points.reduce((m, q) => Math.min(m, q[1]), 0) - 18 * vp.worldPerPixel();
-        if (ref) labels.push({ text: ref.lines.map((l) => l.name).join(' · '), x: at[0], y: at[1] + low, z: level.elevation + settings.offset });
+        if (ref) labels.push({ text: ref.lines.map((l) => shown(l.name ?? '')).join(' · '), x: at[0], y: at[1] + low, z: level.elevation + settings.offset });
         const shape = make(at);
         out.push(shapeSegments(shape, level.elevation + settings.offset));
         this.at = at;
       } catch (e) {
         if (!(e instanceof FamilyError)) throw e;
-        this.problem = e.message;
+        this.problem = errorText(e.message);
       }
     }
     this.host.ghost(out);

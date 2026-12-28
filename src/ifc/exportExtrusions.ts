@@ -640,7 +640,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     'HEADER;',
     // 불리언 트리(CSG)는 Reference View에 없어서 그때는 Design Transfer View로 표시
     `FILE_DESCRIPTION(('ViewDefinition [${usesCsg ? 'DesignTransferView_V1.0' : 'ReferenceView_V1.2'}]'),'2;1');`,
-    `FILE_NAME(${stepString(options.fileName)},'${timestamp}',(${stepString(options.author ?? '')}),(''),'OpenBIM-KR','OpenBIM-KR','');`,
+    `FILE_NAME(${stepString(options.fileName)},'${timestamp}',(${stepString(options.author ?? '')}),(''),'BIMBLY','BIMBLY','');`,
     "FILE_SCHEMA(('IFC4'));",
     'ENDSEC;',
     'DATA;',

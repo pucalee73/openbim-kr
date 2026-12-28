@@ -27,7 +27,7 @@ function faceTexture(label: string): THREE.Texture {
   g.font = '600 66px "Apple SD Gothic Neo","Noto Sans KR","Malgun Gothic",sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
-  g.fillText(label, 128, 134);
+  g.fillText(label, 128, 134, 220);
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -42,6 +42,16 @@ export class ViewCube {
   private readonly highlight: THREE.Mesh;
   private readonly raycaster = new THREE.Raycaster();
   private drag: { x: number; y: number; moved: boolean; theta: number; phi: number } | null = null;
+
+  /** 화면의 언어가 바뀜 */
+  relabel(): void {
+    FACES.forEach(([key], i) => {
+      const m = this.faces[i]!.material as THREE.MeshBasicMaterial;
+      m.map?.dispose();
+      m.map = faceTexture(t(key));
+    });
+    this.renderer.render(this.scene, this.camera);
+  }
 
   constructor(private readonly vp: Viewport, host: HTMLElement) {
     const wrap = h('div', { class: 'viewcube', 'data-testid': 'viewcube' });

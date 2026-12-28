@@ -80,7 +80,7 @@ export function toolList(commands: readonly CommandInfo[]): ToolDef[] {
 }
 
 /** 서버가 클로드에게 주는 사용 안내 */
-export const INSTRUCTIONS = `OpenBIM-KR — 사용자의 브라우저에 열린 BIM 모델을 직접 만들고 고친다. 사용자는 같은 화면을 실시간으로 본다.
+export const INSTRUCTIONS = `BIMBLY — 사용자의 브라우저에 열린 BIM 모델을 직접 만들고 고친다. 사용자는 같은 화면을 실시간으로 본다.
 
 좌표와 단위
 - 길이는 mm, Z가 위. 요소의 높이는 레벨 높이 + baseOffset 기준이다.

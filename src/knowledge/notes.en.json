@@ -1,0 +1,189 @@
+{
+  "wall-split": {
+    "title": "Think of a wall as structure plus finishes",
+    "rule": "Whether you keep only the structure or only the finishes, each should run without gaps.",
+    "why": "Structure and finishes are built at different times, do different jobs and are counted in different units.",
+    "inApp": "Set an element category for each layer in the wall type, then turn on only [Structure] in the bottom bar to check.",
+    "basis": "Decision log 2026-12-25"
+  },
+  "wall-join": {
+    "title": "At corners, like layers meet like layers",
+    "rule": "Connect the structure first, then interlock finish with finish. At a T, the structure of the through wall continues and the other wall stops at its face.",
+    "why": "If a finish interrupts the structure or cuts into it, both the drawing and the quantities are wrong.",
+    "inApp": "Walls join this way automatically when their ends touch.",
+    "basis": "Decision log 2026-12-25 (4)"
+  },
+  "wall-line": {
+    "title": "Keep the wall's reference line on the structure",
+    "rule": "Locate a wall by the center or face of its structure, not by its finish face.",
+    "why": "Finish thicknesses change often during design. With the reference on the structure, the frame stays put when finishes change.",
+    "inApp": "New walls use the core centerline as their location line.",
+    "caution": "Where clear interior dimensions come first (corridor widths, accessible toilets), check backward from the finish face.",
+    "basis": "Decision log 2026-12-25 (2)"
+  },
+  "wall-partition": {
+    "title": "Not every wall core is structure",
+    "rule": "Do not categorize the studs of a light wall or the bricks of a masonry partition as structure. Being categorized as structure does not mean load-bearing either.",
+    "why": "Partitions mixed into a structure-only model blur the frame quantities and coordination with the structural engineer.",
+    "inApp": "The program does not guess whether a wall is load-bearing or write it to IFC.",
+    "basis": "Decision log 2026-12-25"
+  },
+  "wall-floor-order": {
+    "title": "Drywall usually goes up before the mortar",
+    "rule": "When a floor gets mortar, or wood, stone or tile over mortar, drywall partitions usually go up first. They stand on the slab or plain concrete. When the slab is only painted or a finish is applied over plain concrete, the partitions stand on top of it.",
+    "why": "The order changes the height of the partitions and the area of the floor finish. Counting walls from the finish to the ceiling misses the part buried in the floor.",
+    "inApp": "From the layer marked [After Drywall] in the floor type upward, layers stop at the partitions, and partitions reach down below it automatically. Floor finishes run through door openings.",
+    "caution": "This order is not absolute. It varies by contractor and project; sometimes only the framing goes up first and the gypsum board follows once the mortar is dry. Check before drawing.",
+    "basis": "Decision log 2026-12-28"
+  },
+  "floor-slab": {
+    "title": "The slab runs through and the wall gives way",
+    "rule": "Where a slab meets a wall, the slab is not interrupted; the wall structure leaves out the slab's thickness.",
+    "why": "To avoid counting concrete twice, one element must own the overlap.",
+    "inApp": "This happens automatically when you draw the floor boundary to the outer line of the wall structure.",
+    "caution": "It may differ from the actual construction joints. Here it is a convention for quantities and drawings.",
+    "basis": "Decision log 2026-12-26"
+  },
+  "floor-finish": {
+    "title": "Floor finishes stop at the wall structure",
+    "rule": "The finish layers of a floor go only to the face of the wall structure, and do not share space with the wall's interior finish.",
+    "why": "If floor and wall finishes overlap, both quantities are wrong.",
+    "inApp": "Floor finishes stop at walls automatically.",
+    "basis": "Decision log 2026-12-26"
+  },
+  "floor-exposed-edge": {
+    "title": "Decide how an exposed floor edge ends",
+    "rule": "Where the side of a floor shows, as at a stairwell or void, extend the top finish slightly and cover what is below with a finish wall.",
+    "why": "Otherwise the section through concrete, insulation and mortar stays visible. The extended finish also hides the top edge of the finish below.",
+    "inApp": "Turn on [Control Exposed Edge] for the floor, extend it with [Edit Material Boundary…], then model a wall. For ceilings, do the same with the bottom material.",
+    "caution": "Match the extension to the thickness of the finish wall below. Where a railing stands, decide it together with how the railing is fixed.",
+    "basis": "Decision log 2026-12-28 (3)"
+  },
+  "floor-slope": {
+    "title": "Decide first what is sloped",
+    "rule": "Either tilt the whole slab, or keep the slab flat and vary the thickness of a layer above it.",
+    "why": "The first tilts the ceiling below; the second needs a check of the thinnest spot and the added weight.",
+    "inApp": "With a variable layer turned on, only that layer slopes. As in Korean drainage drawings, the arrow points to the low side.",
+    "basis": "Decision log 2026-12-26 (2)"
+  },
+  "window-three": {
+    "title": "One window has three holes",
+    "rule": "The holes in the structure, interior finish and exterior finish differ in size. The structure's is the largest; the finishes come close to the frame.",
+    "why": "The structure needs room to set and level the frame, and the finishes must cover that gap.",
+    "inApp": "Set it per category with the void clearances in the window type.",
+    "caution": "The defaults are examples. Match the clearance to the window product and installation method.",
+    "basis": "Decision log 2026-12-27"
+  },
+  "window-place": {
+    "title": "The insulation line decides where the frame sits",
+    "rule": "In a wall with exterior insulation, move the window frame toward the insulation.",
+    "why": "Where concrete is exposed beside the frame, heat leaks around it. A study of externally insulated walls also found that heat loss around the window varied greatly with its position.",
+    "inApp": "Set the frame position in the window type. By default it sits half over the outer face of the structure.",
+    "caution": "The farther out it goes, the more you need to check the supporting hardware and waterproofing.",
+    "basis": "이규남·정근주, thermal performance and heating/cooling energy by window position in externally insulated walls, Journal of the Architectural Institute of Korea, Structure & Construction 33(12), 2017 (abstract only)"
+  },
+  "window-gap": {
+    "title": "Insulate the gap around the frame too",
+    "rule": "Fill the clearance between frame and structure with insulation instead of leaving it empty.",
+    "why": "Even with a good wall and a good window, an empty gap between them becomes a thermal bridge.",
+    "inApp": "The window family's gap fill covers the depth of the frame.",
+    "caution": "Insulation, airtightness and waterproofing are separate jobs. Airtight tape and sealant are not modeled, so note them in the details.",
+    "basis": "Decision log 2026-12-27"
+  },
+  "window-reveal": {
+    "title": "Treat the reveal as part of the window",
+    "rule": "Decide what lines the reveal and where it stops together with the window.",
+    "why": "Wall types have no reveals, so they are easy to miss. Undecided, the drawing shows bare insulation.",
+    "inApp": "See the reveal finishes in the window family. Turn interior and exterior on separately; they stop at the frame face.",
+    "basis": "Decision log 2026-12-27"
+  },
+  "window-outer-reveal": {
+    "title": "The outer reveal ends in one of two ways",
+    "rule": "Line it with a panel, or turn the wall's outer finish in to the frame. Either way, the sill is decided separately.",
+    "why": "If the outer finish turns in, the insulation behind must step back by its thickness. The sill sheds water, so its material and projection may differ from the jambs.",
+    "inApp": "Use [Exterior Reveal Projection] and [Sill Projection] in the window type. To turn in face brick, turn on [Wrap Exterior Finish].",
+    "caution": "Heat escapes easily where the insulation steps back. Also decide in the details what supports the brick above the window.",
+    "basis": "Decision log 2026-12-28 (2)"
+  },
+  "window-door": {
+    "title": "Count an adjoining window and door separately",
+    "rule": "Let the window cut the wall including the door's place, and fit the door there as a panel only.",
+    "why": "Windows and doors can then be scheduled separately, and finishes are not doubled where they touch.",
+    "inApp": "Overlap a window family that leaves the door's place empty with a door family that has only a panel.",
+    "basis": "Decision log 2026-12-27 (2)"
+  },
+  "ceiling-height": {
+    "title": "Ceiling height first; the plenum is what remains",
+    "rule": "Set the height people use, then check whether beams and services fit in what is left up to the slab.",
+    "why": "If you design from the plenum, the ceiling height changes silently whenever the slab or story height does.",
+    "inApp": "The ceiling height is stored, and the plenum adjusts to the slab above automatically.",
+    "basis": "Decision log 2026-12-26 (11)"
+  },
+  "ceiling-edge": {
+    "title": "Close the side where a ceiling ends midway",
+    "rule": "Decide how to close ceiling edges that do not touch a wall.",
+    "why": "It does not show in plan, so you only notice the open plenum in perspectives or sections.",
+    "inApp": "A closing board appears automatically along edges that touch nothing.",
+    "basis": "Decision log 2026-12-26 (11)"
+  },
+  "air-gap": {
+    "title": "There are two kinds of empty space",
+    "rule": "An air gap in a wall is a layer whose thickness must be kept; a plenum is a place other things go into.",
+    "why": "Treated as one, air gets mixed into wall quantities, or every duct in the plenum shows up as a clash.",
+    "inApp": "Choose [Air] or [Void] as the layer's fill.",
+    "basis": "Decision log 2026-12-26 (11)"
+  },
+  "rail-housing": {
+    "title": "Housing railings: 120 cm high, 10 cm gaps (Korea)",
+    "rule": "At least 120 cm above the finished floor, with clear gaps of 10 cm or less between balusters. Where the risk is low, such as interior stairs, 90 cm or more is allowed.",
+    "why": "It is measured from the finish, not the structural slab. A thicker floor finish can leave the railing below the limit.",
+    "inApp": "The default railing is 1,200; the one for interior stairs is 900.",
+    "caution": "This rule applies to housing complexes in Korea. For other uses, check the building code and local ordinances separately.",
+    "basis": "Regulations on Housing Construction Standards (Korea), Article 18(2)"
+  },
+  "rail-window": {
+    "title": "Low windows on the 3rd floor and up may need a railing (Korea)",
+    "rule": "If the top of the sill is less than 110 cm above the finished floor and there is no balcony or similar right below, provide a railing.",
+    "why": "This is often caught late in designs that bring windows close to the floor.",
+    "inApp": "The program does not check this for you.",
+    "caution": "This rule applies to housing complexes in Korea.",
+    "basis": "Regulations on Housing Construction Standards (Korea), Article 18(3)"
+  },
+  "material-color": {
+    "title": "A different color is not a different material",
+    "rule": "If the product and construction are the same and only the color differs, use a finish color. If the product or construction differs, use separate materials.",
+    "why": "A material for every color scatters the quantities of the same product.",
+    "inApp": "The [Materials] window keeps base colors and finish colors separately.",
+    "basis": "Decision log 2026-12-26 (9)"
+  },
+  "quantity-once": {
+    "title": "Count each place only once",
+    "rule": "Where elements overlap, decide which one owns the quantity, and subtract overlapping door and window holes only once.",
+    "why": "An overlapping model looks fine on screen but its quantities are inflated.",
+    "inApp": "In plans and sections, lines between touching parts are hidden and only overlaps show an outline. Find those outlines and fix them.",
+    "caution": "Overlaps away from the cut are not visible.",
+    "basis": "Decision log 2026-12-26 (8), 2026-12-27 (2)"
+  },
+  "line-weight": {
+    "title": "The material decides the line weight",
+    "rule": "Draw cut structure heavy and finishes light. Where two materials touch, the heavier one wins.",
+    "why": "The structure should read first, even from a distance.",
+    "inApp": "Set the cut line weight of each material in the [Materials] window.",
+    "basis": "Decision log 2026-12-25 (3)"
+  },
+  "as-built": {
+    "title": "Decide first what you are modeling from",
+    "rule": "When modeling an existing building, decide at the start whether to follow the design drawings or the as-built condition.",
+    "why": "Window heights and roof lines can change during construction. A mix of the two matches neither.",
+    "inApp": "Pin the drawings as underlays, and place a camera view where the photo was taken to compare.",
+    "caution": "Dimensions taken from photos can be off by tens of millimeters. They do not replace a survey.",
+    "basis": "A trial of modeling a real building"
+  },
+  "photo-measure": {
+    "title": "Measure photos within one plane",
+    "rule": "Scale by proportion only when the known length and the one you want lie in the same plane.",
+    "why": "Closer things look larger. Using a projecting railing to measure the window behind it gives a wrong result.",
+    "inApp": "Link a photo taken straight on and match the wall width with [Set Scale].",
+    "basis": "A trial of modeling a real building"
+  }
+}

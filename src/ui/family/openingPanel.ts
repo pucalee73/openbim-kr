@@ -1,5 +1,5 @@
 // 문·창 속성창: 놓는 중의 설정, 고른 문·창, 여러 개. 크기·재료는 유형의 값이다 (레빗의 유형 특성).
-import { t, tf, tWithIfc } from '../../i18n';
+import { t, tf, tWithIfc, shown } from '../../i18n';
 import { FamilyError, Families, type FamilyElement } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
@@ -40,7 +40,7 @@ const button = (text: string, id: string, run: () => void) => {
 /** 파라미터 하나의 입력줄. 수식이 정하는 값은 읽기만 */
 export function valueRow(p: FamilyParam, v: ParamValue, q: ModelQuery, act: Pick<PropsActions, 'toast'>, set: (v: ParamValue) => void): HTMLElement {
   const id = `prop-fv-${p.key}`;
-  const label = p.dataType === 'length' ? `${p.name} (mm)` : p.name;
+  const label = p.dataType === 'length' ? `${shown(p.name)} (mm)` : p.name;
   if (p.formula) {
     const r = row(label, ro(typeof v === 'number' ? fmtS(v) : typeof v === 'boolean' ? t(v ? 'family.yes' : 'family.no') : String(v ?? '')), id);
     r.title = `= ${p.formula}`;
@@ -163,7 +163,7 @@ export function currentComponentType(s: ComponentSettings, q: ModelQuery): Eleme
 /** 분류와 패밀리마다 묶은 유형 목록 */
 function componentTypeSelect(q: ModelQuery, value: GlobalId, onChange: (id: GlobalId) => void): HTMLSelectElement {
   const el = h('select', { class: 'lsel', 'data-testid': 'prop-component-type' });
-  for (const c of FLOOR_CATEGORIES) for (const f of q.families(c)) el.append(h('optgroup', { label: `${t(`element.${c}`)} — ${f.name}` }, ...q.familyTypes(f.id).map((x) => h('option', { value: x.id, text: x.name, selected: x.id === value }))));
+  for (const c of FLOOR_CATEGORIES) for (const f of q.families(c)) el.append(h('optgroup', { label: `${t(`element.${c}`)} — ${shown(f.name)}` }, ...q.familyTypes(f.id).map((x) => h('option', { value: x.id, text: x.name, selected: x.id === value }))));
   el.addEventListener('change', () => (el.blur(), onChange(el.value as GlobalId)));
   return el;
 }

@@ -1,7 +1,7 @@
 // 모델과 객체를 만드는 함수들. 모두 순수 함수이며 새 객체를 돌려준다.
 // 실제 편집 경로는 명령(src/commands)이 맡고, 여기서는 초기 모델 생성과 테스트·이행용 도구를 제공한다.
 import { refPlaneNormal } from '../geometry/workPlane';
-import { t, tf } from '../i18n';
+import { stored as t, storedf as tf } from '../i18n';
 import { normalizeProfile, type HoleInput } from './profile';
 import { newGlobalId, type GlobalId } from './globalId';
 import {

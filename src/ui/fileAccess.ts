@@ -24,7 +24,7 @@ export interface OpenedFile {
   readonly handle: Handle | null;
 }
 
-const TYPES = [{ description: 'OpenBIM-KR', accept: { 'application/zip': [OBM_EXT] } }];
+const TYPES = [{ description: 'BIMBLY', accept: { 'application/zip': [OBM_EXT] } }];
 const win = () => window as unknown as PickerWindow;
 const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 

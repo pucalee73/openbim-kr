@@ -5,7 +5,7 @@ import { CLASS_OF, DEFAULT_SILL, onFloor, seedFamily } from '../../model/family'
 import { newGlobalId, type GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
 import type { ElementType, Entity, Family, FloorCategory, ModelDoc } from '../../model/types';
-import { t } from '../../i18n';
+import { stored } from '../../i18n';
 
 /** 처음 들어 있는 재료·유형·패밀리를 빼고 프로젝트의 재료와 벽 유형을 넣은 빈 문서 */
 function blank(q: ModelQuery): ModelDoc {
@@ -46,7 +46,7 @@ export function previewDoc(q: ModelQuery, typeId: GlobalId, wallTypeId: GlobalId
   const sill = DEFAULT_SILL[family.category];
   // 벽은 오른쪽에서 왼쪽으로: 처음 보는 쪽(−Y)이 실외
   const wall = newWall({ levelId, typeId: wallTypeId, line: { a: [L / 2, 0], b: [-L / 2, 0] }, height: Math.ceil((sill + size.height) / 100) * 100 + 500 });
-  const el: Entity = { kind: 'element', ifcClass: CLASS_OF[family.category], id: newGlobalId(), name: t(`element.${family.category}`), recipe: { kind: 'family', at: [0, 0] }, params: sill ? { baseOffset: sill } : {} };
+  const el: Entity = { kind: 'element', ifcClass: CLASS_OF[family.category], id: newGlobalId(), name: stored(`element.${family.category}`), recipe: { kind: 'family', at: [0, 0] }, params: sill ? { baseOffset: sill } : {} };
   return { doc: addEntities(q.doc, [...wall, el, relation('contains', levelId, el.id), relation('definesByType', typeId, el.id), relation('hosts', wall[0]!.id, el.id)]), elementId: el.id };
 }
 

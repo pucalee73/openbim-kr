@@ -48,8 +48,8 @@ describe('.obm', () => {
     expect(new ModelStore(back, createDefaultRegistry()).issues).toEqual([]);
   });
   it('묶음 안에 manifest.json과 model.json', async () => {
-    const z = await JSZip.loadAsync(await packObm(createEmptyModel(), 'OpenBIM-KR', new Date(0)));
-    expect(JSON.parse(await z.file('manifest.json')!.async('string'))).toEqual({ format: 'openbim-kr/obm', version: 1, app: 'OpenBIM-KR', savedAt: '1970-01-01T00:00:00.000Z' });
+    const z = await JSZip.loadAsync(await packObm(createEmptyModel(), 'BIMBLY', new Date(0)));
+    expect(JSON.parse(await z.file('manifest.json')!.async('string'))).toEqual({ format: 'openbim-kr/obm', version: 1, app: 'BIMBLY', savedAt: '1970-01-01T00:00:00.000Z' });
     expect(Object.keys(z.files).sort()).toEqual(['manifest.json', 'model.json']);
   });
   it('다른 파일·새 버전·손상된 파일은 까닭을 구분해 거부', async () => {

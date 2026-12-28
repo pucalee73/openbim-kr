@@ -3,7 +3,7 @@
 // 1) 명령 찾기 → 2) 인자가 순수 JSON 데이터인지 확인 → 3) 스키마 검사
 // 4) 트랜잭션 안에서 실행 → 5) validateModel (store.transact가 수행) → 커밋 또는 롤백
 // 커밋된 변경(Change)에는 명령 이름·인자·새로 만든 GlobalId가 남아 같은 모델에 다시 재생할 수 있다.
-import { t } from '../i18n';
+import { stored as t } from '../i18n';
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { syncFloorJoins } from '../model/floorJoin';
 import { syncWallJoins } from '../model/wallJoin';

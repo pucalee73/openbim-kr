@@ -1,6 +1,6 @@
 // 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치 / 모델 인플레이스)에 따라 다른 그룹을 보인다.
 import type { LinkState } from './link/claudeLink';
-import { t, tf, type TermKey } from '../i18n';
+import { t, tf, type TermKey, lang, type Lang } from '../i18n';
 import { h, icon } from './dom';
 import { ICONS as I } from './icons';
 
@@ -213,6 +213,23 @@ export class Ribbon {
   /** 지식 노트 창 열기 */
   readonly notesButton = h('button', { class: 'link-btn', text: t('knowledge.title'), title: t('knowledge.button.title'), 'data-testid': 'knowledge-button' });
 
+  onLang: ((next: Lang) => void) | null = null;
+  private savedAt: number | null = null;
+  /** 두 언어를 나란히 두고 지금 것을 표시한다. 어느 언어를 쓰는 사람이든 알아보게 저마다의 말로 적는다 */
+  private readonly langButtons = (['ko', 'en'] as const).map((l) => {
+    const b = h('button', { 'data-testid': `lang-${l}`, lang: l, title: l === 'ko' ? '화면을 한국어로' : 'Switch the interface to English' });
+    b.textContent = l === 'ko' ? '한국어' : 'English';
+    b.addEventListener('click', () => (b.blur(), this.onLang?.(l)));
+    return b;
+  });
+
+  /** 언어가 바뀐 뒤 상태에 따라 달라지는 문구를 다시 쓴다 */
+  relabel(): void {
+    for (const b of this.langButtons) b.classList.toggle('on', b.lang === lang());
+    this.setLink(this.linkButton.dataset.state as LinkState);
+    this.setAutosave(this.savedAt);
+  }
+
   constructor(appTitle: string, onClick: (id: string) => void) {
     this.contextTab = h('div', { class: 'tab ctx', 'data-testid': 'tab-context' });
     const tabs = h(
@@ -223,11 +240,13 @@ export class Ribbon {
       this.contextTab,
       this.fileEl,
       this.autosaveEl,
+      h('div', { class: 'lang', role: 'group', 'aria-label': '언어 / Language' }, ...this.langButtons),
       this.notesButton,
       this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
     this.setLink('off');
+    this.relabel();
     const bar = h('div', { class: 'bar' });
     for (const g of RIBBON) {
       const btns = h('div', { class: 'btns' });
@@ -251,6 +270,7 @@ export class Ribbon {
 
   /** 자동 저장한 시각. 저장 안 한 것이 없으면 null */
   setAutosave(at: number | null): void {
+    this.savedAt = at;
     const d = at === null ? null : new Date(at);
     this.autosaveEl.textContent = d ? tf('recover.status', { time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }) : '';
   }

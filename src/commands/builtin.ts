@@ -1,7 +1,7 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { transformForm } from '../model/forms';
-import { tf } from '../i18n';
+import { storedf as tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
@@ -17,7 +17,7 @@ import { loopToProfile } from '../model/profile';
 import { movedWalls } from '../model/wallJoin';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
-import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partName, partUse } from '../model/parts';
+import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
 import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { roundInput } from '../model/units';

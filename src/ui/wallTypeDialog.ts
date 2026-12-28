@@ -1,11 +1,11 @@
 // 벽·바닥 유형 편집 창: 바깥 → 안(바닥은 위 → 아래) 순서의 레이어 표 (레빗 "조합 편집"). [확인] 때 명령 1회.
-import { t, tf } from '../i18n';
+import { t, tf, storedf } from '../i18n';
 import { allParts, partName } from '../model/parts';
 import type { ElementType, PartRole, WallLayer } from '../model/types';
 import { wallWidth } from '../model/wall';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
-import { h } from './dom';
+import { h, nameValue, setNameValue } from './dom';
 import { finishSelect, materialSelect } from './propsPanel';
 import { fmtS } from './format';
 
@@ -60,7 +60,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
     if (e.key === 'Escape') close();
   };
   const problem = (): string | null => {
-    const n = name.value.trim();
+    const n = nameValue(name).trim();
     if (!n) return t('wallType.err.name');
     if ((asNew ? [...host.names, host.type.name] : host.names).includes(n)) return t('wallType.err.taken');
     if (!rows.length || rows.every((r) => r.fill !== 'solid')) return t('wallType.err.empty');
@@ -136,9 +136,9 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   });
   const dup = pbtn(t('wallType.duplicate'), 'wt-duplicate', () => {
     asNew = true;
-    let n = tf('wallType.copyName', { name: host.type.name });
-    while (host.names.includes(n)) n = tf('wallType.copyName', { name: n });
-    name.value = n;
+    let n = storedf('wallType.copyName', { name: host.type.name });
+    while (host.names.includes(n)) n = storedf('wallType.copyName', { name: n });
+    setNameValue(name, n);
     dup.disabled = del.disabled = true;
     status();
     name.select();
@@ -149,7 +149,7 @@ export function openWallTypeDialog(root: HTMLElement, host: WallTypeHost): void 
   const ok = pbtn(t('wallType.ok'), 'wt-ok', () => {
     if (problem()) return;
     const layers = rows.map((r): WallLayer => ({ ...(r.material ? { material: r.material } : {}), ...(r.finish ? { finish: r.finish } : {}), thickness: r.thickness, part: r.part, ...(r.fill === 'solid' ? {} : { [r.fill]: true }), ...(r.variable ? { variable: true } : {}), ...(r.afterWalls ? { afterWalls: true } : {}) }));
-    if (host.save(name.value.trim(), layers, asNew)) close();
+    if (host.save(nameValue(name).trim(), layers, asNew)) close();
   }, 'pbtn primary');
   name.addEventListener('input', status);
   const el = h('div', { class: 'dlg show', 'data-testid': 'wall-type-dialog' },

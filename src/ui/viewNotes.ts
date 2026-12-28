@@ -5,7 +5,7 @@
 // - 단면도·입면도: 레벨선 — 높이 숫자를 클릭하면 레벨 높이를 고친다
 import * as THREE from 'three';
 import { sectionFrame, type SideFrame } from '../geometry/viewPlane';
-import { t } from '../i18n';
+import { t, shown } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import { refPlaneNormal, type Vec3 } from '../geometry/workPlane';
 import type { Level, Point2, Point3, RefPlane, SectionView, View3D, ViewCamera } from '../model/types';
@@ -341,8 +341,8 @@ export class ViewNotes {
     }
     out += `<path d="M${pt(a)}L${pt(b)}" stroke="${c}" stroke-width="${on ? 2 : 1.4}" stroke-dasharray="16 4 3 4" fill="none"/>`;
     out += head(a, -1) + head(b, 1);
-    out += `<text x="${n1(name.x)}" y="${n1(ny)}" text-anchor="${anchor}" fill="${c}" class="nm">${esc(v.name)}</text>`;
-    out += `<path d="M${pt(at(a, -20, 0))}L${pt(at(b, 20, 0))}" class="hit" ${tag('line')}><title>${esc(v.name)} — ${t('notes.section')}</title></path>`;
+    out += `<text x="${n1(name.x)}" y="${n1(ny)}" text-anchor="${anchor}" fill="${c}" class="nm">${esc(shown(v.name))}</text>`;
+    out += `<path d="M${pt(at(a, -20, 0))}L${pt(at(b, 20, 0))}" class="hit" ${tag('line')}><title>${esc(shown(v.name))} — ${t('notes.section')}</title></path>`;
     if (on) {
       for (const [p, part] of [[a, 'a'], [b, 'b']] as const) out += `<rect x="${n1(p.x - 5)}" y="${n1(p.y - 5)}" width="10" height="10" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag(part)}><title>${t('notes.end')}</title></rect>`;
       const m = at(a.clone().add(b).multiplyScalar(0.5), 0, -20);
@@ -407,7 +407,7 @@ export class ViewNotes {
       if (!on && !hover && !this.host.showAllRefs()) return '';
       quad.forEach((p, i) => this.refSegs.push({ r, a: p, b: quad[(i + 1) % 4]! }));
       const top = quad.reduce((x, p) => (p.y < x.y ? p : x));
-      return `${out}<path d="M${quad.map(pt).join('L')}z" fill="${c}" fill-opacity=".07" stroke="${c}" stroke-width="${w}" stroke-dasharray="9 5"/><text x="${n1(top.x + 6)}" y="${n1(top.y - 5)}" fill="${c}" class="nm">${esc(r.name)}</text></g>`;
+      return `${out}<path d="M${quad.map(pt).join('L')}z" fill="${c}" fill-opacity=".07" stroke="${c}" stroke-width="${w}" stroke-dasharray="9 5"/><text x="${n1(top.x + 6)}" y="${n1(top.y - 5)}" fill="${c}" class="nm">${esc(shown(r.name))}</text></g>`;
     }
     // 화면에서 가장 먼 두 점을 잇는 선. 그은 뷰와 같은 방향이면 그은 선 그대로
     const same = Math.abs(f.x * r.dir[0] + f.y * r.dir[1] + f.z * r.dir[2]) > 1 - 1e-6;
@@ -421,8 +421,8 @@ export class ViewNotes {
     const vert = Math.abs(u.x) < 0.3;
     const e0 = hi.clone().addScaledVector(u, 14);
     out += `<path d="M${pt(lo.clone().addScaledVector(u, -14))}L${pt(e0)}" stroke="${c}" stroke-width="${w}" stroke-dasharray="9 5" fill="none"/>`;
-    out += `<text x="${n1(e0.x + (vert ? 0 : 6))}" y="${n1(e0.y + (vert ? -6 : 4))}" text-anchor="${vert ? 'middle' : 'start'}" fill="${c}" class="nm">${esc(r.name)}</text>`;
-    out += `<path d="M${pt(lo)}L${pt(e0)}" class="hit" ${tag('rline')}><title>${esc(r.name)} — ${t('notes.ref')}</title></path>`;
+    out += `<text x="${n1(e0.x + (vert ? 0 : 6))}" y="${n1(e0.y + (vert ? -6 : 4))}" text-anchor="${vert ? 'middle' : 'start'}" fill="${c}" class="nm">${esc(shown(r.name))}</text>`;
+    out += `<path d="M${pt(lo)}L${pt(e0)}" class="hit" ${tag('rline')}><title>${esc(shown(r.name))} — ${t('notes.ref')}</title></path>`;
     if (on && same) for (const [s, part] of [[quad[0]!, 'ra'], [quad[1]!, 'rb']] as const) out += `<rect x="${n1(s.x - 5)}" y="${n1(s.y - 5)}" width="10" height="10" class="h" fill="#fff" stroke="${BLUE}" stroke-width="1.6" ${tag(part)}><title>${t('notes.refEnd')}</title></rect>`;
     return `${out}</g>`;
   }
@@ -440,7 +440,7 @@ export class ViewNotes {
       return [
         `<g data-testid="level-line-${name}"><path d="M${n1(Math.max(-10, a.x - 30))} ${n1(y)}H${n1(x)}" stroke="${LEVEL}" stroke-width="1" stroke-dasharray="12 4 2 4" fill="none"/>` +
           `<path d="M${n1(x - 12)} ${n1(y - 9)}h10l-5 9z" fill="${LEVEL}"/><path d="M${n1(x - 12)} ${n1(y - 9)}H${n1(x + 78)}" stroke="${LEVEL}" stroke-width="1"/>` +
-          `<text x="${n1(x + 4)}" y="${n1(y - 13)}" fill="${LEVEL}" class="nm">${name}</text>` +
+          `<text x="${n1(x + 4)}" y="${n1(y - 13)}" fill="${LEVEL}" class="nm">${esc(shown(l.name))}</text>` +
           `<g data-id="${l.id}" data-part="level" data-testid="level-z-note-${name}" class="lv"><title>${t('notes.level')}</title><rect x="${n1(x + 1)}" y="${n1(y - 7)}" width="66" height="16" rx="2"/><text x="${n1(x + 4)}" y="${n1(y + 5)}" fill="${LEVEL}">${text}</text></g></g>`,
       ];
     });

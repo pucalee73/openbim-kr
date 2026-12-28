@@ -1,6 +1,6 @@
 // 속성창. 모든 값 변경은 명령으로 (요소 파라미터 = params.set, 이름 = entity.rename).
 // 요소 파라미터 행은 파라미터 레지스트리(그룹·자료형·파생값)를 따라 만든다.
-import { t, tf, tWithIfc, type TermKey } from '../i18n';
+import { t, tf, tWithIfc, type TermKey, shown } from '../i18n';
 import { circleInfo } from '../geometry/sketch2d';
 import { isLayered } from '../model/floor';
 import type { GlobalId } from '../model/globalId';
@@ -13,7 +13,7 @@ import { allParts, partName } from '../model/parts';
 import type { PartRole } from '../model/types';
 import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
-import { h, rich, type Child } from './dom';
+import { h, rich, type Child, nameValue } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
@@ -118,7 +118,7 @@ function partSelect(q: ModelQuery, value: PartRole | null, onChange: (p: PartRol
 
 /** 모델 인플레이스 편집 모드 */
 export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsActions): HTMLElement[] {
-  const out: HTMLElement[] = [h('h3', { text: ip.editingId ? `${t('props.inPlaceEditing')} — ${ip.setup.editing!.name}` : t('props.inPlace') })];
+  const out: HTMLElement[] = [h('h3', { text: ip.editingId ? `${t('props.inPlaceEditing')} — ${shown(ip.setup.editing!.name)}` : t('props.inPlace') })];
   const s = ip.forms.filter((f) => !f.void).length;
   out.push(row(t('props.forms'), ro(tf('props.formsCount', { s, v: ip.forms.length - s })), 'prop-ip-forms'));
   out.push(row(t('props.kernelVolume'), ro(s ? kernelVolumeText(ip) : '—'), 'prop-ip-volume'), ...partVolumeRows(ip.partVolumes, 'prop-ip-volume', q));
@@ -219,7 +219,7 @@ export function numberInput(value: number, onCommit: (v: number) => void, testid
 
 export function textInput(value: string, onCommit: (v: string) => void, testid: string): HTMLInputElement {
   const el = h('input', { class: 'l', value, 'data-testid': testid });
-  el.addEventListener('change', () => onCommit(el.value));
+  el.addEventListener('change', () => onCommit(nameValue(el)));
   el.addEventListener('keydown', (e) => commitOnEnter(e, el));
   return el;
 }
@@ -388,7 +388,7 @@ function viewProps(q: ModelQuery, act: PropsActions): HTMLElement[] {
   out.push(row(t('props.view.name'), textInput(v.name, (s) => act.editView({ name: s }), 'prop-view-name')));
   if (v.viewType === 'plan') {
     const level = q.get(v.levelId, 'level');
-    out.push(row(t('spatial.level'), ro(level ? `${level.name} (${fmtS(level.elevation)})` : '—'), 'prop-view-level'));
+    out.push(row(t('spatial.level'), ro(level ? `${shown(level.name)} (${fmtS(level.elevation)})` : '—'), 'prop-view-level'));
     out.push(sec(t('props.view.range')));
     out.push(row(`${t('props.view.cutHeight')} (mm)`, numberInput(v.cutHeight, (n) => Number.isFinite(n) && act.editView({ cutHeight: n }), 'prop-view-cut')));
     out.push(row(`${t('props.view.viewDepth')} (mm)`, numberInput(v.viewDepth, (n) => Number.isFinite(n) && act.editView({ viewDepth: n }), 'prop-view-depth')));
@@ -463,7 +463,7 @@ function levelList(q: ModelQuery, act: PropsActions): HTMLElement[] {
     const pick = h('button', { class: `lv-pick${active ? ' on' : ''}`, title: t('props.level.activeTitle'), 'data-testid': `level-active-${l.name}`, text: active ? '●' : '○' });
     pick.addEventListener('click', () => act.setActiveLevel(l.id));
     const name = h('input', { class: 'l lv-name', value: l.name, 'data-testid': `level-name-${l.name}`, title: t('props.level.name') });
-    name.addEventListener('change', () => (name.value.trim() ? act.editLevel(l.id, { name: name.value }) : act.toast(t('msg.needName'))));
+    name.addEventListener('change', () => (name.value.trim() ? act.editLevel(l.id, { name: nameValue(name) }) : act.toast(t('msg.needName'))));
     name.addEventListener('keydown', (e) => commitOnEnter(e, name));
     const z = numberInput(l.elevation, (v) => (Number.isFinite(v) ? act.editLevel(l.id, { elevation: v }) : act.toast(t('msg.needNumber'))), `level-z-${l.name}`, { title: t('props.level.elevation') });
     z.classList.add('lv-z');

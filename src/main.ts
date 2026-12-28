@@ -1,7 +1,8 @@
 import './style.css';
-import { t } from './i18n';
+import { lang, t } from './i18n';
 import { App } from './ui/app';
 
+document.documentElement.lang = lang();
 document.title = `${t('app.title')} — ${t('app.tagline')}`;
 const app = new App(document.querySelector<HTMLDivElement>('#app')!);
 // e2e 테스트와 디버깅용

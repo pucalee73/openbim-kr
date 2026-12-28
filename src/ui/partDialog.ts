@@ -1,5 +1,6 @@
 // 요소 구분 창: 사용자가 만든 구분을 더하고, 이름을 고치고, 지운다. 바꿀 때마다 명령 1회 (실행 취소도 하나씩).
 import type { CommandResult } from '../commands/types';
+import { failText } from './failText';
 import { t, tf } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import { customParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse } from '../model/parts';
@@ -25,7 +26,7 @@ export function openPartDialog(root: HTMLElement, host: PartDialogHost): void {
   const error = h('div', { class: 'pt-error', 'data-testid': 'pt-error' });
   const run = (command: string, args: object): boolean => {
     const r = host.run(command, args);
-    error.textContent = r.ok ? '' : r.message;
+    error.textContent = r.ok ? '' : failText(r);
     return r.ok;
   };
   const create = () => {
