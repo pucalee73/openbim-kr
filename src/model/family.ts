@@ -10,6 +10,7 @@ import type { ModelQuery } from './query';
 import { AIR, isHollow, FLOOR_CATEGORIES, PART_ROLES, WALL_CATEGORIES } from './types';
 import { checkPath3d } from './forms';
 import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRepeat, FamilyRing, FloorCategory, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Point3, Profile, WallLayer, WallLine } from './types';
+import { FOLDING_DOOR } from './foldingDoor';
 import { STAIR_PRESETS } from './stairPresets';
 import { STAIR_RAILING, type PresetNested } from './stairRailing';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
@@ -941,6 +942,7 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     ],
     types: [size(900, 2100), size(800, 2100), size(1000, 2100)],
   },
+  FOLDING_DOOR,
   {
     // 원점 = 바닥 가운데, 앞 = −y. 세로판 사이마다 선반·뒤판·걸레받이가 따로 들어간다 (겹치지 않게)
     name: '책장', category: 'furniture',

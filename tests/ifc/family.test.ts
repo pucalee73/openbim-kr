@@ -62,16 +62,21 @@ it('문·창: 곧은 벽, 곡면 벽, 익스플로드한 벽, 뒤집은 문', ()
   nested.forEach((typeId, i) => run('opening.place', { hostId: nest, typeId, at: [33500 - i * 4500, 0], sill: 0 }));
   run('elements.explode', { ids: [run('opening.place', { hostId: nest, typeId: nested[0], at: [24000, 0], sill: 0, handFlipped: true }).elementId] });
 
+  // 접어 둔 접이문과 가로 살 덧문
+  const [fold] = run('wall.create', { levelId, typeId: types[0], height: 3000, lines: [{ a: [52000, 0], b: [37000, 0] }] }).elementIds;
+  run('opening.place', { hostId: fold, typeId: type('접이문', 1), at: [47000, 0], values: { open: 75 } });
+  run('opening.place', { hostId: fold, typeId: type('접이문', 0), at: [41000, 0], values: { open: 30 }, handFlipped: true });
+
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(store.doc, registry), {
     projectName: '문·창 샘플', fileName: 'family.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(store.doc), joins: joinsFromModel(store.doc, registry),
   });
   const n = (s: string) => ifc.split(`=${s}(`).length - 1;
-  expect([n('IFCWINDOW'), n('IFCDOOR'), n('IFCOPENINGELEMENT'), n('IFCRELVOIDSELEMENT'), n('IFCRELFILLSELEMENT')]).toEqual([8, 4, 13, 13, 10]);
+  expect([n('IFCWINDOW'), n('IFCDOOR'), n('IFCOPENINGELEMENT'), n('IFCRELVOIDSELEMENT'), n('IFCRELFILLSELEMENT')]).toEqual([8, 6, 15, 15, 12]);
   expect(ifc).toContain("'NetSideArea'");
   expect(ifc.split("'Qto_OpeningElementBaseQuantities'").length - 1).toBe(4);
-  // 유리 열두 장(고정창 넷, 두 칸 창 둘, 나눈 창 하나, 문을 안에 든 창 셋)만 투명
+  // 유리 열여섯 장(고정창 넷, 두 칸 창 둘, 나눈 창 하나, 문을 안에 든 창 셋, 접이문의 문짝 넷)만 투명
   const glass = /(#\d+)=IFCSURFACESTYLESHADING\(#\d+,0\.7\);\s+(#\d+)=IFCSURFACESTYLE/.exec(ifc)![2];
-  expect(ifc.split(`,(${glass}),$)`).length - 1).toBe(12);
+  expect(ifc.split(`,(${glass}),$)`).length - 1).toBe(16);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
   mkdirSync(out, { recursive: true });
   writeFileSync(resolve(out, 'family.ifc'), ifc);
