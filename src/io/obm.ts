@@ -69,7 +69,7 @@ function withPresetTypes(doc: RawDoc, ifcClass: 'IfcSlabType' | 'IfcCoveringType
 }
 
 /** 기본 패밀리와 그 재료를 더한다 (같은 이름의 재료가 있으면 그것을 쓴다) */
-function withPresetFamilies(doc: Record<string, unknown>, only?: readonly FamilyCategory[]): Record<string, unknown> {
+function withPresetFamilies(doc: Record<string, unknown>, only?: readonly FamilyCategory[], names?: readonly string[]): Record<string, unknown> {
   const entities = doc.entities as Record<string, Entity>;
   const mine = new Map(Object.values(entities).flatMap((e) => (e?.kind === 'material' ? [[e.name, e.id] as const] : [])));
   const added: Entity[] = [];
@@ -84,7 +84,7 @@ function withPresetFamilies(doc: Record<string, unknown>, only?: readonly Family
   // 같은 이름을 이미 쓰고 있으면 그 패밀리는 더하지 않는다
   const taken = new Set(Object.values(entities).flatMap((e) => (e?.kind === 'family' ? [e.name] : [])));
   const fresh = presetFamilies(materialOf, newGlobalId, only);
-  const skip = new Set(fresh.flatMap((e) => (e.kind === 'family' && taken.has(e.name) ? [e.id] : [])));
+  const skip = new Set(fresh.flatMap((e) => (e.kind === 'family' && (taken.has(e.name) || (names && !names.includes(e.name))) ? [e.id] : [])));
   added.push(...fresh.filter((e) => !skip.has(e.id) && !(e.kind === 'type' && e.family && skip.has(e.family))));
   return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
 }
@@ -121,6 +121,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   23: (doc) => doc,
   // 25: 되풀이하는 점과 기본 계단이 생김 → 계단 패밀리가 없으면 더한다
   24: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family' && e.category === 'stair') ? doc : withPresetFamilies(doc, ['stair'])),
+  // 26: 계단에 끼우는 난간이 생김 → 계단 난간을 더한다. 이미 있는 계단은 고치지 않는다 (사용자가 고쳤을 수 있다)
+  25: (doc) => withPresetFamilies(doc, ['railing'], ['계단 난간']),
   // 23: 건식벽이 서는 면이 생김 → 몰탈이나 기포가 든 바닥 유형은 그 가운데 가장 아래 레이어부터 건식벽 뒤에 까는 것으로
   22: (doc) => {
     const entities = doc.entities as Record<string, Entity>;

@@ -11,6 +11,7 @@ import { AIR, isHollow, FLOOR_CATEGORIES, PART_ROLES, WALL_CATEGORIES } from './
 import { checkPath3d } from './forms';
 import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRepeat, FamilyRing, FloorCategory, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Point3, Profile, WallLayer, WallLine } from './types';
 import { STAIR_PRESETS } from './stairPresets';
+import { STAIR_RAILING, type PresetNested } from './stairRailing';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
@@ -697,6 +698,9 @@ interface FamilyPreset {
   readonly forms: readonly Omit<FamilyForm, 'id'>[];
   readonly symbol?: readonly FamilyLine[];
   readonly voids?: readonly FamilyVoid[];
+  readonly shared?: true;
+  /** 안에 넣는 기본 패밀리 */
+  readonly nested?: readonly PresetNested[];
   readonly types: readonly { readonly name: string; readonly values: FamilyValues }[];
 }
 const len = (key: string, name: string, value: number, more: Partial<FamilyParam> = {}): FamilyParam => ({ key, name, dataType: 'length', scope: 'type', value, ...more });
@@ -973,6 +977,7 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     ],
     types: [{ name: '기본 1200', values: { H: 1200 } }, { name: '내부 계단 900', values: { H: 900 } }],
   },
+  STAIR_RAILING,
   ...STAIR_PRESETS,
   {
     name: '개구부', category: 'opening', params: [len('W', '폭', 900), len('H', '높이', 2100)], forms: [],
@@ -982,15 +987,25 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
 
 /** 처음 들어 있는 패밀리와 그 유형들 */
 export function presetFamilies(materialOf: (name: string) => GlobalId, newId: () => GlobalId, only?: readonly FamilyCategory[]): (Family | ElementType)[] {
-  return FAMILY_PRESETS.filter((p) => !only || only.includes(p.category)).flatMap((base) => {
+  const made = new Map<string, Family>();
+  const familyOf = (base: FamilyPreset): Family => {
     const p = base.category !== 'window' && base.category !== 'door' ? base : withVoids(base, (name) => name as GlobalId);
+    const nested = p.nested?.map(({ preset, ...n }): FamilyNested => {
+      const source = made.get(preset) ?? familyOf(FAMILY_PRESETS.find((x) => x.name === preset)!);
+      return { ...n, id: newId(), family: nestCopy(source, {}), typeName: FAMILY_PRESETS.find((x) => x.name === preset)!.types[0]!.name };
+    });
     const family: Family = {
-      kind: 'family', id: newId(), name: p.name, category: p.category,
+      kind: 'family', id: newId(), name: p.name, category: p.category, ...(p.shared ? { shared: p.shared } : {}), ...(nested ? { nested } : {}),
       params: p.params.map((x) => (x.dataType === 'material' ? { ...x, value: materialOf(String(x.value)) } : x)),
       forms: p.forms.map((f): FamilyForm => ({ ...f, id: newId() })),
       ...(p.voids ? { voids: p.voids } : {}),
       ...(p.symbol ? { symbol: p.symbol } : {}),
     };
+    made.set(p.name, family);
+    return family;
+  };
+  return FAMILY_PRESETS.filter((p) => !only || only.includes(p.category)).flatMap((p) => {
+    const family = familyOf(p);
     return [family, ...p.types.map((x): ElementType => ({ kind: 'type', ifcClass: `${CLASS_OF[p.category]}Type`, id: newId(), name: x.name, family: family.id, values: x.values, params: {} }))];
   });
 }

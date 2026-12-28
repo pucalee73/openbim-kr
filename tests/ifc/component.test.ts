@@ -33,7 +33,7 @@ it('책장, 기운 난간, 난간을 품은 것, 분류마다 하나', async () 
   run('component.place', { typeId: type('책장'), levelId, at: [0, 0] });
   run('component.place', { typeId: type('난간'), levelId, at: [3000, 0], angle: 30, values: { up: 1500, ext: 300 } });
   // 기본 계단: 참, 돌음단, 사이의 단
-  for (const [n, x, values] of [['곧은 계단', 0, {}], ['ㄱ자 계단', 4000, {}], ['ㄱ자 계단', 8000, { turn: 3 }], ['ㄷ자 계단', 12000, { turn: 2, gap: 600, mid: 2 }]] as const) run('component.place', { typeId: type(n), levelId, at: [x, 9000], values });
+  for (const [n, x, values] of [['곧은 계단', 0, {}], ['ㄱ자 계단', 4000, {}], ['ㄱ자 계단', 8000, { turn: 3, railR: true }], ['ㄷ자 계단', 12000, { turn: 2, gap: 600, mid: 2 }]] as const) run('component.place', { typeId: type(n), levelId, at: [x, 9000], values });
   FLOOR_CATEGORIES.forEach((c, i) => {
     const [f, ty] = seedFamily(c, `시험 ${c}`, q.materials()[0]!.id, newGlobalId);
     const { id: _i, kind: _k, ...family } = f;
@@ -46,8 +46,8 @@ it('책장, 기운 난간, 난간을 품은 것, 분류마다 하나', async () 
   const solids = new Map(await Promise.all(store.query().all('element').map(async (el) => [el.id, await solidsOf(kernel, el, registry, store.query())] as const)));
   const ifc = exportExtrusionsIfc(extrusionInputsFromModel(store.doc, registry, solids), { projectName: '구성요소 샘플', fileName: 'component.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(store.doc) });
   const n = (s: string) => ifc.split(`=${s}(`).length - 1;
-  expect([n('IFCFURNITURE'), n('IFCSANITARYTERMINAL'), n('IFCSTAIR'), n('IFCRAILING'), n('IFCBUILDINGELEMENTPROXY')]).toEqual([2, 1, 5, 4, 1]);
-  expect(ifc.split("'Qto_RailingBaseQuantities'").length - 1).toBe(4);
+  expect([n('IFCFURNITURE'), n('IFCSANITARYTERMINAL'), n('IFCSTAIR'), n('IFCRAILING'), n('IFCBUILDINGELEMENTPROXY')]).toEqual([2, 1, 5, 18, 1]);
+  expect(ifc.split("'Qto_RailingBaseQuantities'").length - 1).toBe(18);
   const out = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
   mkdirSync(out, { recursive: true });
   writeFileSync(resolve(out, 'component.ifc'), ifc);

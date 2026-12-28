@@ -32,6 +32,10 @@ test('여러 계단을 놓고 값을 고친다', async ({ page }) => {
   await page.screenshot({ path: 'test-results/stairs-plan.png' });
   // 속성창에서 단수를 고친다
   await app(page, (o, id) => o.app.select(id), ids[0]);
+  // 난간은 왼쪽만 켜져 있고, 속성창에서 오른쪽도 켠다
+  await expect(page.getByTestId('prop-fv-railL')).toBeChecked();
+  await page.getByTestId('prop-fv-railR').check();
+  expect(await app(page, (o, id) => o.store.query().get(id, 'element').recipe.values.railR, ids[0])).toBe(true);
   await expect(page.getByTestId('prop-fv-n')).toContainText('17');
   await field(page, 'prop-fv-steps', '20');
   await expect(page.getByTestId('prop-fv-R')).toContainText('150');
