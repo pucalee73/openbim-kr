@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 27;
+export const MODEL_VERSION = 28;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -80,6 +80,13 @@ export interface ProfileArc {
   readonly mid: Point2;
 }
 
+/** 스플라인 변: outer[edge]에서 points를 차례로 지나 다음 꼭짓점까지. closed면 outer는 점 하나이고, 시작점에서도 매끄럽게 이어지는 닫힌 곡선 */
+export interface ProfileSpline {
+  readonly edge: number;
+  readonly points: readonly Point2[];
+  readonly closed?: true;
+}
+
 /**
  * 닫힌 선 하나(바깥 경계 또는 구멍). 마지막 점은 첫 점과 같게 반복하지 않는다.
  * arcs에 없는 변은 직선(호가 없으면 arcs를 두지 않음). 저장할 때는 늘 반시계.
@@ -87,6 +94,8 @@ export interface ProfileArc {
 export interface ProfileRing {
   readonly outer: readonly Point2[];
   readonly arcs?: readonly ProfileArc[];
+  /** 모델 인플레이스의 단면에만 (결정사항 2026-12-28 (11)) */
+  readonly splines?: readonly ProfileSpline[];
 }
 
 /**

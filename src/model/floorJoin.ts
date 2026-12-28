@@ -579,7 +579,7 @@ const curveOf = (e: Loop): Curve => {
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
   return { p: [a[0], a[1]], d: [(b[0] - a[0]) / L, (b[1] - a[1]) / L] };
 };
-const offLine = (l: { p: Point2; d: Point2 }, x: readonly number[]) => (x[1]! - l.p[1]) * l.d[0] - (x[0]! - l.p[0]) * l.d[1];
+const offLine = (l: { p: Point2; d: Point2 }, x: Point2 | LoopVertex) => (x[1]! - l.p[1]) * l.d[0] - (x[0]! - l.p[0]) * l.d[1];
 
 /** 벽을 옮겼을 때: 벽의 면(전체와 구조의 안팎)에 놓인 바닥과 천장의 경계가 따라간다. 바뀐 바닥 → 새 레시피 (높이 점도 함께) */
 export function movedFloors(before: ModelQuery, after: ModelQuery, registry: ParameterRegistry, skip: ReadonlySet<GlobalId>): Map<GlobalId, FloorRecipe | CeilingRecipe> {
@@ -633,7 +633,7 @@ function movedRing(loop: Loop, faces: readonly Face[]): { loop: Loop; /** 경계
     const f = faces.find(({ from, ends }) => {
       if ('c' in cur) return 'c' in from && Math.abs(cur.r - from.r) < 0.5 && Math.hypot(cur.c[0] - from.c[0], cur.c[1] - from.c[1]) < 0.5;
       if ('c' in from || Math.abs(offLine(from, v)) > 0.5 || Math.abs(offLine(from, w)) > 0.5) return false;
-      const t = (x: readonly number[]) => (x[0]! - from.p[0]) * from.d[0] + (x[1]! - from.p[1]) * from.d[1];
+      const t = (x: Point2 | LoopVertex) => (x[0]! - from.p[0]) * from.d[0] + (x[1]! - from.p[1]) * from.d[1];
       return Math.min(Math.max(t(v), t(w)), Math.max(t(ends[0]), t(ends[1]))) - Math.max(Math.min(t(v), t(w)), Math.min(t(ends[0]), t(ends[1]))) > 1;
     });
     const m = f?.move ?? ([0, 0] as const);
@@ -674,7 +674,7 @@ function movedRing(loop: Loop, faces: readonly Face[]): { loop: Loop; /** 경계
   };
 }
 
-const segmentDistance = (p: Point2, a: readonly number[], b: readonly number[]) => {
+const segmentDistance = (p: Point2, a: Point2 | LoopVertex, b: Point2 | LoopVertex) => {
   const [dx, dy] = [b[0]! - a[0]!, b[1]! - a[1]!];
   const t = Math.min(1, Math.max(0, ((p[0] - a[0]!) * dx + (p[1] - a[1]!) * dy) / (dx * dx + dy * dy || 1)));
   return Math.hypot(p[0] - a[0]! - dx * t, p[1] - a[1]! - dy * t);

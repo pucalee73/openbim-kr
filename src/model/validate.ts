@@ -367,7 +367,7 @@ function checkRecipe(el: Element, err: (code: string, message: string, id?: stri
 
 function checkOneProfile(profile: Profile, id: string, err: (code: string, message: string, id?: string) => void, prefix: string) {
   const pts = profile?.outer;
-  if (!Array.isArray(pts) || pts.length < 2) {
+  if (!Array.isArray(pts) || pts.length < (profile.splines ? 1 : 2)) {
     err('profile.points', `${prefix}프로파일 점이 3개 미만`, id);
     return;
   }

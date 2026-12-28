@@ -1,6 +1,6 @@
 // 작업면(평면) 좌표 ↔ 3D 좌표. 회전·스윕처럼 레벨 면이 아닌 면에 그리는 형상이 쓴다 (결정사항 2026-12-22).
 // 3D 좌표는 "요소 기준면 좌표": x·y는 모델 그대로, z는 요소 기준면(레벨 + 기준 간격띄우기)에서 잰 높이.
-import { bulgeOf, profileToLoop, type Loop } from '../model/profile';
+import { bulgeOf, profileToLoop, xy, type Loop } from '../model/profile';
 import type { Point2, RefPlane, SweepPath, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 
@@ -61,7 +61,7 @@ function profileFrame(o: Vec3, T: Vec3, N: Vec3): Frame {
 export function sweepProfileFrame(plane: WorkPlane, path: SweepPath): Frame {
   const f = planeFrame(plane);
   const l = pathLoop(path);
-  return profileFrame(toWorld(f, l[0]!), dirToWorld(f, startDir(l[0]!, l[1]!, bulgeOf(l[0]!))), f.w);
+  return profileFrame(toWorld(f, xy(l[0]!)), dirToWorld(f, startDir(xy(l[0]!), xy(l[1]!), bulgeOf(l[0]!))), f.w);
 }
 
 /**

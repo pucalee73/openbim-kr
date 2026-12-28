@@ -125,6 +125,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   25: (doc) => withPresetFamilies(doc, ['railing'], ['계단 난간']),
   // 27: 접이문이 생김
   26: (doc) => withPresetFamilies(doc, ['door'], ['접이문']),
+  // 28: 인플레이스 단면의 스플라인이 생김 (선택이라 고칠 것이 없다)
+  27: (doc) => doc,
   // 23: 건식벽이 서는 면이 생김 → 몰탈이나 기포가 든 바닥 유형은 그 가운데 가장 아래 레이어부터 건식벽 뒤에 까는 것으로
   22: (doc) => {
     const entities = doc.entities as Record<string, Entity>;

@@ -1,7 +1,7 @@
 // STEP 01 프로토타입의 IFC4 내보내기를 옮긴 것.
 // 작업 7(IFC 내보내기 이식)에서 새 데이터 모델 기반으로 교체된다. 지금은 CI의 IFC 검증 파이프라인을 세우는 용도.
 import { derivedGlobalId, newGlobalId, type GlobalId } from '../model/globalId';
-import { profileArea, reverseRing } from '../model/profile';
+import { plainProfile, profileArea, reverseRing } from '../model/profile';
 import { isBuiltinPart } from '../model/parts';
 import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, WallLine } from '../model/types';
 import { isHollow, type FamilyCategory } from '../model/types';
@@ -655,7 +655,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
  * 프로파일 외곽선. 직선뿐이면 IfcPolyline, 호가 있으면 IfcIndexedPolyCurve
  * (직선 = IfcLineIndex(시작, 끝), 호 = IfcArcIndex(시작, 중간, 끝) — 저장한 세 점을 그대로 쓴다).
  */
-function profileCurve(E: (body: string) => string, ring: ProfileRing): string {
+function profileCurve(E: (body: string) => string, given: ProfileRing): string {
+  // 스플라인은 접하는 호의 연속으로. 이음점은 사용자가 찍은 점이 아니라 계산한 점이라 반올림하지 않는다
+  const ring = plainProfile(given);
+  const exact = !!given.splines;
   const pts = ring.outer;
   const arcs = new Map((ring.arcs ?? []).map((a) => [a.edge, a.mid] as const));
   if (arcs.size === 0) {
@@ -663,9 +666,9 @@ function profileCurve(E: (body: string) => string, ring: ProfileRing): string {
     return E(`IFCPOLYLINE((${[...ids, ids[0]].join(',')}))`);
   }
   const coords: string[] = [];
-  // 꼭짓점은 입력 정밀도(0.01 mm), 호 중간점은 작도점이라 유효숫자 12자리
-  const add = (p: Point2) => coords.push(`(${stepLength(p[0])},${stepLength(p[1])})`);
   const addMid = (p: Point2) => coords.push(`(${stepReal(p[0])},${stepReal(p[1])})`);
+  // 꼭짓점은 입력 정밀도(0.01 mm), 호 중간점은 작도점이라 유효숫자 12자리
+  const add = (p: Point2) => (exact ? addMid(p) : coords.push(`(${stepLength(p[0])},${stepLength(p[1])})`));
   const segments: string[] = [];
   let current = add(pts[0]!);
   for (let i = 0; i < pts.length; i++) {

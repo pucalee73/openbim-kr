@@ -1,6 +1,6 @@
 // OCCT(occt-wasm)로 SolidJob → SolidResult. Worker와 Node 테스트가 함께 쓴다(브라우저 API를 쓰지 않음).
 import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
-import { arcMid, bulgeOf, profileToLoop, reverseRing, tessellateLoop, type LoopVertex } from '../../model/profile';
+import { arcMid, bulgeOf, plainProfile, profileToLoop, reverseRing, tessellateLoop, xy, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
 import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
 import { classifyCurve } from '../modelEdges';
@@ -51,7 +51,7 @@ function revolve(k: OcctKernel, s: RevolveSolid): ShapeHandle {
 function sweep(k: OcctKernel, s: SweepSolid): ShapeHandle {
   const pf = planeFrame(s.plane);
   const l = pathLoop(s.path);
-  const at = (p: readonly number[]) => vec(toWorld(pf, p));
+  const at = (p: LoopVertex) => vec(toWorld(pf, [p[0], p[1]]));
   const edge = (a: LoopVertex, b: LoopVertex, bu: number) => (bu ? k.makeArcEdge(at(a), at(arcMid(a, b, bu)), at(b)) : k.makeLineEdge(at(a), at(b)));
   let section = sweepProfileFrame(s.plane, s.path);
   const spine: ShapeHandle[] = [];
@@ -63,7 +63,7 @@ function sweep(k: OcctKernel, s: SweepSolid): ShapeHandle {
     const bu = bulgeOf(a);
     const half = Math.tan(Math.atan(bu) / 2);
     const m = bu ? arcMid(a, b, bu) : ([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] as const);
-    section = carryFrame(section, pf.w, toWorld(pf, m), dirToWorld(pf, startDir(m, b, half)));
+    section = carryFrame(section, pf.w, toWorld(pf, m), dirToWorld(pf, startDir(m, xy(b), half)));
     spine.push(edge([m[0], m[1]], b, half));
     for (let i = 1; i < n; i++) spine.push(edge(l[i]!, l[(i + 1) % n]!, bulgeOf(l[i]!)));
     spine.push(edge(a, [m[0], m[1]], half));
@@ -124,7 +124,8 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
   return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
 }
 
-export function buildSolid(k: OcctKernel, job: SolidJob): SolidResult {
+export function buildSolid(k: OcctKernel, input: SolidJob): SolidResult {
+  const job: SolidJob = { forms: input.forms.map((f) => ({ ...f, profile: plainProfile(f.profile) })) };
   try {
     const prisms = job.forms.map((f) => ({ void: f.void, shape: formShape(k, f) }));
     // 자기 교차한 스윕은 불리언 뒤엔 드러나지 않을 수 있어 형상마다 먼저 본다

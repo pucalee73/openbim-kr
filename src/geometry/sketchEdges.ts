@@ -2,7 +2,7 @@
 // 스케치는 닫힌 루프와 열린 선으로 저장하지만, 편집은 "끝점이 맞닿은 선분들"로 다룬다:
 // 끝점이 같은 선분은 이어진 것(조인)으로 보고, 한 선분을 옮기면 그 끝점에 닿은 다른 선분 끝도 따라간다.
 // 바꾼 뒤에는 joinOpens로 다시 이어 루프·열린 선을 만든다.
-import { arcInfo, bulgeOf, transformPoint, withBulge, xy, type Loop, type LoopVertex, type PlaneTransform } from '../model/profile';
+import { arcInfo, bulgeOf, edgeBack, edgeFrom, expandLoop, isLineEdge, splineOf, tessellateChain, transformLoop, transformPoint, withBulge, withSpline, xy, type Loop, type LoopVertex, type PlaneTransform } from '../model/profile';
 import type { Point2 } from '../model/types';
 import { roundInput } from '../model/units';
 import { joinOpens, samePoint } from './sketch2d';
@@ -104,9 +104,10 @@ export function deleteEdges(c: Curves, edges: readonly EdgeRef[]): Curves {
 
 /**
  * 점 옮기기: f가 새 위치를 돌려주는 꼭짓점을 모든 곡선에서 옮긴다(같은 자리의 꼭짓점 = 이어진 끝은 함께).
- * flip이면 두 끝이 모두 옮겨진 호 변의 벌지 부호를 뒤집는다(대칭). 변 길이가 0이 되면 null.
+ * flip이면 두 끝이 모두 옮겨진 호 변의 벌지 부호를 뒤집는다(대칭). inner = 두 끝이 모두 옮겨진 스플라인의 가운데 점들이 갈 자리
+ * (없으면 가운데 점은 그대로 두고 끝만 옮긴다). 변 길이가 0이 되면 null.
  */
-export function mapPoints(c: Curves, f: (p: Point2) => Point2 | null, flip = false): Curves | null {
+export function mapPoints(c: Curves, f: (p: Point2) => Point2 | null, flip = false, inner?: (p: Point2) => Point2): Curves | null {
   let bad = false;
   const map = (pts: Loop, closed: boolean): LoopVertex[] => {
     const n = pts.length;
@@ -115,9 +116,15 @@ export function mapPoints(c: Curves, f: (p: Point2) => Point2 | null, flip = fal
       const to = moved[k];
       const next = closed || k < n - 1 ? moved[(k + 1) % n] : null;
       const b = bulgeOf(v);
+      const s = splineOf(v);
+      if (s) return withSpline(to ?? xy(v), inner && to && next ? { ...s, points: s.points.map(inner) } : s);
       return withBulge(to ?? xy(v), flip && to && next && b ? -b : b);
     });
-    for (let k = 0; k < edgeCount(out, closed); k++) if (samePoint(out[k]!, out[(k + 1) % n]!)) bad = true;
+    for (let k = 0; k < edgeCount(out, closed); k++) {
+      const s = splineOf(out[k]!);
+      const [a, b] = [out[k]!, out[(k + 1) % n]!];
+      if (s ? samePoint(a, s.points[0]!) || samePoint(b, s.points.at(-1)!) : samePoint(a, b)) bad = true;
+    }
     return out;
   };
   const loops = c.loops.map((l) => map(l, true));
@@ -160,7 +167,7 @@ function lineX(p: Point2, d: Point2, q: Point2, e: Point2): Point2 | null {
 /** 끝 P가 P2로 옮겨 갈 때 이웃 변들이 따라갈 위치: 이웃이 직선 하나면 그 직선을 늘이거나 줄인 교점, 아니면 같은 만큼 평행 이동 */
 function followPoint(c: Curves, e: EdgeRef, P: Point2, P2: Point2, dir: Point2): Point2 | null {
   const nbs = incidentEdges(c, P, e);
-  if (nbs.length !== 1 || bulgeOf(nbs[0]!.seg[0]!)) return P2;
+  if (nbs.length !== 1 || !isLineEdge(nbs[0]!.seg[0]!)) return P2;
   const nb = nbs[0]!;
   const Q = xy(nb.end === 'a' ? nb.seg[1]! : nb.seg[0]!); // 이웃의 다른 끝
   const X = lineX(P2, dir, Q, sub(P, Q));
@@ -193,7 +200,7 @@ export function translateFrom(c: Curves, starts: readonly Point2[], delta: Point
       seen.push(nb.e);
       const far = xy(nb.end === 'a' ? nb.seg[1]! : nb.seg[0]!);
       if (moved.some((q) => samePoint(q, far))) continue;
-      if (!bulgeOf(nb.seg[0]!)) {
+      if (isLineEdge(nb.seg[0]!)) {
         const v = sub(far, P);
         if (Math.abs(cross(v, delta)) < 1e-5 * len(v) * len(delta)) {
           if (dot(sub(v, delta), v) <= 0.01 * len(v)) return null;
@@ -205,7 +212,7 @@ export function translateFrom(c: Curves, starts: readonly Point2[], delta: Point
       moved.push(far);
     }
   }
-  return mapPoints(c, (p) => (moved.some((q) => samePoint(q, p)) ? rp([p[0] + delta[0], p[1] + delta[1]]) : null));
+  return mapPoints(c, (p) => (moved.some((q) => samePoint(q, p)) ? rp([p[0] + delta[0], p[1] + delta[1]]) : null), false, (p) => rp([p[0] + delta[0], p[1] + delta[1]]));
 }
 
 /**
@@ -215,7 +222,7 @@ export function translateFrom(c: Curves, starts: readonly Point2[], delta: Point
  */
 export function pushEdgeBy(c: Curves, e: EdgeRef, d: number): Curves | null {
   const seg = edgeSeg(c, e);
-  if (!seg) return null;
+  if (!seg || splineOf(seg[0]!)) return null;
   const a = xy(seg[0]!);
   const b = xy(seg[1]!);
   const bu = bulgeOf(seg[0]!);
@@ -261,7 +268,7 @@ export function transformEdges(c: Curves, edges: readonly EdgeRef[], T: PlaneTra
     const s = edgeSeg(c, e);
     if (s) pts.push(xy(s[0]!), xy(s[1]!));
   }
-  return mapPoints(c, (p) => (pts.some((q) => samePoint(q, p)) ? rp(transformPoint(p, T)) : null), T.kind === 'mirror');
+  return mapPoints(c, (p) => (pts.some((q) => samePoint(q, p)) ? rp(transformPoint(p, T)) : null), T.kind === 'mirror', (p) => rp(transformPoint(p, T)));
 }
 
 /** 고른 변들의 복사본을 T로 옮겨 더하기 (이어지는 것끼리는 이어짐) */
@@ -270,8 +277,9 @@ export function copyEdges(c: Curves, edges: readonly EdgeRef[], Ts: readonly Pla
   const extra: Loop[] = [];
   for (const T of Ts) {
     for (const s of segs) {
-      const flip = T.kind === 'mirror' ? -1 : 1;
-      extra.push([withBulge(rp(transformPoint(s[0]!, T)), bulgeOf(s[0]!) * flip), rp(transformPoint(s[1]!, T))]);
+      const [a, b] = transformLoop([s[0]!, xy(s[1]!)], T) as [LoopVertex, LoopVertex];
+      const own = splineOf(a);
+      extra.push([own ? withSpline(rp(xy(a)), { ...own, points: own.points.map(rp) }) : edgeFrom(rp(xy(a)), a), rp(xy(b))]);
     }
   }
   return rejoin(c.loops, [...c.opens, ...extra]);
@@ -291,6 +299,10 @@ function along(seg: Loop, p: Point2): { k: number; length: number } {
     if (d > sweep) d = d - sweep < TAU - d ? sweep : 0; // 호 밖이면 가까운 끝
     return { k: d / sweep, length: c.radius * sweep };
   }
+  if (splineOf(a)) {
+    const pts = tessellateChain(seg);
+    return { k: 0, length: pts.reduce((n, q, i) => (i ? n + len(sub(q, pts[i - 1]!)) : 0), 0) };
+  }
   const d = sub(b, a);
   const L = len(d);
   return { k: dot(sub(p, a), d) / (L * L), length: L };
@@ -299,7 +311,7 @@ function along(seg: Loop, p: Point2): { k: number; length: number } {
 /** 변 e를 그 위의 점 p에서 둘로 나눈다. 곡선은 이어진 채로 꼭짓점만 하나 는다(e → e, e+1). 끝점이면 null */
 export function splitEdge(c: Curves, e: EdgeRef, p: Point2): Curves | null {
   const seg = edgeSeg(c, e);
-  if (!seg) return null;
+  if (!seg || splineOf(seg[0]!)) return null;
   const { k, length } = along(seg, p);
   if (k * length < 0.01 || (1 - k) * length < 0.01) return null;
   const q = rp(p);
@@ -354,7 +366,7 @@ export function cornerTrim(
 ): { ok: true; curves: Curves; X: Point2; keepA: Point2; keepB: Point2 } | { ok: false; reason: CornerError } {
   const sa = edgeSeg(c, A);
   const sb = edgeSeg(c, B);
-  if (!sa || !sb || bulgeOf(sa[0]!) || bulgeOf(sb[0]!)) return { ok: false, reason: 'notLines' };
+  if (!sa || !sb || !isLineEdge(sa[0]!) || !isLineEdge(sb[0]!)) return { ok: false, reason: 'notLines' };
   const [a0, a1] = [xy(sa[0]!), xy(sa[1]!)];
   const [b0, b1] = [xy(sb[0]!), xy(sb[1]!)];
   const Xr = lineX(a0, sub(a1, a0), b0, sub(b1, b0));
@@ -438,13 +450,12 @@ export function arcTangentCandidates(c: Curves, chain: Loop, S: Point2, E: Point
 }
 
 function reverseSeg(seg: Loop): LoopVertex[] {
-  return [withBulge(xy(seg[1]!), -bulgeOf(seg[0]!)), xy(seg[0]!)];
+  return [edgeBack(seg[1]!, seg[0]!), xy(seg[0]!)];
 }
 
 /** 변 [a, b]의 b에서의 진행 방향 (단위 벡터) */
 function segEndDir(seg: Loop): Point2 | null {
-  const a = seg[0]!;
-  const b = seg[1]!;
+  const [a, b] = expandLoop(seg, false).slice(-2) as [LoopVertex, LoopVertex];
   const d = sub(b, a);
   const L = len(d);
   if (L < 1e-9) return null;

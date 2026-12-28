@@ -25,6 +25,7 @@ import {
   type ParamValues,
   type Point2,
   type ProfileArc,
+  type ProfileSpline,
   type Project,
   type Relation,
   type RelationType,
@@ -305,6 +306,7 @@ interface FormInputBase {
   finish?: GlobalId;
   profile: readonly Point2[];
   arcs?: readonly ProfileArc[];
+  splines?: readonly ProfileSpline[];
   holes?: readonly HoleInput[];
 }
 export interface ExtrusionFormInput extends FormInputBase {
@@ -369,7 +371,7 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
-    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes) };
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes, f.splines) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);
       const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];

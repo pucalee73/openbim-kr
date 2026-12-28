@@ -192,7 +192,7 @@ describe('안에 든 것 돌리기', () => {
       const turn = (v: readonly number[], a: number) => [v[0]! * Math.cos(a) - v[1]! * Math.sin(a), v[0]! * Math.sin(a) + v[1]! * Math.cos(a)];
       const a0 = (25 * Math.PI) / 180;
       const placed = input.shared!.flatMap((s) => s.forms.flatMap((g: any) => profileToLoop(g.profile).map((p) => {
-        const l = turn(p, (s.angle * Math.PI) / 180);
+        const l = turn([p[0], p[1]], (s.angle * Math.PI) / 180);
         const w = turn([l[0]! + s.at[0], l[1]! + s.at[1]], a0);
         return [w[0]! + 1000, w[1]! + 2000, g.z0 + s.at[2]].map((v) => (Math.round(v * 10) / 10 || 0).toFixed(1)).join(',');
       })));

@@ -2,7 +2,7 @@
 import { CommandError, type CommandCall } from '../../commands/types';
 import type { GlobalId } from '../../model/globalId';
 import { polygonInside, polygonsTouch } from '../../model/geometry2d';
-import { canCloseLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, tessellateLoop, type Loop, type LoopVertex } from '../../model/profile';
+import { canCloseLoop, expandLoop, isSimpleLoop, loopArea, loopToProfile, reverseLoop, splineOf, tessellateLoop, withSpline, xy, type Loop, type LoopVertex } from '../../model/profile';
 import type { PartRole, Point2 } from '../../model/types';
 import { joinOpens, samePoint } from '../../geometry/sketch2d';
 
@@ -21,6 +21,8 @@ export interface SketchState {
   readonly center: Point2 | null;
   /** 중심-끝 호: 시작점 */
   readonly arcStart: Point2 | null;
+  /** 스플라인: 체인의 마지막 점 다음으로 찍은 점들 */
+  readonly spline: readonly Point2[];
   /** 회전 형상 스케치의 회전축 */
   readonly axis: readonly [Point2, Point2] | null;
   /** 회전축 첫 점 */
@@ -35,7 +37,7 @@ export interface PlaneHeight {
   readonly baseOffset: number;
 }
 
-export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null, axis: null, axisStart: null };
+export const EMPTY_SKETCH: SketchState = { loops: [], opens: [], chain: [], rectStart: null, arcEnd: null, center: null, arcStart: null, spline: [], axis: null, axisStart: null };
 
 /** 진행 중인 입력(체인·첫 모서리·중심 등)을 비운 상태 */
 export const clearPending = (s: SketchState, keepChain = false): SketchState => ({
@@ -45,10 +47,11 @@ export const clearPending = (s: SketchState, keepChain = false): SketchState => 
   arcEnd: null,
   center: null,
   arcStart: null,
+  spline: [],
   axisStart: null,
 });
 
-export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center || !!s.arcStart || !!s.axisStart;
+export const hasPending = (s: SketchState) => s.chain.length > 0 || !!s.rectStart || !!s.arcEnd || !!s.center || !!s.arcStart || s.spline.length > 0 || !!s.axisStart;
 
 /** 열린 선을 더하고 끝점이 맞닿은 것끼리 잇는다 (닫히면 루프로) */
 export function withOpens(s: SketchState, added: readonly Loop[]): SketchState {
@@ -56,14 +59,32 @@ export function withOpens(s: SketchState, added: readonly Loop[]): SketchState {
   return { ...s, loops: j.loops, opens: j.opens };
 }
 
+/** 그리던 스플라인을 체인의 변으로 만든다. 점 하나만 더 찍었으면 직선 */
+export function commitSpline(s: SketchState): SketchState {
+  if (!s.spline.length || !s.chain.length) return s;
+  const last = xy(s.chain[s.chain.length - 1]!);
+  const points = s.spline.slice(0, -1);
+  return { ...s, chain: [...s.chain.slice(0, -1), points.length ? withSpline(last, { points }) : last, s.spline[s.spline.length - 1]!], spline: [] };
+}
+
+/** 스플라인으로 시작점까지 닫는다. 스플라인 하나뿐이면 시작점에서도 매끄럽게 이어진다. 닫을 수 없으면 null */
+export function closeSpline(s: SketchState): SketchState | null {
+  if (!s.chain.length || s.spline.length < (s.chain.length === 1 ? 2 : 1)) return null;
+  const last = xy(s.chain[s.chain.length - 1]!);
+  const loop = [...s.chain.slice(0, -1), withSpline(last, { points: s.spline, ...(s.chain.length === 1 ? { closed: true as const } : {}) })];
+  return { ...s, loops: [...s.loops, loop], chain: [], spline: [] };
+}
+
 /** 그리던 체인을 끝낸다(우클릭·Esc): 그린 선은 열린 선으로 남기고, 이어지면 합친다 */
-export function endChain(s: SketchState): SketchState {
+export function endChain(state: SketchState): SketchState {
+  const s = commitSpline(state);
   const rest = clearPending(s);
   return s.chain.length >= 2 ? withOpens(rest, [s.chain]) : rest;
 }
 
 /** 체인을 닫아 루프로 */
-export function closeChain(s: SketchState): SketchState {
+export function closeChain(state: SketchState): SketchState {
+  const s = commitSpline(state);
   return { ...s, loops: [...s.loops, s.chain], chain: [], arcEnd: null };
 }
 
@@ -75,7 +96,7 @@ export function replaceOpen(s: SketchState, i: number, next: Loop | null): Sketc
 
 /** 겹친 점을 빼고 반시계로 맞춘 루프. 쓸 수 없으면 CommandError */
 export function cleanLoop(l0: Loop): LoopVertex[] {
-  const l = l0.filter((p, i) => !samePoint(p, l0[(i + 1) % l0.length]!));
+  const l = l0.filter((p, i) => splineOf(p) || !samePoint(p, l0[(i + 1) % l0.length]!));
   const zero = () => new CommandError('sketch.zeroArea', '면적이 0인 루프가 있음');
   if (!canCloseLoop(l)) throw zero();
   // 모든 점이 한 직선 위면 "면적 0", 아니면 꼬인 루프(나비넥타이처럼 면적이 상쇄되는 경우 포함)는 "자기 교차"
@@ -139,19 +160,19 @@ export interface FinishContext {
 /** [완료] 명령: 새로 만들기(루프마다 요소 하나, 명령 1회) 또는 편집(루프 정확히 하나) */
 export function finishCommand(state: SketchState, ctx: FinishContext): CommandCall {
   // 그리던 체인: 닫을 수 있으면 닫고(STEP 01 동작), 아니면 열린 선으로 넘겨 이어 본다
-  const s = canCloseLoop(state.chain) && !state.opens.length ? closeChain(state) : endChain(state);
+  const s = canCloseLoop(commitSpline(state).chain) && !state.opens.length ? closeChain(state) : endChain(state);
   if (s.opens.length) throw new CommandError('sketch.openLines', `닫히지 않은 선이 ${s.opens.length}개 있음`);
   const pending = s.loops;
   if (!pending.length) throw new CommandError('sketch.noLoop', '닫힌 스케치 루프가 없음');
   if (!(ctx.height > 0)) throw new CommandError('sketch.height', '높이는 0보다 커야 함');
   // 루프 안의 루프는 구멍: 바깥 경계마다 요소 하나
   const profiles = nestLoops(pending.map(cleanLoop)).map((g) => {
-    const p = loopToProfile(g.outer);
-    const holes = g.holes.map((h) => {
-      const r = loopToProfile(h);
-      return { profile: r.outer, ...(r.arcs ? { arcs: r.arcs } : {}) };
-    });
-    return { profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}), ...(holes.length ? { holes } : {}) };
+    const input = (l: Loop) => {
+      const r = loopToProfile(l);
+      return { profile: r.outer, ...(r.arcs ? { arcs: r.arcs } : {}), ...(r.splines ? { splines: r.splines } : {}) };
+    };
+    const holes = g.holes.map(input);
+    return { ...input(g.outer), ...(holes.length ? { holes } : {}) };
   });
   if (ctx.editingId) {
     if (profiles.length !== 1) throw new CommandError('sketch.editLoops', `편집 중엔 바깥 경계가 하나여야 함 (${profiles.length}개)`);
@@ -180,7 +201,9 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
   };
 }
 
-function collinear(l: Loop): boolean {
+function collinear(loop: Loop): boolean {
+  const l = expandLoop(loop);
+  if (l.length < 2) return true;
   if (l.some((v) => (v[2] ?? 0) !== 0)) return false;
   const [a, b] = [l[0]!, l[1]!];
   return l.every((p) => Math.abs((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0])) < 1e-6 * (1 + Math.hypot(b[0] - a[0], b[1] - a[1]) ** 2));
