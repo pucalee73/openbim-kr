@@ -33,7 +33,7 @@ test('매끄럽게 닫힌 곡선을 그려 압출하고, 다시 열어 점을 �
   await rb(page, 'inPlace');
   await rb(page, 'ip-solid');
   await rb(page, 'tool-spline');
-  for (const p of [[0, 0], [3000, -300], [4000, 1500], [1500, 2500]] as const) await click(page, ...p);
+  for (const [x, y] of [[0, 0], [3000, -300], [4000, 1500], [1500, 2500]] as const) await click(page, x, y);
   expect((await state(page)).spline).toHaveLength(3);
   // 그리는 중의 실행 취소는 점 하나씩
   await page.keyboard.press('Control+z');
@@ -137,7 +137,7 @@ test('우클릭으로 끝낸 곡선은 열린 선, 통째로 끌면 모양 그�
   await rb(page, 'inPlace');
   await rb(page, 'ip-void');
   await rb(page, 'tool-spline');
-  for (const p of [[0, 0], [1500, 900], [3000, 0]] as const) await click(page, ...p);
+  for (const [x, y] of [[0, 0], [1500, 900], [3000, 0]] as const) await click(page, x, y);
   await click(page, 3000, 500, 'right');
   expect((await state(page)).opens).toEqual([[[0, 0, 0, { points: [[1500, 900]] }], [3000, 0]]]);
   await rb(page, 'tool-modify');
