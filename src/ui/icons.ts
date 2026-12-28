@@ -142,6 +142,7 @@ export const ICONS = {
 
 /** 뷰 조절 막대의 작은 그림. 청록 = 임시, 자주 = 뷰에 저장 */
 export const VIEW_ICONS = {
+  thinLines: svg('<path d="M4 8h24" stroke-width="5" stroke="#9aa4ae"/><path d="M4 17h24" stroke-width="1.400" stroke="#0f8a96"/><path d="M4 24h24" stroke-width="1.400" stroke="#0f8a96"/>'),
   hideTemp: svg('<path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#0f8a96"/><circle cx="16" cy="16" r="4" fill="#0f8a96" stroke="none"/><path d="M6 27L26 5" stroke="#fff" stroke-width="5"/><path d="M6 27L26 5" stroke="#0f8a96" stroke-width="2.400"/>'),
   isolate: svg('<path d="M3 3h8v8H3zM21 3h8v8h-8zM3 21h8v8H3zM21 21h8v8h-8z" stroke="#9aa7b4" stroke-dasharray="2.600 2.400"/><path d="M9.500 9.500h13v13h-13z" fill="#bfe8ec" stroke="#0f8a96" stroke-width="2.400"/>'),
   endTemp: svg('<path d="M3 16c3.500-6 8-9 13-9s9.500 3 13 9c-3.500 6-8 9-13 9S6.500 22 3 16z" fill="#fff" stroke="#0f8a96"/><circle cx="16" cy="16" r="4" fill="#0f8a96" stroke="none"/>'),

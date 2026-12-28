@@ -11,6 +11,8 @@ import { VIEW_ICONS } from './icons';
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
   change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean }): void;
+  /** 모든 선을 가늘게 보기 */
+  thinLines(): void;
   /** 요소 구분 더하기와 고치기 */
   editParts(): void;
   /** 임시로 숨기기 · 고른 것만 남기기 · 끝내기 · 숨긴 상태를 뷰에 저장 */
@@ -48,6 +50,7 @@ function iconButton(icon: string, title: TermKey, id: string): HTMLButtonElement
 
 export class ViewBar {
   private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
+  private readonly thin = iconButton(VIEW_ICONS.thinLines, 'view.thin.title', 'view-thin');
   private readonly all = chip('', 'part.all', 'part.bar.all', 'part-all');
   private chips: readonly (readonly [PartRole, HTMLButtonElement])[] = [];
   private chipKey = '';
@@ -70,6 +73,7 @@ export class ViewBar {
   constructor(private readonly act: ViewBarActions) {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
+    on(this.thin, () => act.thinLines());
     on(this.all, () => this.show && act.change({ showParts: null }));
     on(this.dim, () => act.change({ dimOthers: !this.dimmed }));
     on(this.add, () => act.editParts());
@@ -83,7 +87,7 @@ export class ViewBar {
     const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
-      group('vb-look', this.color),
+      group('vb-look', this.color, this.thin),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView));
@@ -104,6 +108,10 @@ export class ViewBar {
       return [p, b] as const;
     });
     this.parts.replaceChildren(...this.chips.map(([, b]) => b));
+  }
+
+  setThin(on: boolean): void {
+    this.thin.classList.toggle('on', on);
   }
 
   sync(v: View | undefined, s: HideState, parts: readonly (readonly [PartRole, string])[]): void {

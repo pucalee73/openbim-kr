@@ -3,7 +3,7 @@
 // - 뷰 설정이다: 모델이 아니라 이 뷰의 상태. 모델을 바꾸지 않으니 실행 취소 대상도 아니다.
 // - 자르기: 상자 면 6개를 three.js 클리핑 평면으로 요소 재질에 건다(모델·레시피는 그대로).
 // - 잘린 면 채움(캡): 스텐실 — 평면마다 요소의 뒷면은 +1, 앞면은 −1로 세고, 0이 아닌 곳(솔리드 안)에 그 평면을 단색으로 그린다.
-//   정확한 단면 형상(단면도)은 나중에 OCCT로 뽑는다.
+// - 잘린 면의 외곽선: 평면도·단면도는 절단면 하나, 3D 단면 상자는 여섯 면 모두 (결정사항 2026-12-28 (6)).
 // - 고르기: 테두리 선을 클릭(화면 거리 7px 안). 마우스를 올리면 연한 파란 강조, 고르면 진한 파란 강조(레빗처럼).
 // - 크기 조정: 고른 상자의 면 그립(요소 면 그립과 같은 코드). 상자 = 직사각형 프로파일 + 바닥 Z + 높이.
 import * as THREE from 'three';
@@ -15,6 +15,7 @@ import { withoutPairs, withoutSeams, withoutShared, withoutSplits } from '../geo
 import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
+import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { Viewport } from './viewport';
 
 const FRAME_COLOR = 0xe8731a;
@@ -23,6 +24,11 @@ const OUTLINE_COLOR = 0x14181c;
 /** 출력 1 mm를 화면 몇 px로 보일까 (콘크리트 0.25 mm = 2.5 px) */
 const PX_PER_MM = 10;
 const MIN_PX = 0.8;
+/** 가는 선으로 볼 때의 굵기: 모델의 모서리선과 같게 */
+const THIN_PX = 1;
+/** 상자 면을 끄는 동안 한 면을 다시 그리는 데 이보다 오래 걸리면(ms) 멈춘 뒤에 그린다 */
+const SLOW_MS = 25;
+const SETTLE_MS = 120;
 /** 재료가 없는 것의 잘린 선 굵기 (출력 mm) */
 export const NO_MATERIAL_WEIGHT = 0.15;
 
@@ -148,6 +154,8 @@ export class SectionBox {
       if (was) this.setEnabled(false);
       this.planMode = false;
       this.clearOutline();
+      clearTimeout(this.settle);
+      this.last = null;
       return was;
     }
     if (s.kind === 'section') {
@@ -168,7 +176,11 @@ export class SectionBox {
       s.kind === 'box' ? s.box : new THREE.Box3(new THREE.Vector3(-PLAN_XY, -PLAN_XY, s.z0 - PLAN_DEPTH_EPS), new THREE.Vector3(PLAN_XY, PLAN_XY, s.z1));
     this.planMode = s.kind === 'plan';
     this.cutIndex = 5;
-    if (!this.planMode) this.clearOutline();
+    // 자르는 방식이 바뀌면 부르는 쪽이 곧 전부 다시 그린다
+    if (!was || changed) {
+      this.clearOutline();
+      this.last = null;
+    }
     if (!this.box.equals(box) || !was || changed) {
       this.enabled = true;
       this.vp.clipBox = this.box;
@@ -208,22 +220,72 @@ export class SectionBox {
     this.vp.requestRender();
   }
 
-  private clearOutline(): void {
+  /** 모든 선을 가늘게 (레빗의 "가는 선") */
+  private thinLines = false;
+  setThin(on: boolean): void {
+    this.thinLines = on;
+    for (const c of this.outline.children) ((c as THREE.Mesh).material as LineMaterial).linewidth = this.widthOf(c.userData.weight as number);
+    this.vp.requestRender();
+  }
+  private widthOf(weight: number): number {
+    return this.thinLines ? THIN_PX : Math.max(MIN_PX, weight * PX_PER_MM);
+  }
+
+  /** index가 있으면 그 평면의 선만 */
+  private clearOutline(index?: number): void {
     for (const c of this.outline.children.slice()) {
+      if (index !== undefined && c.userData.plane !== index) continue;
       this.outline.remove(c);
       (c as THREE.Mesh).geometry.dispose();
       ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
   }
 
-  /** 잘린 면의 외곽선 (굵은 선). 평면도와 단면도에만 */
-  /** 요소마다 절단선을 기억해 바뀐 요소만 다시 자른다 */
-  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; parts: readonly CutPart[] }>();
+  /** 요소마다, 평면마다 절단선을 기억해 바뀐 요소만 다시 자른다 */
+  private readonly cuts = new WeakMap<THREE.BufferGeometry, { at: string; parts: readonly CutPart[] }[]>();
+  /** 외곽선을 그린 재료들. 3D 상자의 면을 끌 때 다시 쓴다 */
+  private last: { readonly meshes: readonly THREE.Mesh[]; readonly weightOf: (material: GlobalId | null) => number } | null = null;
+  /** 평면마다 외곽선을 그린 자리 */
+  private readonly drawnAt: number[] = [];
+  private cost = 0;
+  private settle: ReturnType<typeof setTimeout> | undefined;
 
   private drawOutline(meshes: readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number): void {
     this.clearOutline();
-    if (!this.enabled || !this.planMode) return;
-    const { normal: n, constant } = this.planes[this.cutIndex]!;
+    clearTimeout(this.settle);
+    this.last = this.enabled ? { meshes, weightOf } : null;
+    if (!this.enabled) return;
+    if (this.planMode) this.drawPlane(this.cutIndex);
+    else for (let i = 0; i < 6; i++) this.drawPlane(i);
+  }
+
+  /** 3D 상자의 면이 움직였으면 그 면의 선만 다시 그린다. 다른 면의 선은 평면이 잘라 준다 */
+  private moveOutline(): void {
+    if (!this.last || this.planMode) return;
+    const moved = this.planes.flatMap((p, i) => (p.constant === this.drawnAt[i] ? [] : [i]));
+    if (!moved.length) return;
+    clearTimeout(this.settle);
+    const redraw = () => {
+      const from = performance.now();
+      for (const i of moved) {
+        this.clearOutline(i);
+        this.drawPlane(i);
+      }
+      this.cost = performance.now() - from;
+      this.vp.requestRender();
+    };
+    if (this.cost < SLOW_MS) return redraw();
+    for (const i of moved) {
+      this.clearOutline(i);
+      this.drawnAt[i] = NaN; // 제자리로 돌아와도 다시 그리게
+    }
+    this.settle = setTimeout(redraw, SETTLE_MS);
+  }
+
+  private drawPlane(index: number): void {
+    const { meshes, weightOf } = this.last!;
+    const { normal: n, constant } = this.planes[index]!;
+    this.drawnAt[index] = constant;
     /** 굵기 → 선분들 */
     const segs = new Map<number, number[]>();
     const draw = (material: GlobalId | null, more: readonly number[]) => {
@@ -239,9 +301,13 @@ export class SectionBox {
       if (!pos) continue;
       m.updateWorldMatrix(true, false);
       const o = new THREE.Vector3().setFromMatrixPosition(m.matrixWorld);
-      const at = `${n.x},${n.y},${n.z},${constant},${o.z}`;
-      let c = this.cuts.get(m.geometry);
-      if (c?.at !== at) this.cuts.set(m.geometry, (c = { at, parts: this.cutParts(m.geometry, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) }));
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      if (!this.planMode && misses(m.geometry.boundingBox!, o, n, constant)) continue;
+      const at = `${n.x},${n.y},${n.z},${constant},${o.x},${o.y},${o.z}`;
+      let mine = this.cuts.get(m.geometry);
+      if (!mine) this.cuts.set(m.geometry, (mine = []));
+      let c = mine[index];
+      if (c?.at !== at) mine[index] = (c = { at, parts: this.cutParts(m.geometry, [o.x, o.y, o.z], [n.x, n.y, n.z], constant) });
       all.push({ mesh: m, parts: c.parts });
       if (m.geometry.userData.owner) byOwner.set(m.geometry.userData.owner as GlobalId, c.parts);
     }
@@ -263,8 +329,12 @@ export class SectionBox {
     }
     for (const [material, list] of joined) draw(material, outlineOf(list, [n.x, n.y, n.z]));
     // 가는 것부터: 두 재료가 맞닿은 선은 굵은 쪽이 덮는다
-    const planes = this.planes.filter((_, i) => i !== this.cutIndex);
-    [...segs].sort((a, b) => a[0] - b[0]).forEach(([w, list], i) => addFatSegments(this.outline, list, OUTLINE_COLOR, Math.max(MIN_PX, w * PX_PER_MM), this.vp, 19 + i / 100, planes));
+    const planes = this.planes.filter((_, i) => i !== index);
+    [...segs].sort((a, b) => a[0] - b[0]).forEach(([w, list], i) => {
+      if (!list.length) return;
+      const l = addFatSegments(this.outline, list, OUTLINE_COLOR, this.widthOf(w), this.vp, 19 + i / 100, planes, !this.planMode);
+      l.userData = { plane: index, weight: w };
+    });
   }
 
   /** 메시를 재료마다 자른다 */
@@ -307,7 +377,9 @@ export class SectionBox {
       (c as THREE.Mesh).geometry.dispose();
       ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
-    if (this.enabled && (this.selected || this.hovered)) addSegmentsHighlight(this.hl, this.edges, this.selected ? 'picked' : 'hover', this.vp);
+    // 강조하는 동안은 점선을 숨긴다: 파란 선 밑으로 비치면 두꺼워 보인다
+    this.frame.visible = this.enabled && !this.planMode && !this.selected && !this.hovered;
+    if (this.enabled && (this.selected || this.hovered)) addSegmentsHighlight(this.hl, this.edges, this.selected ? 'boxPicked' : 'boxHover', this.vp);
     this.vp.requestRender();
   }
 
@@ -338,6 +410,7 @@ export class SectionBox {
     this.updateLook();
     // 캡 평면: 상자 면 위치·크기
     this.placeCaps(b.getCenter(new THREE.Vector3()), b.getSize(new THREE.Vector3()).length() * 2 + 1000);
+    this.moveOutline();
   }
 
   /** 그립용: 상자 = 직사각형 프로파일(반시계) + 바닥 Z + 높이 */
@@ -393,6 +466,18 @@ export class SectionBox {
     });
     this.vp.requestRender();
   }
+}
+
+/** 요소가 평면의 한쪽에만 있는가 (잘리지 않는가) */
+function misses(b: THREE.Box3, o: THREE.Vector3, n: THREE.Vector3, constant: number): boolean {
+  let lo = n.dot(o) + constant;
+  let hi = lo;
+  for (const k of ['x', 'y', 'z'] as const) {
+    const [p, q] = [n[k] * b.min[k], n[k] * b.max[k]];
+    lo += Math.min(p, q);
+    hi += Math.max(p, q);
+  }
+  return lo > 0.5 || hi < -0.5;
 }
 
 function stencilMat(plane: THREE.Plane, side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicMaterial {
