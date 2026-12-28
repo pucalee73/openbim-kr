@@ -2,6 +2,7 @@
 // 원점 = 첫 챌판 아래의 가운데, 앞(-y)에서 뒤(+y)로 오르기 시작하고 왼쪽으로 꺾인다(뒤집으면 오른쪽).
 // 치수는 마감면 기준이다: 디딤판 k(1부터)의 윗면 = k × 단높이. 콘크리트는 마감 두께(ft, fr)만큼 안에 있다.
 // 단수 n은 챌판의 수다. 디딤판은 n − 1개이고, 마지막 챌판은 위 바닥의 옆면이다.
+import { cornerRails, halfRails, RAIL_PARAMS, straightRails, type PresetNested } from './stairRailing';
 import type { Expr, FamilyForm, FamilyLine, FamilyParam } from './types';
 
 type Form = Omit<FamilyForm, 'id'>;
@@ -137,8 +138,9 @@ const PARAMS = (turning: boolean, extra: readonly FamilyParam[] = [], surfaces =
   { key: 'coreMat', name: '계단판 재료', dataType: 'material', scope: 'type', value: '콘크리트' },
   { key: 'stepMat', name: '디딤판과 챌판 재료', dataType: 'material', scope: 'type', value: '일반석재' },
   { key: 'stepFin', name: '디딤판과 챌판 마감색', dataType: 'finish', scope: 'type', value: null },
+  ...RAIL_PARAMS,
 ];
-const TYPES: readonly { readonly name: string; readonly values: Readonly<Record<string, number>> }[] = [{ name: '콘크리트 + 석재 마감', values: {} }, { name: '콘크리트 (마감 없음)', values: { ft: 0, fr: 0 } }];
+const TYPES: readonly { readonly name: string; readonly values: Readonly<Record<string, number | boolean>> }[] = [{ name: '콘크리트 + 석재 마감', values: {} }, { name: '콘크리트 + 석재 마감, 옆면 난간', values: { hang: true } }, { name: '콘크리트 (마감 없음)', values: { ft: 0, fr: 0 } }];
 
 const START: Way = { plane: 'side', line: (s) => s, back: false, from: '-W/2', to: 'W/2' };
 /** 첫 꺾이는 자리: 왼쪽으로 */
@@ -157,7 +159,7 @@ const LEFT = '(-W/2 - gap - W)';
 const MIDDLE = `a*T + if(${HALF} and landing > 0, landing, W)/2`;
 
 export const STAIR_PRESETS = [
-  { name: '곧은 계단', category: 'stair' as const, params: PARAMS(false), forms: flight({ name: '', way: START, base: '0', n: '(n - 1)' }), symbol: arrow([[0, 0], [0, '(n - 1)*T']], [0, 1]), types: TYPES },
+  { name: '곧은 계단', category: 'stair' as const, params: PARAMS(false), forms: flight({ name: '', way: START, base: '0', n: '(n - 1)' }), nested: straightRails, symbol: arrow([[0, 0], [0, '(n - 1)*T']], [0, 1]), types: TYPES },
   {
     name: 'ㄱ자 계단', category: 'stair' as const, params: PARAMS(true, [], 'turn'),
     forms: [
@@ -165,6 +167,7 @@ export const STAIR_PRESETS = [
       ...corner({ name: '꺾임', at: TURN1, base: 'a' }),
       ...flight({ name: '위', way: { plane: 'front', line: (s) => `-W/2 - (${s})`, back: true, from: 'a*T', to: 'a*T + W' }, base: 'a + turn', n: 'b' }),
     ],
+    nested: cornerRails,
     symbol: arrow([[0, 0], [0, 'a*T + W/2'], ['-W/2 - b*T', 'a*T + W/2']], [-1, 0]),
     types: TYPES,
   },
@@ -193,7 +196,8 @@ export const STAIR_PRESETS = [
       ...corner({ name: '둘째 꺾임', at: (u, v) => [`-W/2 - gap - (${v})`, `a*T + ${u}`], base: 'a + turn + mids', when: `not ${HALF}` }),
       ...flight({ name: '위', way: { plane: 'side', line: (s) => `a*T - (${s})`, back: true, from: LEFT, to: `${LEFT} + W` }, base: 'a + turns', n: 'b' }),
     ],
+    nested: halfRails,
     symbol: arrow([[0, 0], [0, MIDDLE], ['-gap - W', MIDDLE], ['-gap - W', '(a - b)*T']], [0, -1]),
     types: TYPES,
   },
-] satisfies readonly { name: string; category: 'stair'; params: FamilyParam[]; forms: Form[]; symbol: FamilyLine[]; types: readonly { name: string; values: object }[] }[];
+] satisfies readonly { name: string; category: 'stair'; params: FamilyParam[]; forms: Form[]; nested: readonly PresetNested[]; symbol: FamilyLine[]; types: readonly { name: string; values: object }[] }[];

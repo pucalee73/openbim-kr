@@ -166,7 +166,7 @@ describe('안에 넣기와 익스플로드', () => {
     expect([text.split('=IFCSTAIR(').length - 1, text.split('=IFCRAILING(').length - 1, text.split('=IFCRAILINGTYPE(').length - 1]).toEqual([1, 2, 1]);
     const { elementIds } = run('elements.explode', { ids: [id] });
     expect(elementIds.map((x: GlobalId) => el(x).ifcClass).sort()).toEqual(['IfcBuildingElementProxy', 'IfcRailing', 'IfcRailing']);
-    expect(q().families('railing')).toHaveLength(2); // 따로 세기를 켠 것은 원본과 다르다
+    expect(q().families('railing')).toHaveLength(3); // 따로 세기를 켠 것은 원본과 다르다
     const rails = elementIds.filter((x: GlobalId) => el(x).ifcClass === 'IfcRailing');
     const parts = run('elements.explode', { ids: rails }).elementIds;
     expect(parts).toHaveLength(8); // 기둥, 살, 아래 가로대, 손잡이 × 2

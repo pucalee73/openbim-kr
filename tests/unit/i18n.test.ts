@@ -30,7 +30,7 @@ describe('영어 화면', () => {
     const ko = createEmptyModel();
     setLang('en');
     const doc = createEmptyModel();
-    const names = (d: typeof doc) => Object.values(d.entities).flatMap((e: any) => [e.name, ...(e.params?.map?.((p: any) => p.name) ?? []), ...(e.forms?.map?.((f: any) => f.name) ?? [])]).filter(Boolean) as string[];
+    const names = (d: typeof doc) => Object.values(d.entities).flatMap((e: any) => [e.name, ...(e.params?.map?.((p: any) => p.name) ?? []), ...(e.forms?.map?.((f: any) => f.name) ?? []), ...(e.nested?.map?.((n: any) => n.name) ?? [])]).filter(Boolean) as string[];
     expect(names(doc)).toEqual(names(ko));
     expect(names(doc).filter((n) => HANGUL.test(shown(n)))).toEqual([]);
     expect(names(localNames(doc)).filter((n) => HANGUL.test(n))).toEqual([]);
