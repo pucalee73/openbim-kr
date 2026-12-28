@@ -1,5 +1,6 @@
 // 패밀리 편집기: 프로그램 안의 별도 작업 공간. 임시 문서(familyDoc)를 프로젝트와 같은 저장소·명령·형상 엔진으로 고치고,
 // [완료]에서 프로젝트에 family.save 명령 1회로 넣는다 (결정사항 2026-12-26 (6)).
+import { failText } from '../failText';
 import { Line3, Vector3 } from 'three';
 import type * as THREE from 'three';
 import { path3dPolyline } from '../../geometry/path3d';
@@ -9,7 +10,7 @@ import type { FamilySaveArgs } from '../../commands/families';
 import type { CommandResult } from '../../commands/types';
 import { planeFrame, toLocal } from '../../geometry/workPlane';
 import type { GeometryKernel } from '../../geometry/kernel';
-import { t, tf, type TermKey } from '../../i18n';
+import { t, tf, type TermKey, errorText, shown as nm, storedf } from '../../i18n';
 import { familySaveArgs } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
 import { DEFAULT_LEVEL_H, floorFrame, onFloor, SOFT_KEYS, MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, withReveal, canWrap, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
@@ -20,7 +21,7 @@ import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
 import { ModelStore } from '../../model/store';
 import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRepeat, type FamilyRing, type FloorCategory, type ModelDoc, type ParamValue, type PartRole } from '../../model/types';
-import { h, icon, rich } from '../dom';
+import { h, icon, rich, nameValue } from '../dom';
 import { fmtS } from '../format';
 import { openMaterialDialog } from '../materialDialog';
 import { ICONS } from '../icons';
@@ -273,7 +274,7 @@ export class FamilyEditor {
   private run<R>(call: { command: string; args: object }, input?: HTMLElement): CommandResult<R> {
     const r = this.executor.execute<R>(call);
     if (!r.ok) {
-      const why = r.reason === 'invalidModel' ? (r.issues.find((i) => i.severity === 'error')?.message ?? r.message) : r.reason === 'invalidArgs' ? t('msg.invalidArgs') : r.message;
+      const why = failText(r);
       input?.classList.add('bad');
       this.say(why, true);
       return r;
@@ -308,6 +309,11 @@ export class FamilyEditor {
   }
 
   // ───────── 화면 ─────────
+  /** 화면의 언어가 바뀜 */
+  relabel(): void {
+    if (this.isOpen) this.refresh();
+  }
+
   private refresh(): void {
     // 다른 형상이나 유형을 고르면 남아 있던 칸은 버린다
     const key = `${this.formId}|${this.typeId}`;
@@ -344,7 +350,7 @@ export class FamilyEditor {
       if (isFamily(el)) this.shape = Families.of(pq, this.preview.registry).build(el);
     } catch (e) {
       if (!(e instanceof FamilyError)) throw e;
-      this.say(e.message, true); // 이 벽 두께에서는 만들 수 없는 식
+      this.say(errorText(e.message), true); // 이 벽 두께에서는 만들 수 없는 식
     }
     const s = this.shape;
     const z = isFamily(el) ? pq.baseZ(el, this.preview.registry) : 0;
@@ -362,7 +368,7 @@ export class FamilyEditor {
     // 폭·높이 치수: 눌러서 고친다
     const label = (key: 'W' | 'H', v: number, x: number, zz: number) => {
       const p = family.params.find((y) => y.key === key)!;
-      return { text: `${p.name} ${fmtS(v)}`, x, y: -400, z: zz, ...(p.formula ? {} : { edit: { id: `fe-dim-${key}`, title: t('family.dim.title'), run: (at: { x: number; y: number }) => this.askNumber(at, v, (n, i) => this.setValue(p, n, i)) } }) };
+      return { text: `${nm(p.name)} ${fmtS(v)}`, x, y: -400, z: zz, ...(p.formula ? {} : { edit: { id: `fe-dim-${key}`, title: t('family.dim.title'), run: (at: { x: number; y: number }) => this.askNumber(at, v, (n, i) => this.setValue(p, n, i)) } }) };
     };
     this.overlays.set(s ? [label('W', s.width, 0, z - 180), label('H', s.height, s.width / 2 + 260, z + s.height / 2)] : [], null);
   }
@@ -449,7 +455,7 @@ export class FamilyEditor {
   }
   private text(value: string, id: string, run: (v: string, el: HTMLElement) => void, attrs: Record<string, string | boolean> = {}): HTMLInputElement {
     const el = h('input', { value, 'data-testid': id, spellcheck: 'false', autocomplete: 'off', ...attrs });
-    el.addEventListener('change', () => (el.classList.remove('bad'), run(el.value, el)));
+    el.addEventListener('change', () => (el.classList.remove('bad'), run(nameValue(el), el)));
     return el;
   }
   /** 숫자나 수식 */
@@ -476,8 +482,8 @@ export class FamilyEditor {
     const q = this.store.query();
     const line = (label: string, ...v: (Node | string)[]) => h('div', { class: 'fe-line' }, h('label', { text: label }), h('div', {}, ...v));
     const free = (base: string) => {
-      let n = tf('wallType.copyName', { name: base });
-      while (types.some((x) => x.name === n)) n = tf('wallType.copyName', { name: n });
+      let n = storedf('wallType.copyName', { name: base });
+      while (types.some((x) => x.name === n)) n = storedf('wallType.copyName', { name: n });
       return n;
     };
     const own = (p: FamilyParam): ParamValue => (p.scope === 'type' && this.type.values && Object.hasOwn(this.type.values, p.key) ? this.type.values[p.key]! : p.value);
@@ -609,7 +615,7 @@ export class FamilyEditor {
     const { family } = this.draft;
     const add = (form: Omit<FamilyForm, 'id' | 'name'>, base: string) => {
       let name = base;
-      while (family.forms.some((f) => f.name === name)) name = tf('wallType.copyName', { name });
+      while (family.forms.some((f) => f.name === name)) name = storedf('wallType.copyName', { name });
       const before = new Set(family.forms.map((f) => f.id));
       if (!this.edit((a) => (a.family.forms = [...a.family.forms, { name, ...form }]))) return;
       this.formId = this.draft.family.forms.find((f) => !before.has(f.id))!.id;
@@ -634,7 +640,7 @@ export class FamilyEditor {
         this.button(t('family.form.addFrame'), 'fe-add-frame', () => add({ plane: 'front', outer: { rect: ['-W/2', 0, 'W/2', 'H'] }, holes: [{ rect: ['-W/2 + 50', 50, 'W/2 - 50', 'H - 50'] }], from: -50, to: 50, ...(mat ? { material: mat } : {}) }, t('family.form.frame'))),
         this.button(t('family.form.addPath'), 'fe-add-path', () => add({ plane: 'side', outer: { rect: [-20, -20, 20, 20] }, from: 0, to: 0, path: [['-W/2', 0, 'H'], ['W/2', 0, 'H']], ...(mat ? { material: mat } : {}) }, t('family.form.path'))),
         ...(sel ? [
-          this.button(t('family.form.copy'), 'fe-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, tf('wallType.copyName', { name })); }),
+          this.button(t('family.form.copy'), 'fe-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, storedf('wallType.copyName', { name })); }),
           this.button(t('family.form.delete'), 'fe-delete', () => this.removeForm(sel.id)),
         ] : [])),
       ...(sel ? this.formFields(sel, family) : [h('div', { class: 'help' }, rich(t('family.help.forms')))]),
@@ -667,11 +673,11 @@ export class FamilyEditor {
   private nestedFields(family: Family): HTMLElement[] {
     const list = family.nested ?? [];
     const all = this.candidates(family);
-    const label = (x: (typeof all)[number]) => `${x.family.name} : ${x.type.name}`;
+    const label = (x: (typeof all)[number]) => `${nm(x.family.name)} : ${nm(x.type.name)}`;
     const sel = list.find((n) => n.id === this.formId);
     const free = (base: string) => {
       let name = base;
-      while (list.some((n) => n.name === name)) name = tf('wallType.copyName', { name });
+      while (list.some((n) => n.name === name)) name = storedf('wallType.copyName', { name });
       return name;
     };
     const add = (n: Omit<FamilyNested, 'id' | 'name'>, name: string) => {
@@ -696,7 +702,7 @@ export class FamilyEditor {
         this.button(t('family.nested.add'), 'fe-nest-add', () => { const x = picked()!; add({ family: nestCopy(x.family, x.type), typeName: x.type.name, at: [0, 0, 0], values: nestValues(x.family) }, x.family.name); }))] : []),
       ...(sel ? [
         h('div', { class: 'fe-btns' },
-          this.button(t('family.form.copy'), 'fe-n-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, tf('wallType.copyName', { name })); }),
+          this.button(t('family.form.copy'), 'fe-n-copy', () => { const { id: _i, name, ...rest } = sel; add(rest, storedf('wallType.copyName', { name })); }),
           this.button(t('family.form.delete'), 'fe-n-delete', () => this.removeForm(sel.id))),
         ...this.nestedItem(sel, family, all),
       ] : [h('div', { class: 'help' }, rich(t('family.help.nested')))]),
@@ -744,7 +750,7 @@ export class FamilyEditor {
         const id = `fe-n-v-${p.key}`;
         const same = tf('family.nested.keep', { v: shown(p.value, p) });
         if (p.dataType === 'material' || p.dataType === 'finish')
-          return line(p.name, this.select([['', same] as const, ...family.params.filter((x) => x.dataType === p.dataType).map((x) => [x.key, `= ${x.name}`] as const)], String(v ?? ''), id, (k) => put(p.key, k || null)));
+          return line(p.name, this.select([['', same] as const, ...family.params.filter((x) => x.dataType === p.dataType).map((x) => [x.key, `= ${nm(x.name)}`] as const)], String(v ?? ''), id, (k) => put(p.key, k || null)));
         if (p.dataType === 'text') return line(p.name, this.text(String(v ?? ''), id, (s, el) => put(p.key, s, el), { placeholder: same }));
         const box = this.expr(v === undefined ? undefined : typeof v === 'boolean' ? String(v) : v, id, (e, el) => put(p.key, e, el));
         box.placeholder = same;

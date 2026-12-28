@@ -74,6 +74,13 @@ body {
   .btn { min-width: 32px; padding: 5px 0 3px; }
   .btn svg { width: 29px; height: 29px; }
 }
+/* 영어는 한 낱말이 길어 줄을 바꾸지 못한다: 글자를 조금 좁힌다 */
+@media (max-width: 1920px) {
+  html[lang=en] .btn .txt { font-size: 11px; letter-spacing: -.2px; }
+}
+@media (max-width: 1520px) {
+  html[lang=en] .btn .txt { font-size: 10px; letter-spacing: -.3px; }
+}
 @media (min-width: 2500px) {
   .grp { padding: 0 8px; }
   .grp .btns { gap: 3px; }
@@ -243,6 +250,10 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .recover-row .what b { font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recover-row .pbtn { white-space: nowrap; }
 .pbtn.danger { border-color: #d64545; color: #c0392b; }
+.lang { display: flex; margin: 0 8px 4px 0; border: 1px solid var(--line); border-radius: 3px; overflow: hidden; }
+.lang button { font: inherit; font-size: 11px; padding: 1px 7px; border: 0; background: #fff; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.lang button + button { border-left: 1px solid var(--line); }
+.lang button.on { background: #e8f0fb; color: #1c5fae; font-weight: 600; }
 .link-btn { font: inherit; font-size: 11px; margin: 0 8px 4px 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 3px; background: #fff; color: var(--muted); cursor: pointer; white-space: nowrap; }
 .link-btn[data-state=waiting] { border-color: #d08b1d; color: #9a620a; }
 .link-btn[data-state=on] { border-color: #2f9e44; color: #217a33; background: #edf8ef; }
@@ -265,6 +276,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .vb-parts, .vb-chips { display: contents; }
 .vb-temp { border-left: 1px solid #d5dbe1; }
 .vb-chips .part-chip { max-width: 76px; overflow: hidden; text-overflow: ellipsis; }
+html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: -.1px; }
 .view-bar .part-add { color: var(--accent); font-weight: 600; }
 .mt-row.part { grid-template-columns: 1fr 24px; }
 .mt-row.part-new { grid-template-columns: 1fr auto; margin-top: 8px; }

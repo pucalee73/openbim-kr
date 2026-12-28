@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://pucalee73.github.io/openbim-kr/schema/model-v1.json",
-  "title": "OpenBIM-KR 모델 (model.json) v1",
+  "title": "BIMBLY 모델 (model.json) v1",
   "description": "구조 검사용 스키마. 참조 무결성·관계 규칙·파라미터 값 검사는 src/model/validate.ts가 맡는다.",
   "type": "object",
   "required": ["format", "version", "projectId", "entities"],

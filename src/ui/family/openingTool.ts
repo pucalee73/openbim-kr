@@ -2,7 +2,7 @@
 import type * as THREE from 'three';
 import type { SnapLine } from '../../geometry/lineSnap';
 import { snapAlong } from '../../geometry/refSnap';
-import { t } from '../../i18n';
+import { t, errorText } from '../../i18n';
 import { buildFamily, FamilyError, freeFrame, hostFrame, isFamily, onLine, pointOnLine, type FamilyShape, type HostFrame } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
@@ -183,7 +183,7 @@ export class OpeningTool {
       return { wall: null, free, typeId: type.id, frame, shape: buildFamily(family, type.values ?? {}, recipe, frame), levelId: level.id, z: level.elevation + sill };
     } catch (e) {
       if (!(e instanceof FamilyError)) throw e;
-      this.problem = e.message;
+      this.problem = errorText(e.message);
       return null;
     }
   }
@@ -223,7 +223,7 @@ export class OpeningTool {
       return { wall: on.wall, typeId: type.id, frame, shape: buildFamily(family, type.values ?? {}, recipe, frame), levelId: level.id, z: level.elevation + sill };
     } catch (e) {
       if (!(e instanceof FamilyError)) throw e;
-      this.problem = e.message;
+      this.problem = errorText(e.message);
       return null;
     }
   }

@@ -3,7 +3,7 @@
 // - 위아래 순서 바꾸기
 // 배치는 이 브라우저에 기억한다(모델과 무관한 화면 설정).
 import { t } from '../i18n';
-import { h, icon } from './dom';
+import { h, icon, setTitle } from './dom';
 
 export type DockLayout = 'stack' | 'tabs';
 interface DockState {
@@ -132,7 +132,7 @@ export class Dock {
   private decorate(b: HTMLElement): void {
     const layoutBtn = b.dataset.kind === 'dock-layout';
     b.replaceChildren(icon(layoutBtn ? (this.state.layout === 'stack' ? ICON_TABS : ICON_STACK) : ICON_SWAP));
-    b.title = t(layoutBtn ? (this.state.layout === 'stack' ? 'dock.toTabs' : 'dock.toStack') : 'dock.swap');
+    setTitle(b, t(layoutBtn ? (this.state.layout === 'stack' ? 'dock.toTabs' : 'dock.toStack') : 'dock.swap'));
   }
 
   private dragSplit(e: PointerEvent): void {

@@ -1,6 +1,7 @@
 // IFC 내보내기 대화상자: 파일 이름, 미리보기, 복사, 다운로드.
 import type { GeometryKernel } from '../geometry/kernel';
-import { t, tf } from '../i18n';
+import { t, tf, shown } from '../i18n';
+import { localNames } from '../ifc/localNames';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
 import { extrusionInputsFromModel, joinsFromModel, levelsFromModel } from '../ifc/fromModel';
 import { needsMesh, solidsOf, type ElementSolids } from '../ifc/kernelSolids';
@@ -68,7 +69,7 @@ export class IfcDialog {
       this.toast(t('ifc.empty'));
       return;
     }
-    this.name.value = safeName(q.project().name);
+    this.name.value = safeName(shown(q.project().name));
     this.solids = new Map();
     this.build();
     void this.refreshSolids();
@@ -116,11 +117,12 @@ export class IfcDialog {
     }
     const q = this.store.query();
     const fileName = `${safeName(this.name.value.replace(/\.ifc$/i, ''))}.ifc`;
-    const txt = exportExtrusionsIfc(extrusionInputsFromModel(this.store.doc, this.store.registry, this.solids), {
-      projectName: q.project().name,
+    const doc = localNames(this.store.doc);
+    const txt = exportExtrusionsIfc(extrusionInputsFromModel(doc, this.store.registry, this.solids), {
+      projectName: shown(q.project().name),
       fileName,
-      levels: levelsFromModel(this.store.doc),
-      joins: joinsFromModel(this.store.doc, this.store.registry),
+      levels: levelsFromModel(doc),
+      joins: joinsFromModel(doc, this.store.registry),
     });
     this.text.value = txt;
     if (this.url) URL.revokeObjectURL(this.url);

@@ -1,7 +1,7 @@
 // 익스플로드: 문·창은 부재마다 모델 인플레이스로 (맨 아래), 벽·바닥을 구조·마감 덩어리마다 따로 떨어진 벽·바닥으로 (결정사항 2026-12-26 (4)).
 // 형상은 저장하지 않는다. 벽 조각은 나누기 전 벽의 선을 그대로 갖고(lineOffset) 접합은 wallJoin이 한 벽처럼 푼다.
 // 바닥 조각은 경계가 같고 높이만 다르며, 벽과의 맞물림은 floorJoin이 한 바닥처럼 푼다.
-import { t, tf } from '../i18n';
+import { stored as t, storedf as tf } from '../i18n';
 import { newWallType, relation, type IdSource, type LayeredTypeClass } from './factory';
 import { CLASS_OF, Families, onFloor, type FamilySolid, type FamilyElement, type NestedShape, type WallOpening } from './family';
 import { namesIn } from './expr';
@@ -10,7 +10,7 @@ import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import type { ModelQuery } from './query';
 import type { Transaction } from './store';
-import { partName } from './parts';
+import { storedPartName as partName } from './parts';
 import { PART_ROLES } from './types';
 import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyDef, FamilyValues, InPlaceForm, Point2, WallLayer } from './types';
 import { isHollow } from './types';

@@ -1,7 +1,7 @@
 // 패밀리(문·창) 명령: 패밀리 저장·삭제, 유형, 벽에 놓기·고치기. 목록과 인자는 docs/명령.md 참조.
 import { COLOR_PATTERN } from '../model/materials';
 import { newFinish, newMaterial, relation } from '../model/factory';
-import { t } from '../i18n';
+import { stored as t } from '../i18n';
 import { CLASS_OF, DEFAULT_SILL, familyFinishes, familyMaterials, familyProblem, isFamily, isFloorFamily, MAX_NEST, onFloor, nestsFamily, keepValues, onLine, valuesProblem, type FamilyElement } from '../model/family';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';

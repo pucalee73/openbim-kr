@@ -1,5 +1,5 @@
 // 요소 구분: 처음부터 있는 여덟(PART_ROLES)과 사용자가 만든 구분(kind: 'part'). 결정사항 2026-12-27 (8)
-import { t } from '../i18n';
+import { stored, t } from '../i18n';
 import type { GlobalId } from './globalId';
 import type { ModelQuery } from './query';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from './types';
@@ -15,6 +15,8 @@ export const customParts = (q: ModelQuery): CustomPart[] => q.all('part').sort((
 /** 고를 수 있는 모든 구분. 늘어놓는 순서: 기본 → 사용자가 만든 것 → 구분없음 */
 export const allParts = (q: ModelQuery): PartRole[] => [...PART_ROLES.filter((p) => p !== 'none'), ...customParts(q).map((p) => p.id), 'none'];
 export const isPart = (q: ModelQuery, p: unknown): p is PartRole => typeof p === 'string' && (isBuiltinPart(p) || !!q.get(p, 'part'));
+/** 모델에 저장하는 이름을 지을 때 */
+export const storedPartName = (q: ModelQuery, p: PartRole): string => (isBuiltinPart(p) ? stored(`part.${p}`) : (q.get(p, 'part')?.name ?? p));
 export const partName = (q: ModelQuery, p: PartRole): string => (isBuiltinPart(p) ? t(`part.${p}`) : (q.get(p, 'part')?.name ?? p));
 
 /** 한 요소 안에서 이기는 순서. 사용자가 만든 구분은 구분없음 바로 앞, 저희끼리는 id순 (이름을 바꿔도 형상이 바뀌지 않게) */

@@ -1,4 +1,4 @@
-// OpenBIM-KR MCP 서버 (stdio). 클로드 앱이 띄우고, 도구 호출을 브라우저 탭에 전달한다.
+// BIMBLY MCP 서버 (stdio). 클로드 앱이 띄우고, 도구 호출을 브라우저 탭에 전달한다.
 // stdout은 MCP 통신에만 쓴다. 기록은 stderr로.
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';

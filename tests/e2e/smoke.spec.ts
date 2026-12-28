@@ -6,7 +6,7 @@ test('첫 화면: 캔버스가 뜨고 콘솔 오류가 없다', async ({ page })
   page.on('pageerror', (e) => errors.push(e.message));
 
   await page.goto('/');
-  await expect(page.getByTestId('app-title')).toHaveText('OpenBIM-KR');
+  await expect(page.getByTestId('app-title')).toHaveText('BIMBLY');
   await expect(page.getByTestId('status-units')).toHaveText('mm · 0.01');
   const canvas = page.locator('[data-testid="viewport"] > canvas');
   await expect(canvas).toBeVisible();
