@@ -16,7 +16,7 @@ type PeerDown = { type: 'page'; tools: readonly ToolDef[] | null } | { type: 're
 type PeerUp = { type: 'call'; id: number; name: string; args: Args };
 
 export const NOT_CONNECTED =
-  'BIMBLY가 연결되어 있지 않음. 사용자에게 부탁할 것: Chrome에서 https://pucalee73.github.io/openbim-kr/ 를 열고 오른쪽 위 [클로드 연결] → [연결]. 브라우저가 로컬 네트워크(이 기기) 접근을 물으면 허용.';
+  'BIMBLY가 연결되어 있지 않음. 사용자에게 부탁할 것: Chrome에서 https://bimbly.org 를 열고 오른쪽 위 [클로드 연결] → [연결]. 브라우저가 로컬 네트워크(이 기기) 접근을 물으면 허용.';
 
 export const errorResult = (text: string): ToolResult => ({ content: [{ type: 'text', text }], isError: true });
 
