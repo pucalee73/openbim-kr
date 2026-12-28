@@ -169,7 +169,7 @@ test('패밀리 창: 본떠 만들고, 파일로 저장해 새 프로젝트에�
 
   await app(page, (o) => { o.app.savedDoc = o.store.doc; return o.app.newFile(); });
   const doors = () => app(page, (o) => o.store.query().families('door').map((f: any) => f.name));
-  expect(await doors()).toEqual(['외여닫이문']);
+  expect(await doors()).toEqual(['외여닫이문', '접이문']);
   const load = async (s: string) => {
     await page.getByTestId('rb-family').click();
     const chooser = page.waitForEvent('filechooser');
@@ -179,10 +179,10 @@ test('패밀리 창: 본떠 만들고, 파일로 저장해 새 프로젝트에�
     await page.getByTestId('fam-close').click();
   };
   await load(text);
-  expect(await doors()).toEqual(['외여닫이문', '현관문']);
+  expect(await doors()).toEqual(['외여닫이문', '접이문', '현관문']);
   await load(text.replace('"H": 2100', '"H": 2300'));
-  expect(await doors()).toEqual(['외여닫이문', '현관문']);
-  expect(await app(page, (o) => { const q = o.store.query(); return q.familyTypes(q.families('door')[1].id).map((x: any) => x.values.H); })).toContain(2300);
+  expect(await doors()).toEqual(['외여닫이문', '접이문', '현관문']);
+  expect(await app(page, (o) => { const q = o.store.query(); return q.familyTypes(q.families('door')[2].id).map((x: any) => x.values.H); })).toContain(2300);
   await load('{"format":"다른 것"}');
   await expect(page.getByTestId('toast')).toContainText('패밀리 파일이 아닙니다');
 });
