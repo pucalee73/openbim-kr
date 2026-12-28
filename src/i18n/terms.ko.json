@@ -232,6 +232,8 @@
   "command.elements.setMaterial": { "label": "재료 바꾸기" },
   "wallType.col.material": { "label": "재료" },
   "param.noJoinStart": { "label": "시작 끝 접합 안 함" },
+  "param.capTop": { "label": "윗면 마감" },
+  "help.wall.cap": { "label": "접합을 끈 끝은 긴 면과 같은 마감으로 덮습니다 · [윗면 마감]은 위 슬라브에 닿지 않는 벽의 윗면을 같은 방식으로 덮습니다" },
   "param.noJoinEnd": { "label": "마지막 끝 접합 안 함" },
   "wall.noJoinStart": { "label": "시작 끝 접합" },
   "wall.noJoinEnd": { "label": "마지막 끝 접합" },

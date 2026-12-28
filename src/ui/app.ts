@@ -1306,10 +1306,10 @@ export class App {
     const q = this.store.query();
     const type = currentWallType(this.wall, q);
     if (!sk || !type) return;
-    const { locationLine, flipped, baseOffset, topOffset, height } = this.wall;
+    const { locationLine, flipped, baseOffset, topOffset, height, capTop } = this.wall;
     const top = wallTop(this.wall, q, q.get(sk.setup.levelId, 'level')!);
     const lines = edges.map(lineOf).filter((l) => Math.hypot(l.b[0] - l.a[0], l.b[1] - l.a[1]) >= 1);
-    if (lines.length) this.run({ command: 'wall.create', args: { levelId: sk.setup.levelId, typeId: type.id, lines, locationLine, flipped, baseOffset, ...(top ? { topLevelId: top.id, topOffset } : {}), height } });
+    if (lines.length) this.run({ command: 'wall.create', args: { levelId: sk.setup.levelId, typeId: type.id, lines, locationLine, flipped, baseOffset, ...(top ? { topLevelId: top.id, topOffset } : {}), height, ...(capTop ? { capTop } : {}) } });
   }
 
   /** 그리기 설정대로의 벽 형상 (미리보기) */
@@ -3336,7 +3336,8 @@ export class App {
     let state: ClipState = { kind: 'off' };
     if (v?.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
-      if (level) state = { kind: 'plan', z0: Math.min(level.elevation + v.viewDepth, FloorJoins.of(q, this.registry).lowestTop(level.id, level.elevation - FLOOR_VIEW_DEPTH)), z1: level.elevation + v.cutHeight };
+      // 절단면과 윗면의 높이가 같은 것(1200짜리 허리벽)은 잘리지 않고 위에서 보인다: 두 면이 겹쳐 얼룩지지 않게 0.1 mm 위를 자른다
+      if (level) state = { kind: 'plan', z0: Math.min(level.elevation + v.viewDepth, FloorJoins.of(q, this.registry).lowestTop(level.id, level.elevation - FLOOR_VIEW_DEPTH)), z1: level.elevation + v.cutHeight + 0.1 };
     } else if (v?.viewType === 'section') {
       state = { kind: 'section', line: v.line, depth: v.depth };
     } else if (v?.viewType === '3d' && v.sectionBox && !this.boxGrips?.dragging) {

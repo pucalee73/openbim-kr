@@ -8,6 +8,7 @@
 // - 익스플로드한 조각들은 나누기 전 벽의 선을 함께 쓴다. 같은 선 위에 있거나 나란히 가까이(NEAR) 있는 조각(mates)은 한 벽의 층으로
 //   묶어 풀고, 답을 조각마다 나눠 준다. 그래서 나눈 뒤에도 모양이 그대로고, 멀리 옮긴 조각은 저절로 묶음에서 빠진다
 // - 높이가 다른 벽은 높이 구간마다 따로 풀어, 만나는 구간만 맞물린다.
+import { profileOf, regionOf, unite } from '../geometry/clip';
 import type { SlopePlane } from '../geometry/prism';
 import type { Transaction } from './store';
 import { relation, type IdSource } from './factory';
@@ -54,6 +55,10 @@ interface Wall {
   readonly z0: number;
   readonly z1: number;
   readonly free: { readonly a: boolean; readonly b: boolean };
+  /** 윗면을 마감으로 덮는다 */
+  readonly capTop: boolean;
+  /** 바깥쪽이 선의 왼쪽(1)인가 오른쪽(-1)인가 */
+  readonly side: 1 | -1;
   /** 익스플로드한 조각 */
   readonly piece: boolean;
   /** 한 벽을 이루는 다른 조각들과 그 선의 자리(이 벽의 선에서 왼쪽으로). pairMates가 채운다 */
@@ -92,7 +97,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
   const out: Wall = {
     id: el.id, curve, L, strips, inward, min: strips[0]!.o0, max: strips.at(-1)!.o1,
     core: solid.length ? [solid[0]!.o0, solid.at(-1)!.o1] : null,
-    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') }, piece: el.params.lineOffset !== undefined, mates: [],
+    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') }, capTop: !flag('capTop'), side, piece: el.params.lineOffset !== undefined, mates: [],
   };
   return curve.arc && Math.min(curve.R - curve.sgn * out.min, curve.R - curve.sgn * out.max) <= 1 ? null : out;
 }
@@ -644,6 +649,10 @@ export class WallJoins {
     const nodes = this.nodesOf.get(w.id) ?? [];
     // 만나는 벽들의 위·아래에서 높이를 나눈다
     const zs = [w.z0, w.z1, ...nodes.flatMap((n) => n.members.flatMap((m) => [m.wall.z0, m.wall.z1]))].filter((z) => z >= w.z0 && z <= w.z1).sort((a, b) => a - b);
+    const cap = capOf(w);
+    // 윗면 마감의 켜마다도 나눈다
+    if (cap?.top) for (const t of cap.depth) zs.push(w.z1 - t);
+    zs.sort((a, b) => a - b);
     const cutsAt = zs.filter((z, i) => !i || z - zs[i - 1]! > 0.01);
     if (w.z1 - cutsAt.at(-1)! > EPS) cutsAt[cutsAt.length - 1] = w.z1;
     const slabs = cutsAt.slice(1).map((z1, i) => ({ z0: cutsAt[i]!, z1 }));
@@ -659,9 +668,10 @@ export class WallJoins {
         let s = n.solved.get(key);
         if (s === undefined) n.solved.set(key, (s = solvePieces(n.p, members)));
         const even = (k: 'z0' | 'z1') => members.every((m) => Math.abs(m.wall[k] - members[0]!.wall[k]) < 0.01);
-        return s ? [{ solved: s.solved, me: s.members.filter((m) => m.wall === w), caps: even('z0') && even('z1') }] : [];
+        return s ? [{ solved: s.solved, me: s.members, caps: even('z0') && even('z1') }] : [];
       });
-      const pieces = layerPieces(w, active) ?? layerPieces(w, [])!;
+      const band = cap?.top ? cap.depth.filter((t) => t > 0 && w.z1 - mid > t).length : (cap?.ring.length ?? 0);
+      const pieces = (cap && capPieces(w, cap, active, band)) ?? layerPieces(w, active) ?? layerPieces(w, [])!;
       const next = new Map<string, WallSolid>();
       pieces.forEach(({ strip, profile }) => {
         const key = `${w.strips.indexOf(strip)}:${JSON.stringify(profile)}`;
@@ -673,7 +683,8 @@ export class WallJoins {
       });
       open.clear();
       for (const [k, v] of next) open.set(k, v);
-      for (const a of active) for (const s of a.solved.seams) seams.push({ ...s, z0: z0 - w.z0, z1: z1 - w.z0, caps: a.caps });
+      // 윗면 마감 속에서는 재료가 바뀌므로 접합의 선을 쓰지 않는다
+      if (!cap || band === cap.ring.length) for (const a of active) for (const s of a.solved.seams) seams.push({ ...s, z0: z0 - w.z0, z1: z1 - w.z0, caps: a.caps });
     }
     return { solids, seams };
   }
@@ -705,9 +716,21 @@ interface Active {
 
 /** 레이어마다의 평면 도형 조각들. 도형이 깨지면 null */
 function layerPieces(w: Wall, nodes: readonly Active[]): { strip: Strip; profile: Profile }[] | null {
+  const out: { strip: Strip; profile: Profile }[] = [];
+  for (const strip of w.inward) {
+    if (strip.gap) continue;
+    const list = stripPieces(w, strip, nodes);
+    if (!list) return null;
+    for (const profile of list) out.push({ strip, profile });
+  }
+  return out;
+}
+
+/** 띠 하나의 평면 도형들. inA·inB = 끝에서 안으로 물러난 거리. 도형이 깨지면 null */
+function stripPieces(w: Wall, x: Strip, nodes: readonly Active[], inA = 0, inB = 0): Profile[] | null {
   const cutOf = (n: Active | undefined, out: 1 | -1) => n?.solved.cuts.get(`${w.id}:${out}`);
-  const atEnd = (place: JoinPlace) => nodes.find((n) => n.me.some((m) => m.place === place));
-  const mids = nodes.flatMap((n) => n.me.filter((m) => m.place === 'mid').map((m) => ({ n, s: m.s }))).sort((a, b) => a.s - b.s);
+  const atEnd = (place: JoinPlace) => nodes.find((n) => n.me.some((m) => m.wall === w && m.place === place));
+  const mids = nodes.flatMap((n) => n.me.filter((m) => m.wall === w && m.place === 'mid').map((m) => ({ n, s: m.s }))).sort((a, b) => a.s - b.s);
   /** 자르는 점들을 o가 작은 것부터 */
   const pts = (cuts: readonly Cut[] | undefined, out: 1 | -1, x: Strip, s: number): Point2[] => {
     const c = cuts && clip(cuts, out > 0 ? x.o0 : -x.o1, out > 0 ? x.o1 : -x.o0);
@@ -715,25 +738,116 @@ function layerPieces(w: Wall, nodes: readonly Active[]): { strip: Strip; profile
     const list = [c[0]!.p0, ...c.flatMap((k, i) => (i && dist(k.p0, c[i - 1]!.p1) > 1e-3 ? [k.p0, k.p1] : [k.p1]))];
     return out > 0 ? list : list.reverse();
   };
-  const out: { strip: Strip; profile: Profile }[] = [];
-  for (const x of w.inward) {
-    if (x.gap) continue;
-    let from = pts(cutOf(atEnd('a'), 1), 1, x, 0);
-    const close = (to: Point2[]): boolean => {
-      const profile = piece(w, from, to);
-      if (profile === undefined) return false;
-      if (profile) out.push({ strip: x, profile });
-      return true;
-    };
-    for (const { n, s } of mids) {
-      const k = n.solved.keep.get(w.id);
-      if (k && (x.o0 > k.span[1] - EPS ? k.left : x.o1 < k.span[0] + EPS ? k.right : k.core)) continue;
-      if (!close(pts(cutOf(n, -1), -1, x, s))) return null;
-      from = pts(cutOf(n, 1), 1, x, s);
-    }
-    if (!close(pts(cutOf(atEnd('b'), -1), -1, x, w.L))) return null;
+  const out: Profile[] = [];
+  let from = pts(cutOf(atEnd('a'), 1), 1, x, inA);
+  const close = (to: Point2[]): boolean => {
+    const profile = piece(w, from, to);
+    if (profile === undefined) return false;
+    if (profile) out.push(profile);
+    return true;
+  };
+  for (const { n, s } of mids) {
+    const k = n.solved.keep.get(w.id);
+    if (k && (x.o0 > k.span[1] - EPS ? k.left : x.o1 < k.span[0] + EPS ? k.right : k.core)) continue;
+    if (!close(pts(cutOf(n, -1), -1, x, s))) return null;
+    from = pts(cutOf(n, 1), 1, x, s);
   }
-  return out;
+  return close(pts(cutOf(atEnd('b'), -1), -1, x, w.L - inB)) ? out : null;
+}
+
+// ───────── 끝과 윗면의 마감 (결정사항 2026-12-29) ─────────
+// 접합을 끈 끝과 [윗면 마감]을 켠 윗면은 긴 면의 마감이 켜 그대로 감아 돈다. 벽의 길이와 높이는 마감까지이고 속이 그만큼 물러난다.
+interface CapLayer {
+  readonly strip: Strip;
+  /** 이 띠를 가진 벽 (익스플로드한 조각이면 다른 벽일 수 있다). 빠진 조각의 자리면 null */
+  readonly owner: Wall | null;
+  /** 감아 도는 켜의 번호(면에서부터 0). 속 = core, 감지 않는 반대쪽 마감 = other */
+  readonly at: number | 'core' | 'other';
+}
+interface Cap {
+  readonly a: boolean;
+  readonly b: boolean;
+  readonly top: boolean;
+  /** 바깥 → 안 */
+  readonly layers: readonly CapLayer[];
+  /** 감아 도는 켜들 (면 → 속) */
+  readonly ring: readonly CapLayer[];
+  /** 켜마다 면에서의 깊이. 하나 더 있는 끝 값은 전체 두께 */
+  readonly depth: readonly number[];
+  /** both: 양쪽이 같은 마감이라 함께 감음, outer: 바깥 마감이 끝을 다 덮음, inner: 바깥에 마감이 없어 안쪽 마감만 제 옆을 막음 */
+  readonly mode: 'both' | 'outer' | 'inner';
+}
+
+function capOf(w: Wall): Cap | null {
+  const [a, b, top] = [!w.free.a, !w.free.b, w.capTop];
+  if (!a && !b && !top) return null;
+  // 익스플로드한 조각은 끝과 높이가 같은 것끼리 한 벽으로 본다
+  const mates = w.mates.filter(({ wall: v }) => !v.free.a === a && !v.free.b === b && v.capTop === top && Math.abs(v.z1 - w.z1) < 0.01 && dist(at(v, 0, -w.mates.find((m) => m.wall === v)!.shift), at(w, 0)) < TOUCH && Math.abs(v.L - w.L) < TOUCH);
+  const list = [{ wall: w, shift: 0 }, ...mates].flatMap(({ wall, shift }) => wall.strips.map((strip) => ({ strip, owner: wall as Wall | null, o0: strip.o0 + shift, o1: strip.o1 + shift }))).sort((x, y) => x.o0 - y.o0);
+  for (let i = 1; i < list.length; i++) {
+    const [p, r] = [list[i - 1]!.o1, list[i]!.o0];
+    if (r < p - 0.01) return null; // 겹친 조각
+    if (r > p + 0.01) list.splice(i++, 0, { strip: { o0: p, o1: r, part: 'none', material: null, gap: true }, owner: null, o0: p, o1: r });
+  }
+  if (w.side > 0) list.reverse();
+  // 속: 구조. 구조가 없으면 가장 두꺼운 층
+  const size = (x: { strip: Strip }) => x.strip.o1 - x.strip.o0;
+  const solid = list.flatMap((x, i) => (x.strip.part === 'structure' ? [i] : []));
+  const thick = list.reduce((m, x, i) => (!x.strip.gap && (m < 0 || size(x) > size(list[m]!) + 0.01) ? i : m), -1);
+  const [c0, c1] = solid.length ? [solid[0]!, solid.at(-1)!] : [thick, thick];
+  if (c0 < 0) return null;
+  const [n, m] = [c0, list.length - 1 - c1];
+  const same = (x: Strip, y: Strip) => x.part === y.part && x.material === y.material && x.finish === y.finish && x.gap === y.gap && Math.abs(x.o1 - x.o0 - y.o1 + y.o0) < 0.01;
+  const mode = !n ? 'inner' : n === m && list.slice(0, n).every((x, i) => same(x.strip, list[list.length - 1 - i]!.strip)) ? 'both' : 'outer';
+  const layers = list.map(({ strip, owner }, i): CapLayer => {
+    const back = list.length - 1 - i;
+    return { strip, owner, at: i >= c0 && i <= c1 ? 'core' : i < c0 ? i : mode === 'outer' ? 'other' : back };
+  });
+  const ring = mode === 'inner' ? layers.slice(c1 + 1).reverse() : layers.slice(0, n);
+  if (!ring.length) return null;
+  const depth = ring.reduce<number[]>((d, x) => [...d, d.at(-1)! + size(x)], [0]);
+  const t = depth.at(-1)!;
+  if (t * (Number(a) + Number(b)) > w.L - TOUCH || (top && t > w.z1 - w.z0 - TOUCH)) return null; // 마감만으로 꽉 차는 짧은 벽
+  return { a, b, top, layers, ring, depth, mode };
+}
+
+/**
+ * 끝과 윗면을 감은 벽의 한 높이. band = 위에서 몇째 켜 속인가: band째 켜가 그 안쪽을 모두 채운다. 켜의 수와 같으면 윗면 마감 밑.
+ * 도형이 깨지면 null
+ */
+function capPieces(w: Wall, cap: Cap, nodes: readonly Active[], band: number): { strip: Strip; profile: Profile }[] | null {
+  const { ring, depth, mode, layers } = cap;
+  const n = ring.length;
+  const found = new Map<CapLayer, Profile[]>();
+  const put = (to: CapLayer, x: CapLayer, by: number): boolean => {
+    if (to.owner !== w || to.strip.gap) return true;
+    const list = stripPieces(x.owner ?? w, x.strip, nodes, cap.a ? by : 0, cap.b ? by : 0);
+    if (list) found.set(to, [...(found.get(to) ?? []), ...list]);
+    return !!list;
+  };
+  for (const x of layers) {
+    let ok: boolean;
+    if (x.at === 'core') ok = mode === 'inner' ? put(x, x, 0) : put(band < n ? ring[band]! : x, x, depth[band]!);
+    else if (x.at === 'other') ok = band ? put(x, x, depth[1]!) : put(ring[0]!, x, 0);
+    else if (x.at > band) ok = put(ring[band]!, x, depth[band]!);
+    else if (x.at === band) ok = put(ring[band]!, x, depth[band]!);
+    // 반대쪽의 같은 켜가 다른 조각이면 모서리는 감아 도는 쪽이 갖는다
+    else ok = x === ring[x.at] || x.owner === ring[x.at]!.owner ? put(ring[x.at]!, x, depth[x.at]!) : put(x, x, depth[x.at + 1]!);
+    if (!ok) return null;
+  }
+  // 끝을 막는 자리: 켜마다 두께 방향으로
+  const shift = (x: CapLayer) => w.mates.find((m) => m.wall === x.owner)?.shift ?? 0;
+  const span = (list: readonly CapLayer[]) => [Math.min(...list.map((x) => x.strip.o0 + shift(x))), Math.max(...list.map((x) => x.strip.o1 + shift(x)))] as const;
+  for (let k = 0; k < Math.min(band, n); k++) {
+    const to = ring[k]!;
+    if (to.owner !== w || to.strip.gap) continue;
+    const [o0, o1] = span(layers.filter((x) => (x.at === 'core' ? mode !== 'inner' : x.at === 'other' ? k === 0 : x.at >= k)));
+    for (const [on, s0, s1] of [[cap.a, depth[k]!, depth[k + 1]!], [cap.b, w.L - depth[k + 1]!, w.L - depth[k]!]] as const) {
+      const p = on ? piece(w, [at(w, s0, o0), at(w, s0, o1)], [at(w, s1, o0), at(w, s1, o1)]) : null;
+      if (p) found.set(to, [...(found.get(to) ?? []), p]);
+    }
+  }
+  return [...found].flatMap(([x, list]) => (list.length < 2 ? list : unite(list.map(regionOf)).map(profileOf)).map((profile) => ({ strip: x.strip, profile })));
 }
 
 /** 두 끝 사이의 도형. null = 남는 것이 없음, undefined = 깨짐 */

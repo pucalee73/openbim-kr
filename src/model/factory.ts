@@ -152,6 +152,7 @@ export interface NewWallInput {
   topOffset?: number;
   /** 상단 구속이 없을 때의 높이 (기본 3000) */
   height?: number;
+  capTop?: boolean;
   name?: string;
 }
 
@@ -163,6 +164,7 @@ export function newWall(input: NewWallInput, newId: IdSource = newGlobalId): Ent
   if (input.topOffset) params.topOffset = roundInput(input.topOffset);
   if (input.locationLine && input.locationLine !== 'coreCenter') params.locationLine = input.locationLine;
   if (input.flipped) params.flipped = true;
+  if (input.capTop) params.capTop = true;
   const el: Element = { kind: 'element', ifcClass: 'IfcWall', id: newId(), name: input.name ?? t('element.wall'), recipe: { kind: 'wall', line: roundLine(input.line) }, params };
   return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
