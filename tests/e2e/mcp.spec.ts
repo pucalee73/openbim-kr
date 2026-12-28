@@ -103,6 +103,37 @@ test('연결 → 만들기 → 읽기 → 화면 → 고치기 → 실행 취소
   expect((await call(c, 'model_overview')).isError).toBe(true);
 });
 
+test('사용자가 그린 영역을 읽는다', async ({ page }) => {
+  test.setTimeout(90_000);
+  const c = await connect();
+  await link(page);
+  const none = await call(c, 'region_get');
+  expect(none.isError).toBe(true);
+  expect(none.content[0]!.text).toContain('[영역 묻기]');
+  const levelId = (await json(c, 'model_overview')).levels[0].id;
+  const id = (await json(c, 'extrusion_create', { levelId, profile: rect(-3000, -3000, 3000, 3000), height: 3000 })).result.elementId;
+  const b = (await page.locator('.viewport canvas').first().boundingBox())!;
+  await page.getByTestId('view-region').click();
+  await page.mouse.move(b.x + b.width / 2 - 60, b.y + b.height / 2 - 60);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2 + 60, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.type('이 면은 뭐야?');
+  await expect(page.getByTestId('region-panel')).toContainText('클로드에게');
+  expect((await json(c, 'model_overview')).hasRegion).toBe(true);
+  const r = await call(c, 'region_get');
+  expect(r.content.map((x) => x.type)).toEqual(['text', 'image', 'image']);
+  const data = JSON.parse(r.content[0]!.text!);
+  expect(data).toMatchObject({ memo: '이 면은 뭐야?', omitted: 0, elements: [{ id, ifcClass: 'IfcBuildingElementProxy' }] });
+  expect(data.note).toBeUndefined();
+  writeFileSync('test-results/region-whole.png', Buffer.from(r.content[1]!.data!, 'base64'));
+  // 클로드가 고친 뒤에는 같은 자리를 다시 그려 준다
+  await json(c, 'elements_move', { ids: [id], delta: [0, 0, 500] });
+  const again = JSON.parse((await call(c, 'region_get')).content[0]!.text!);
+  expect(again.note).toContain('다시 그림');
+  expect(again.elements[0].bbox.min[2]).toBe(500);
+});
+
 test('평면도에서도 다른 방향 화면을 받고, 서버 둘이 같은 탭을 쓴다', async ({ page }) => {
   test.setTimeout(90_000);
   await page.getByTestId('link-button').click();

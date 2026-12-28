@@ -587,6 +587,11 @@ export class ModelView {
     return hit ? (hit.object.userData.id as GlobalId) : null;
   }
 
+  boundsOf(id: GlobalId): THREE.Box3 {
+    const m = this.meshes.get(id);
+    return m ? new THREE.Box3().setFromObject(m) : new THREE.Box3();
+  }
+
   bounds(): THREE.Box3 {
     const box = new THREE.Box3();
     for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);
