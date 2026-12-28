@@ -19,6 +19,14 @@ export interface ScreenPoint {
   y: number;
 }
 
+/** 화면의 사각형 (뷰포트 px) */
+export interface ScreenRect {
+  readonly x0: number;
+  readonly y0: number;
+  readonly x1: number;
+  readonly y1: number;
+}
+
 const CAMERA_DISTANCE = 500_000;
 export const HOME_VIEW = { theta: -Math.PI / 4, phi: Math.atan(1 / Math.SQRT2) };
 
@@ -121,6 +129,63 @@ export class Viewport {
     out.getContext('2d')!.drawImage(src, 0, 0, out.width, out.height);
     this.requestRender();
     return out.toDataURL('image/png').split(',')[1]!;
+  }
+
+  /** 카메라는 그대로 두고 화면의 사각형만 가운데로 kx·ky배 확대해 둔 동안 f를 부른다 */
+  cropped<T>(rect: ScreenRect, kx: number, ky: number, f: () => T): T {
+    const c = this.camera;
+    const [was, inv] = [c.projectionMatrix.clone(), c.projectionMatrixInverse.clone()];
+    const cx = (rect.x0 + rect.x1) / this.width - 1;
+    const cy = 1 - (rect.y0 + rect.y1) / this.height;
+    c.projectionMatrix.premultiply(new THREE.Matrix4().set(kx, 0, 0, -cx * kx, 0, ky, 0, -cy * ky, 0, 0, 1, 0, 0, 0, 0, 1));
+    c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+    try {
+      return f();
+    } finally {
+      c.projectionMatrix.copy(was);
+      c.projectionMatrixInverse.copy(inv);
+    }
+  }
+
+  /** 지금 화면(rect를 주면 그 부분만 크게 다시 그려서)을 그림으로 */
+  picture(rect?: ScreenRect): HTMLCanvasElement {
+    const src = this.canvas;
+    const ratio = src.width / Math.max(1, this.width);
+    const out = document.createElement('canvas');
+    const take = (w: number, h: number) => {
+      this.renderer.render(this.scene, this.camera);
+      out.width = Math.max(1, Math.round(w * ratio));
+      out.height = Math.max(1, Math.round(h * ratio));
+      out.getContext('2d')!.drawImage(src, (src.width - out.width) / 2, (src.height - out.height) / 2, out.width, out.height, 0, 0, out.width, out.height);
+    };
+    if (!rect) take(this.width, this.height);
+    else {
+      const [w, h] = [rect.x1 - rect.x0, rect.y1 - rect.y0];
+      const k = Math.min(this.width / w, this.height / h);
+      this.cropped(rect, k, k, () => take(w * k, h * k));
+    }
+    this.requestRender();
+    return out;
+  }
+
+  /** 다른 장면을 지금 카메라로, 사각형 부분만 그려 픽셀(RGBA, 아래 줄부터)로 */
+  drawPixels(scene: THREE.Scene, rect: ScreenRect, w: number, h: number): Uint8Array {
+    const r = this.renderer;
+    const target = new THREE.WebGLRenderTarget(w, h);
+    const [color, alpha] = [r.getClearColor(new THREE.Color()), r.getClearAlpha()];
+    const px = new Uint8Array(w * h * 4);
+    try {
+      r.setRenderTarget(target);
+      r.setClearColor(0x000000, 0);
+      r.clear();
+      this.cropped(rect, this.width / (rect.x1 - rect.x0), this.height / (rect.y1 - rect.y0), () => r.render(scene, this.camera));
+      r.readRenderTargetPixels(target, 0, 0, w, h, px);
+    } finally {
+      r.setRenderTarget(null);
+      r.setClearColor(color, alpha);
+      target.dispose();
+    }
+    return px;
   }
 
   requestRender(): void {

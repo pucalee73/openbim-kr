@@ -88,6 +88,7 @@ import { ComponentTool } from './family/componentTool';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
+import { RegionAsk } from './region/regionAsk';
 import { ViewBar } from './viewBar';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
@@ -101,7 +102,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -190,6 +191,8 @@ export class App {
   private readonly browser: ProjectBrowser;
   private vpHost!: HTMLElement;
   private viewBar!: ViewBar;
+  /** 영역 묻기: 화면의 사각형과 그 안에 보이는 것 */
+  region!: RegionAsk;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -304,6 +307,7 @@ export class App {
       },
       thinLines: () => this.setThinLines(!this.thinLines),
       editParts: () => openPartDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ partId?: GlobalId }>({ command, args }) }),
+      askRegion: () => this.region.toggle(),
       hideTemp: () => this.hideSelected(false),
       isolate: () => this.hideSelected(true),
       endTemp: () => this.endTemp(),
@@ -495,6 +499,17 @@ export class App {
         }),
     });
     this.box = new BoxSelect(this.viewport);
+    this.region = new RegionAsk({
+      vp: this.viewport,
+      model: this.modelView,
+      query: () => this.store.query(),
+      view: () => this.activeView(),
+      camera: () => this.camNow(),
+      goTo: (viewId, cam) => this.goTo(viewId, cam),
+      linked: () => this.link.state === 'on',
+      toast: (m) => this.toast(m),
+      armed: (on) => this.viewBar.setRegion(on),
+    }, this.vpHost);
     // 투시 뷰: 저장한 시점에서 움직이면 저장·되돌리기 단추
     const camButton = (text: string, id: string, run: () => void) => {
       const b = h('button', { class: 'lv-add', text, 'data-testid': id });
@@ -684,6 +699,7 @@ export class App {
     this.linkDialog.update(this.link.state);
     this.cube.relabel();
     this.familyEditor?.relabel();
+    this.region.relabel();
     this.refresh();
     this.renderPropsForce();
     this.op?.redraw?.();
@@ -693,6 +709,7 @@ export class App {
   private linkChanged(state: LinkState, end?: LinkEnd): void {
     this.linkDialog.update(state, end === 'blocked');
     this.ribbon.setLink(state);
+    this.region?.render();
     if (end === 'blocked') return;
     if (end) this.toast(t(end === 'replaced' ? 'link.toast.replaced' : 'link.toast.version'));
     else if (state === 'on') {
@@ -2695,6 +2712,21 @@ export class App {
     this.refresh();
   }
 
+  /** 뷰를 열고 카메라를 그 자리로 */
+  private goTo(viewId: GlobalId, cam: Cam): void {
+    if (this.activeView()?.id !== viewId) {
+      if (!this.store.query().get(viewId, 'view')) return;
+      this.openView(viewId);
+    }
+    this.viewport.stopAnimation();
+    const vw = this.viewport.view;
+    vw.theta = cam.theta;
+    vw.phi = cam.phi;
+    vw.target.copy(cam.target);
+    vw.halfHeight = cam.halfHeight;
+    this.viewport.updateCamera();
+  }
+
   private camNow(): Cam {
     const v = this.viewport.view;
     return { theta: v.theta, phi: v.phi, target: v.target.clone(), halfHeight: v.halfHeight };
@@ -3296,6 +3328,7 @@ export class App {
     this.sectionBox.select(false);
     this.dock.show('props');
     this.refresh();
+    this.region.follow();
   }
 
   /** 열린 뷰의 자르기·회전 잠금을 모델에 맞춘다 (refresh마다, 같으면 아무것도 안 함) */
@@ -3797,6 +3830,7 @@ export class App {
   }
 
   private onKey(e: KeyboardEvent): void {
+    if (this.region.armed && e.key === 'Escape') return this.region.disarm();
     if (this.grips.dragging && e.key === 'Escape') {
       this.grips.cancel();
       this.toast(t('grip.cancelled'));
@@ -3910,6 +3944,7 @@ export class App {
       else if (cmd === 'hideInView') this.hideInView();
       else if (cmd === 'unhideInView') this.unhideInView();
       else if (cmd === 'reveal') this.toggleReveal();
+      else if (cmd === 'askRegion') this.region.toggle();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {

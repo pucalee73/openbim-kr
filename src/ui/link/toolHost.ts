@@ -38,6 +38,8 @@ export class ToolHost {
           return await this.elements(args);
         case 'view_capture':
           return await this.capture(args);
+        case 'region_get':
+          return await this.regionGet();
         case 'knowledge_notes':
           return text(findNotes(String(args.query ?? ''), NOTE_CATEGORIES.find((c) => c === args.category) ?? null));
         case 'selection_set':
@@ -150,6 +152,7 @@ export class ToolHost {
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
       selection: app.selection,
+      hasRegion: app.region.has,
       userIsEditing: !!(app.sketch || app.inPlace || app.op || app.familyEditor?.isOpen),
     };
   }
@@ -167,6 +170,20 @@ export class ToolHost {
     const { found, missing } = this.find(args.ids);
     this.app.setSelection(found.map((e) => e.id));
     return text({ selected: found.length, ...(missing.length ? { missing } : {}) });
+  }
+
+  private async regionGet(): Promise<ToolResult> {
+    const ready = await this.app.whenDrawn(20_000);
+    const r = this.app.region.current();
+    if (!r) return fail('그려 둔 영역이 없음. 화면 아래 막대의 [영역 묻기]를 눌러 물어볼 곳에 사각형을 그려 달라고 할 것');
+    const note = { same: null, redrawn: '그린 뒤 모델이 바뀌어 같은 자리를 지금 모델로 다시 그림', old: '그린 뒤 모델이 바뀌었는데 다른 뷰가 열려 있거나 창 크기가 달라져 옛 그림과 목록임' }[r.state];
+    return {
+      content: [
+        { type: 'text', text: JSON.stringify({ memo: r.memo || null, unit: 'mm', ...r.data, images: ['화면 전체 (빨간 사각형이 그 영역)', '영역 확대'], ...(note ? { note } : {}), ...(ready ? {} : { warning: '일부 형상이 아직 계산 중이라 빠졌을 수 있음' }) }) },
+        { type: 'image', data: r.whole, mimeType: 'image/png' },
+        { type: 'image', data: r.zoom, mimeType: 'image/png' },
+      ],
+    };
   }
 
   private async capture(args: Args): Promise<ToolResult> {
