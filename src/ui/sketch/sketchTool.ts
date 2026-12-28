@@ -51,6 +51,7 @@ import {
   cutBetween,
   splitEdge,
 } from '../../geometry/sketchEdges';
+import { nearestOnSpline } from '../../geometry/spline';
 import { tempDims, type DimLine, type TempDim } from '../../geometry/tempDims';
 import type { GlobalId } from '../../model/globalId';
 import {
@@ -60,6 +61,7 @@ import {
   bulgeOf,
   bulgeThrough,
   canCloseLoop,
+  MAX_SPLINE_POINTS,
   tessellateChain,
   tessellateLoop,
   loopArea,
@@ -67,13 +69,18 @@ import {
   transformPoint,
   withBulge,
   loopToProfile,
+  edgePoints,
+  expandLoop,
+  isLineEdge,
+  splineOf,
+  withSpline,
   xy,
   type Loop,
   type LoopVertex,
   type PlaneTransform,
 } from '../../model/profile';
 import { checkPath } from '../../model/forms';
-import type { PartRole, Point2, ProfileArc, SweepPath } from '../../model/types';
+import type { PartRole, Point2, ProfileArc, ProfileSpline, SweepPath } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
@@ -83,6 +90,8 @@ import { addHighlight } from '../highlight';
 import {
   clearPending,
   closeChain,
+  closeSpline,
+  commitSpline,
   EMPTY_SKETCH,
   type PlaneHeight,
   endChain,
@@ -104,6 +113,7 @@ export type SketchTool =
   | 'arcTangent'
   | 'circle'
   | 'polygon'
+  | 'spline'
   | 'pick'
   | 'offset'
   | 'fillet'
@@ -112,9 +122,9 @@ export type SketchTool =
   | 'axis';
 
 /** 새 스케치를 열 때 기억해 둘 수 있는 그리기 도구 */
-export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'arcCenter', 'arcTangent', 'circle', 'polygon', 'pick'];
+export const DRAW_TOOLS: readonly SketchTool[] = ['line', 'rect', 'arc', 'arcCenter', 'arcTangent', 'circle', 'polygon', 'spline', 'pick'];
 /** 그리던 체인을 이어 가는 도구 (서로 바꿔도 체인 유지) */
-const CHAIN_TOOLS: readonly SketchTool[] = ['line', 'arc', 'arcTangent'];
+const CHAIN_TOOLS: readonly SketchTool[] = ['line', 'arc', 'arcTangent', 'spline'];
 
 /** 기존 요소의 모서리 (선 선택용): 평면 변 하나 + 그 변이 있는 높이들 */
 export interface PickEdge {
@@ -210,7 +220,8 @@ export interface FormSketchInfo {
 export interface CollectedProfile {
   readonly profile: Point2[];
   readonly arcs?: ProfileArc[];
-  readonly holes?: { profile: Point2[]; arcs?: ProfileArc[] }[];
+  readonly splines?: ProfileSpline[];
+  readonly holes?: { profile: Point2[]; arcs?: ProfileArc[]; splines?: ProfileSpline[] }[];
 }
 
 /** 곡선 참조: 닫힌 루프 또는 열린 선 */
@@ -220,6 +231,8 @@ export interface CurveRef {
 }
 interface VertexHit extends CurveRef {
   readonly vi: number;
+  /** 스플라인이 지나는 점: vi에서 나가는 스플라인의 몇 번째 점인가 */
+  readonly si?: number;
 }
 const sameEdge = (a: EdgeHit, b: EdgeHit): boolean => sameRef(a, b) && a.ei === b.ei;
 
@@ -285,6 +298,7 @@ const normPi = (a: number) => ((((a + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
 
 /** 스케치 안 단계 이름 (세션 실행 취소용) */
 type StepKey =
+  | 'sketch.step.spline'
   | 'sketch.step.point'
   | 'sketch.step.cancelInput'
   | 'sketch.step.endChain'
@@ -338,6 +352,10 @@ const CORNER_ERRORS: Record<CornerError, TermKey> = {
 };
 
 const curvePts = (s: SketchState, r: CurveRef): Loop => (r.set === 'loops' ? s.loops[r.i]! : s.opens[r.i]!);
+/** 고른 꼭짓점(또는 스플라인의 점)의 자리 */
+const vertexAt = (pts: Loop, h: { readonly vi: number; readonly si?: number }): Point2 => (h.si === undefined ? xy(pts[h.vi]!) : splineOf(pts[h.vi]!)!.points[h.si]!);
+/** 스플라인의 점들을 바꾼 곡선 */
+const withPoints = (pts: Loop, vi: number, f: (p: readonly Point2[]) => readonly Point2[]): Loop => pts.map((v, i) => (i === vi ? withSpline(xy(v), { ...splineOf(v)!, points: f(splineOf(v)!.points) }) : v));
 const sameRef = (a: CurveRef | null | undefined, b: CurveRef | null | undefined) => !!a && !!b && a.set === b.set && a.i === b.i;
 
 /** 곡선 하나를 바꾼 상태. 열린 선은 다시 잇기까지 한다. next가 null이면 지운다 */
@@ -364,7 +382,7 @@ export class SketchController {
   /** 회전 형상의 시작·끝 각도 (도) */
   angles = { start: 0, end: 360 };
   /** 수정 도구: 선택한 꼭짓점 (vi가 null이면 쓰지 않음 — 곡선 선택은 picked) */
-  selection: (CurveRef & { vi: number | null }) | null = null;
+  selection: (CurveRef & { vi: number | null; si?: number }) | null = null;
   /** 수정 도구: 선택한 변들 (클릭, Ctrl+클릭 더하기/빼기, 박스, Tab = 이어진 선 모두). 밀기·이동·복사·대칭·삭제 대상 */
   picked: EdgeHit[] = [];
   /** 이동·복사·대칭 미리보기 */
@@ -425,7 +443,7 @@ export class SketchController {
     this._setup = setup;
     this.baseZ = setup.elevation;
     this.options = options;
-    this.tool = setup.editing || setup.initial?.opens?.length || setup.initial?.loops?.length ? 'modify' : setup.tool === 'axis' ? 'axis' : DRAW_TOOLS.includes(setup.tool) ? setup.tool : 'rect';
+    this.tool = setup.editing || setup.initial?.opens?.length || setup.initial?.loops?.length ? 'modify' : setup.tool === 'axis' ? 'axis' : DRAW_TOOLS.includes(setup.tool) && (setup.tool !== 'spline' || this.canSpline) ? setup.tool : 'rect';
     this.height = setup.height;
     this.baseOffset = setup.baseOffset;
     const initial: SketchState = setup.editing ? { ...EMPTY_SKETCH, loops: [setup.editing.loop, ...(setup.editing.holes ?? [])], ...setup.initial } : { ...EMPTY_SKETCH, ...setup.initial };
@@ -450,6 +468,10 @@ export class SketchController {
     this.redraw();
   }
 
+  /** 스플라인을 쓸 수 있는 스케치: 모델 인플레이스 형상의 단면 (결정사항 2026-12-28 (11)) */
+  get canSpline(): boolean {
+    return !!this._setup.form && this._setup.form.kind !== 'path';
+  }
   /** 벽을 그리는 중인가 */
   get isWall(): boolean {
     return !!this.host.wall;
@@ -637,6 +659,7 @@ export class SketchController {
   }
 
   setTool(tool: SketchTool): void {
+    if (tool === 'spline' && !this.canSpline) return this.host.toast(t('sketch.msg.splineOnly'));
     // 선·호·접선 끝 호끼리 바꾸면 체인을 이어 그리고, 다른 도구로 가면 그린 선은 열린 선으로 남긴다
     const keep = CHAIN_TOOLS.includes(tool) && CHAIN_TOOLS.includes(this.tool);
     this.tool = tool;
@@ -650,8 +673,9 @@ export class SketchController {
     const s = this.session.state;
     if (hasPending(s)) {
       if (keep) {
-        if (s.rectStart || s.arcEnd || s.center || s.arcStart) this.session.apply(t('sketch.step.cancelInput'), clearPending(s, true));
-      } else this.session.apply(t(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput'), endChain(s));
+        if (s.spline.length) this.session.apply(t('sketch.step.spline'), commitSpline(s));
+        else if (s.rectStart || s.arcEnd || s.center || s.arcStart) this.session.apply(t('sketch.step.cancelInput'), clearPending(s, true));
+      } else this.session.apply(t(s.chain.length >= 2 || s.spline.length ? 'sketch.step.endChain' : 'sketch.step.cancelInput'), endChain(s));
       this.flushWalls();
     }
     this.redraw();
@@ -674,8 +698,9 @@ export class SketchController {
       // 진행 중인 직사각형·호·원 입력은 취소, 체인이 있으면 체인도 끝냄
       this.apply('sketch.step.cancelInput', s.chain.length ? endChain(s) : clearPending(s, true));
     } else if (s.chain.length) {
-      this.apply(s.chain.length >= 2 ? 'sketch.step.endChain' : 'sketch.step.cancelInput', endChain(s));
-      if (s.chain.length >= 2 && !this.host.wall) this.host.toast(t('sketch.msg.chainEnded'));
+      const drawn = s.chain.length >= 2 || s.spline.length > 0;
+      this.apply(drawn ? 'sketch.step.endChain' : 'sketch.step.cancelInput', endChain(s));
+      if (drawn && !this.host.wall) this.host.toast(t('sketch.msg.chainEnded'));
     } else if (this.filletPair) {
       this.filletPair = null; // 반지름 조정 취소 (두 선 다시 고르기)
       this.filletLabel = null;
@@ -709,7 +734,7 @@ export class SketchController {
         baseOffset: this.baseOffset,
       });
       const a = call.args as { profiles?: CollectedProfile[] } & CollectedProfile;
-      return a.profiles ?? [{ profile: a.profile, ...(a.arcs ? { arcs: a.arcs } : {}), ...(a.holes?.length ? { holes: a.holes } : {}) }];
+      return a.profiles ?? [{ profile: a.profile, ...(a.arcs ? { arcs: a.arcs } : {}), ...(a.splines ? { splines: a.splines } : {}), ...(a.holes?.length ? { holes: a.holes } : {}) }];
     } catch (e) {
       if (e instanceof CommandError) {
         this.reportError(e.code);
@@ -753,7 +778,8 @@ export class SketchController {
   /** 바깥 경계 개수 (안쪽 루프는 구멍이라 세지 않음) */
   private countLoops(): number {
     const s = this.session.state;
-    const loops = canCloseLoop(s.chain) ? [...s.loops, s.chain] : s.loops;
+    const { chain } = commitSpline(s);
+    const loops = canCloseLoop(chain) ? [...s.loops, chain] : s.loops;
     try {
       return nestLoops(loops.map(cleanLoop)).length;
     } catch {
@@ -763,7 +789,8 @@ export class SketchController {
 
   // ───────── 스냅 ─────────
   private lastChainPoint(): Point2 | null {
-    const c = this.state.chain;
+    const { chain: c, spline } = this.state;
+    if (spline.length) return spline[spline.length - 1]!;
     return c.length ? xy(c[c.length - 1]!) : null;
   }
 
@@ -772,6 +799,7 @@ export class SketchController {
     switch (this.tool) {
       case 'line':
       case 'arcTangent':
+      case 'spline':
         return this.lastChainPoint();
       case 'arc':
         return s.arcEnd ?? this.lastChainPoint();
@@ -800,12 +828,13 @@ export class SketchController {
     const add = (set: 'loops' | 'opens', list: readonly Loop[]) =>
       list.forEach((l, i) => {
         const own = !!except && except.set === set && except.i === i;
-        out.push(...l.filter((_, vi) => !(own && vi === except!.vi)).map(xy));
+        out.push(...l.filter((_, vi) => !(own && vi === except!.vi && except!.si === undefined)).map(xy));
+        l.forEach((v, vi) => out.push(...(splineOf(v)?.points ?? []).filter((_, si) => !(own && vi === except!.vi && si === except!.si))));
         if (!own) out.push(...arcCenters(set === 'loops' ? l : [...l.slice(0, -1), xy(l[l.length - 1]!)]));
       });
     add('loops', s.loops);
     add('opens', s.opens);
-    out.push(...s.chain.map(xy));
+    out.push(...s.chain.flatMap((v) => [xy(v), ...(splineOf(v)?.points ?? [])]), ...s.spline);
     for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart, ...(s.axis ?? [])]) if (q) out.push(q);
     out.push(...this.externalSnapPoints());
     return out;
@@ -833,7 +862,10 @@ export class SketchController {
     const add = (l: Loop, closed: boolean, upTo = l.length) => {
       for (let i = 0; i < (closed ? l.length : upTo - 1); i++) {
         const [a, b] = [l[i]!, xy(l[(i + 1) % l.length]!)];
-        if (!except?.(xy(a), b)) out.push({ seg: [a, b] });
+        if (except?.(xy(a), b)) continue;
+        // 스플라인은 푼 호마다
+        const run = expandLoop([a, b], false);
+        for (let k = 0; k < run.length - 1; k++) out.push({ seg: [run[k]!, xy(run[k + 1]!)] });
       }
     };
     for (const l of s.loops) add(l, true);
@@ -855,7 +887,7 @@ export class SketchController {
     const s = this.state;
     const segs: SnapLine[] = [];
     const add = (l: Loop, closed: boolean) => {
-      for (let i = 0; i < (closed ? l.length : l.length - 1); i++) if (!bulgeOf(l[i]!)) segs.push({ seg: [l[i]!, xy(l[(i + 1) % l.length]!)] });
+      for (let i = 0; i < (closed ? l.length : l.length - 1); i++) if (isLineEdge(l[i]!)) segs.push({ seg: [l[i]!, xy(l[(i + 1) % l.length]!)] });
     };
     for (const l of s.loops) add(l, true);
     for (const l of [...s.opens, s.chain]) add(l, false);
@@ -1064,6 +1096,18 @@ export class SketchController {
         if (last && samePoint(p, last)) return;
         return this.apply('sketch.step.point', { ...s, chain: [...s.chain, p] });
       }
+      case 'spline': {
+        if (!last) return this.apply('sketch.step.point', { ...s, chain: [p] });
+        const closing = samePoint(p, s.chain[0]!) ? closeSpline(s) : null;
+        if (closing) {
+          this.preview = null;
+          this.apply('sketch.step.close', closing);
+          return this.host.toast(t('sketch.msg.loopClosed'));
+        }
+        if (samePoint(p, s.spline.at(-1) ?? last)) return;
+        if (s.spline.length >= MAX_SPLINE_POINTS) return this.host.toast(tf('sketch.msg.splineMax', { n: MAX_SPLINE_POINTS }));
+        return this.apply('sketch.step.point', { ...s, spline: [...s.spline, p] });
+      }
       case 'axis': {
         if (!s.axisStart) return this.apply('sketch.step.point', { ...s, axisStart: p });
         if (samePoint(p, s.axisStart)) return;
@@ -1225,6 +1269,10 @@ export class SketchController {
 
   closeChain(): void {
     const s = this.session.state;
+    if (this.tool === 'spline' && s.spline.length) {
+      // Enter: 스플라인을 끝낸다. 다른 선으로 이어 그릴 수 있다
+      return this.apply('sketch.step.spline', commitSpline(s));
+    }
     if (!canCloseLoop(s.chain)) return this.host.toast(t('sketch.msg.closeNeedsPoints'));
     this.apply('sketch.step.close', closeChain(s));
   }
@@ -1303,6 +1351,13 @@ export class SketchController {
           best = d;
           res = { ...ref, vi };
         }
+        splineOf(p)?.points.forEach((o, si) => {
+          const c = this.host.vp.toScreen(o[0], o[1], this.z);
+          const e = Math.hypot(c.x - m.x, c.y - m.y);
+          if (e >= best) return;
+          best = e;
+          res = { ...ref, vi, si };
+        });
       });
     }, sets);
     return res;
@@ -1332,8 +1387,7 @@ export class SketchController {
       for (let ei = 0; ei < ne; ei++) {
         const p = pts[ei]!;
         const q = pts[(ei + 1) % pts.length]!;
-        const seg: Point2[] = [xy(p), ...(bulgeOf(p) ? arcPoints(p, q, bulgeOf(p)) : []), xy(q)];
-        const d = this.screenDist(m, seg, this.z);
+        const d = this.screenDist(m, edgePoints(p, q), this.z);
         if (d < best) {
           best = d;
           res = { ...ref, ei };
@@ -1347,7 +1401,7 @@ export class SketchController {
     const additive = ev.ctrlKey || ev.metaKey;
     const hv = additive ? null : this.hitVertex(ev);
     if (hv) {
-      this.selection = { set: hv.set, i: hv.i, vi: hv.vi };
+      this.selection = { ...hv };
       this.picked = [];
       this.drag = { ...hv, x: ev.clientX, y: ev.clientY, moved: false, state: this.session.state };
       this.host.vp.canvas.setPointerCapture(ev.pointerId);
@@ -1366,7 +1420,7 @@ export class SketchController {
           if (set.length === 1) {
             const grab = this.planeXY(ev);
             if (grab) {
-              this.edgeDrag = { e: he, x: ev.clientX, y: ev.clientY, moved: false, grab, push: edgeJoined(this.session.state, he), state: this.session.state, d: 0, label: null, bad: false };
+              this.edgeDrag = { e: he, x: ev.clientX, y: ev.clientY, moved: false, grab, push: edgeJoined(this.session.state, he) && !splineOf(curvePts(this.session.state, he)[he.ei]!), state: this.session.state, d: 0, label: null, bad: false };
               this.host.vp.canvas.setPointerCapture(ev.pointerId);
             }
           }
@@ -1401,6 +1455,10 @@ export class SketchController {
 
   private movedState(d: VertexHit, p: Point2): SketchState {
     const base = this.session.state;
+    if (d.si !== undefined) {
+      const next = withPoints(curvePts(base, d), d.vi, (l) => l.map((q, k) => (k === d.si ? p : q)));
+      return splineClash(next, d.vi) ? (this.drag?.state ?? base) : d.set === 'loops' ? { ...base, loops: base.loops.map((l, i) => (i === d.i ? next : l)) } : { ...base, opens: base.opens.map((l, i) => (i === d.i ? next : l)) };
+    }
     // 같은 자리의 꼭짓점(다른 곡선에서 이어진 끝)도 함께 옮긴다. 변이 0이 되면 그 곡선만 옮긴다
     const old = xy(curvePts(base, d)[d.vi]!);
     const all = mapPoints(base, (q) => (samePoint(q, old) ? p : null));
@@ -1509,6 +1567,7 @@ export class SketchController {
     const s = this.session.state;
     const seg = edgeSeg(s, e);
     if (!seg) return;
+    if (splineOf(seg[0]!)) return this.host.toast(t('sketch.msg.splinePush'));
     const a = xy(seg[0]!);
     const b = xy(seg[1]!);
     const cur = this.host.vp.planePoint(this.lastMouseEvent(), this.z);
@@ -1599,7 +1658,7 @@ export class SketchController {
       if (this.host.ortho() !== ev.shiftKey) {
         // 이웃 꼭짓점과 수평/수직 정렬 (±3°)
         const tn = Math.tan(ORTHO_TOL);
-        const nbs = [d.vi - 1, d.vi + 1].filter((k) => closed || (k >= 0 && k < n)).map((k) => pts[(k + n) % n]!);
+        const nbs = d.si !== undefined || splineOf(pts[d.vi]!) ? [] : [d.vi - 1, d.vi + 1].filter((k) => closed || (k >= 0 && k < n)).map((k) => pts[(k + n) % n]!);
         for (const nb of nbs) {
           const dx = p[0] - nb[0];
           const dy = p[1] - nb[1];
@@ -1612,11 +1671,12 @@ export class SketchController {
           }
         }
       }
-      const old = xy(pts[d.vi]!);
+      const old = vertexAt(pts, d);
+      const own = splineOf(pts[d.vi]!) && xy(pts[d.vi]!);
       const on =
         ax || ay
           ? null
-          : snapToLines({ lines: this.snapLines(m, (a, b) => samePoint(a, old) || samePoint(b, old)), mouse: m, at: p, toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z), increment: inc });
+          : snapToLines({ lines: this.snapLines(m, (a, b) => samePoint(a, old) || samePoint(b, old) || (!!own && samePoint(a, own))), mouse: m, at: p, toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z), increment: inc });
       p = on ? on.p : [ax ? p[0] : roundTo(p[0], inc), ay ? p[1] : roundTo(p[1], inc)];
     }
     return [roundTo(p[0], 0), roundTo(p[1], 0)];
@@ -1635,6 +1695,15 @@ export class SketchController {
     if (!sel || !(sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i])) return;
     const pts = curvePts(s, sel);
     this.selection = null;
+    if (sel.vi !== null && sel.si !== undefined) {
+      // 스플라인의 점 하나: 마지막 점까지 빼면 직선이 된다
+      const own = splineOf(pts[sel.vi]!)!;
+      if (own.points.length === 1 || (own.closed && own.points.length === 2)) {
+        if (pts.length === 1 || (pts.length === 2 && sel.set === 'loops' && pts.every((v, i) => i === sel.vi || isLineEdge(v)))) return this.host.toast(t('sketch.msg.tooFewVertices'));
+        return this.apply('sketch.step.delete', setCurve(s, sel, pts.map((v, i) => (i === sel.vi ? xy(v) : v))));
+      }
+      return this.apply('sketch.step.delete', setCurve(s, sel, withPoints(pts, sel.vi, (l) => l.filter((_, k) => k !== sel.si))));
+    }
     if (sel.vi === null) return this.apply('sketch.step.delete', setCurve(s, sel, null));
     if (sel.set === 'loops') {
       const nl = deleteVertex(pts, sel.vi);
@@ -1656,7 +1725,7 @@ export class SketchController {
     let res: PickHit | null = null;
     for (const e of [...this.host.elementEdges(), ...(this.host.nearEdges?.(8) ?? [])]) {
       const [a, b] = [e.seg[0]!, e.seg[1]!];
-      const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
+      const pts = edgePoints(a, b);
       // 작업면을 옮길 때는 실제 높이의 모서리만 (내린 선은 높이를 알 수 없다)
       for (const z of lifts ? e.zs.filter(seen) : [...e.zs, this.z]) {
         // 화면에서 겹치면 스케치 면에 내린 선보다 실제 높이의 (보이는) 모서리를 먼저
@@ -1824,6 +1893,11 @@ export class SketchController {
     const s = this.session.state;
     const seg = e && edgeSeg(s, e);
     if (!e || !at || !seg) return null;
+    const own = splineOf(seg[0]!);
+    if (own) {
+      const near = nearestOnSpline(this.splinePath(e), !!own.closed, at);
+      return { ...e, p: roundPt(near.at), snap: 'snap.near' };
+    }
     const line: SnapLine = { seg };
     const m = this.host.vp.local(ev);
     let best = 11;
@@ -1844,6 +1918,13 @@ export class SketchController {
     return res ?? { ...e, p: roundPt(nearestOnLine(line, at, this.host.snapIncrement())), snap: 'snap.near' };
   }
 
+  /** 스플라인 변이 지나는 점 모두 (양 끝 포함, 닫힌 것은 시작점 한 번) */
+  private splinePath(e: EdgeHit): Point2[] {
+    const pts = curvePts(this.session.state, e);
+    const own = splineOf(pts[e.ei]!)!;
+    return [xy(pts[e.ei]!), ...own.points, ...(own.closed ? [] : [xy(pts[(e.ei + 1) % pts.length]!)])];
+  }
+
   /** 먼저 고른 자리를 버린다 (옵션을 바꿨을 때) */
   cancelSplit(): void {
     this.splitFirst = null;
@@ -1854,6 +1935,19 @@ export class SketchController {
     const h = this.splitAt(ev);
     if (!h) return this.host.toast(t('sketch.msg.splitPick'));
     const s = this.session.state;
+    const curve = curvePts(s, h);
+    const own = splineOf(curve[h.ei]!);
+    if (own) {
+      // 스플라인: 나누지 않고 그 자리에 지나는 점을 더한다
+      if (this.options.splitInner) return this.host.toast(t('sketch.msg.splineCut'));
+      const { piece } = nearestOnSpline(this.splinePath(h), !!own.closed, h.p);
+      const next = withPoints(curve, h.ei, (l) => [...l.slice(0, piece), h.p, ...l.slice(piece)]);
+      if (own.points.length >= MAX_SPLINE_POINTS) return this.host.toast(tf('sketch.msg.splineMax', { n: MAX_SPLINE_POINTS }));
+      if (splineClash(next, h.ei)) return this.host.toast(t('sketch.msg.splitEnd'));
+      this.splitHover = null;
+      this.apply('sketch.step.split', setCurve(s, h, next));
+      return this.host.toast(t('sketch.msg.splinePoint'));
+    }
     if (!this.options.splitInner) {
       const r = splitEdge(s, h, h.p);
       if (!r) return this.host.toast(t('sketch.msg.splitEnd'));
@@ -1900,6 +1994,7 @@ export class SketchController {
     } else if (this.tool === 'offset') {
       const r = this.offsetAt(ev);
       if (!r) return this.host.toast(t('sketch.msg.offsetPick'));
+      if (r.whole ? curvePts(s, r.e).some(splineOf) : splineOf(curvePts(s, r.e)[r.e.ei]!)) return this.host.toast(t('sketch.msg.splineOffset'));
       const d = fmtS(this.options.offset);
       if (!r.pts || !r.next) return this.host.toast(tf('sketch.msg.offsetFail', { d }));
       // 같은 자리에 선이 이미 있으면 겹쳐 그리지 않는다
@@ -1921,7 +2016,7 @@ export class SketchController {
         this.host.changed();
         return this.host.toast(t(this.tool === 'trim' ? 'sketch.msg.trimPick' : 'sketch.msg.filletPick'));
       }
-      if (bulgeOf(curvePts(s, he)[he.ei]!)) return this.host.toast(t('sketch.msg.filletNotLines'));
+      if (!isLineEdge(curvePts(s, he)[he.ei]!)) return this.host.toast(t('sketch.msg.filletNotLines'));
       const pickNow: TwoLinePick = { ...he, click: this.planeXY(ev) };
       if (!this.filletFirst) {
         this.filletFirst = pickNow;
@@ -2094,9 +2189,14 @@ export class SketchController {
     const parsed = parseNumbers(str);
     if (!parsed || parsed.values.length !== 2) return this.host.toast(t('sketch.msg.vertexFormat'));
     const s = this.session.state;
-    const cur = curvePts(s, sel)[sel.vi]!;
+    const cur = vertexAt(curvePts(s, sel), { vi: sel.vi, si: sel.si });
     const [a, b] = parsed.values as [number, number];
     const p: Point2 = parsed.relative ? [roundTo(cur[0] + a, 0), roundTo(cur[1] + b, 0)] : [roundTo(a, 0), roundTo(b, 0)];
+    if (sel.si !== undefined) {
+      const next = withPoints(curvePts(s, sel), sel.vi, (l) => l.map((q, k) => (k === sel.si ? p : q)));
+      if (splineClash(next, sel.vi)) return this.host.toast(t('sketch.msg.splitEnd'));
+      return this.apply('sketch.step.vertex', setCurve(s, sel, next));
+    }
     this.apply('sketch.step.vertex', setCurve(s, sel, moveVertex(curvePts(s, sel), sel.vi, p)));
   }
 
@@ -2188,7 +2288,7 @@ export class SketchController {
     if (!pts) return [];
     const p = pts[r.ei]!;
     const q = pts[(r.ei + 1) % pts.length]!;
-    return [xy(p), ...(bulgeOf(p) ? arcPoints(p, q, bulgeOf(p)) : []), xy(q)];
+    return edgePoints(p, q);
   }
 
   redraw(): void {
@@ -2255,7 +2355,7 @@ export class SketchController {
       const [a, b] = [this.hoverPick.seg[0]!, this.hoverPick.seg[1]!];
       // 선이 실제로 그려질 높이에 보여 준다
       const z = this.pickLifts && this.hoverPick.z !== null ? this.hoverPick.z : this.z;
-      const pts: Point2[] = [xy(a), ...(bulgeOf(a) ? arcPoints(a, b, bulgeOf(a)) : []), xy(b)];
+      const pts = edgePoints(a, b);
       addHighlight(this.group, pts, z, 'hover', this.host.vp);
       if (this.pickLifts) {
         const [p, q] = [pts[Math.floor((pts.length - 1) / 2)]!, pts[Math.ceil((pts.length - 1) / 2)]!];
@@ -2268,20 +2368,20 @@ export class SketchController {
       const l = sel.set === 'loops' ? s.loops[sel.i] : s.opens[sel.i];
       if (l) {
         const n = l.length;
-        const v = l[sel.vi]!;
+        const v = vertexAt(l, { vi: sel.vi, si: sel.si });
         const closed = sel.set === 'loops';
         for (const k of [sel.vi - 1, sel.vi + 1]) {
-          if (!closed && (k < 0 || k >= n)) continue;
+          // 스플라인으로 이어진 쪽은 직선 거리가 뜻이 없다
+          if (sel.si !== undefined || (!closed && (k < 0 || k >= n)) || splineOf(l[(k < sel.vi ? k + n : sel.vi) % n]!)) continue;
           const nb = l[(k + n) % n]!;
           label(fmtS(Math.hypot(nb[0] - v[0], nb[1] - v[1])), [(nb[0] + v[0]) / 2, (nb[1] + v[1]) / 2]);
         }
-        this.points([xy(v)], BLUE, 10);
+        this.points([v], BLUE, 10);
       }
     }
     if (this.tool === 'modify' && this.hoverV && !this.drag?.moved) {
       const c = this.hoverV.set === 'loops' ? s.loops[this.hoverV.i] : s.opens[this.hoverV.i];
-      const hv = c?.[this.hoverV.vi];
-      if (hv) snap = xy(hv);
+      if (c?.[this.hoverV.vi]) snap = vertexAt(c, this.hoverV);
     }
 
     // 회전축: 화면 끝까지 초록 점선 + 정한 두 점 사이는 실선
@@ -2364,6 +2464,16 @@ export class SketchController {
         const text = this.tool === 'polygon' ? tf('sketch.label.polygon', { r: fmtS(r), n: this.options.sides }) : tf('sketch.label.radius', { r: fmtS(r) });
         label(text, [(c[0] + pv.p[0]) / 2, (c[1] + pv.p[1]) / 2]);
       }
+    } else if (this.tool === 'spline') {
+      if (ch.length > 1) this.line(ch);
+      const closing = pv && lastPt && samePoint(pv.p, s.chain[0]!) ? closeSpline(s) : null;
+      if (closing) this.line(tessellateLoop(closing.loops[closing.loops.length - 1]!), { loop: true, opacity: 0.85 });
+      else if (lastPt) {
+        const pts = [...s.spline, ...(pv && !samePoint(pv.p, s.spline.at(-1) ?? lastPt) ? [pv.p] : [])];
+        const { chain } = commitSpline({ ...s, chain: [lastPt], spline: pts });
+        this.line(tessellateChain(chain), { opacity: 0.85 });
+      }
+      this.points([...s.spline], SK_COLOR, 6);
     } else if (this.tool === 'line') {
       if (s.chain.length) this.line(pv ? [...ch, pv.p] : ch);
       if (lastPt && pv) {
@@ -2400,6 +2510,8 @@ export class SketchController {
     for (const q of [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart]) if (q) verts.push(q);
     if (pv && this.tool !== 'modify') verts.push(pv.p);
     this.points(verts, SK_COLOR, 5);
+    // 스플라인이 지나는 점: 수정 도구로 끌 수 있다
+    this.points([...s.loops, ...s.opens, s.chain].flatMap((l) => l.flatMap((v) => splineOf(v)?.points ?? [])), SK_COLOR, this.tool === 'modify' ? 7 : 4);
     if (pv?.snap) snap = pv.p;
     if (pv?.line) {
       snap = pv.p;
@@ -2415,7 +2527,7 @@ export class SketchController {
   /** 전체 보기 범위에 넣을 점 */
   boundsPoints(): THREE.Vector3[] {
     const s = this.state;
-    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.opens.flatMap((l) => tessellateChain(l)), ...s.chain.map(xy), ...(s.axis ?? [])];
+    const pts = [...s.loops.flatMap((l) => tessellateLoop(l)), ...s.opens.flatMap((l) => tessellateChain(l)), ...tessellateChain(s.chain), ...s.spline, ...(s.axis ?? [])];
     return pts.map((p) => new THREE.Vector3(p[0], p[1], this.z));
   }
 
@@ -2425,6 +2537,7 @@ export class SketchController {
     const a = this.anchor();
     switch (this.tool) {
       case 'modify':
+        if (this.selection?.si !== undefined) return t('hint.modify.splinePoint');
         if (this.selection?.vi != null) return t('hint.modify.vertex');
         if (this.edgeDrag?.moved) return t('hint.modify.push');
         if (this.picked.length) return tf(this.picked.length === 1 ? 'hint.modify.edge' : 'hint.modify.loop', { n: this.picked.length });
@@ -2442,6 +2555,8 @@ export class SketchController {
         return t(s.arcStart ? 'hint.arcCenter.end' : 'hint.arcCenter.start');
       case 'arcTangent':
         return t(s.chain.length >= 2 ? 'hint.arcTangent.end' : 'hint.arcTangent.start');
+      case 'spline':
+        return t(s.spline.length >= 2 || (s.spline.length && s.chain.length > 1) ? 'hint.spline.more' : a ? 'hint.spline.next' : 'hint.spline.start');
       case 'circle':
         return t(a ? 'hint.circle.next' : 'hint.circle.start');
       case 'polygon':
@@ -2501,7 +2616,7 @@ export class SketchController {
     const out: PickEdge[] = [];
     this.forEachCurve((_ref, pts, closed) => {
       const ne = closed ? pts.length : pts.length - 1;
-      for (let i = 0; i < ne; i++) if (!bulgeOf(pts[i]!)) out.push({ seg: [xy(pts[i]!), xy(pts[(i + 1) % pts.length]!)], zs: [this.z] });
+      for (let i = 0; i < ne; i++) if (isLineEdge(pts[i]!)) out.push({ seg: [xy(pts[i]!), xy(pts[(i + 1) % pts.length]!)], zs: [this.z] });
     });
     return [...out, ...this.host.elementEdges().filter((e) => !bulgeOf(e.seg[0]!))];
   }
@@ -2509,8 +2624,15 @@ export class SketchController {
   /** 진행 중인 점 수 (속성창) */
   pendingCount(): number {
     const s = this.state;
-    return s.chain.length + [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart].filter(Boolean).length;
+    return s.chain.length + s.spline.length + [s.rectStart, s.arcEnd, s.center, s.arcStart, s.axisStart].filter(Boolean).length;
   }
+}
+
+/** 스플라인의 이웃한 점이 겹치는가 (곡선이 되지 않는다) */
+function splineClash(pts: Loop, vi: number): boolean {
+  const own = splineOf(pts[vi]!)!;
+  const all = [xy(pts[vi]!), ...own.points, xy(pts[(vi + 1) % pts.length]!)];
+  return all.some((p, i) => i > 0 && samePoint(p, all[i - 1]!));
 }
 
 const roundPt = (p: Point2): Point2 => [roundTo(p[0], 0), roundTo(p[1], 0)];

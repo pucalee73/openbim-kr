@@ -5,7 +5,12 @@ import {
   arcInfo,
   bulgeOf,
   canCloseLoop,
+  edgeBack,
+  edgeFrom,
+  expandLoop,
+  isLineEdge,
   loopArea,
+  splineOf,
   tessellateLoop,
   withBulge,
   xy,
@@ -110,6 +115,7 @@ export function offsetLoop(loop: Loop, s: number): LoopVertex[] | null {
 
 /** 이어진 선(변 하나도 됨)을 진행 방향 오른쪽으로 k만큼. 열린 선의 양 끝은 직각으로 옮긴 자리 */
 export function offsetCurve(loop: Loop, k: number, closed: boolean): LoopVertex[] | null {
+  if (loop.some(splineOf)) return null; // 스플라인을 띄운 선은 스플라인이 아니다
   const n = closed ? loop.length : loop.length - 1; // 변 개수
   const E: OffsetEdge[] = [];
   for (let i = 0; i < n; i++) {
@@ -190,7 +196,7 @@ export function filletLoop(loop: Loop, vi: number, R: number, closed = true): Fi
   const p = loop[(vi - 1 + n) % n]!;
   const v = loop[vi]!;
   const q = loop[(vi + 1) % n]!;
-  if (bulgeOf(p) || bulgeOf(v)) return { ok: false, reason: 'notLines' };
+  if (!isLineEdge(p) || !isLineEdge(v)) return { ok: false, reason: 'notLines' };
   if (!(R > 0)) return { ok: false, reason: 'radius' };
   const l1 = Math.hypot(v[0] - p[0], v[1] - p[1]);
   const l2 = Math.hypot(q[0] - v[0], q[1] - v[1]);
@@ -222,7 +228,7 @@ export function deleteVertex(loop: Loop, vi: number): LoopVertex[] {
 
 /** 꼭짓점 위치만 바꾼 루프 (그 점에서 나가는 변의 벌지는 유지) */
 export function moveVertex(loop: Loop, vi: number, to: Point2): LoopVertex[] {
-  return loop.map((v, i) => (i === vi ? withBulge(to, bulgeOf(v)) : v));
+  return loop.map((v, i) => (i === vi ? edgeFrom(to, v) : v));
 }
 
 const sameXY = (a: Point2 | LoopVertex, b: Point2 | LoopVertex) => samePoint(a, b);
@@ -284,13 +290,13 @@ const unit = (v: Point2): Point2 => {
 export function reverseChain(chain: Loop): LoopVertex[] {
   const n = chain.length;
   const out: LoopVertex[] = [];
-  for (let i = n - 1; i >= 0; i--) out.push(withBulge(xy(chain[i]!), i > 0 ? -bulgeOf(chain[i - 1]!) : 0));
+  for (let i = n - 1; i >= 0; i--) out.push(i > 0 ? edgeBack(chain[i]!, chain[i - 1]!) : xy(chain[i]!));
   return out;
 }
 
 /** a의 끝과 b의 시작이 같은 점이면 이어 붙인다 */
 function concat(a: Loop, b: Loop): LoopVertex[] {
-  return [...a.slice(0, -1), withBulge(xy(a[a.length - 1]!), bulgeOf(b[0]!)), ...b.slice(1)];
+  return [...a.slice(0, -1), edgeFrom(a[a.length - 1]!, b[0]!), ...b.slice(1)];
 }
 
 /**
@@ -336,7 +342,8 @@ export function joinOpens(loops: readonly Loop[], opens: readonly Loop[]): { loo
 
 
 /** 열린 선 끝(마지막 점)에서의 진행 방향 (단위 벡터). 점이 하나뿐이면 null */
-export function endTangent(chain: Loop): Point2 | null {
+export function endTangent(points: Loop): Point2 | null {
+  const chain = expandLoop(points, false);
   const n = chain.length;
   if (n < 2) return null;
   const a = chain[n - 2]!;
@@ -396,11 +403,11 @@ export function prepareTwoLineFillet(
     const n = c.pts.length;
     const a = c.pts[c.ei]!;
     const b = c.pts[(c.ei + 1) % n]!;
-    return { a, b, bulge: bulgeOf(a), n };
+    return { a, b, curved: !isLineEdge(a) };
   };
   const ea = edge(A);
   const eb = edge(B);
-  if (ea.bulge || eb.bulge) return { ok: false, reason: 'notLines' };
+  if (ea.curved || eb.curved) return { ok: false, reason: 'notLines' };
   if (sameCurve) {
     const n = A.pts.length;
     const lastEdge = A.closed ? n - 1 : n - 2;
@@ -450,14 +457,14 @@ export function prepareTwoLineFillet(
     const old = c[at]!;
     const other = at === 0 ? c[1]! : c[c.length - 2]!;
     const before = sub(old, other);
-    c[at] = withBulge(Xr, bulgeOf(old));
+    c[at] = edgeFrom(Xr, old);
     return dot2(before, sub(Xr, other)) > 0; // 선 방향이 뒤집히지 않았나
   };
   if (!moveEnd(a, a.length - 1) || !moveEnd(b, 0)) return { ok: false, reason: 'flipped' };
   if (sameCurve) {
     // 같은 열린 선의 처음·마지막 변: 양 끝을 X로 모아 닫힌 루프
     const loop = a.slice(0, -1);
-    loop[0] = withBulge(Xr, bulgeOf(loop[0]!));
+    loop[0] = edgeFrom(Xr, loop[0]!);
     return { ok: true, kind: 'ends', chain: loop, closed: true, vi: 0 };
   }
   const chain = concat(a, b);
@@ -481,7 +488,7 @@ export function filletCorner(points: Loop, vi: number, closed: boolean): FilletC
   const p = points[(vi - 1 + n) % n]!;
   const v = points[vi]!;
   const q = points[(vi + 1) % n]!;
-  if (bulgeOf(p) || bulgeOf(v)) return null;
+  if (!isLineEdge(p) || !isLineEdge(v)) return null;
   const l1 = Math.hypot(p[0] - v[0], p[1] - v[1]);
   const l2 = Math.hypot(q[0] - v[0], q[1] - v[1]);
   const u1: Point2 = [(p[0] - v[0]) / l1, (p[1] - v[1]) / l1];

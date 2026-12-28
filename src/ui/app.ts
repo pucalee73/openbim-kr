@@ -53,7 +53,7 @@ import { allParts, partName } from '../model/parts';
 import { openWallTypeDialog } from './wallTypeDialog';
 import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
-import { normalizeProfile, profileArea } from '../model/profile';
+import { normalizeProfile, profileArea, profileKeyPoints, profileToSketch } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
 import { help, elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey, planeText, refPlaneProps, type PlaneChoices } from './propsPanel';
 import { Ribbon } from './ribbon';
@@ -100,7 +100,7 @@ import { HOME_VIEW, Viewport } from './viewport';
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
-  MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
+  MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent', SP: 'tool-spline',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
@@ -901,7 +901,7 @@ export class App {
           ? t(ip.editingId ? 'ribbon.tab.inPlaceEdit' : 'ribbon.tab.inPlaceCreate')
           : '';
     // 회전축은 회전 스케치에서만, 작업면 지정은 회전·경로 스케치에서만 보인다
-    const hidden = [...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job && job.kind !== 'profile' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
+    const hidden = [...(sk?.canSpline ? [] : ['tool-spline']), ...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job && job.kind !== 'profile' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
     if (sk?.isWall) {
       hidden.push(...WALL_HIDDEN);
       if (this.store.canUndo) disabled.splice(0, disabled.length, ...disabled.filter((d) => d !== 'sk-undo'));
@@ -1822,9 +1822,7 @@ export class App {
           out.push(...formKeyPoints(f).map((p): Point2 => [p[0], p[1]]));
           continue;
         }
-        for (const loop of [profileToLoop(f.profile), ...profileHoleLoops(f.profile)]) {
-          out.push(...loop.map((v): Point2 => [v[0], v[1]]), ...arcCenters(loop));
-        }
+        out.push(...profileKeyPoints(f.profile));
       }
     }
     return out;
@@ -2593,7 +2591,7 @@ export class App {
         : kind === 'revolve' && edit?.kind === 'revolve'
           ? { axis: edit.axis }
           : undefined;
-    const old = edit && kind !== 'path' ? [profileToLoop(edit.profile), ...profileHoleLoops(edit.profile)] : [];
+    const old = edit && kind !== 'path' ? [profileToSketch(edit.profile), ...(edit.profile.holes ?? []).map(profileToSketch)] : [];
     let host: SketchHost = {
       vp: this.viewport,
       overlays: this.overlays,
@@ -2615,7 +2613,7 @@ export class App {
     if (local) {
       const frame: Frame = { ...local, o: [local.o[0], local.o[1], local.o[2] + ip.setup.baseZ] };
       const axis = kind === 'revolve' && edit?.kind === 'revolve' ? edit.axis : [];
-      const pts: (readonly number[])[] = [...old.flat(), ...axis, ...(kind !== 'path' ? [] : job.draft ? [...job.draft.loops, ...job.draft.opens].flat() : (job.path?.points ?? []))];
+      const pts: (readonly number[])[] = [...old.flatMap((l) => tessellateLoop(l)), ...axis, ...(kind !== 'path' ? [] : job.draft ? [...job.draft.loops, ...job.draft.opens].flatMap((l) => l.map((v): Point2 => [v[0], v[1]])) : (job.path?.points ?? []))];
       const focus = kind !== 'profile' && !pts.length && job.focus?.length ? job.focus.map((p) => toLocal(frame, p)) : null;
       this.faceFrame(frame, focus ?? pts, kind === 'profile' ? 600 : focus ? 800 : 3000, 'line' in plane && kind !== 'profile' ? plane : null);
       this.space = new PlaneSpace(this.viewport, this.overlays, frame);
@@ -2678,7 +2676,7 @@ export class App {
     }
     const got = sk.collectProfiles();
     if (!got) return;
-    const profiles = got.map((c: CollectedProfile) => normalizeProfile(c.profile, c.arcs ?? [], c.holes ?? []));
+    const profiles = got.map((c: CollectedProfile) => normalizeProfile(c.profile, c.arcs ?? [], c.holes ?? [], c.splines ?? []));
     const axis = sk.session.state.axis;
     if (job.kind === 'revolve') {
       if (!axis) return this.toast(t('sketch.error.noAxis'));
@@ -2774,8 +2772,7 @@ export class App {
     const out: Vec3[] = [];
     const add = (f: ReturnType<typeof solidForm>, z: number) => {
       if (isExtrusionSolid(f)) {
-        for (const l of [profileToLoop(f.profile), ...profileHoleLoops(f.profile)])
-          for (const p of [...l.map((v): Point2 => [v[0], v[1]]), ...arcCenters(l)]) out.push([p[0], p[1], z + f.z0], [p[0], p[1], z + f.z1]);
+        for (const p of profileKeyPoints(f.profile)) out.push([p[0], p[1], z + f.z0], [p[0], p[1], z + f.z1]);
       } else out.push(...formKeyPoints(f).map((p): Vec3 => [p[0], p[1], p[2] + z]));
     };
     const q = this.store.query();
@@ -2833,7 +2830,7 @@ export class App {
         out.push(...formKeyPoints(solidForm(f)).map((p): Point2 => [p[0], p[1]]));
         continue;
       }
-      for (const loop of [profileToLoop(f.profile), ...profileHoleLoops(f.profile)]) out.push(...loop.map((v): Point2 => [v[0], v[1]]), ...arcCenters(loop));
+      out.push(...profileKeyPoints(f.profile));
     }
     return out;
   }

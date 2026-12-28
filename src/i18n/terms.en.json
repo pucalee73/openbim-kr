@@ -1369,5 +1369,19 @@
   "region.text.size": "Size X × Y × Z",
   "region.text.host": "Host wall",
   "region.text.layers": "Layers",
-  "region.text.point": "Visible point X, Y, Z"
+  "region.text.point": "Visible point X, Y, Z",
+  "tool.spline": "Spline",
+  "tool.spline.title": "Spline Through Points — a smooth free curve through every point you click. In-place sketches only (SP)",
+  "hint.spline.start": "Spline: click the start point",
+  "hint.spline.next": "Click a point to pass through · length · x,y · @dx,dy",
+  "hint.spline.more": "Click the next point · The start point closes smoothly · Enter ends the curve (keep drawing) · Right-click/Esc to end",
+  "hint.modify.splinePoint": "Spline point: drag to move · type x,y or @dx,dy · Delete to remove",
+  "sketch.step.spline": "Add Spline",
+  "sketch.msg.splineOnly": "Splines can be drawn only in in-place section sketches",
+  "sketch.msg.splineMax": "A spline can have at most {n} points",
+  "sketch.msg.splineOffset": "Splines cannot be offset. Copy the curve and move its points, or draw a new one",
+  "sketch.msg.splinePush": "Drag the spline to move it, or move its points one by one",
+  "sketch.msg.splinePoint": "Point added to the spline. Drag it with Modify to change the shape",
+  "sketch.msg.splineCut": "Part of a spline cannot be cut out",
+  "help.sketch.spline": "Spline ([S][P]) — click points to pass through. The start point closes it smoothly · After [Enter], continue with lines or arcs · Drag points with Modify, add points with Split Line ([S][L]), remove with [Delete]"
 }

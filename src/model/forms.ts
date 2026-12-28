@@ -10,6 +10,7 @@ import {
   bulgeOf,
   canCloseLoop,
   profileArea,
+  profileKeyPoints,
   profileHoleLoops,
   profileToLoop,
   tessellateLoop,
@@ -149,7 +150,7 @@ export const needsKernel = (el: Element): boolean =>
 export function formKeyPoints(f: SolidForm): Vec3[] {
   if (isExtrusionSolid(f)) return [];
   if (f.kind === 'prism') return [f.lo, f.hi].flatMap((h) => regionPoints(f.profile).map((p): Vec3 => [p[0], p[1], zAt(h, p[0], p[1])]));
-  const profile = [profileToLoop(f.profile), ...profileHoleLoops(f.profile)].flat();
+  const profile = profileKeyPoints(f.profile);
   if (f.kind === 'sweep3d') {
     const sf = path3dStartFrame(f.path);
     return [...f.path.points, ...profile.map((p) => toWorld(sf, p))];

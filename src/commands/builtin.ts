@@ -3,7 +3,7 @@ import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { transformForm } from '../model/forms';
 import { storedf as tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
-import { transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
+import { MAX_SPLINE_POINTS, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
@@ -819,7 +819,15 @@ const path3d: JsonSchema = {
   required: ['points'],
   additionalProperties: false,
 };
-const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, finish: globalId, profile, arcs, holes };
+/** 스플라인 변 (인플레이스 단면에만). 닫힌 곡선이면 profile은 점 하나 */
+const splines: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  items: { type: 'object', properties: { edge: { type: 'integer', minimum: 0 }, points: { type: 'array', items: point2, minItems: 1, maxItems: MAX_SPLINE_POINTS }, closed: { const: true } }, required: ['edge', 'points'], additionalProperties: false },
+};
+const curvedProfile: JsonSchema = { type: 'array', items: point2, minItems: 1 };
+const curvedHoles: JsonSchema = { type: 'array', minItems: 1, items: { type: 'object', properties: { profile: curvedProfile, arcs, splines }, required: ['profile'], additionalProperties: false } };
+const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, finish: globalId, profile: curvedProfile, arcs, splines, holes: curvedHoles };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,
@@ -851,7 +859,7 @@ export const inPlaceCreate = defineCommand<InPlaceCreateArgs, { elementId: Globa
   name: 'inPlace.create',
   termKey: 'command.inPlace.create',
   description:
-    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 요소 구분이나 재료가 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구분, forms[].part: 그 형상만 다르게, forms[].material: 재료 id — 빼면 구분의 기본 재료, forms[].finish: 마감색 id — 빼면 재료의 기본색. 겹치면 구조가 이김. 보이드의 part는 그것만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 솔리드가 하나 이상 있어야 한다.',
+    '모델 인플레이스 요소를 만든다. forms의 솔리드를 모두 합치고 보이드(void: true)를 모두 뺀 형상. 요소 구분이나 재료가 다른 솔리드끼리는 합치지 않고 따로 둔다(part: 요소의 기본 구분, forms[].part: 그 형상만 다르게, forms[].material: 재료 id — 빼면 구분의 기본 재료, forms[].finish: 마감색 id — 빼면 재료의 기본색. 겹치면 구조가 이김. 보이드의 part는 그것만 자르라는 뜻). 각 형상은 프로파일(profile·arcs·holes, extrusion.create와 같은 형식)을 요소 기준면(레벨 + baseOffset)에서 start → end(mm) 높이로 압출. kind "extrude"는 작업면(plane)에 그린 단면을 그 면의 법선 방향으로 start → end만큼 압출(벽면·경사면에 붙일 때). 작업면 plane은 {z} 수평면 높이, {line:[점,점]} 두 점을 지나는 수직면(좌표 x = 첫 점에서 거리·y = 높이, 법선 = 진행 방향의 오른쪽), {origin:[x,y,z], normal:[x,y,z]} 경사면(좌표 x = 면 안의 수평 방향·y = 오르막 방향, xDir로 x를 바꿀 수 있음). kind "revolve"는 작업면(plane)에 그린 단면을 같은 면의 axis 둘레로 startAngle → endAngle(도, 기본 0 → 360) 회전. kind "sweep"은 단면(원점 = 경로 시작점, x = 진행 방향 오른쪽, y = 위)을 작업면의 path(points·arcs·closed)를 따라 민다. kind "sweep3d"는 같은 단면을 높이가 바뀌는 path(points [x,y,z], z는 요소 기준면에서)를 따라 똑바로 세운 채 민다(난간). 자유곡선은 splines: [{edge, points}] — profile[edge]에서 points를 차례로 지나 다음 꼭짓점까지 매끄럽게 이어지는 변. 매끄럽게 닫힌 곡선 하나면 profile에 점 하나만 두고 {edge: 0, points: [나머지 점들], closed: true}. 솔리드가 하나 이상 있어야 한다.',
   argsSchema: {
     type: 'object',
     properties: { levelId: globalId, forms: inPlaceForms, baseOffset: { type: 'number' }, name: nonBlank, part },

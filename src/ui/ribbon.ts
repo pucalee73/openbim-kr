@@ -91,6 +91,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'tool-arcTangent', label: 'tool.arcTangent', title: 'tool.arcTangent.title', icon: I.arcTangent },
       { id: 'tool-circle', label: 'tool.circle', title: 'tool.circle.title', icon: I.circle },
       { id: 'tool-polygon', label: 'tool.polygon', title: 'tool.polygon.title', icon: I.polygon },
+      { id: 'tool-spline', label: 'tool.spline', title: 'tool.spline.title', icon: I.spline },
       { id: 'tool-pick', label: 'tool.pick', title: 'tool.pick.title', icon: I.pick },
       { id: 'tool-axis', label: 'tool.axis', title: 'tool.axis.title', icon: I.axis },
       { id: 'sk-plane', label: 'op.workPlane', title: 'op.workPlane.title', icon: I.plane },

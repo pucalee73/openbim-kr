@@ -11,7 +11,7 @@ import { checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseFor
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
-import { checkProfile, loopToProfile, profileToLoop, tessellateChain, tessellateLoop, xy, type Loop, type PlaneTransform } from '../../model/profile';
+import { checkProfile, expandLoop, loopToProfile, profileToLoop, profileToSketch, splineOf, tessellateChain, tessellateLoop, xy, type Loop, type LoopVertex, type PlaneTransform, type ProfileRing } from '../../model/profile';
 import { roundTo } from '../format';
 import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/kernel';
 import type { InPlaceFormInput } from '../../model/factory';
@@ -63,7 +63,8 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   ...(f.finish ? { finish: f.finish } : {}),
   profile: [...f.profile.outer],
   ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
-  ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}) })) } : {}),
+  ...(f.profile.splines ? { splines: [...f.profile.splines] } : {}),
+  ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}), ...(h.splines ? { splines: [...h.splines] } : {}) })) } : {}),
   ...(f.kind === 'extrude'
     ? { kind: 'extrude', plane: f.plane, start: f.start, end: f.end }
     : f.kind === 'revolve'
@@ -201,7 +202,9 @@ export class InPlaceEditor {
     const end = has(f.start) ? other(f.start) : f.end;
     // 옆면·반지름 그립이면 바깥 경계만 바뀌고 구멍은 그대로
     const same = JSON.stringify(shape.loop) === JSON.stringify(profileToLoop(f.profile));
-    const profile: Profile = same ? f.profile : { ...loopToProfile(shape.loop), ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
+    const outer = same ? null : withSplines(f.profile, shape.loop);
+    if (!same && !outer) return false;
+    const profile: Profile = same ? f.profile : { ...outer!, ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
     if (!(hi > lo) || checkProfile(profile).length) return false;
     this.gripPreview = null;
     this.session.apply(t('inPlace.step.grip'), this.forms.map((x) => (x.id === id ? { ...x, profile, start, end } : x)));
@@ -534,6 +537,30 @@ export class InPlaceEditor {
     disposeObj(this.group);
     this.host.vp.requestRender();
   }
+}
+
+/** 그립으로 민 경계(호로 푼 것)에 원래의 스플라인을 되돌린다. 스플라인의 자리가 달라졌으면 null */
+function withSplines(before: Profile, loop: Loop): ProfileRing | null {
+  if (!before.splines) return loopToProfile(loop);
+  const was = profileToLoop(before);
+  if (was.length !== loop.length) return null;
+  const same = (i: number) => JSON.stringify(was[i % was.length]) === JSON.stringify(loop[i % loop.length]);
+  const out: LoopVertex[] = [];
+  const sketch = profileToSketch(before);
+  let at = 0;
+  for (const [i, v] of sketch.entries()) {
+    if (!splineOf(v)) {
+      out.push(loop[at++]!);
+      continue;
+    }
+    const n = expandLoop([v, xy(sketch[(i + 1) % sketch.length]!)], false).length - 1;
+    for (let k = 0; k < n; k++) if (!same(at + k)) return null;
+    const [a, b] = [was[(at + n) % was.length]!, loop[(at + n) % loop.length]!];
+    if (a[0] !== b[0] || a[1] !== b[1]) return null;
+    out.push(v);
+    at += n;
+  }
+  return loopToProfile(out);
 }
 
 function extrudeGeo(s: ExtrusionShape): THREE.BufferGeometry {

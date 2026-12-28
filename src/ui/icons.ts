@@ -115,6 +115,7 @@ export const ICONS = {
   rect: svg(p('M5 8h22v16H5z', SK, `stroke-width="2" ${fill(PINK)}`) + pt(5, 24) + pt(27, 8)),
   arc: svg(p('M5 24a11.700 11.700 0 0 1 22 0', SK, 'stroke-width="2"') + pt(5, 24) + pt(27, 24) + pt(16, 16.300)),
   arcCenter: svg(p('M16 23L5.500 17M16 23l10.500-6', GRAY, dash()) + p('M5.500 17a12 12 0 0 1 21 0', SK, 'stroke-width="2"') + pt(16, 23, INK) + pt(5.500, 17) + pt(26.500, 17)),
+  spline: svg(p('M4 22C7 8 12 7 16 16s9 8 12-6', SK, 'stroke-width="2"') + pt(4, 22) + pt(10.500, 10.800) + pt(20.500, 21) + pt(28, 10)),
   arcTangent: svg(p('M3.500 25.500H13', INK, 'stroke-width="2"') + p('M13 25.500A12.500 12.500 0 0 0 25.500 13V5', SK, 'stroke-width="2"') + pt(13, 25.500) + pt(25.500, 5)),
   circle: svg(`<circle cx="16" cy="16" r="11.500" stroke="${SK}" stroke-width="2" fill="${PINK}"/>` + p('M16 16l8.100-8.100', GRAY, dash()) + pt(16, 16, INK) + pt(24.100, 7.900)),
   polygon: svg(p('M16 4l10.400 6v12L16 28 5.600 22V10z', SK, `stroke-width="2" ${fill(PINK)}`) + p('M16 16V4', GRAY, dash()) + pt(16, 16, INK) + pt(16, 4)),
