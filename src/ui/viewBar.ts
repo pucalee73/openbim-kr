@@ -67,7 +67,7 @@ export class ViewBar {
   private readonly hideView = iconButton(VIEW_ICONS.hideInView, 'view.hideInView.title', 'view-hide-in-view');
   private readonly reveal = iconButton(VIEW_ICONS.reveal, 'view.reveal.title', 'view-reveal');
   private readonly unhideView = iconButton(VIEW_ICONS.unhideInView, 'view.unhideInView.title', 'view-unhide-in-view');
-  private readonly region = h('button', { class: 'vb-icon vb-region', title: t('view.region.title'), 'data-testid': 'view-region' }, h('span', { text: t('view.region') }));
+  private readonly region = h('button', { class: 'vb-icon vb-region', title: t('view.region.title'), 'aria-label': t('view.region'), 'data-testid': 'view-region' }, h('span', { text: t('view.region') }));
   private colored = false;
   private show: readonly PartRole[] | null = null;
   private dimmed = false;
