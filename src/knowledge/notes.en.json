@@ -133,6 +133,36 @@
     "inApp": "Choose [Air] or [Void] as the layer's fill.",
     "basis": "Decision log 2026-12-26 (11)"
   },
+  "stair-count": {
+    "title": "There is one more riser than there are treads",
+    "rule": "Divide the level height by the number of risers. The last riser is the edge of the floor above, so there is one tread fewer.",
+    "why": "Dividing by the number of treads leaves the last step too high or too low. The length of the stair, on the other hand, is counted in treads.",
+    "inApp": "The step count of the default stairs is the number of risers. At the floor above, the stair only includes the finish of the last riser.",
+    "basis": "Stair geometry"
+  },
+  "stair-finish-line": {
+    "title": "Even out the risers at the finished surfaces",
+    "rule": "The concrete sits inside the finished surface by the thickness of the tread and riser finishes. The first and last concrete steps may differ in height from the others.",
+    "why": "Floor finishes are often thick and tread finishes thin. If only the concrete is divided evenly, the first or last step is off once the finish is on.",
+    "inApp": "The default stairs are dimensioned to the finished surface. To raise one by the floor finish thickness, set its height above the floor.",
+    "basis": "Stair geometry"
+  },
+  "stair-housing": {
+    "title": "Riser and tread sizes for housing stairs (Korea)",
+    "rule": "Shared stairs: at least 120 cm wide, risers 18 cm or less, treads 26 cm or more. Stairs inside a unit: at least 75 cm wide, risers 20 cm or less, treads 24 cm or more.",
+    "why": "Once the level height is set, these values decide the number of steps and the length of the stairwell.",
+    "inApp": "The default stairs limit risers to 180. If you enter the step count yourself, going over the limit is not blocked.",
+    "caution": "Applies to housing complexes in Korea. Taken from a summary based on the January 2025 text; the text in force since November 7, 2026 could not be opened. Check the original before relying on it.",
+    "basis": "Regulations on Housing Construction Standards (Korea), Article 16(1) (checked in a summary)"
+  },
+  "stair-winder": {
+    "title": "Winder treads are measured 30 cm in from the narrow end (Korea)",
+    "rule": "The width that has to meet the limit is the one 30 cm away from the narrow end, not the narrow end itself.",
+    "why": "Splitting 90° into three from a single point gives about 15 cm there, and splitting it into two about 23 cm. Both fall short of the usual tread limits.",
+    "inApp": "The winders of the default stairs split from one point at the inner corner. Where a tread limit applies, choose the flat landing.",
+    "caution": "This is an interpretation from 2018. The text in force since October 6, 2026 could not be opened. Check the original before relying on it.",
+    "basis": "Rules on Evacuation and Fire-Resistant Construction of Buildings (Korea), Article 15(2); Ministry of Government Legislation interpretation 18-0465"
+  },
   "rail-housing": {
     "title": "Housing railings: 120 cm high, 10 cm gaps (Korea)",
     "rule": "At least 120 cm above the finished floor, with clear gaps of 10 cm or less between balusters. Where the risk is low, such as interior stairs, 90 cm or more is allowed.",

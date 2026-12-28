@@ -20,7 +20,7 @@ import { profileToLoop, tessellateLoop } from '../../model/profile';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
 import { ModelStore } from '../../model/store';
-import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyRepeat, type FamilyRing, type FloorCategory, type ModelDoc, type ParamValue, type PartRole } from '../../model/types';
+import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyPoint, type FamilyRepeat, type FamilyRing, type FloorCategory, type ModelDoc, type ParamValue, type PartRole } from '../../model/types';
 import { h, icon, rich, nameValue } from '../dom';
 import { fmtS } from '../format';
 import { openMaterialDialog } from '../materialDialog';
@@ -874,19 +874,29 @@ export class FamilyEditor {
         h('div', { class: 'fe-pt' }, h('span', { text: ax }), at(0), at(2), h('span')),
         h('div', { class: 'fe-pt' }, h('span', { text: ay }), at(1), at(3), h('span'))];
     }
-    const pts = r.points.map((p) => [...p] as [Expr, Expr]);
-    const put = (change: (p: [Expr, Expr][]) => void, el?: HTMLElement) => set((now) => {
-      const next = ('points' in now ? now.points : pts).map((p) => [...p] as [Expr, Expr]);
+    type Draft = [Expr, Expr] | { repeat: Expr; points: [Expr, Expr][] };
+    const copy = (list: readonly FamilyPoint[]): Draft[] => list.map((p) => ('repeat' in p ? { repeat: p.repeat, points: p.points.map((x) => [...x] as [Expr, Expr]) } : ([...p] as [Expr, Expr])));
+    const pts = copy(r.points);
+    const put = (change: (p: Draft[]) => void, el?: HTMLElement) => set((now) => {
+      const next = 'points' in now ? copy(now.points) : copy(pts);
       change(next);
       return { points: next };
     }, el);
+    /** 점 하나의 줄. of = 그 점이 든 목록 */
+    const row = (label: string, pid: string, p: [Expr, Expr], of: (n: Draft[]) => Draft[], i: number, only: boolean) => h('div', { class: 'fe-pt' }, h('span', { text: label }),
+      this.expr(p[0], `${pid}x`, (v, el) => put((n) => ((of(n)[i] as [Expr, Expr])[0] = v), el)), this.expr(p[1], `${pid}y`, (v, el) => put((n) => ((of(n)[i] as [Expr, Expr])[1] = v), el)),
+      this.button('×', `${pid}-x`, () => put((n) => of(n).splice(i, 1)), 'ibtn', { disabled: only, title: t('family.ring.deletePoint') }));
     return [head,
       h('div', { class: 'fe-pt' }, h('span'), h('span', { text: ax }), h('span', { text: ay }), h('span')),
-      ...pts.map((p, i) => h('div', { class: 'fe-pt' }, h('span', { text: String(i + 1) }),
-        this.expr(p[0], `${id}-p${i}x`, (v, el) => put((n) => (n[i]![0] = v), el)), this.expr(p[1], `${id}-p${i}y`, (v, el) => put((n) => (n[i]![1] = v), el)),
-        this.button('×', `${id}-p${i}-x`, () => put((n) => n.splice(i, 1)), 'ibtn', { disabled: pts.length < 4, title: t('family.ring.deletePoint') }))),
+      ...pts.flatMap((p, i) => ('repeat' in p ? [
+        h('div', { class: 'fe-pt rep' }, h('span', { text: '↻' }), h('span', { text: t('family.ring.repeat') }),
+          this.expr(p.repeat, `${id}-p${i}n`, (v, el) => put((n) => ((n[i] as { repeat: Expr }).repeat = v), el)),
+          this.button('×', `${id}-p${i}-x`, () => put((n) => n.splice(i, 1)), 'ibtn', { disabled: pts.length < 4, title: t('family.ring.deletePoint') })),
+        ...p.points.map((x, k) => row(`${i + 1}·${k + 1}`, `${id}-p${i}r${k}`, x, (n) => (n[i] as { points: Draft[] }).points, k, p.points.length < 2)),
+      ] : [row(String(i + 1), `${id}-p${i}`, p, (n) => n, i, pts.length < 4)])),
       h('div', { class: 'fe-btns' }, this.button(t('family.ring.addPoint'), `${id}-add`, () => put((n) => {
-        const [a, b] = [n.at(-1)!, n[0]!];
+        const point = (d: Draft, last: boolean): [Expr, Expr] => ('repeat' in d ? d.points[last ? d.points.length - 1 : 0]! : d);
+        const [a, b] = [point(n.at(-1)!, true), point(n[0]!, false)];
         const half = (x: Expr, y: Expr): Expr => (typeof x === 'number' && typeof y === 'number' ? (x + y) / 2 : `(${x} + ${y})/2`);
         n.push([half(a[0], b[0]), half(a[1], b[1])]);
       })))];

@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 24;
+export const MODEL_VERSION = 25;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -321,8 +321,10 @@ export interface FamilyParam {
   readonly formula?: string;
 }
 
-/** 닫힌 선: 사각형 [왼쪽, 아래, 오른쪽, 위] 또는 점들 */
-export type FamilyRing = { readonly rect: readonly [Expr, Expr, Expr, Expr] } | { readonly points: readonly (readonly [Expr, Expr])[] };
+/** 닫힌 선의 점, 또는 차례(i = 0부터)마다 되풀이하는 점 묶음 (계단의 단) */
+export type FamilyPoint = readonly [Expr, Expr] | { readonly repeat: Expr; readonly points: readonly (readonly [Expr, Expr])[] };
+/** 닫힌 선: 사각형 [왼쪽, 아래, 오른쪽, 위] 또는 점들. 같은 자리에 이어진 점은 하나로 본다 */
+export type FamilyRing = { readonly rect: readonly [Expr, Expr, Expr, Expr] } | { readonly points: readonly FamilyPoint[] };
 
 /**
  * 패밀리 형상: 면에 그린 단면을 밀어낸 솔리드 하나. 좌표계 = 개구부 아래 가운데가 원점,

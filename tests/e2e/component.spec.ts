@@ -65,7 +65,7 @@ test('새 패밀리를 처음부터: 되풀이하는 단과 층 높이로 곧은
   await page.getByTestId('fam-new-category').selectOption('stair');
   await page.getByTestId('fam-new').click();
   await expect(page.getByTestId('fe-title')).toContainText('계단');
-  await field(page, 'fe-name', '곧은 계단');
+  await field(page, 'fe-name', '손수 만든 계단');
   await field(page, 'fe-v-W', '1200');
   for (const [name, type, value, formula] of [['디딤판', 'length', '280', ''], ['단수', 'number', '1', 'ceil(levelH / 175)'], ['단높이', 'length', '100', 'levelH / 단수']] as const) {
     await page.getByTestId('fe-new-name').fill(name);
@@ -119,7 +119,7 @@ test('새 패밀리를 처음부터: 되풀이하는 단과 층 높이로 곧은
     const ty = (n: string, i = 0) => q.familyTypes(family(n).id)[i].id;
     const levelId = q.levels()[0].id;
     const place = (n: string, at: number[], more: object = {}, i = 0) => run('component.place', { typeId: ty(n, i), levelId, at, ...more }).elementId;
-    place('곧은 계단', [7300, 200]);
+    place('손수 만든 계단', [7300, 200]);
     for (const [x, i] of [[900, 0], [2150, 1]] as const) place('책장', [x, 4800], {}, i);
     place('난간', [3000, 100], { values: { W: 4000 } });
     place('난간', [3500, 2000], { values: { W: 2500, up: 1500, ext: 300 } });
