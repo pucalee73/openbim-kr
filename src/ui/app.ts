@@ -101,7 +101,7 @@ const KEY_COMMANDS: Record<string, string> = {
   ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
   MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent',
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
+  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
@@ -302,6 +302,7 @@ export class App {
         const v = this.activeView();
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
       },
+      thinLines: () => this.setThinLines(!this.thinLines),
       editParts: () => openPartDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ partId?: GlobalId }>({ command, args }) }),
       hideTemp: () => this.hideSelected(false),
       isolate: () => this.hideSelected(true),
@@ -413,6 +414,7 @@ export class App {
     });
     this.sectionBox = new SectionBox(this.viewport);
     this.modelView.onMeshesChanged = () => this.updateSectionCaps();
+    this.setThinLines(remembered(THIN_KEY));
     // 단면 상자 면 그립: 놓을 때·드래그 중 모두 뷰 상태만 바뀜 (모델·실행 취소와 무관)
     let boxBefore: ExtrusionShape | null = null;
     this.boxGrips = new Grips(
@@ -3412,6 +3414,19 @@ export class App {
     this.toast(tf('msg.hiddenInView', { n: ids.length, view: v.name }));
   }
 
+  /** 가는 선: 모든 뷰에서 선 굵기를 똑같이 얇게. 레빗처럼 보는 설정이라 모델에 저장하지 않고 이 브라우저가 기억한다 (결정사항 2026-12-28 (6)) */
+  private thinLines = false;
+  private setThinLines(on: boolean): void {
+    this.thinLines = on;
+    this.sectionBox.setThin(on);
+    this.viewBar.setThin(on);
+    try {
+      localStorage.setItem(THIN_KEY, on ? '1' : '');
+    } catch {
+      // 이번에만
+    }
+  }
+
   private toggleReveal(): void {
     const v = this.activeView();
     if (!v) return;
@@ -3895,6 +3910,7 @@ export class App {
       else if (cmd === 'hideInView') this.hideInView();
       else if (cmd === 'unhideInView') this.unhideInView();
       else if (cmd === 'reveal') this.toggleReveal();
+      else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();
@@ -3963,6 +3979,16 @@ function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): K
 }
 
 /** 복구 목록의 설명: "요소 12개 · 모델 인플레이스 편집 중(형상 5개)" */
+const THIN_KEY = 'openbim-kr.thinLines';
+/** 브라우저에 켜 둔 보기 설정 */
+function remembered(key: string): boolean {
+  try {
+    return !!localStorage.getItem(key);
+  } catch {
+    return false;
+  }
+}
+
 function draftDetail(d: Draft<EditDraft>): string {
   // 확인하기 전의 데이터다. 깨진 초안 하나 때문에 목록이 안 뜨면 안 된다
   const n = Object.values(d.doc?.entities ?? {}).filter((x) => x?.kind === 'element').length;

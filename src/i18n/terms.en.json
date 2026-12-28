@@ -819,6 +819,7 @@
   "ribbon.explode": "Explode",
   "op.explode.title": "Explode (XP) — splits walls and floors into structure, interior and exterior finishes, and families (doors, windows, railings…) into their parts",
   "op.explode.familyWarning": "Exploded windows and doors may not be recognized as windows and doors later, for example in schedules",
+  "view.thin.title": "Thin Lines (TL) — shows every line, cut lines included, at the same thin width in all views. A display setting for this computer only",
   "view.hide.title": "Hide temporarily (HH) — hides the selection for now. Not saved in the file",
   "view.isolate.title": "Isolate temporarily (HI) — shows only the selection for now. Not saved in the file",
   "view.unhide.title": "End temporary hide/isolate (HR) — shows everything hidden temporarily",

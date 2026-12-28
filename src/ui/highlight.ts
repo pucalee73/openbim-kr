@@ -10,7 +10,8 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import type { Point2 } from '../model/types';
 import type { Viewport } from './viewport';
 
-export type HighlightKind = 'hover' | 'picked';
+/** box…: 단면 상자의 테두리. 화면을 크게 두르는 선이라 다른 강조보다 가늘게 (콜리, 2026-12-28) */
+export type HighlightKind = 'hover' | 'picked' | 'boxHover' | 'boxPicked';
 
 const BLUE = 0x1f6fd1;
 const GLOW = 0x5aa0ff;
@@ -18,6 +19,8 @@ const GLOW = 0x5aa0ff;
 const STYLE: Record<HighlightKind, { glow: number; glowOpacity: number; core: number }> = {
   hover: { glow: 7, glowOpacity: 0.22, core: 2 },
   picked: { glow: 12, glowOpacity: 0.45, core: 3 },
+  boxHover: { glow: 4, glowOpacity: 0.2, core: 1 },
+  boxPicked: { glow: 5, glowOpacity: 0.35, core: 1.5 },
 };
 
 function fat(points: readonly THREE.Vector3[], color: number, widthPx: number, opacity: number, vp: Viewport, order: number): Line2 {
@@ -58,15 +61,22 @@ export function addSegmentsHighlight(group: THREE.Object3D, positions: readonly 
   }
 }
 
-/** 굵기(px)가 일정한 선분들. planes로 자른다 (잘린 면 외곽선) */
-export function addFatSegments(group: THREE.Object3D, positions: number[], color: number, width: number, vp: Viewport, order: number, planes: THREE.Plane[]): void {
+/** 굵기(px)가 일정한 선분들. planes로 자른다 (잘린 면 외곽선). hidden = 앞의 물체에 가려진다 (3D */
+export function addFatSegments(group: THREE.Object3D, positions: number[], color: number, width: number, vp: Viewport, order: number, planes: THREE.Plane[], hidden = false): THREE.Mesh {
   const g = new LineSegmentsGeometry();
   g.setPositions(positions);
-  const m = new LineMaterial({ color, linewidth: width, depthTest: false, worldUnits: false });
+  const m = new LineMaterial({ color, linewidth: width, depthTest: hidden, worldUnits: false });
+  if (hidden) {
+    // 잘린 면을 비스듬히 봐도 선의 반쪽이 그 면에 묻히지 않게 조금 앞으로
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = -4;
+    m.polygonOffsetUnits = -4;
+  }
   m.clippingPlanes = planes;
   m.resolution.set(vp.width, vp.height);
   const l = new LineSegments2(g, m);
   l.renderOrder = order;
   l.onBeforeRender = () => m.resolution.set(vp.width, vp.height); // 창 크기가 바뀌어도 굵기 그대로
   group.add(l);
+  return l;
 }

@@ -819,6 +819,7 @@
   "ribbon.explode": { "label": "익스 플로드" },
   "op.explode.title": { "label": "익스플로드 (XP) — 고른 벽·바닥을 구조·내부마감·외부마감으로, 패밀리(문·창·난간 등)를 부재마다 나눔" },
   "op.explode.familyWarning": { "label": "나눈 창과 문은 나중에 창호도 등에서 창과 문으로 인식되지 않을 수 있습니다" },
+  "view.thin.title": { "label": "가는 선 (TL) — 모든 뷰에서 잘린 선까지 똑같이 얇게 봄. 이 컴퓨터에서만의 보기 설정" },
   "view.hide.title": { "label": "임시 숨기기 (HH) — 고른 것을 잠깐 숨김. 파일에 저장되지 않음" },
   "view.isolate.title": { "label": "임시 분리 (HI) — 고른 것만 남기고 나머지를 잠깐 숨김. 파일에 저장되지 않음" },
   "view.unhide.title": { "label": "임시 숨기기·분리 끝내기 (HR) — 잠깐 숨긴 것을 모두 다시 보임" },

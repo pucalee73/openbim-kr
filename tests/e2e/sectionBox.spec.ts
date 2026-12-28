@@ -177,10 +177,10 @@ test('단면 상자 고르기: 테두리에 올리면 연한 강조, 클릭하�
   const [x0, y0, z0, x1] = await box(page);
   const mid = await screen(page, (x0 + x1) / 2, y0, z0);
   await page.mouse.move(mid.x, mid.y + 3);
-  expect(await hl()).toEqual({ hovered: true, selected: false, widths: [2, 7] });
+  expect(await hl()).toEqual({ hovered: true, selected: false, widths: [1, 4] });
   await page.mouse.click(mid.x, mid.y + 3);
   expect((await hl()).selected).toBe(true);
-  expect((await hl()).widths).toEqual([3, 12]); // 고르면 진한 강조
+  expect((await hl()).widths).toEqual([1.5, 5]); // 고르면 진한 강조
   await expect(page.getByTestId('sbox-top')).toBeVisible();
   await expect(page.getByTestId('status-hint')).toContainText('단면 상자 선택됨');
   // 속성창 숫자: 최대 Z = 1200
