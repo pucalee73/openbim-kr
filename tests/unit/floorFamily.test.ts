@@ -38,7 +38,7 @@ function setup() {
   const shape = (id: GlobalId) => Families.of(q(), registry).build(el(id) as any);
   /** 곧은 계단: 단수와 단높이를 층 높이에서 */
   const stair = (over: object = {}) => {
-    const [f] = seedFamily('stair', '곧은 계단', q().materials()[0]!.id, newGlobalId);
+    const [f] = seedFamily('stair', '시험 계단', q().materials()[0]!.id, newGlobalId);
     const { id: _i, kind: _k, ...rest } = f;
     const p = (key: string, dataType: string, value: number, formula?: string) => ({ key, name: `값 ${key}`, dataType, scope: 'type', value, ...(formula ? { formula } : {}) });
     return run('family.save', {
@@ -211,11 +211,11 @@ describe('저장', () => {
     expect([replaced, args.family.name, args.family.forms.at(-1)!.path]).toEqual([false, '난간 2', family('난간').forms.at(-1)!.path]);
     other.run('family.save', args);
     const old = createEmptyModel();
-    const drop = new Set(Object.values(old.entities).filter((e: any) => e.kind === 'family' && ['furniture', 'railing'].includes(e.category)).map((e) => e.id));
+    const drop = new Set(Object.values(old.entities).filter((e: any) => e.kind === 'family' && ['furniture', 'railing', 'stair'].includes(e.category)).map((e) => e.id));
     const entities = Object.fromEntries(Object.entries(old.entities).filter(([k, e]: any) => !drop.has(k as any) && !drop.has(e.family)));
     const up = readModel({ ...old, version: 21, entities });
     expect(up.version).toBe(MODEL_VERSION);
-    expect(Object.values(up.entities).filter((e: any) => e.kind === 'family').map((e: any) => e.name)).toEqual(expect.arrayContaining(['책장', '난간']));
+    expect(Object.values(up.entities).filter((e: any) => e.kind === 'family').map((e: any) => e.name)).toEqual(expect.arrayContaining(['책장', '난간', '곧은 계단']));
   });
 });
 

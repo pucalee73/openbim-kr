@@ -10,6 +10,7 @@ import type { ModelQuery } from './query';
 import { AIR, isHollow, FLOOR_CATEGORIES, PART_ROLES, WALL_CATEGORIES } from './types';
 import { checkPath3d } from './forms';
 import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, FamilyDef, FamilyForm, FamilyLine, FamilyNested, NestedFamily, FamilyParam, FamilyRecipe, FamilyRepeat, FamilyRing, FloorCategory, FamilyValues, FamilyVoid, ModelDoc, ParamValue, PartRole, Point2, Point3, Profile, WallLayer, WallLine } from './types';
+import { STAIR_PRESETS } from './stairPresets';
 import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
@@ -318,7 +319,22 @@ export function buildFamily(family: FamilyDef, type: FamilyValues, recipe: Pick<
     return out;
   };
   const ring = (r: FamilyRing): Point2[] => {
-    if ('points' in r) return r.points.map((p): Point2 => [num(p[0]), num(p[1])]);
+    if ('points' in r) {
+      const at = (p: readonly [Expr, Expr]): Point2 => [num(p[0]), num(p[1])];
+      const all = r.points.flatMap((p): Point2[] => {
+        if (!('repeat' in p)) return [at(p)];
+        const n = Math.floor(num(p.repeat) + 1e-6);
+        if (n > MAX_REPEAT) throw new ExprError(`되풀이가 너무 많음: ${n}개 (${MAX_REPEAT}개까지)`);
+        // 형상도 되풀이하는 것이면 묶음 안의 i는 묶음의 차례
+        const outer = turn;
+        try {
+          return Array.from({ length: Math.max(0, n) }, (_, k) => ((turn = k), p.points.map(at))).flat();
+        } finally {
+          turn = outer;
+        }
+      });
+      return all.filter((p, k) => ((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) >= 0.01)(all[(k || all.length) - 1]!));
+    }
     const [x0, y0, x1, y1] = r.rect.map(num) as [number, number, number, number];
     if (!(x1 - x0 >= 0.01) || !(y1 - y0 >= 0.01)) throw new ExprError('사각형의 크기가 0 이하');
     return [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -612,7 +628,7 @@ export function familyProblem(f: Omit<FamilyDef, 'nested'> & { readonly nested?:
       return `${label}: ${(x as Error).message}`;
     }
   };
-  const ringExprs = (r: FamilyRing): Expr[] => ('rect' in r ? [...r.rect] : r.points.flat());
+  const ringExprs = (r: FamilyRing): Expr[] => ('rect' in r ? [...r.rect] : r.points.flatMap((p) => ('repeat' in p ? [p.repeat, ...p.points.flat()] : [...p])));
   const repeatExprs = (r?: FamilyRepeat): Expr[] => (r ? [r.count, ...(r.step ?? [])] : []);
   for (const x of f.forms) if (x.path && x.path.length < 2) return `${x.name}: 경로의 점이 2개 미만`;
   if (onFloor(f.category) && f.voids?.length) return '바닥 위에 놓는 패밀리에는 보이드를 둘 수 없음';
@@ -957,6 +973,7 @@ export const FAMILY_PRESETS: readonly FamilyPreset[] = [
     ],
     types: [{ name: '기본 1200', values: { H: 1200 } }, { name: '내부 계단 900', values: { H: 900 } }],
   },
+  ...STAIR_PRESETS,
   {
     name: '개구부', category: 'opening', params: [len('W', '폭', 900), len('H', '높이', 2100)], forms: [],
     types: [size(900, 2100), size(1200, 2100), size(1800, 2100)],

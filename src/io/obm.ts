@@ -81,7 +81,11 @@ function withPresetFamilies(doc: Record<string, unknown>, only?: readonly Family
     }
     return mine.get(name)!;
   };
-  added.push(...presetFamilies(materialOf, newGlobalId, only));
+  // 같은 이름을 이미 쓰고 있으면 그 패밀리는 더하지 않는다
+  const taken = new Set(Object.values(entities).flatMap((e) => (e?.kind === 'family' ? [e.name] : [])));
+  const fresh = presetFamilies(materialOf, newGlobalId, only);
+  const skip = new Set(fresh.flatMap((e) => (e.kind === 'family' && taken.has(e.name) ? [e.id] : [])));
+  added.push(...fresh.filter((e) => !skip.has(e.id) && !(e.kind === 'type' && e.family && skip.has(e.family))));
   return { ...doc, entities: { ...entities, ...Object.fromEntries(added.map((e) => [e.id, e])) } };
 }
 
@@ -115,6 +119,8 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   11: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family') ? doc : withPresetFamilies(doc)),
   // 24: 벽의 겉 마감이 감아 들어오는 문·창 (선택이라 고칠 것이 없다)
   23: (doc) => doc,
+  // 25: 되풀이하는 점과 기본 계단이 생김 → 계단 패밀리가 없으면 더한다
+  24: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'family' && e.category === 'stair') ? doc : withPresetFamilies(doc, ['stair'])),
   // 23: 건식벽이 서는 면이 생김 → 몰탈이나 기포가 든 바닥 유형은 그 가운데 가장 아래 레이어부터 건식벽 뒤에 까는 것으로
   22: (doc) => {
     const entities = doc.entities as Record<string, Entity>;

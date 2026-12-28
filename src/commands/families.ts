@@ -23,7 +23,7 @@ const exprPoint: JsonSchema = { type: 'array', items: expr, minItems: 2, maxItem
 const ring: JsonSchema = {
   oneOf: [
     { type: 'object', properties: { rect: { type: 'array', items: expr, minItems: 4, maxItems: 4 } }, required: ['rect'], additionalProperties: false },
-    { type: 'object', properties: { points: { type: 'array', items: exprPoint, minItems: 3 } }, required: ['points'], additionalProperties: false },
+    { type: 'object', properties: { points: { type: 'array', items: { anyOf: [exprPoint, { type: 'object', properties: { repeat: expr, points: { type: 'array', items: exprPoint, minItems: 1 } }, required: ['repeat', 'points'], additionalProperties: false }] }, minItems: 3 } }, required: ['points'], additionalProperties: false },
   ],
 };
 const values: JsonSchema = { type: 'object', additionalProperties: { type: ['number', 'string', 'boolean', 'null'] } };
@@ -107,7 +107,7 @@ const roundE = <T extends number | string>(e: T): T => (typeof e === 'number' ? 
 const roundP = (p: readonly [number | string, number | string]) => [roundE(p[0]), roundE(p[1])] as const;
 const roundP3 = (p: readonly Expr[]) => p.map((e) => roundE(e)) as unknown as readonly [Expr, Expr, Expr];
 const roundRepeat = (r: FamilyRepeat): FamilyRepeat => ({ count: roundE(r.count), ...(r.step?.some((e) => e !== 0) ? { step: roundP3(r.step) } : {}) });
-const roundRing = (r: FamilyRing): FamilyRing => ('rect' in r ? { rect: r.rect.map((e) => roundE(e)) as unknown as [number, number, number, number] } : { points: r.points.map(roundP) });
+const roundRing = (r: FamilyRing): FamilyRing => ('rect' in r ? { rect: r.rect.map((e) => roundE(e)) as unknown as [number, number, number, number] } : { points: r.points.map((p) => ('repeat' in p ? { repeat: p.repeat, points: p.points.map(roundP) } : roundP(p))) });
 const roundRect = (r: FamilyVoid['rect']) => r.map((e) => roundE(e)) as unknown as FamilyVoid['rect'];
 const roundVoid = (v: FamilyVoid): FamilyVoid => ({
   part: v.part, rect: roundRect(v.rect),
@@ -141,7 +141,7 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
   description:
     '패밀리(문·창·개구부, 또는 바닥 위에 놓는 것)와 그 유형들을 한 번에 저장한다. family.id가 있으면 그 패밀리를 통째로 바꾸고(놓은 문·창이 따라 바뀐다), 없으면 새로 만든다. 패밀리 편집기의 [완료]와 패밀리 파일 불러오기가 쓴다. '
     + 'params: { key 수식에서 쓰는 이름, name 화면 이름, dataType length·number·boolean·text·material·finish(마감색 id, null = 재료의 기본색), scope type(유형마다)·instance(놓은 것마다), value 기본값, formula? }. 길이 파라미터 W(폭)와 H(높이)는 꼭 있어야 하고 벽을 뚫는 크기가 된다. '
-    + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
+    + '좌표계: 원점 = 개구부 아래 가운데, x = 폭 방향, y = 실외 쪽이 +(0 = 벽 구조의 중심), z = 위. forms는 단면을 밀어낸 솔리드: plane front는 단면 (x,z)를 y로, plan은 (x,y)를 z로, side는 (y,z)를 x로 from → to. outer·holes는 {rect:[왼쪽,아래,오른쪽,위]} 또는 {points:[[..],..]}. 점 자리에 {repeat 개수, points}를 넣으면 그 점들을 i = 0부터 되풀이한다(계단의 단). material은 재료 파라미터의 key, finish는 마감색 파라미터의 key, when은 보이는 조건. '
     + '숫자 자리에는 수식을 쓸 수 있다: "W/2 - frame", "if(W > 1500, 60, 40)". 함수 min max abs sqrt floor ceil round sin cos tan if, 연산 and or not. 벽의 면은 wallOut·wallIn(실외면·실내면), coreOut·coreIn(구조)으로 쓴다. voids는 벽의 구조(structure)·내부마감(interior)·외부마감(exterior)을 따로 뚫는 크기 {part, rect:[왼쪽,아래,오른쪽,위]}이고, 없는 것은 W × H로 뚫는다. voids[].deep [{rect, from, to, when?}]은 두께 방향의 일부만 더 크게 뚫는다. skin은 벽의 겉 마감 두께(없으면 0), forms[].skin이 true면 재료와 마감색을 그 겉 마감에서 가져온다(치장벽돌이나 스타코가 감아 들어올 때). jointIn·jointOut은 안팎 측면 마감이 만날 수 있는 범위, hasCore는 구조가 있는 벽인가. symbol은 평면에 그리는 선(문 열림), mid가 있으면 호. '
     + 'nested는 안에 든 패밀리: { name, family 넣을 패밀리의 복사본(name·category·sourceId 원본 id·params·forms·…, 고른 유형의 값은 params의 value에), typeName, at [가로, 안팎, 높이], values 안의 key → 바깥 파라미터로 쓴 수식(재료와 마감색은 바깥 파라미터의 key), angle 돌린 각도(도, 바닥 위에 놓는 것만), handFlipped, when }. 세 겹까지이고 벽은 바깥 패밀리만 뚫는다. shared가 true면 다른 패밀리 안에서도 따로 센다. '
     + 'category가 furniture(가구)·sanitary(위생기구)·stair(계단)·railing(난간)·generic(일반)이면 벽에 붙지 않고 바닥 위에 놓는다: 원점 = 바닥 가운데, 앞 = -y, voids 없음. 수식에서 levelH는 층 높이(이 레벨에서 다음 레벨까지). '

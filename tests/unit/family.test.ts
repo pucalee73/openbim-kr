@@ -65,7 +65,7 @@ describe('패밀리', () => {
       const s = buildFamily(f, x.values!, { handFlipped: hand }, sampleFrame());
       expect(s.width).toBe(x.values!.W ?? f.params.find((p) => p.key === 'W')!.value);
       if (f.category === 'opening') expect(s.solids).toEqual([]);
-      else expect(s.solids.length).toBeGreaterThan(1);
+      else expect(s.solids.length).toBeGreaterThan(0);
     }
   });
 
