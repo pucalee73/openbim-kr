@@ -29,7 +29,6 @@ const strip = (w: Way, s0: string, s1: string, z0: string, z1: string): Pick<For
   plane: w.plane, from: w.from, to: w.to, outer: { rect: w.back ? [w.line(s1), z0, w.line(s0), z1] : [w.line(s0), z0, w.line(s1), z1] },
 });
 
-const TOP_JOINT = '위 바닥 밑 이음';
 interface Flight {
   readonly name: string;
   readonly way: Way;
@@ -59,12 +58,8 @@ function flight({ name, way, base, n, depth: T = 'T', when, landing, last }: Fli
     name: `${name} ${label}`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, cond, `${n} > 0`, `${under} > max(0, ${soffit})`),
     outer: { points: [[way.line(end), under], [way.line(end), `max(0, ${soffit})`], [way.line(`${end} + ${T}*(${under} - (${soffit}))/R`), under]] },
   });
-  const joint: Form[] = [
-    ...(landing ? [wedge('참 밑 이음', `(${base} + ${n} + 1)*R - ft - slabT`, landing)] : []),
-    ...(last ? [wedge(TOP_JOINT, 'H - topF - topS', 'topS > 0')] : []),
-  ];
   return [
-    ...joint,
+    ...(landing ? [wedge('참 밑 이음', `(${base} + ${n} + 1)*R - ft - slabT`, landing)] : []),
     {
       name: `${name} 계단판`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, `${n} > 0`),
       outer: {
@@ -79,6 +74,7 @@ function flight({ name, way, base, n, depth: T = 'T', when, landing, last }: Fli
     },
     { name: `${name} 디딤판`.trim(), ...strip(way, `i*${T}`, `(i + 1)*${T} + fr`, `${top} - ft`, top), ...TREAD, when: on(when, 'ft > 0'), repeat: { count: n } },
     { name: `${name} 챌판`.trim(), ...strip(way, `i*${T}`, `i*${T} + fr`, `(${base} + i)*R`, `${top} - ft`), ...TREAD, when: on(when, 'fr > 0'), repeat: { count: `${n} + 1` } },
+    ...(last ? [wedge('위 바닥 밑 이음', 'H - topF - topS', 'topS > 0')] : []),
   ];
 }
 
