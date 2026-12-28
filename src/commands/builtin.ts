@@ -1449,6 +1449,7 @@ export interface WallCreateArgs {
   topLevelId?: GlobalId;
   topOffset?: number;
   height?: number;
+  capTop?: boolean;
   name?: string;
 }
 
@@ -1456,7 +1457,7 @@ export const wallCreate = defineCommand<WallCreateArgs, { elementIds: GlobalId[]
   name: 'wall.create',
   termKey: 'command.wall.create',
   description:
-    '선마다 벽을 하나씩 만든다. 구조·마감이 유형의 레이어로 함께 들어간다. lines: [{a:[x,y], b:[x,y], mid?:[x,y]}] (mid는 호가 지나는 점). 바깥쪽 = 그린 방향의 왼쪽(방을 시계 방향으로 돌면 바깥이 밖), flipped면 오른쪽. locationLine은 선이 벽 두께의 어디인가(기본 coreCenter 구조 중심). 높이는 topLevelId가 있으면 그 레벨 + topOffset까지, 없으면 height(기본 3000).',
+    '선마다 벽을 하나씩 만든다. 구조·마감이 유형의 레이어로 함께 들어간다. lines: [{a:[x,y], b:[x,y], mid?:[x,y]}] (mid는 호가 지나는 점). 바깥쪽 = 그린 방향의 왼쪽(방을 시계 방향으로 돌면 바깥이 밖), flipped면 오른쪽. locationLine은 선이 벽 두께의 어디인가(기본 coreCenter 구조 중심). 높이는 topLevelId가 있으면 그 레벨 + topOffset까지, 없으면 height(기본 3000). 위 슬라브에 닿지 않는 벽은 capTop으로 윗면을 긴 면과 같은 마감으로 덮는다(높이는 마감까지).',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1469,6 +1470,7 @@ export const wallCreate = defineCommand<WallCreateArgs, { elementIds: GlobalId[]
       topLevelId: globalId,
       topOffset: { type: 'number' },
       height: positiveLength,
+      capTop: { type: 'boolean' },
       name: nonBlank,
     },
     required: ['levelId', 'typeId', 'lines'],

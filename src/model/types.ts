@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 28;
+export const MODEL_VERSION = 29;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];

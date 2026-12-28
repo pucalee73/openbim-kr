@@ -28,6 +28,22 @@
     "inApp": "The program does not guess whether a wall is load-bearing or write it to IFC.",
     "basis": "Decision log 2026-12-25"
   },
+  "wall-end": {
+    "title": "Finish the end where a wall stops on its own",
+    "rule": "Where a wall ends without meeting another wall, wrap the narrow end with the same finish as the long faces. If the two sides differ, the exterior finish covers the end and the interior finish stops behind it.",
+    "why": "A bare end shows battens, insulation or structure, and the finish quantity comes up short.",
+    "inApp": "Turning off the join at a wall end wraps it automatically. The end of the drawn line is the finished face, and the structure is shorter by the finish thickness.",
+    "caution": "If the length of the structure is fixed first, draw the line longer by the finish thickness. An end whose join is off so that it can butt against another wall gets the finish too.",
+    "basis": "Decision 2026-12-29"
+  },
+  "wall-top": {
+    "title": "The top shows on a wall that stops below the slab",
+    "rule": "On walls that do not reach the slab above, such as low walls and freestanding walls, cover the top with the same finish as the sides. Measure the wall height to the finish.",
+    "why": "People look down on the top and touch it. If the height is set by the structure alone, the finished wall ends up taller by the finish thickness.",
+    "inApp": "Turn on [Cap Top with Finish] in the wall properties. The height stays the same and the structure is lowered by the finish thickness.",
+    "caution": "For garden walls and parapets exposed to rain, carrying the side finish over the top is not enough. Decide the coping, slope and waterproofing separately.",
+    "basis": "Decision 2026-12-29"
+  },
   "wall-floor-order": {
     "title": "Drywall usually goes up before the mortar",
     "rule": "When a floor gets mortar, or wood, stone or tile over mortar, drywall partitions usually go up first. They stand on the slab or plain concrete. When the slab is only painted or a finish is applied over plain concrete, the partitions stand on top of it.",
@@ -146,6 +162,14 @@
     "why": "Floor finishes are often thick and tread finishes thin. If only the concrete is divided evenly, the first or last step is off once the finish is on.",
     "inApp": "The default stairs are dimensioned to the finished surface. To raise one by the floor finish thickness, set its height above the floor.",
     "basis": "Stair geometry"
+  },
+  "stair-slab-joint": {
+    "title": "A concrete stair slab runs to the underside of the floor slab",
+    "rule": "Do not cut the stair soffit at the floor edge. Continue it at the same slope until it meets the underside of the slab above. Where a stair starts at the edge of a landing or floor, carry the lower end down to the underside of that slab too.",
+    "why": "A vertical cut at the floor edge leaves the stair and slab touching over a thin strip or only at a corner. It also leaves a step in the soffit, and the section no longer matches what is built.",
+    "inApp": "Set [Upper Floor Structure Thickness] and [Upper Floor Finish Thickness] on the default stairs to match the floor they meet. If the stair starts at a floor edge, set [Lower Floor Structure Thickness] and [Lower Floor Finish Thickness] as well.",
+    "caution": "This matches the shape; it is not structural design. Follow the structural drawings for stair beams, slab thickness and reinforcement.",
+    "basis": "Decisions 2026-12-28 (12) and 2026-12-29 (2)"
   },
   "stair-housing": {
     "title": "Riser and tread sizes for housing stairs (Korea)",

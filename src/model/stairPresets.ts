@@ -74,6 +74,11 @@ function flight({ name, way, base, n, depth: T = 'T', when, landing, last }: Fli
     },
     { name: `${name} 디딤판`.trim(), ...strip(way, `i*${T}`, `(i + 1)*${T} + fr`, `${top} - ft`, top), ...TREAD, when: on(when, 'ft > 0'), repeat: { count: n } },
     { name: `${name} 챌판`.trim(), ...strip(way, `i*${T}`, `i*${T} + fr`, `(${base} + i)*R`, `${top} - ft`), ...TREAD, when: on(when, 'fr > 0'), repeat: { count: `${n} + 1` } },
+    // 바닥 끝에서 시작하는 계단: 계단판의 밑면이 바닥 윗면에서 잘리지 않고 아래 슬라브의 밑면까지 내려간다
+    ...(first ? [((deep): Form => ({
+      name: `${name} 아래 바닥 이음`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, 'botS > 0', `${n} > 0`),
+      outer: { points: [[way.line('0'), 0], [way.line('0'), `-${deep}`], [way.line(`fr + ${T}*(ft + ${v} - ${deep})/R`), `-${deep}`], [way.line(`min(${end}, fr + (ft + ${v})*${T}/R)`), 0]] },
+    }))(`min(botF + botS, ft + ${v} + fr*R/${T})`)] : []),
     ...(last ? [wedge('위 바닥 밑 이음', 'H - topF - topS', 'topS > 0')] : []),
   ];
 }
@@ -131,6 +136,8 @@ const PARAMS = (turning: boolean, extra: readonly FamilyParam[] = [], surfaces =
   len('up', '오르는 높이 (0 = 층 높이)', 0, HERE), count('steps', '단수 (0 = 저절로)', 0),
   // 처음 값은 기본 바닥 유형 (슬라브 150, 마감 120)
   len('topS', '위 바닥 구조 두께 (0 = 잇지 않음)', 150, HERE), len('topF', '위 바닥 마감 두께', 120, HERE),
+  // 바닥 위에 서는 계단은 이을 것이 없다. 참이나 바닥의 끝에서 시작할 때만 넣는다
+  len('botS', '아래 바닥 구조 두께 (0 = 잇지 않음)', 0, HERE), len('botF', '아래 바닥 마감 두께', 0, HERE),
   ...(turning ? [count('before', '꺾이기 전 디딤판 수 (0 = 반으로)', 0), count('turn', '꺾이는 자리 (1 = 참, 2·3 = 돌음단)', 1)] : []),
   ...extra,
   len('H', '전체 높이', 3000, { formula: 'if(up > 0, up, levelH)' }),

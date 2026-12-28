@@ -22,8 +22,9 @@ export interface WallSettings {
   top: GlobalId | null | undefined;
   topOffset: number;
   height: number;
+  capTop: boolean;
 }
-export const wallSettings = (): WallSettings => ({ typeId: null, locationLine: 'coreCenter', flipped: false, baseOffset: 0, top: undefined, topOffset: 0, height: 3000 });
+export const wallSettings = (): WallSettings => ({ typeId: null, locationLine: 'coreCenter', flipped: false, baseOffset: 0, top: undefined, topOffset: 0, height: 3000, capTop: false });
 
 export const wallTypes = (q: ModelQuery): ElementType[] =>
   q.all('type').filter((x) => x.ifcClass === 'IfcWallType').sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
@@ -94,6 +95,7 @@ export function wallDrawProps(sk: SketchController, s: WallSettings, q: ModelQue
   out.push(row(t('param.topLevel'), topSelect(q, base, top?.id ?? null, (id) => wa.settings({ top: id }))));
   if (top) out.push(row(`${t('param.topOffset')} (mm)`, numberInput(s.topOffset, (v) => num('topOffset', v), 'prop-wall-topOffset')));
   else out.push(row(`${t('param.height')} (mm)`, numberInput(s.height, (v) => num('height', v), 'prop-wall-height')));
+  out.push(checkbox(t('param.capTop'), s.capTop, (v) => wa.settings({ capTop: v }), 'opt-wall-cap'));
   if (sk.tool === 'polygon') out.push(row(t('props.sides'), numberInput(sk.options.sides, (v) => act.sketchParam('sides', v), 'prop-sides', { step: '1', min: '3', max: '64' })));
   out.push(help(t('help.wall.side'), t('help.wall.end'), t('help.sketch.number')));
   return out;
@@ -117,6 +119,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   out.push(row(t('param.topLevel'), topSelect(q, base, top, (id) => act.setParam(el.id, 'topLevel', id))));
   if (top) out.push(row(`${t('param.topOffset')} (mm)`, numberInput(Number(val('topOffset')), (v) => act.setParam(el.id, 'topOffset', v), 'prop-topOffset')));
   for (const [key, id] of [['noJoinStart', 'opt-join-start'], ['noJoinEnd', 'opt-join-end']] as const) out.push(checkbox(t(`wall.${key}`), val(key) !== true, (v) => act.setParam(el.id, key, v ? null : true), id));
+  out.push(checkbox(t('param.capTop'), val('capTop') === true, (v) => act.setParam(el.id, 'capTop', v || null), 'opt-cap-top'));
   const height = wallHeight(el, q, registry);
   out.push(top ? row(`${t('param.height')} (mm)`, ro(fmtS(height)), 'prop-height') : row(`${t('param.height')} (mm)`, numberInput(height, (v) => act.setParam(el.id, 'height', v), 'prop-height')));
   out.push(sec(t('group.dimensions')));
@@ -125,7 +128,7 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   out.push(row(t('param.volume'), ro(`${((info?.volume ?? 0) / 1e9).toFixed(4)} m³`), 'prop-volume'), ...partVolumeRows(info?.parts, 'prop-volume', q));
   out.push(sec(t('group.identity')));
   for (const key of ['mark', 'comments'] as const) out.push(row(t(`param.${key}`), textInput(String(val(key) ?? ''), (v) => act.setParam(el.id, key, v), `prop-${key}`)));
-  out.push(help(t('help.wall.selected')));
+  out.push(help(t('help.wall.selected'), t('help.wall.cap')));
   return out;
 }
 

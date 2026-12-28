@@ -232,6 +232,8 @@
   "command.elements.setMaterial": "Change Material",
   "wallType.col.material": "Material",
   "param.noJoinStart": "Disallow Join at Start",
+  "param.capTop": "Cap Top with Finish",
+  "help.wall.cap": "An end with its join off is wrapped with the same finish as the long faces · [Cap Top with Finish] does the same on top, for walls that stop below the slab",
   "param.noJoinEnd": "Disallow Join at End",
   "wall.noJoinStart": "Join at Start",
   "wall.noJoinEnd": "Join at End",

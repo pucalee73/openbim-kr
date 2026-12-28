@@ -161,6 +161,8 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
   ...(['noJoinStart', 'noJoinEnd'] as const).map(
     (key): ParameterDef => ({ key, termKey: `param.${key}`, dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false }),
   ),
+  // 윗면을 긴 면과 같은 마감으로 덮는다 (위 슬라브에 닿지 않는 벽)
+  { key: 'capTop', termKey: 'param.capTop', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false },
   // 천장: 벽에 닿지 않고 끝나는 가장자리를 위 슬라브까지 막는다
   { key: 'closeEdges', termKey: 'param.closeEdges', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [COVERING], defaultValue: true },
   {

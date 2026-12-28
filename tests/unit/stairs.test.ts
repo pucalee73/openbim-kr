@@ -108,6 +108,25 @@ describe('기본 계단', () => {
     expect(build(name, { ...values, topS: 0 }).own.length).toBe(build(name, values).own.length - 1);
   });
 
+  it.each(CASES)('%s %s: 바닥 끝에서 시작하면 계단판이 아래 슬라브의 밑면까지 내려간다', (name, _label, values) => {
+    const plain = build(name, values);
+    for (const [botS, botF] of [[150, 50], [200, 0], [400, 100]] as const) {
+      const s = build(name, { ...values, botS, botF });
+      expect(s.own.length).toBe(plain.own.length + 1);
+      const v = volumes(s.own);
+      expect(v.sum / v.all.volume).toBeCloseTo(1, 5);
+      const z = buildSolid(kernel, { forms: s.own.map((x) => x.solid) } as any).zRange![0];
+      expect(z).toBeGreaterThanOrEqual(-botS - botF - 0.01);
+      expect(z).toBeLessThan(-150);
+      // 시작하는 자리의 슬라브와 겹치지 않고 한 덩어리가 된다
+      const slab = { void: false, profile: { outer: [[-600, -1000], [600, -1000], [600, 0], [-600, 0]] }, z0: -botF - botS, z1: -botF };
+      const own = buildSolid(kernel, { forms: s.own.map((x) => x.solid) } as any);
+      const all = buildSolid(kernel, { forms: [...s.own.map((x) => x.solid), slab] } as any);
+      expect(all.solids).toBe(1);
+      expect(Math.abs(all.volume - own.volume - 1200 * 1000 * botS)).toBeLessThan(1000);
+    }
+  });
+
   it('위 슬라브까지 한 덩어리: 슬라브 밑에 계단판의 기울기로 이어진 면만 남는다', () => {
     // 원더풀 우만 1→2층: 단높이 166.25, 슬라브 200, 마감 없음
     const s = build('곧은 계단', { up: 2660, steps: 16, T: 270, W: 1220, topS: 200, topF: 0 }, { ft: 0, fr: 0 });
