@@ -103,6 +103,7 @@ export const ICONS = {
   // 뷰 · 내보내기
   fit: svg(p('M5 11V5h6M21 5h6v6M27 21v6h-6M11 27H5v-6', BLUE, 'stroke-width="2.200"') + box(16, 9.500, 6.500, 6, SOLID)),
   section: svg(p('M5 13V6.500h22V13', '', fill('#cdd6df')) + p('M5 20h22', BLUE, `stroke-width="2" ${dash('5 2.500')}`) + p('M5 20v-6M27 20v-6', BLUE, 'stroke-width="2"') + head(5, 13, -90, BLUE, 3.200) + head(27, 13, -90, BLUE, 3.200) + p('M9 25.500h14', GRAY)),
+  dimension: svg(p('M6 8v18M26 8v18', GRAY) + p('M3.500 13h25', BLUE, 'stroke-width="2"') + p('M3.500 15.500l5-5M23.500 15.500l5-5', BLUE, 'stroke-width="2.200"') + p('M12 24.500v-5.500l-1.800 1M15.500 20.200a1.900 1.900 0 1 1 3.300 1.700l-3.300 2.600h3.800', '', 'stroke-width="1.500"')),
   view3d: svg(p('M5 14.500l10-6 12 5v11l-12 5-10-6z', '', fill('#eef2f6')) + p('M15 18.500v11M5 14.500l10 4 12-5', '') + p('M3.500 14l7-9.500 12-1 6 9.500-13 6z', '', fill(SKY)) + p('M10.500 4.500l5 14.500', '')),
   camera: svg(p('M4 10.500h16.500v12H4z', '', fill('#cdd6df')) + p('M20.500 15l7-3.500v10l-7-3.500z', '', fill(SKY)) + p('M8.500 10.500a3 3 0 1 1 5 0', '', fill('#eef2f6')) + p('M8 26.500l4.500-4 4.500 4', GRAY)),
   elevation: svg(p('M3 26.500h26', '', 'stroke-width="2"') + p('M6.500 26.500V13L16 5.500 25.500 13v13.500z', '', fill('#eef2f6')) + p('M10 17h4v4h-4zM18.500 17h4v9.500h-4z', '', fill(SKY))),

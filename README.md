@@ -78,6 +78,7 @@ PC(Windows) 브라우저 + 휠 마우스 기준입니다.
 - 모델 인플레이스: 형상을 클릭하면 그립(윗면 = 끝, 아랫면 = 시작, 옆면 = 변 밀기, 원 = 반지름, 클릭 = 거리 입력), 속성창에서 시작·끝·솔리드/보이드, 더블클릭·[스케치 편집]으로 형상 스케치 편집. 솔리드는 합쳐지고 보이드는 빠짐(OCCT 형상 커널, 처음 쓸 때 약 7 MB 내려받음). 만든 요소는 더블클릭·[모델 편집]으로 다시 편집
 - 지식 노트: 오른쪽 위 [지식 노트] → 벽·바닥·창·천장·난간을 어떻게 만나게 할지, 물량과 도면에서 조심할 것과 그 까닭을 찾아봄. 연결한 클로드도 같은 노트를 읽음
 - 영역 묻기: 화면 아래 막대의 단추(`AQ`) → 물어볼 곳에 사각형을 그림. 연결한 클로드에게 "이 영역"이라고 물으면 그림과 그 안에 보이는 요소를 함께 봄. 연결하지 않았으면 [그림 복사]로 클로드 대화창에 붙여 넣음
+- 치수: 평면도·단면도·입면도에서 `DI` → 벽의 면이나 중심, 창·문의 끝, 레벨, 참조 평면을 차례로 클릭하고 빈 곳을 클릭해 놓음. 겹친 자리는 `Tab`으로 바꾸고, 속성창에서 구조면·마감면·중심선만 찾게 할 수 있음. 모델을 고치면 숫자가 따라 바뀜. 글꼴과 크기는 [유형 편집], 축척은 아무것도 고르지 않았을 때의 속성창에서
 - 뷰: 리본 [3D 뷰]로 기본 3D 뷰에 바로 감. 프로젝트 탐색기에서 3D 뷰·평면도·입면도·단면도 열기. 단면도는 평면도에서 리본 [단면도] → 두 점, 단면선 더블클릭으로 열기. 단면도·입면도의 레벨 높이는 숫자를 클릭해 고침
 - 내보내기: 리본 [IFC 저장] → IFC4 파일 (레벨마다 IfcBuildingStorey)
 
@@ -111,4 +112,5 @@ PC(Windows) 브라우저 + 휠 마우스 기준입니다.
 - [rhino3dm](https://github.com/mcneel/rhino3dm) — 라이노 3DM 읽기(MIT). [web-ifc](https://github.com/ThatOpen/engine_web-ifc) — IFC 읽기(MPL-2.0). 둘 다 그 형식을 처음 열 때만 내려받습니다.
 - [Clipper](https://www.npmjs.com/package/clipper-lib)(`clipper-lib`) — 바닥과 벽의 평면 도형 자르기(Boost Software License 1.0). [cdt2d](https://www.npmjs.com/package/cdt2d) — 높이 점 사이의 삼각분할(MIT)
 - [PDF.js](https://github.com/mozilla/pdf.js) — PDF 읽기(Apache-2.0). 함께 들어가는 OpenJPEG(BSD-2-Clause)·JBIG2(BSD-3-Clause)·qcms(MIT)는 스캔 그림을 풀 때 씁니다. [openskp](https://www.npmjs.com/package/openskp) — 스케치업 SKP 읽기(MIT)
+- [Pretendard](https://github.com/orioncactus/pretendard) 1.3.9 — 치수의 기본 글꼴. SIL Open Font License 1.1. 배포본의 부분 글꼴을 고치지 않고 넣었습니다(`src/assets/fonts`, 라이선스 전문은 `public/licenses`).
 - [occt-wasm](https://github.com/andymai/occt-wasm) — Open CASCADE Technology(OCCT)를 WebAssembly로 빌드한 형상 커널. wasm 바이너리는 LGPL-2.1-only(+ OCCT 예외 1.0), JS 래퍼는 MIT 또는 Apache-2.0. 웹 버전에서는 `assets/occt-wasm-*.wasm` 별도 파일로 내려받으므로 다른 빌드로 바꿔 끼울 수 있습니다.
