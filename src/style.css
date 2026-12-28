@@ -84,7 +84,7 @@ body {
 @media (max-width: 1580px) {
   html[lang=en] .btn .txt { font-size: 10px; letter-spacing: -.3px; }
 }
-@media (min-width: 2500px) {
+@media (min-width: 2600px) {
   .grp { padding: 0 8px; }
   .grp .btns { gap: 3px; }
   .btn { width: auto; min-width: 60px; max-width: 86px; }
