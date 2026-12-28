@@ -130,7 +130,7 @@ const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
   // 29: 벽 윗면 마감(capTop)이 생김 (선택이라 고칠 것이 없다)
   28: (doc) => doc,
   // 30: 치수가 생김 → 기본 치수 유형을 더한다
-  29: (doc) => ((d) => ({ ...doc, entities: { ...(doc.entities as object), [d.id]: d } }))(defaultDimensionType()),
+  29: (doc) => (Object.values(doc.entities as Record<string, Entity>).some((e) => e?.kind === 'dimensionType') ? doc : ((d) => ({ ...doc, entities: { ...(doc.entities as object), [d.id]: d } }))(defaultDimensionType())),
   // 23: 건식벽이 서는 면이 생김 → 몰탈이나 기포가 든 바닥 유형은 그 가운데 가장 아래 레이어부터 건식벽 뒤에 까는 것으로
   22: (doc) => {
     const entities = doc.entities as Record<string, Entity>;
