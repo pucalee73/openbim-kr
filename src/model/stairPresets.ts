@@ -40,22 +40,26 @@ interface Flight {
   readonly when?: string;
   /** 이 조건이면 끝에 평평한 참이 온다: 계단판의 밑면이 참의 밑면까지 이어진다 (단높이가 참 두께보다 크면 둘이 떨어지므로) */
   readonly landing?: string;
+  /** 끝이 위 바닥인가: 계단판의 밑면이 위 슬라브의 밑면까지 이어진다 */
+  readonly last?: boolean;
 }
 
 /** 곧게 오르는 부분: 계단판 하나, 디딤판 마감, 챌판 마감(끝에서 만나는 면의 것까지 n + 1개) */
-function flight({ name, way, base, n, depth: T = 'T', when, landing }: Flight): Form[] {
+function flight({ name, way, base, n, depth: T = 'T', when, landing, last }: Flight): Form[] {
   const first = base === '0';
   const top = `(${base} + i + 1)*R`;
   const v = V.replaceAll('T*T', `${T}*${T}`);
   const on = (...x: (string | undefined)[]) => x.filter(Boolean).map((e) => `(${e})`).join(' and ');
   const end = `(${n})*${T} + fr`;
-  const under = `(${base} + ${n} + 1)*R - ft - slabT`;
-  const joint: Form[] = landing ? [{
-    name: `${name} 참 밑 이음`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, landing, `${n} > 0`, `${under} > 0`),
-    outer: { points: [[way.line(end), under], [way.line(end), `max(0, (${base} + ${n})*R - ft - ${v})`], [way.line(`${end} + ${T}*(R + ${v} - slabT)/R`), under]] },
-  }] : [];
+  /** 계단판 밑면이 끝나는 높이 (바닥에서 잘리기 전) */
+  const soffit = `(${base} + ${n})*R - ft - ${v}`;
+  /** 끝난 면에서 높이 under의 밑면을 만날 때까지 같은 기울기로 이어 가는 쐐기 */
+  const wedge = (label: string, under: string, cond: string): Form => ({
+    name: `${name} ${label}`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, cond, `${n} > 0`, `${under} > max(0, ${soffit})`),
+    outer: { points: [[way.line(end), under], [way.line(end), `max(0, ${soffit})`], [way.line(`${end} + ${T}*(${under} - (${soffit}))/R`), under]] },
+  });
   return [
-    ...joint,
+    ...(landing ? [wedge('참 밑 이음', `(${base} + ${n} + 1)*R - ft - slabT`, landing)] : []),
     {
       name: `${name} 계단판`.trim(), plane: way.plane, from: way.from, to: way.to, ...CORE, when: on(when, `${n} > 0`),
       outer: {
@@ -70,6 +74,7 @@ function flight({ name, way, base, n, depth: T = 'T', when, landing }: Flight): 
     },
     { name: `${name} 디딤판`.trim(), ...strip(way, `i*${T}`, `(i + 1)*${T} + fr`, `${top} - ft`, top), ...TREAD, when: on(when, 'ft > 0'), repeat: { count: n } },
     { name: `${name} 챌판`.trim(), ...strip(way, `i*${T}`, `i*${T} + fr`, `(${base} + i)*R`, `${top} - ft`), ...TREAD, when: on(when, 'fr > 0'), repeat: { count: `${n} + 1` } },
+    ...(last ? [wedge('위 바닥 밑 이음', 'H - topF - topS', 'topS > 0')] : []),
   ];
 }
 
@@ -124,6 +129,8 @@ function corner({ name, at, base, tail = '0', when }: Corner): Form[] {
 const PARAMS = (turning: boolean, extra: readonly FamilyParam[] = [], surfaces = '0'): FamilyParam[] => [
   len('W', '폭', 1200, HERE), len('T', '디딤판 너비', 270, HERE),
   len('up', '오르는 높이 (0 = 층 높이)', 0, HERE), count('steps', '단수 (0 = 저절로)', 0),
+  // 처음 값은 기본 바닥 유형 (슬라브 150, 마감 120)
+  len('topS', '위 바닥 구조 두께 (0 = 잇지 않음)', 150, HERE), len('topF', '위 바닥 마감 두께', 120, HERE),
   ...(turning ? [count('before', '꺾이기 전 디딤판 수 (0 = 반으로)', 0), count('turn', '꺾이는 자리 (1 = 참, 2·3 = 돌음단)', 1)] : []),
   ...extra,
   len('H', '전체 높이', 3000, { formula: 'if(up > 0, up, levelH)' }),
@@ -159,13 +166,13 @@ const LEFT = '(-W/2 - gap - W)';
 const MIDDLE = `a*T + if(${HALF} and landing > 0, landing, W)/2`;
 
 export const STAIR_PRESETS = [
-  { name: '곧은 계단', category: 'stair' as const, params: PARAMS(false), forms: flight({ name: '', way: START, base: '0', n: '(n - 1)' }), nested: straightRails, symbol: arrow([[0, 0], [0, '(n - 1)*T']], [0, 1]), types: TYPES },
+  { name: '곧은 계단', category: 'stair' as const, params: PARAMS(false), forms: flight({ name: '', way: START, base: '0', n: '(n - 1)', last: true }), nested: straightRails, symbol: arrow([[0, 0], [0, '(n - 1)*T']], [0, 1]), types: TYPES },
   {
     name: 'ㄱ자 계단', category: 'stair' as const, params: PARAMS(true, [], 'turn'),
     forms: [
       ...flight({ name: '아래', way: START, base: '0', n: 'a', landing: 'turn == 1' }),
       ...corner({ name: '꺾임', at: TURN1, base: 'a' }),
-      ...flight({ name: '위', way: { plane: 'front', line: (s) => `-W/2 - (${s})`, back: true, from: 'a*T', to: 'a*T + W' }, base: 'a + turn', n: 'b' }),
+      ...flight({ name: '위', way: { plane: 'front', line: (s) => `-W/2 - (${s})`, back: true, from: 'a*T', to: 'a*T + W' }, base: 'a + turn', n: 'b', last: true }),
     ],
     nested: cornerRails,
     symbol: arrow([[0, 0], [0, 'a*T + W/2'], ['-W/2 - b*T', 'a*T + W/2']], [-1, 0]),
@@ -194,7 +201,7 @@ export const STAIR_PRESETS = [
         way: { plane: 'front', line: (s) => `-W/2 - if(mids > 0, 0, gap) - (${s})`, back: true, from: 'a*T', to: 'a*T + W' },
       }),
       ...corner({ name: '둘째 꺾임', at: (u, v) => [`-W/2 - gap - (${v})`, `a*T + ${u}`], base: 'a + turn + mids', when: `not ${HALF}` }),
-      ...flight({ name: '위', way: { plane: 'side', line: (s) => `a*T - (${s})`, back: true, from: LEFT, to: `${LEFT} + W` }, base: 'a + turns', n: 'b' }),
+      ...flight({ name: '위', way: { plane: 'side', line: (s) => `a*T - (${s})`, back: true, from: LEFT, to: `${LEFT} + W` }, base: 'a + turns', n: 'b', last: true }),
     ],
     nested: halfRails,
     symbol: arrow([[0, 0], [0, MIDDLE], ['-gap - W', MIDDLE], ['-gap - W', '(a - b)*T']], [0, -1]),

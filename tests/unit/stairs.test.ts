@@ -91,6 +91,42 @@ describe('기본 계단', () => {
     expect(volumes(c.own).all.solids).toBe(1);
   });
 
+  it.each(CASES)('%s %s: 계단판의 밑면이 위 슬라브의 밑면까지 이어진다', (name, _label, values) => {
+    for (const [topS, topF] of [[150, 120], [200, 0], [120, 30]] as const) {
+      for (const type of [{}, { ft: 0, fr: 0 }] as FamilyValues[]) {
+        const s = build(name, { ...values, topS, topF }, type);
+        const names = new Map(family(name).forms.map((x) => [x.id, x.name]));
+        const joint = s.own.filter((x) => names.get(x.id)!.includes('위 바닥 밑 이음'));
+        expect(joint).toHaveLength(1);
+        const j = buildSolid(kernel, { forms: [joint[0]!.solid] } as any);
+        expect(j.zRange![1]).toBeCloseTo(3000 - topS - topF, 1); // 슬라브 밑면에서 끝난다
+        const v = volumes(s.own);
+        expect(v.all.solids).toBe(1);
+        expect(v.sum / v.all.volume).toBeCloseTo(1, 5);
+      }
+    }
+    expect(build(name, { ...values, topS: 0 }).own.length).toBe(build(name, values).own.length - 1);
+  });
+
+  it('위 슬라브까지 한 덩어리: 슬라브 밑에 계단판의 기울기로 이어진 면만 남는다', () => {
+    // 원더풀 우만 1→2층: 단높이 166.25, 슬라브 200, 마감 없음
+    const s = build('곧은 계단', { up: 2660, steps: 16, T: 270, W: 1220, topS: 200, topF: 0 }, { ft: 0, fr: 0 });
+    const end = 15 * 270;
+    const slab = { void: false, profile: { outer: [[-610, end], [610, end], [610, end + 2000], [-610, end + 2000]] }, z0: 2460, z1: 2660 };
+    const one = (list: any[]) => buildSolid(kernel, { forms: list } as any);
+    const all = one([...s.own.map((x) => x.solid), slab]);
+    expect(all.solids).toBe(1);
+    expect(all.volume).toBeCloseTo(one(s.own.map((x) => x.solid)).volume + 1220 * 2000 * 200, -1);
+    // 밑면이 꺾이는 선: 슬라브 끝에서 231 mm
+    const V = 150 * Math.hypot(1, 166.25 / 270);
+    const at = end + (270 * (2460 - (15 * 166.25 - V))) / 166.25;
+    expect(at - end).toBeCloseTo(231.4, 0);
+    const ys = new Set<number>();
+    for (let i = 0; i < all.edges.length; i += 6) if (Math.abs(all.edges[i + 2]! - 2460) < 0.1 && Math.abs(all.edges[i + 5]! - 2460) < 0.1 && Math.abs(all.edges[i + 1]! - all.edges[i + 4]!) < 0.1) ys.add(Math.round(all.edges[i + 1]!));
+    expect([...ys]).toContain(Math.round(at));
+    expect([...ys]).not.toContain(end); // 끝난 자리에 남은 턱이 없다
+  });
+
   it('뒤집으면 오른쪽으로 꺾인다', () => {
     const xs = (hand: boolean) => build('ㄱ자 계단', {}, {}, 3000, hand).own.filter((s) => s.solid.kind === undefined).flatMap((s) => (s.solid as any).profile.outer.map((p: number[]) => p[0]!)) as number[];
     expect([Math.min(...xs(false)) < -1000, Math.max(...xs(false))]).toEqual([true, 600]);
