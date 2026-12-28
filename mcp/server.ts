@@ -8,7 +8,8 @@ import { createDefaultCommands } from '../src/commands/builtin';
 import { INSTRUCTIONS, toolList } from '../src/mcp/tools';
 import { Hub } from './hub';
 
-const SITE = 'https://pucalee73.github.io';
+// 연결을 받을 웹 버전 주소. 예전 주소는 옮겨 가는 동안 남겨 둔다.
+const SITES = ['https://bimbly.org', 'https://pucalee73.github.io'];
 const extra = (process.env.OPENBIM_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean);
 const port = Number(process.env.OPENBIM_PORT) || undefined;
 
@@ -18,7 +19,7 @@ const builtin = toolList(createDefaultCommands().list());
 const server = new Server({ name: 'openbim-kr', version: pkg.version }, { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCTIONS });
 const hub = new Hub({
   port,
-  origins: [SITE, ...extra],
+  origins: [...SITES, ...extra],
   onTools: () => void server.sendToolListChanged().catch(() => {}),
   log: (m) => console.error(`[openbim-kr] ${m}`),
 });

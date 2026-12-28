@@ -12,7 +12,7 @@
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | STEP 01 | 익스트루전 에디터 프로토타입 (스케치 → 높이 → IFC 저장, 면 그립, 스케치 편집) | 완료 — [`prototypes/step01`](prototypes/step01/index.html) |
-| STEP 02 | 기반 정비: 데이터 모델, 트랜잭션, 명령 계층, STEP 01 편집기 이식 + 스케치 도구(호 3종·원·다각형·선 선택·간격띄우기·모깎기 호), 다중 레벨, `.obm` 저장/열기, OCCT 시험 | 진행 중 — [`docs/STEP02_계획.md`](docs/STEP02_계획.md), 웹 버전: https://pucalee73.github.io/openbim-kr/ |
+| STEP 02 | 기반 정비: 데이터 모델, 트랜잭션, 명령 계층, STEP 01 편집기 이식 + 스케치 도구(호 3종·원·다각형·선 선택·간격띄우기·모깎기 호), 다중 레벨, `.obm` 저장/열기, OCCT 시험 | 진행 중 — [`docs/STEP02_계획.md`](docs/STEP02_계획.md), 웹 버전: https://bimbly.org |
 | STEP 03 | 요소 구분(구조·마감·창호·가구·사이트·안투라지)과 뷰 필터(됨), 벽(됨), 재료(됨), 재료 색과 마감색(됨), 투시 뷰(됨), 천장(됨), 벽 접합(됨), 바닥(됨), 바닥 경사·높이 편집점(됨), 익스플로드(됨), 문·창 패밀리(됨), 창호 보이드 셋과 측면 마감(됨), 개구부와 문·창 익스플로드(됨), 패밀리 안의 패밀리(됨), 바닥 위에 놓는 패밀리(됨), 조달청 프로파일 | 진행 중 |
 
 설계 결정은 [`docs/결정사항.md`](docs/결정사항.md)에, 다른 BIM 도구와 다른 점은 [`docs/차별점.md`](docs/차별점.md)에 정리합니다.
@@ -29,7 +29,7 @@ npm run test:e2e     # Playwright 조작 테스트 (npx playwright install chrom
 python scripts/validate_ifc.py tests/ifc/out/*.ifc   # ifcopenshell 검증
 ```
 
-`main`에 병합되면 GitHub Actions가 테스트·IFC 검증을 거쳐 GitHub Pages에 자동 배포합니다.
+`main`에 병합되면 GitHub Actions가 테스트·IFC 검증을 거쳐 GitHub Pages(https://bimbly.org)에 자동 배포합니다. 예전 주소 https://pucalee73.github.io/openbim-kr/ 로 들어와도 새 주소로 넘어갑니다.
 
 ## 웹 버전 조작
 
