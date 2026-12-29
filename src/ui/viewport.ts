@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { halfTan, polar, UPRIGHT_MAX } from '../geometry/camera';
 import type { Point3 } from '../model/types';
+import { GridPlane, type GridPlace, type GridSettings } from './gridPlane';
 
 export interface ViewState {
   target: THREE.Vector3;
@@ -200,20 +201,22 @@ export class Viewport {
     return () => this.cameraHooks.delete(f);
   }
 
-  private grid: THREE.GridHelper | null = null;
+  /** 작업 기준면의 그리드 */
+  private readonly grid = new GridPlane();
 
-  /** 그리드를 작업 레벨 높이로 (mm) */
-  setGridZ(z: number): void {
-    if (!this.grid || this.grid.position.z === z) return;
-    this.grid.position.z = z;
+  setGrid(place: GridPlace, on: boolean, set: GridSettings): void {
+    this.grid.setSettings(set);
+    this.grid.setPlace(place);
+    this.grid.group.visible = on;
+    this.followGrid();
     this.requestRender();
   }
-
-  /** 그리드 보이기 (평면도에서는 숨김 — 바닥 윗면과 겹쳐 깜빡임) */
-  setGridVisible(on: boolean): void {
-    if (!this.grid || this.grid.visible === on) return;
-    this.grid.visible = on;
-    this.requestRender();
+  private followGrid(): void {
+    if (this.grid.group.visible) this.grid.follow(this.view, viewDirection(this.view.theta, this.view.phi), this.worldPerPixel());
+  }
+  /** 시험용: 그리드가 놓인 면과 보이는지 */
+  get gridState() {
+    return { visible: this.grid.group.visible, frame: this.grid.frame };
   }
 
   private readonly axisLines = new THREE.Group();
@@ -226,7 +229,7 @@ export class Viewport {
   }
 
   get gridZ(): number {
-    return this.grid?.position.z ?? 0;
+    return this.grid.frame.o[2];
   }
 
   /** 조명. 색으로 볼 때는 흰 벽이 희게 보이도록 밝고 고르게 */
@@ -242,10 +245,7 @@ export class Viewport {
     this.scene.add(sun);
     fill.position.set(-0.6, 0.5, 0.3);
     this.scene.add(fill);
-    const grid = new THREE.GridHelper(100_000, 100, 0xd3d8dd, 0xebeef0);
-    grid.rotation.x = Math.PI / 2;
-    this.grid = grid;
-    this.scene.add(grid);
+    this.scene.add(this.grid.group);
     const axis = (to: THREE.Vector3, color: number) =>
       this.axisLines.add(
         new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), to]), new THREE.LineBasicMaterial({ color })),
@@ -272,6 +272,7 @@ export class Viewport {
       c.updateProjectionMatrix();
       c.updateMatrixWorld();
     }
+    this.followGrid();
     this.requestRender();
     for (const f of this.cameraHooks) f();
   }

@@ -153,8 +153,8 @@ export interface FinishContext {
   readonly floor?: GlobalId;
   /** 천장 스케치: floor가 천장 유형이고 baseOffset은 천장고 */
   readonly ceiling?: boolean;
-  /** 노출 측면: 맨 위(천장은 맨 아래) 재료만의 경계 */
-  readonly face?: boolean;
+  /** 노출 측면을 켠 바닥·천장: 맨 위(천장은 맨 아래) 재료의 경계 */
+  readonly top?: boolean;
 }
 
 /** [완료] 명령: 새로 만들기(루프마다 요소 하나, 명령 1회) 또는 편집(루프 정확히 하나) */
@@ -177,7 +177,7 @@ export function finishCommand(state: SketchState, ctx: FinishContext): CommandCa
   if (ctx.editingId) {
     if (profiles.length !== 1) throw new CommandError('sketch.editLoops', `편집 중엔 바깥 경계가 하나여야 함 (${profiles.length}개)`);
     const p = profiles[0]!;
-    if (ctx.face) return { command: 'plate.setFace', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [] } };
+    if (ctx.top) return { command: 'plate.setFace', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [] } };
     if (ctx.ceiling) return { command: 'ceiling.edit', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], height: ctx.baseOffset } };
     if (ctx.floor) return { command: 'floor.edit', args: { elementId: ctx.editingId, ...p, holes: p.holes ?? [], baseOffset: ctx.baseOffset } };
     return {

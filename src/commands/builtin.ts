@@ -1745,7 +1745,7 @@ export const plateSetFace = defineCommand<{ elementId: GlobalId; profile?: Point
   name: 'plate.setFace',
   termKey: 'command.plate.setFace',
   description:
-    '노출 측면: 바닥의 맨 위 재료(천장은 맨 아래 재료)만의 경계를 따로 정한다. 슬라브 끝이 보이는 곳에서 마감재를 몇 cm 더 내밀고, 그 밑에 벽을 만들어 넣어 옆면을 가린다. profile을 빼면 지금 경계로 켠다. holes는 넣으면 바꾸고 빼면 바닥의 구멍을 따른다. off: true면 끄고 전체 경계로 돌아간다. 높이 점이 있는 바닥에는 쓸 수 없다.',
+    '노출 측면: 바닥의 맨 위 재료(천장은 맨 아래 재료)만의 경계를 따로 정한다. 슬라브 끝이 보이는 곳에서 맨 위 재료만 남기고 나머지를 안으로 들인 뒤, 그 밑에 벽을 만들어 넣어 옆면을 가린다. 빠른 순서: 바닥을 맨 위 재료의 끝까지 만들고 → 이 명령에 elementId만 주어 켜고 → floor.edit(천장은 ceiling.edit)의 profile로 나머지 재료의 경계를 들인다. 켠 동안 floor.edit의 profile은 맨 위를 뺀 나머지의 경계다. profile을 주면 맨 위 재료의 경계를 바꾼다. holes는 넣으면 바꾸고 빼면 바닥의 구멍을 따른다. off: true면 끄고 나머지가 맨 위 재료의 경계까지 돌아온다. 높이 점이 있는 바닥에는 쓸 수 없다.',
   argsSchema: {
     type: 'object',
     properties: { elementId: globalId, profile, arcs, holes: { ...holes, minItems: 0 }, off: { const: true } },
@@ -1759,7 +1759,8 @@ export const plateSetFace = defineCommand<{ elementId: GlobalId; profile?: Point
     if (!isPlate(el)) throw new CommandError('plate.notPlate', `바닥이나 천장이 아님: ${args.elementId}`);
     const { face, ...recipe } = el.recipe;
     if (args.off) {
-      tx.put({ ...el, recipe } as Element);
+      // 보이는 것은 맨 위 재료의 경계라, 끄면 나머지가 거기까지 다시 나간다
+      if (face) tx.put({ ...el, recipe: isFloor(el) ? withProfile(recipe as typeof el.recipe, face) : { ...recipe, profile: face } } as Element);
       return { elementId: el.id };
     }
     if (isFloor(el) && el.recipe.points) throw new CommandError('floor.facePoints', '높이 점이 있는 바닥의 노출 측면은 따로 그릴 수 없음');

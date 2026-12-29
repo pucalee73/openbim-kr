@@ -72,6 +72,8 @@ import { Autosave, type DraftContent } from './recovery/autosave';
 import { askRecover } from './recovery/recoverDialog';
 import { middle, RotateTool } from './rotateTool';
 import { ViewNotes } from './viewNotes';
+import { MeasureTool } from './measureTool';
+import { GRID_DEFAULT, gridSettings, type GridSettings } from './gridPlane';
 import { faceOffsets } from '../geometry/faceSnap';
 import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
@@ -106,7 +108,7 @@ import type { CaptureView } from '../mcp/tools';
 import { calc } from './calc';
 import { KEY_COMMANDS } from './keyCommands';
 import { openManualDialog } from './manualDialog';
-import { HOME_VIEW, Viewport } from './viewport';
+import { viewDirection, HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 
@@ -210,6 +212,8 @@ export class App {
   private viewBar!: ViewBar;
   /** 영역 묻기: 화면의 사각형과 그 안에 보이는 것 */
   region!: RegionAsk;
+  /** 줄자 */
+  measure!: MeasureTool;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -323,6 +327,11 @@ export class App {
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
       },
       thinLines: () => this.setThinLines(!this.thinLines),
+      grid: ({ on, ...c }) => {
+        const flat = !!this.flatFrame();
+        this.setGrid({ ...this.grid, ...c, ...(on === undefined ? {} : flat ? { on2d: on } : { on3d: on }) });
+      },
+      measure: () => this.measure.toggle(),
       editParts: () => openPartDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ partId?: GlobalId }>({ command, args }) }),
       askRegion: () => this.region.toggle(),
       hideTemp: () => this.hideSelected(false),
@@ -439,6 +448,7 @@ export class App {
     this.sectionBox = new SectionBox(this.viewport);
     this.modelView.onMeshesChanged = () => this.updateSectionCaps();
     this.setThinLines(remembered(THIN_KEY));
+    this.setGrid(rememberedGrid());
     // 단면 상자 면 그립: 놓을 때·드래그 중 모두 뷰 상태만 바뀜 (모델·실행 취소와 무관)
     let boxBefore: ExtrusionShape | null = null;
     this.boxGrips = new Grips(
@@ -526,11 +536,46 @@ export class App {
       registry: this.registry,
       view: () => (this.inPlace ? undefined : this.activeView()),
       selected: () => this.dimSel,
-      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed,
+      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed && !this.measure?.on,
       select: (id) => this.selectDim(id),
       move: (dimensionId, through) => void this.run({ command: 'dimension.edit', args: { dimensionId, through } }),
     });
     this.box = new BoxSelect(this.viewport);
+    this.measure = new MeasureTool(
+      {
+        vp: this.viewport,
+        edges: () => {
+          const sk = this.sketch;
+          const f = this.space?.frame ?? planeFrame({ z: sk?.z ?? 0 });
+          const drawn = sk ? [...sk.session.state.loops.map((l) => [...l, l[0]!]), ...sk.session.state.opens].flatMap((l) => ((p) => p.slice(1).map((q, i): ModelEdge => ({ owner: 'sketch', pts: [toWorld(f, p[i]!), toWorld(f, q)] })))(tessellateChain(l))) : [];
+          return [...this.modelEdges().filter((e) => e.owner === 'inPlace' || this.modelView.isShown(e.owner as GlobalId)), ...drawn];
+        },
+        nearEdges: (m) => this.under.near(m, 14).map((n) => n.edge),
+        points: () => this.underlayPoints(),
+        surface: (e) => this.modelView.surfaceAt(e),
+        plane: (e) => {
+          const { frame: f } = this.viewport.gridState;
+          const ray = this.viewport.ray(e);
+          const n = new THREE.Vector3(...f.w);
+          // 작업면을 옆에서 보면 화면과 나란한 면에
+          const on = Math.abs(ray.direction.dot(n)) > 0.02 ? new THREE.Plane().setFromNormalAndCoplanarPoint(n, new THREE.Vector3(...f.o)) : new THREE.Plane().setFromNormalAndCoplanarPoint(ray.direction, this.viewport.view.target);
+          const p = ray.intersectPlane(on, new THREE.Vector3());
+          return p && [p.x, p.y, p.z];
+        },
+        facing: () => {
+          if (this.viewport.isPerspective) return null;
+          const d = viewDirection(this.viewport.view.theta, this.viewport.view.phi);
+          const axes: Vec3[] = [[1, 0, 0], [0, 1, 0], [0, 0, 1], ...(this.space ? [this.space.frame.w] : [])];
+          return axes.find((a) => Math.abs(d.x * a[0] + d.y * a[1] + d.z * a[2]) > 1 - 1e-6) ?? (this.viewport.lockRotation ? [d.x, d.y, d.z] : null);
+        },
+        ortho: () => this.ortho,
+        changed: () => {
+          this.viewBar.setMeasure(this.measure.on);
+          this.refresh();
+        },
+      },
+      this.vpHost,
+    );
     this.region = new RegionAsk({
       vp: this.viewport,
       model: this.modelView,
@@ -733,6 +778,7 @@ export class App {
     this.cube.relabel();
     this.familyEditor?.relabel();
     this.region.relabel();
+    this.measure.relabel();
     this.refresh();
     this.renderPropsForce();
     this.op?.redraw?.();
@@ -951,7 +997,9 @@ export class App {
     this.orthoBtn.classList.toggle('on', this.ortho);
     this.refSnapBtn.textContent = t(this.refSnap ? 'status.on' : 'status.off');
     this.refSnapBtn.classList.toggle('on', this.refSnap);
-    this.hintEl.textContent = this.op
+    this.hintEl.textContent = this.measure?.on
+      ? this.measure.hint()
+      : this.op
       ? this.op.hint()
       : sk
         ? sk.hint()
@@ -999,7 +1047,8 @@ export class App {
     // 새 스케치의 작업면은 현재 레벨을 따른다(레벨 높이·이름이 바뀐 경우 포함)
     if (sk && !sk.editingId && !sk.setup.form && active && (sk.setup.levelId !== active.id || sk.setup.elevation !== active.elevation || sk.setup.levelName !== active.name)) sk.setWorkLevel(active);
     sel.disabled = !!sk?.editingId || !!sk?.setup.form;
-    this.viewport.setGridZ(sk && !this.space ? sk.z : (active?.elevation ?? 0));
+    this.gridLevel = sk && !this.space ? sk.z : (active?.elevation ?? 0);
+    this.placeGrid();
   }
 
   setActiveLevel(id: GlobalId): void {
@@ -1971,6 +2020,7 @@ export class App {
   }
 
   // ───────── 스케치 ─────────
+  /** face: 노출 측면을 켠 바닥·천장에서 맨 위 재료를 뺀 나머지의 경계. 켠 바닥의 보통 편집은 맨 위 재료의 경계다 */
   enterSketch(editId: GlobalId | null = null, newFloor: boolean | 'ceiling' = false, face = false): void {
     if (this.sketch || this.inPlace) return;
     this.endOp();
@@ -2012,11 +2062,11 @@ export class App {
         levelName: level.name,
         elevation: level.elevation,
         typeId: type?.id,
-        ...(floor ? { floor: { typeId: () => typeNow()!.id, ...(ceiling ? { ceiling } : {}), ...(face ? { face } : {}) } } : {}),
+        ...(floor ? { floor: { typeId: () => typeNow()!.id, ...(ceiling ? { ceiling } : {}), ...(face ? { face } : {}), ...(!face && isPlate(el) && el.recipe.face ? { top: true } : {}) } } : {}),
         tool: floor ? 'line' : this.sketchDefaults.tool,
         height: floor ? 1 : el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
         baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : ceiling ? this.ceilingHeight : floor ? 0 : this.sketchDefaults.baseOffset,
-        editing: el && (el.recipe.kind === 'extrusion' || isPlate(el)) && el.recipe.kind !== 'wall' && 'profile' in el.recipe ? { id: el.id, name: el.name, ...((p) => ({ loop: profileToLoop(p), holes: profileHoleLoops(p) }))((face && isPlate(el) && el.recipe.face) || el.recipe.profile) } : undefined,
+        editing: el && (el.recipe.kind === 'extrusion' || isPlate(el)) && el.recipe.kind !== 'wall' && 'profile' in el.recipe ? { id: el.id, name: el.name, ...((p) => ({ loop: profileToLoop(p), holes: profileHoleLoops(p) }))((!face && isPlate(el) && el.recipe.face) || el.recipe.profile) } : undefined,
       },
       this.sketchOptions,
     );
@@ -3904,7 +3954,7 @@ export class App {
       this.refRange = b;
     }
     this.viewport.lockRotation = plan;
-    this.viewport.setGridVisible(!plan);
+    this.placeGrid();
     this.viewport.setAxesVisible(!side);
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
@@ -3992,6 +4042,34 @@ export class App {
     this.viewBar.setThin(on);
     try {
       localStorage.setItem(THIN_KEY, on ? '1' : '');
+    } catch {
+      // 이번에만
+    }
+  }
+
+  // ───────── 작업 기준면의 그리드 (결정사항 2026-12-29 (15)) ─────────
+  private grid: GridSettings = GRID_DEFAULT;
+  private gridLevel = 0;
+  /** 평면도·단면도·입면도면 화면과 나란한 면 */
+  private flatFrame(): Frame | null {
+    if (this.activeView()?.viewType === 'plan') return planeFrame({ z: this.gridLevel });
+    const s = this.sideFrame();
+    return s && { o: [0, 0, 0], u: [s.u[0], s.u[1], 0], v: [0, 0, 1], w: [-s.look[0], -s.look[1], 0] };
+  }
+  /** 그리드를 지금 그리는 면에: 스케치의 작업면 > 레벨 */
+  private placeGrid(): void {
+    const flat = this.flatFrame();
+    const on = flat ? this.grid.on2d : this.grid.on3d;
+    const ip = this.inPlace;
+    const set = ip && !this.sketch && this.ipPlane ? ((f): Frame => ({ ...f, o: [f.o[0], f.o[1], f.o[2] + ip.setup.baseZ] }))(planeFrame(this.ipPlane.plane)) : null; // 정해 둔 작업면
+    this.viewport.setGrid({ frame: this.space?.frame ?? flat ?? set ?? planeFrame({ z: this.gridLevel }), layer: flat ? 'paper' : this.sketch || set ? 'front' : 'back' }, on, this.grid);
+    this.viewBar.setGrid(on, this.grid);
+  }
+  private setGrid(next: GridSettings): void {
+    this.grid = next;
+    this.placeGrid();
+    try {
+      localStorage.setItem(GRID_KEY, JSON.stringify(next));
     } catch {
       // 이번에만
     }
@@ -4268,6 +4346,7 @@ export class App {
     // 도구들이 받기 전에 먼저 마우스 자리를 적어 둔다
     for (const ev of ['pointermove', 'pointerdown'] as const) this.vpHost.addEventListener(ev, (e) => (this.mouse = this.viewport.local(e)), { capture: true });
     c.addEventListener('pointerdown', (e) => {
+      if (this.measure.on && e.button !== 1) return e.button === 2 ? this.measure.back() : this.measure.pointerDown(e);
       if (e.button === 2) {
         // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
         if (this.op) return this.op.cancelStep();
@@ -4327,6 +4406,7 @@ export class App {
         this.sketch?.redraw();
         return;
       }
+      if (this.measure.on) return this.measure.pointerMove(e);
       if (this.op) {
         this.op.pointerMove(e);
         const hp = (this.space?.vp ?? this.viewport).planePoint(e, this.opPlaneZ());
@@ -4357,7 +4437,7 @@ export class App {
     });
     c.addEventListener('pointerleave', () => this.sketch?.pointerLeave());
     c.addEventListener('dblclick', (e) => {
-      if (this.sketch || this.op || this.cutMode || e.button !== 0) return;
+      if (this.measure.on || this.sketch || this.op || this.cutMode || e.button !== 0) return;
       if (this.inPlace) {
         const f = this.inPlace.form(this.inPlace.pick(e));
         if (f) this.editForm(f);
@@ -4376,6 +4456,7 @@ export class App {
 
   private onKey(e: KeyboardEvent): void {
     if (this.region.armed && e.key === 'Escape') return this.region.disarm();
+    if (this.measure.on && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName ?? '') && this.measure.keyDown(e)) return;
     if (this.grips.dragging && e.key === 'Escape') {
       this.grips.cancel();
       this.toast(t('grip.cancelled'));
@@ -4495,6 +4576,7 @@ export class App {
       else if (cmd === 'unhideInView') this.unhideInView();
       else if (cmd === 'reveal') this.toggleReveal();
       else if (cmd === 'askRegion') this.region.toggle();
+      else if (cmd === 'measure') this.measure.toggle();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
@@ -4571,6 +4653,14 @@ function simpleSolid(el: Element, registry: ParameterRegistry, q: ModelQuery): K
 
 /** 복구 목록의 설명: "요소 12개 · 모델 인플레이스 편집 중(형상 5개)" */
 const THIN_KEY = 'openbim-kr.thinLines';
+const GRID_KEY = 'openbim-kr.grid';
+function rememberedGrid(): GridSettings {
+  try {
+    return gridSettings(JSON.parse(localStorage.getItem(GRID_KEY) ?? 'null'));
+  } catch {
+    return GRID_DEFAULT;
+  }
+}
 /** 브라우저에 켜 둔 보기 설정 */
 function remembered(key: string): boolean {
   try {

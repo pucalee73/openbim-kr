@@ -63,6 +63,6 @@ describe('영어 화면', () => {
     expect(findNotes().map((n) => n.basis.url)).toEqual(NOTES.map((n) => n.basis.url));
     // 노트가 가리키는 [단추] 이름은 화면의 말과 같아야 한다
     const labels = new Set((Object.keys(allTerms()) as TermKey[]).map(t));
-    for (const s of ['After Drywall', 'Control Exposed Edge', 'Edit Material Boundary…', 'Set Scale', 'Structure', 'Air', 'Void', 'Materials']) expect(labels.has(s), s).toBe(true);
+    for (const s of ['After Drywall', 'Control Exposed Edge', 'Edit Boundary of the Rest…', 'Set Scale', 'Structure', 'Air', 'Void', 'Materials']) expect(labels.has(s), s).toBe(true);
   });
 });

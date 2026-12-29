@@ -161,10 +161,11 @@
     "notes": [
       "The finished top is at the level. Concrete joins wall concrete, and the finish stops at it.",
       "Drywall partitions stand below the mortar. Change this with [After Drywall] in the floor type.",
-      "[Control Exposed Edge] lets you extend only the top material."
+      "For a floor with a visible edge, draw it to the end of the top material, turn on [Control Exposed Edge], and use [Edit Boundary of the Rest…] to pull in the materials below. Then build a wall under the top material to cover the edge."
     ],
     "limits": [
-      "Floors do not join each other. Slope symbols do not appear in drawings yet."
+      "Floors do not join each other. Slope symbols do not appear in drawings yet.",
+      "After you turn on [Control Exposed Edge], changing the floor size changes only the top material. Edit the boundary of the rest as well."
     ]
   },
   "ceiling": {
@@ -313,7 +314,8 @@
     "notes": [
       "Solids come out of the face and voids go in.",
       "Drawing, moving and placing snap to reference planes. Turn this off with [Ref. Planes] in the status bar.",
-      "While you drag or move a reference plane it snaps to end points and midpoints, and to parallel faces and other reference planes nearby."
+      "While you drag or move a reference plane it snaps to end points and midpoints, and to parallel faces and other reference planes nearby.",
+      "The [Show Work Plane] button in the bar below the view turns the grid on and off. The small arrow next to it sets the spacing and line darkness. When the work plane is a slope, the grid lies on that slope."
     ],
     "limits": [
       "Shapes already drawn do not follow when a reference plane moves."
@@ -357,7 +359,9 @@
       "Choose the increment under [Snap] in the status bar."
     ],
     "notes": [
-      "Lines also align when nearly parallel or perpendicular to nearby lines. This turns on and off with Ortho."
+      "Lines also align when nearly parallel or perpendicular to nearby lines. This turns on and off with Ortho.",
+      "To measure, press [Tape Measure] (`ME`) in the bar below the view and click points. It works while you draw and adds nothing to the model. Press `Esc` to turn it off.",
+      "When you look straight at a face, as in plans and elevations, [Tape Measure] measures in that plane. In an angled 3D view it gives the true distance."
     ],
     "limits": []
   },
@@ -540,6 +544,10 @@
       [
         "DI",
         "Dimension"
+      ],
+      [
+        "ME",
+        "Tape measure"
       ],
       [
         "LK",
