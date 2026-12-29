@@ -2004,6 +2004,7 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
+    this.kernel.warm(); // 첫 형상을 스케치하는 동안 준비되게
     this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), defaultMaterial: (p) => this.store.query().defaultMaterial(p), paintOf: this.modelView.paintOf, changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,

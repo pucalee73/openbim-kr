@@ -276,3 +276,52 @@ test('일반 익스트루전과 단면 상자도 반대편으로 넘어간다', 
   expect(after[0]).toBeCloseTo(z0! - 700, 1);
   expect(after[1]).toBeCloseTo(z0!, 1);
 });
+
+test('새 익스트루전은 형상 커널을 기다리지 않고 재료 색으로 바로 보이고, 결과가 오면 바뀐다', async ({ page }) => {
+  // 엔진 파일은 [모델 인플레이스]를 누를 때 받기 시작한다. 일부러 늦게 준다
+  let asked = 0;
+  let give = () => {};
+  const gate = new Promise<void>((r) => (give = r));
+  await page.context().route(/occt-wasm.*\.wasm/, async (route) => {
+    asked++;
+    await gate;
+    await route.continue();
+  });
+  expect(asked).toBe(0);
+  await rb(page, 'inPlace');
+  await expect.poll(() => asked).toBe(1);
+  const state = () => page.evaluate(() => {
+    const { app } = (window as any).__openbim;
+    const ip = app.inPlace;
+    const box = (m: any) => {
+      m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox;
+      return [...b.min.toArray(), ...b.max.toArray()].map((v: number, i: number) => Math.round(v + (i % 3 === 2 ? m.position.z : 0)));
+    };
+    return { result: !!ip.resultMesh(), drafts: ip.drafts.map(box), colors: ip.drafts.map((m: any) => `#${m.material[0].color.getHexString()}`) };
+  });
+  const concrete = await page.evaluate(() => {
+    const { app, store } = (window as any).__openbim;
+    const q = store.query();
+    const c = q.all('material').find((m: any) => m.name === '콘크리트');
+    const r = (x0: number, y0: number, x1: number, y1: number) => ({ outer: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] });
+    app.inPlace.addForms([
+      { profile: r(0, 0, 1000, 500), start: 0, end: 3000, material: c.id },
+      { kind: 'extrude', plane: { line: [[2000, 0], [3000, 0]] }, profile: r(0, 0, 1000, 2000), start: 0, end: 200, material: c.id },
+      { profile: r(200, -100, 400, 600), start: 1000, end: 2000, void: true },
+    ]);
+    return c.color.toLowerCase();
+  });
+  // 수직면의 바깥은 -Y
+  expect(await state()).toEqual({ result: false, drafts: [[0, 0, 0, 1000, 500, 3000], [2000, -200, 0, 3000, 0, 2000]], colors: [concrete, concrete] });
+  give();
+  await expect.poll(state, { timeout: 60_000 }).toEqual({ result: true, drafts: [], colors: [] });
+  // 그 뒤에 더한 것만 임시로 보이고, 재료만 바꿀 때는 임시 모양이 없다
+  const now = await page.evaluate(() => {
+    const ip = (window as any).__openbim.app.inPlace;
+    ip.addForms([{ profile: { outer: [[5000, 0], [6000, 0], [6000, 500], [5000, 500]] }, start: 0, end: 3000 }]);
+    return ip.drafts.length;
+  });
+  expect(now).toBe(1);
+  await expect.poll(state).toEqual({ result: true, drafts: [], colors: [] });
+});

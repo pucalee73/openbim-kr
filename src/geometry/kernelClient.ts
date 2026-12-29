@@ -1,6 +1,6 @@
 // 형상 커널 클라이언트: OCCT Worker를 처음 필요할 때 띄우고, 같은 레시피 결과는 캐시한다.
 import { jobKey, type GeometryKernel, type SolidJob, type SolidResult } from './kernel';
-import type { WorkerRequest, WorkerResponse } from './occt/occt.worker';
+import type { WarmRequest, WorkerRequest, WorkerResponse } from './occt/occt.worker';
 
 const CACHE_LIMIT = 200;
 
@@ -11,6 +11,13 @@ export class OcctKernelClient implements GeometryKernel {
   private readonly cache = new Map<string, Promise<SolidResult>>();
   /** 처음 계산이 끝났는가 (wasm 로딩 포함) */
   ready = false;
+
+  /** 곧 쓸 것 같을 때 wasm(약 7 MB)을 미리 내려받게 한다 */
+  warm(): void {
+    if (this.worker) return;
+    this.worker = this.spawn();
+    this.worker.postMessage({ warm: true } satisfies WarmRequest);
+  }
 
   build(job: SolidJob): Promise<SolidResult> {
     const key = jobKey(job);
