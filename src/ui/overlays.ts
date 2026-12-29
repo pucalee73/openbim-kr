@@ -20,9 +20,19 @@ export interface LabelSpec {
 
 /** 선 스냅 이름표: "직각", "근처점", 레벨 면이면 "레벨 1 · 직각" */
 export function lineSnapLabel(s: LineSnap, p: Point2, z: number): LabelSpec {
-  const kind = t(s.kind === 'near' ? 'snap.near' : s.kind === 'perp' ? 'snap.perp' : 'snap.cross');
+  const kind = t(`snap.${s.kind}`);
   return { text: s.line.name ? `${shown(s.line.name)} · ${kind}` : kind, x: p[0], y: p[1], z, kind: 'ang', dx: 34, dy: 18 };
 }
+
+/** 스냅 표시의 모양: 끝점 등은 네모, 중간점은 세모, 중심점은 동그라미, 사분점은 마름모, 접점은 선에 닿은 동그라미 */
+export type SnapMark = LineSnap['kind'] | 'end';
+const MARKS: Partial<Record<SnapMark, string>> = {
+  mid: '<path d="M8 2.500L14 13H2z"/>',
+  center: '<circle cx="8" cy="8" r="5.500"/>',
+  quad: '<path d="M8 1.500L14.500 8 8 14.500 1.500 8z"/>',
+  tan: '<circle cx="8" cy="9.500" r="4.800"/><path d="M1.500 3.500h13"/>',
+};
+const BOX = '<path d="M2.500 2.500h11v11h-11z"/>';
 
 export class Overlays {
   private readonly labelsEl: HTMLDivElement;
@@ -49,9 +59,13 @@ export class Overlays {
     vp.onRender(() => this.place());
   }
 
-  set(labels: readonly LabelSpec[], snap: readonly [number, number, number] | null = this.snap): void {
+  set(labels: readonly LabelSpec[], snap: readonly [number, number, number] | null = this.snap, mark: SnapMark = 'end'): void {
     this.labels = labels;
     this.snap = snap;
+    if (snap && this.snapEl.dataset.kind !== mark) {
+      this.snapEl.dataset.kind = mark;
+      this.snapEl.innerHTML = `<svg viewBox="0 0 16 16">${MARKS[mark] ?? BOX}</svg>`;
+    }
     this.vp.requestRender();
   }
 

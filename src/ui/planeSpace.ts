@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import type { Point2 } from '../model/types';
-import type { LabelSpec, Overlays } from './overlays';
+import type { LabelSpec, Overlays, SnapMark } from './overlays';
 import type { Viewport } from './viewport';
 
 export class PlaneSpace {
@@ -49,7 +49,7 @@ export class PlaneSpace {
     };
     const snap = (s: readonly [number, number, number] | null) => (s ? toWorld(frame, [s[0], s[1]], s[2]) : null);
     this.overlays = Object.create(overlays, {
-      set: { value: (labels: readonly LabelSpec[], s?: readonly [number, number, number] | null) => (s === undefined ? overlays.set(labels.map(label)) : overlays.set(labels.map(label), snap(s))) },
+      set: { value: (labels: readonly LabelSpec[], s?: readonly [number, number, number] | null, mark?: SnapMark) => (s === undefined ? overlays.set(labels.map(label)) : overlays.set(labels.map(label), snap(s), mark)) },
       setSnap: { value: (s: readonly [number, number, number] | null) => overlays.setSnap(snap(s)) },
       clear: { value: () => overlays.clear() },
     }) as Overlays;

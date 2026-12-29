@@ -127,7 +127,8 @@ kbd {
 .grip:hover path { fill: #0b4fa8; }
 .grip.back { opacity: .4; }
 body.dragging, body.dragging * { cursor: grabbing !important; }
-.snap-mark { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border: 2px solid #f08c00; display: none; }
+.snap-mark { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; display: none; pointer-events: none; }
+.snap-mark svg { display: block; fill: none; stroke: #f08c00; stroke-width: 2; stroke-linejoin: round; }
 .viewcube { position: absolute; top: 8px; right: 8px; width: 124px; height: 124px; }
 .viewcube canvas { display: block; }
 .viewcube-home { position: absolute; left: 0; top: 0; width: 22px; height: 22px; border: none; background: none; cursor: pointer; color: #5b6570; padding: 0; z-index: 2; }

@@ -100,16 +100,39 @@ export const formFinish = (f: InPlaceForm, base: PartBase): GlobalId | undefined
 /**
  * 인플레이스 형상들을 구분·재료·마감색별로 나눈다.
  * - 보이드는 모두 자른다. 구분을 정한 보이드는 그 구분만.
+ * - 보이드의 uncut에 있는 솔리드는 그 보이드가 자르지 않는다.
  * - 다른 묶음의 솔리드와 겹치면 앞선 것(구조 > 내부마감 > 외부마감 > 창호 > 가구 > 사이트 > 안투라지 > 구분없음, 같은 구분이면 먼저 그린 재료)이 이긴다: 뒤의 것을 파낸다 — 물량이 겹치지 않게.
  */
 export function partJobs(forms: readonly InPlaceForm[], base: PartBase): PartJob[] {
   const groups = grouped(forms.filter((f) => !f.void).map((f) => ({ part: f.part ?? base.part, material: formMaterial(f, base), finish: formFinish(f, base), of: f })));
   return groups.map((g, i) => {
     const { part, items } = g;
-    const own = forms.filter((f) => (f.void ? !f.part || f.part === part : items.includes(f))).map(solidForm);
-    const winners = groups.slice(0, i).flatMap((g) => g.items).map(solidForm);
-    const cut = winners.filter((w) => own.some((o) => !o.void && mayOverlap(o, w))).map((w) => ({ ...w, void: true }));
-    return { ...keyOf(g), forms: [...own, ...cut] };
+    const own = forms.filter((f) => (f.void ? !f.part || f.part === part : items.includes(f)));
+    const mine = own.map((f): SolidForm => {
+      const skip = f.void && f.uncut ? own.flatMap((s, k) => (!s.void && f.uncut!.includes(s.id) ? [k] : [])) : [];
+      return { ...solidForm(f), ...(skip.length ? { skip } : {}) };
+    });
+    const cut = groups.slice(0, i).flatMap((w) =>
+      w.items.flatMap((s): SolidForm[] => {
+        const tool = solidForm(s);
+        if (!mine.some((o) => !o.void && mayOverlap(o, tool))) return [];
+        // 앞선 솔리드를 뚫은 보이드가 여기의 솔리드는 자르지 않으면, 그 뚫린 자리는 남긴다 (구멍을 메우는 솔리드)
+        const carve = forms.filter((v) => v.void && (!v.part || v.part === w.part) && !v.uncut?.includes(s.id) && items.some((o) => v.uncut?.includes(o.id))).map((v) => ({ ...solidForm(v), void: false }));
+        return [{ ...tool, void: true, ...(carve.length ? { carve } : {}) }];
+      }),
+    );
+    return { ...keyOf(g), forms: [...mine, ...cut] };
+  });
+}
+
+/** 보이드의 uncut에서 없어졌거나 솔리드가 아닌 것을 뺀다. 솔리드에 남은 uncut도 지운다 */
+export function cleanUncut<F extends { readonly id: GlobalId; readonly void?: boolean; readonly uncut?: readonly GlobalId[] }>(forms: readonly F[]): F[] {
+  const solids = new Set(forms.filter((f) => !f.void).map((f) => f.id));
+  return forms.map((f) => {
+    if (!f.uncut) return f;
+    const { uncut, ...rest } = f;
+    const left = f.void ? [...new Set(uncut)].filter((id) => solids.has(id)) : [];
+    return (left.length ? { ...rest, uncut: left } : rest) as F;
   });
 }
 

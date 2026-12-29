@@ -8,6 +8,10 @@ interface SolidBase {
   /** 빼는 형상 */
   readonly void: boolean;
   readonly profile: Profile;
+  /** (보이드) 자르지 않는 솔리드: forms에서의 번호 */
+  readonly skip?: readonly number[];
+  /** (보이드) 빼기 전에 이 보이드에서 먼저 파내는 형상: 다른 묶음의 솔리드로 자를 때 그 솔리드에 뚫린 자리 */
+  readonly carve?: readonly SolidForm[];
 }
 
 /** 프로파일을 z0 → z1로 수직 압출 (요소 기준면에서 mm) */
@@ -57,7 +61,21 @@ export interface PrismSolid extends SolidBase {
 /** 형상 하나 */
 export type SolidForm = PrismSolid | ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
 
-/** 솔리드 형상을 모두 합치고(union) 보이드를 모두 뺀다(difference) */
+/** 같은 보이드들이 자르는 솔리드끼리 묶는다 (forms에서의 번호). 저마다 합치고 뺀 뒤 서로 합친다 */
+export function cutGroups(forms: readonly SolidForm[]): { solids: number[]; voids: number[] }[] {
+  const out = new Map<string, { solids: number[]; voids: number[] }>();
+  const all = forms.flatMap((f, i) => (f.void ? [i] : []));
+  forms.forEach((f, i) => {
+    if (f.void) return;
+    const voids = all.filter((v) => !forms[v]!.skip?.includes(i));
+    const g = out.get(voids.join());
+    if (g) g.solids.push(i);
+    else out.set(voids.join(), { solids: [i], voids });
+  });
+  return [...out.values()];
+}
+
+/** 솔리드 형상을 모두 합치고(union) 보이드를 모두 뺀다(difference). skip이 있으면 그 솔리드는 그 보이드가 자르지 않는다 */
 export interface SolidJob {
   readonly forms: readonly SolidForm[];
 }

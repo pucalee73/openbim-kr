@@ -309,6 +309,8 @@ interface FormInputBase {
   void?: boolean;
   /** 구성. 빼면 솔리드는 요소를 따르고, 보이드는 모두 자른다 */
   part?: PartRole;
+  /** (보이드) 자르지 않을 솔리드의 id. 빼면 모두 자른다 */
+  uncut?: readonly GlobalId[];
   /** 재료. 빼면 구분의 기본 재료나 요소의 재료 */
   material?: GlobalId;
   finish?: GlobalId;
@@ -379,7 +381,7 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
-    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes, f.splines) };
+    const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.void && f.uncut?.length ? { uncut: [...f.uncut] } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes, f.splines) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);
       const [start, end] = [roundInput(f.start ?? 0), roundInput(f.end)];

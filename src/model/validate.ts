@@ -396,6 +396,8 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
   if (!Array.isArray(forms) || !forms.length) return err('inPlace.empty', '인플레이스에 형상이 없음', id);
   if (!forms.some((f) => !f.void)) err('inPlace.noSolid', '솔리드 형상이 하나도 없음 (보이드만으로는 형상이 생기지 않음)', id);
   const seen = new Set<string>();
+  const solids = new Set<string>(forms.filter((f) => !f.void).map((f) => f.id));
+  for (const f of forms) if (f.uncut && (!f.void || !f.uncut.every((s: string) => solids.has(s)))) err('inPlace.uncut', '자르지 않을 솔리드가 이 인플레이스에 없거나, 보이드가 아닌 형상에 적혀 있음', id);
   let errCount = 0;
   forms.forEach((f, i) => {
     const p = `형상 ${i + 1}: `;

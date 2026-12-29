@@ -7,6 +7,7 @@ import { CommandExecutor } from '../commands/executor';
 import type { CommandCall, CommandResult } from '../commands/types';
 import { t, tf, lang, setLang, shown, stored, storedf, type Lang } from '../i18n';
 import type { SnapLine } from '../geometry/lineSnap';
+import { modelOsnaps, type OsnapKind } from '../geometry/osnap';
 import { refCrossings, traceOf } from '../geometry/refSnap';
 import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
@@ -20,7 +21,7 @@ import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, 
 import { h, retranslate } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
-import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
+import { applyGrip, gripReach, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog, safeName } from './ifcDialog';
 import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
 import { NO_MATERIAL_WEIGHT, SectionBox, type ClipState } from './sectionBox';
@@ -380,7 +381,8 @@ export class App {
         if (f) this.editForm(f);
         else if (!this.inPlace) this.enterSketch(id);
       },
-      rejected: () => this.toast(t('grip.dropped')),
+      valid: (id, edit) => !this.inPlace || this.inPlace.canApply(id, edit.shape),
+      rejected: (reach) => this.toast(reach === null ? t('grip.dropped.zero') : tf('grip.dropped', { d: fmtS(reach) })),
       labels: (specs) => this.overlays.set(specs, null),
       alignCandidates: (except) => this.alignCandidates(except),
       alignPlanes: () => (this.refSnap ? this.store.query().refPlanes().map((r) => ({ at: new THREE.Vector3(...r.line[0]), n: new THREE.Vector3(...refPlaneNormal(r)) })) : []),
@@ -885,10 +887,11 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
+    if (this.cutMode) on.push(`ip-${this.cutMode}`);
     if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension') on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
-    if (!this.op && !sk) on.push('select', 'ip-select');
+    if (!this.op && !sk && !this.cutMode) on.push('select', 'ip-select');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -942,7 +945,7 @@ export class App {
         : this.sectionBox.selected
           ? t('hint.sectionBox')
         : ip
-          ? t(ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
+          ? t(this.cutMode ? (ip.selected ? (ip.form(ip.selected)?.void ? 'hint.cut.solid' : 'hint.cut.void') : 'hint.cut.first') : ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
           : this.selection.length > 1
           ? tf('hint.selectedMany', { n: this.selection.length })
           : this.selected
@@ -1042,6 +1045,10 @@ export class App {
       setFinish: (ids, finishId) => this.run({ command: 'elements.setFinish', args: { ids, finishId } }),
       setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
+      cutAll: () => {
+        if (this.inPlace?.selected) this.inPlace.cutAll(this.inPlace.selected);
+        this.refresh();
+      },
       activeView: this.shownView(),
       openView: this.sectionSel ? () => this.openView(this.sectionSel!) : null,
       deleteView: () => this.deleteView(this.shownView()?.id ?? null),
@@ -1215,11 +1222,38 @@ export class App {
     const ip = this.inPlace;
     if (ip) {
       // 인플레이스 편집: 고른 솔리드·보이드 형상에 밀고 당기는 그립
-      const shape = ip.selected ? ip.shapeOf(ip.selected) : null;
-      return this.grips.show(shape && ip.selected ? { id: ip.selected, shape } : null);
+      return this.grips.show(ip.selected && !this.cutMode ? ip.gripTarget(ip.selected) : null);
     }
     const shape = this.selected ? this.modelView.shapeOf(this.selected) : null;
     this.grips.show(shape && this.selected ? { id: this.selected, shape } : null);
+  }
+
+  /** 절단(컷)·절단 해제(언컷) 도구: 보이드와 솔리드를 차례로 클릭. 순서는 상관없고, 첫 형상을 고른 채 이어서 할 수 있다 */
+  private cutMode: 'cut' | 'uncut' | null = null;
+  private setCutMode(mode: 'cut' | 'uncut' | null): void {
+    const ip = this.inPlace;
+    if (mode && ip) {
+      this.endOp();
+      if (!ip.forms.some((f) => f.void) || !ip.forms.some((f) => !f.void)) return this.toast(t('msg.cut.needBoth'));
+    }
+    this.cutMode = ip ? mode : null;
+    this.refresh();
+  }
+
+  private pickCut(e: PointerEvent): void {
+    const ip = this.inPlace!;
+    const first = ip.form(ip.selected);
+    const id = ip.pick(e, first ? (first.void ? 'solid' : 'void') : undefined);
+    const hit = ip.form(id);
+    if (!first || !hit) {
+      ip.select(id); // 빈 곳 = 처음부터
+      return this.refresh();
+    }
+    const [v, s] = first.void ? [first, hit] : [hit, first];
+    if (!ip.cuttable(v).some((x) => x.id === s.id)) this.toast(tf('msg.cut.part', { part: partName(this.store.query(), v.part!) }));
+    else if (ip.setCut(v.id, s.id, this.cutMode === 'cut')) this.toast(t(this.cutMode === 'cut' ? 'msg.cut.on' : 'msg.cut.off'));
+    else this.toast(t(this.cutMode === 'cut' ? 'msg.cut.already' : 'msg.uncut.already'));
+    this.refresh();
   }
 
   /** 인플레이스 형상 그립을 놓았을 때: 편집 세션 한 단계 (모델은 [모델 완료] 때) */
@@ -1228,7 +1262,7 @@ export class App {
     if (!ip) return;
     if (!ip.applyShape(id, edit.shape)) {
       ip.previewShape(id, null);
-      this.toast(t('grip.broken'));
+      this.toast(t('grip.dropped.plain'));
     }
     this.refresh();
   }
@@ -1254,10 +1288,17 @@ export class App {
       if (!str.trim()) return;
       const v = parseFloat(str);
       if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
-      const shape = this.inPlace ? this.inPlace.shapeOf(id) : this.modelView.shapeOf(id);
+      const shape = this.inPlace ? this.inPlace.gripTarget(id)?.shape : this.modelView.shapeOf(id);
       if (!shape) return;
-      const edit = applyGrip(shape, key, roundTo(v, 0));
-      if (!edit) return this.toast(t('grip.broken'));
+      const tryAt = (s: number) => {
+        const r = applyGrip(shape, key, s);
+        return r && (!this.inPlace || this.inPlace.canApply(id, r.shape)) ? r : null;
+      };
+      const edit = tryAt(roundTo(v, 0));
+      if (!edit) {
+        const reach = v ? gripReach(v, (s) => !!tryAt(s)) : null;
+        return this.toast(reach === null ? t('grip.broken.zero') : tf('grip.broken', { d: fmtS(reach) }));
+      }
       if (this.inPlace) this.commitFormGrip(id, edit);
       else this.commitGrip(id, edit);
       this.toast(tf('grip.moved', { d: `${v > 0 ? '+' : ''}${fmtS(v)}` }));
@@ -1268,8 +1309,9 @@ export class App {
     const out = [new THREE.Vector3()];
     const q = this.store.query();
     // 인플레이스 편집 중: 같은 인플레이스의 다른 형상에도 맞춘다
-    for (const s of this.inPlace?.forms.filter((f) => f.id !== except).flatMap((f) => this.inPlace!.shapeOf(f.id) ?? []) ?? []) {
-      for (const [x, y] of s.loop) out.push(new THREE.Vector3(x, y, s.baseZ), new THREE.Vector3(x, y, s.baseZ + s.height));
+    for (const g of this.inPlace?.forms.filter((f) => f.id !== except).flatMap((f) => this.inPlace!.gripTarget(f.id) ?? []) ?? []) {
+      const { shape: s, frame } = g;
+      for (const [x, y] of s.loop) for (const z of [s.baseZ, s.baseZ + s.height]) out.push(frame ? new THREE.Vector3(...toWorld(frame, [x, y], z)) : new THREE.Vector3(x, y, z));
     }
     for (const el of q.all('element')) {
       if (el.id === except || el.id === this.inPlace?.editingId) continue;
@@ -2027,6 +2069,7 @@ export class App {
     if (ip.editingId) this.modelView.setVisible(ip.editingId, true);
     ip.dispose();
     this.inPlace = null;
+    this.cutMode = null;
     this.ipPlane = null;
     this.updateSectionCaps();
   }
@@ -2654,6 +2697,7 @@ export class App {
   private openFormSketch(job: FormJob): void {
     const ip = this.inPlace;
     if (!ip || this.sketch) return;
+    this.cutMode = null;
     const level = this.store.query().get(ip.setup.levelId, 'level');
     if (!level) return;
     this.formJob = job;
@@ -3025,6 +3069,7 @@ export class App {
   }
 
   endOp(): void {
+    this.cutMode = null;
     if (!this.op) return;
     const op = this.op;
     this.op = null;
@@ -3033,6 +3078,19 @@ export class App {
     this.opSpace = null;
     this.sketch?.redraw();
     this.refresh();
+  }
+
+  /** 보이는 모서리의 중간점·중심점·사분점. 마우스를 움직일 때마다 부르므로 1초 동안 다시 쓴다 */
+  private osnapCache: { t: number; frame: Frame | null; list: { p: Vec3; kind: OsnapKind }[] } | null = null;
+  private osnapPoints(frame: Frame | null): readonly { p: Vec3; kind: OsnapKind }[] {
+    const now = performance.now();
+    const c = this.osnapCache;
+    if (c && c.frame === frame && now - c.t < 1000) return c.list;
+    const seen = this.modelEdges().filter((e) => e.owner === 'inPlace' || this.modelView.isShown(e.owner as GlobalId));
+    const pts = seen.flatMap((e) => modelOsnaps(e));
+    const at = inFrame(frame, pts.map((o) => o.p));
+    this.osnapCache = { t: now, frame, list: pts.map((o, i) => ({ p: at[i]!, kind: o.kind })) };
+    return this.osnapCache.list;
   }
 
   private commonOpHost(): Omit<TransformHost, 'snapPoints' | 'axisEdges' | 'preview' | 'commit'> {
@@ -3044,6 +3102,7 @@ export class App {
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
       planeZ: () => this.opPlaneZ(),
+      osnaps: () => this.osnapPoints(this.opSpace?.frame ?? this.space?.frame ?? null),
       levelLines: () => this.refLines(),
       done: () => this.endOp(),
       changed: () => this.refresh(),
@@ -3178,6 +3237,7 @@ export class App {
   // ───────── 입력 ─────────
   private onRibbon(id: string): void {
     const sk = this.sketch;
+    if (this.cutMode && id === 'ip-select') return this.setCutMode(null);
     if (id === 'select' || id === 'ip-select') return this.selectMode();
     if (id.startsWith('tool-')) {
       this.endOp();
@@ -3243,6 +3303,11 @@ export class App {
       case 'ip-editForm': {
         const f = this.inPlace?.form(this.inPlace.selected);
         return f ? this.editForm(f) : this.toast(t('msg.selectForm'));
+      }
+      case 'ip-cut':
+      case 'ip-uncut': {
+        const mode = id === 'ip-cut' ? 'cut' : 'uncut';
+        return this.setCutMode(this.cutMode === mode ? null : mode);
       }
       case 'ip-delete':
         return this.deleteForm();
@@ -3834,6 +3899,7 @@ export class App {
       this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
+        if (this.cutMode) return this.pickCut(e);
         this.grips.noteCanvasDown(e);
         this.inPlace.select(this.inPlace.pick(e));
         this.refresh();
@@ -3892,7 +3958,7 @@ export class App {
     });
     c.addEventListener('pointerleave', () => this.sketch?.pointerLeave());
     c.addEventListener('dblclick', (e) => {
-      if (this.sketch || this.op || e.button !== 0) return;
+      if (this.sketch || this.op || this.cutMode || e.button !== 0) return;
       if (this.inPlace) {
         const f = this.inPlace.form(this.inPlace.pick(e));
         if (f) this.editForm(f);
@@ -3964,6 +4030,7 @@ export class App {
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return this.endFormOp(), this.deleteForm();
       if (e.key === 'Escape') {
+        if (this.cutMode) return this.setCutMode(null);
         ip.select(null);
         this.sectionBox.select(false);
         return this.refresh();

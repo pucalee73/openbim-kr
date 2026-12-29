@@ -14,7 +14,7 @@ import { FloorJoins, surfaceKey } from '../model/floorJoin';
 import { surfaceColor } from '../model/materials';
 import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
-import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../model/profile';
+import { expandLoop, profileHoleLoops, profileToLoop, profileToSketch, splineOf, tessellateLoop, xy, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
 import type { Entity, Element, PartRole, Profile } from '../model/types';
 import { AIR } from '../model/types';
@@ -46,6 +46,8 @@ export interface ExtrusionShape {
   readonly height: number;
   /** 모델 인플레이스의 보이드 형상 */
   readonly void?: boolean;
+  /** loop에서 스플라인을 푼 변들: 그립으로 밀지 않는다 */
+  readonly splineEdges?: readonly number[];
 }
 
 /** 공기로 채운 자리의 색 */
@@ -621,7 +623,16 @@ function silhouettes(m: THREE.Mesh): void {
 }
 
 export function formShape(profile: Profile, baseZ: number, height: number, isVoid = false): ExtrusionShape {
-  return { loop: profileToLoop(profile), holes: profileHoleLoops(profile), baseZ, height, ...(isVoid ? { void: true } : {}) };
+  const splineEdges: number[] = [];
+  if (profile.splines) {
+    let at = 0;
+    const sketch = profileToSketch(profile);
+    sketch.forEach((v, i) => {
+      const n = splineOf(v) ? expandLoop([v, xy(sketch[(i + 1) % sketch.length]!)], false).length - 1 : 1;
+      for (let k = 0; k < n; k++, at++) if (splineOf(v)) splineEdges.push(at);
+    });
+  }
+  return { loop: profileToLoop(profile), holes: profileHoleLoops(profile), baseZ, height, ...(isVoid ? { void: true } : {}), ...(splineEdges.length ? { splineEdges } : {}) };
 }
 
 /** 커널 결과의 면 */

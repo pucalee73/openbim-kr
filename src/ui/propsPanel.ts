@@ -34,6 +34,8 @@ export interface PropsActions {
   sketchParam(key: SketchParamKey, value: number): void;
   /** 모델 인플레이스 편집: 고른 형상의 시작·끝·솔리드/보이드 */
   formParam(change: FormChange): void;
+  /** 고른 보이드가 다시 모든 솔리드를 자르게 */
+  cutAll(): void;
   toast(msg: string): void;
   refresh(): void;
   /** 레벨 (작업 4) */
@@ -144,6 +146,17 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
     out.push(row(t('props.formKind'), kind));
     const all = f.void ? t('part.voidAll') : tf('part.follow', { name: partName(q, ip.part) });
     out.push(row(t('param.part'), partSelect(q, f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: partName(q, p) }) : undefined)));
+    if (f.void) {
+      const all = ip.cuttable(f);
+      const left = all.filter((s) => f.uncut?.includes(s.id)).length;
+      const line: HTMLElement[] = [ro(left ? tf('props.cuts.some', { n: all.length - left, all: all.length }) : t('props.cuts.all'))];
+      if (left) {
+        const b = h('button', { class: 'ibtn', text: '×', title: t('props.cuts.reset'), 'data-testid': 'form-cut-all' });
+        b.addEventListener('click', () => act.cutAll());
+        line.push(b);
+      }
+      out.push(row(t('props.cuts'), h('div', { class: 'planerow' }, ...line), 'prop-form-cuts'));
+    }
     if (!f.void) out.push(row(t('param.material'), materialSelect(q, f.material ?? null, formMaterial({ ...f, material: undefined } as typeof f, ip.base), (material) => act.formParam({ material }), 'prop-form-material')), row(t('param.finish'), finishSelect(q, f.finish ?? null, (finish) => act.formParam({ finish }), 'prop-form-finish')));
     out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined || f.kind === 'extrude') {

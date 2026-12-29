@@ -160,6 +160,14 @@ export const RIBBON: readonly RibbonGroup[] = [
   },
   {
     mode: 'inPlace',
+    caption: 'ribbon.group.cut',
+    buttons: [
+      { id: 'ip-cut', label: 'ribbon.ipCut', title: 'ribbon.ipCut.title', icon: I.cutForm },
+      { id: 'ip-uncut', label: 'ribbon.ipUncut', title: 'ribbon.ipUncut.title', icon: I.uncutForm },
+    ],
+  },
+  {
+    mode: 'inPlace',
     caption: 'ribbon.group.edit',
     buttons: [
       { id: 'ip-undo', label: 'ribbon.undo', title: 'ribbon.skUndo.title', icon: I.undo },

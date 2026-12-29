@@ -828,7 +828,7 @@ const splines: JsonSchema = {
 };
 const curvedProfile: JsonSchema = { type: 'array', items: point2, minItems: 1 };
 const curvedHoles: JsonSchema = { type: 'array', minItems: 1, items: { type: 'object', properties: { profile: curvedProfile, arcs, splines }, required: ['profile'], additionalProperties: false } };
-const formBase = { id: globalId, void: { type: 'boolean' }, part, material: globalId, finish: globalId, profile: curvedProfile, arcs, splines, holes: curvedHoles };
+const formBase = { id: globalId, void: { type: 'boolean' }, uncut: { type: 'array', items: globalId, description: '(보이드) 자르지 않을 솔리드들의 id. 빼면 모두 자름. 새 솔리드를 가리키려면 그 솔리드에도 id를 준다' }, part, material: globalId, finish: globalId, profile: curvedProfile, arcs, splines, holes: curvedHoles };
 const inPlaceForms: JsonSchema = {
   type: 'array',
   minItems: 1,

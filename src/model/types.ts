@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 30;
+export const MODEL_VERSION = 31;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -212,6 +212,8 @@ interface FormBase {
   readonly void?: true;
   /** 구성. 솔리드: 없으면 요소의 구성을 따름. 보이드: 없으면 모든 구성을 자르고, 있으면 그 구성만 자름 */
   readonly part?: PartRole;
+  /** 이 보이드가 자르지 않는 솔리드들의 id (보이드에만). 없으면 모두 자른다 */
+  readonly uncut?: readonly GlobalId[];
   /** 재료 (솔리드). 없으면 구분을 따로 정한 솔리드는 그 구분의 기본 재료, 아니면 요소의 재료 */
   readonly material?: GlobalId;
   /** 마감색 (솔리드). 없으면 재료의 기본색 (재료도 요소를 따르면 요소의 마감색) */
@@ -292,7 +294,7 @@ export interface Sweep3DForm extends FormBase {
   readonly path: Path3D;
 }
 
-/** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자른다) */
+/** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자르고, uncut에 적은 솔리드는 자르지 않는다) */
 export interface InPlaceRecipe {
   readonly kind: 'inPlace';
   readonly forms: readonly InPlaceForm[];

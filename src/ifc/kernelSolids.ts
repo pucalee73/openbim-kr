@@ -22,7 +22,7 @@ export interface ElementSolids {
 const isSweep = (f: SolidForm) => f.kind === 'sweep' || f.kind === 'sweep3d';
 
 /** 스윕이 있어 커널 결과 없이는 내보낼 수 없는가 */
-export const needsMesh = (forms: readonly SolidForm[]): boolean => forms.some(isSweep);
+export const needsMesh = (forms: readonly SolidForm[]): boolean => forms.some((f) => isSweep(f) || !!f.carve?.some(isSweep));
 
 export async function elementSolids(kernel: GeometryKernel, forms: readonly SolidForm[]): Promise<ElementSolids> {
   const [whole, ...parts] = await Promise.all([
