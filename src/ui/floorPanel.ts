@@ -142,6 +142,8 @@ export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterR
   out.push(row(t('spatial.level'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('floor.topOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));
   out.push(row('', button(t('floor.editSketch'), 'floor-edit-sketch', () => fa.editSketch(el.id))));
+  // 노출 측면을 따로 그리면 옆면 막기는 쉰다
+  if (!el.recipe.face) out.push(checkbox(t('param.closeSides'), val('closeSides') === true, (v) => act.setParam(el.id, 'closeSides', v), 'prop-closeSides'), help(t('help.floor.closeSides')));
   out.push(...slopeRows(el, q, act, fa, editing), ...faceRows(el, q, fa));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('floor.area'), ro(`${((q.derived(el, registry)?.footprintArea ?? 0) / 1e6).toFixed(4)} m²`), 'prop-footprintArea'));

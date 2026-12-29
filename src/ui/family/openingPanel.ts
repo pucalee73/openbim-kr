@@ -17,7 +17,7 @@ export interface OpeningActions {
   /** 유형의 값 (그 유형의 문·창이 모두 바뀐다) */
   setTypeValue(typeId: GlobalId, key: string, v: ParamValue): void;
   newType(typeId: GlobalId, ids: GlobalId[]): void;
-  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; shift?: number; noCut?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
+  edit(id: GlobalId, change: { sill?: number; faceFlipped?: boolean; handFlipped?: boolean; shift?: number; noCut?: boolean; lining?: boolean; values?: FamilyValues; free?: { angle: number; thickness: number } }): void;
   editFamily(familyId: GlobalId, typeId: GlobalId): void;
   editComponent(id: GlobalId, change: { angle?: number; offset?: number; handFlipped?: boolean; values?: FamilyValues }): void;
 }
@@ -68,6 +68,8 @@ export interface OpeningSettings {
   readonly sill: Record<WallCategory, number>;
   faceFlipped: boolean;
   handFlipped: boolean;
+  /** 새 개구부의 옆면 막기 */
+  lining: boolean;
 }
 
 /** 설정에서 실제로 쓸 유형 (지운 유형이면 첫 패밀리의 첫 유형) */
@@ -87,6 +89,7 @@ export function openingPlaceProps(s: OpeningSettings, category: WallCategory, q:
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: t(`op.${category}`) }) })];
   out.push(row(t('props.type'), openingTypeSelect(q, category, type?.id ?? null, (id) => ((s.type[category] = id), changed()))));
   out.push(row(`${t('param.sill')} (mm)`, numberInput(s.sill[category], (v) => (Number.isFinite(v) ? ((s.sill[category] = v), changed()) : act.toast(t('msg.needNumber'))), 'prop-sill')));
+  if (category === 'opening') out.push(checkbox(t('opening.lining'), s.lining, (v) => ((s.lining = v), changed()), 'prop-lining'), help(t('help.opening.lining')));
   if (type && family) out.push(...typeRows(type, family, q, act, oa, []));
   out.push(help(t('help.opening.place')));
   return out;
@@ -115,6 +118,12 @@ export function openingProps(el: FamilyElement, q: ModelQuery, registry: Paramet
   out.push(row('', h('div', { class: 'btnpair' },
     button(t('opening.flipHand'), 'opening-flip-hand', () => oa.edit(el.id, { handFlipped: !el.recipe.handFlipped })),
     button(t('opening.flipFace'), 'opening-flip-face', () => oa.edit(el.id, { faceFlipped: !el.recipe.faceFlipped })))));
+  if (family.category === 'opening') {
+    out.push(checkbox(t('opening.lining'), !!el.recipe.lining, (v) => oa.edit(el.id, { lining: v }), 'prop-lining'));
+    const board = Families.of(q, registry).frame(el)?.board;
+    const m = board?.material && q.get(board.material, 'material');
+    if (el.recipe.lining) out.push(row(t('opening.lining.material'), ro(board ? `${m ? shown(m.name) : '—'} ${fmtS(board.thickness)} mm` : t('opening.lining.none')), 'prop-lining-material'));
+  }
   // 다른 문·창이 뚫은 자리에 끼운 것 (패밀리 안에서 나온 것)
   const { shift = 0, noCut } = el.recipe;
   if (shift || noCut) {

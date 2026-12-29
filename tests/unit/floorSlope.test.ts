@@ -43,7 +43,7 @@ function setup() {
   const slabs = q().all('type').filter((x) => x.ifcClass === 'IfcSlabType').map((x) => x.id);
   const ext = run('wallType.create', { name: '외', layers: [['벽돌', 220, 'exterior'], ['콘크리트', 200, 'structure'], ['석고보드', 50, 'interior']].map(([m, thickness, part]) => ({ material: mat(m as string), thickness, part })) }).typeId as GlobalId;
   const part = run('wallType.create', { name: '칸', layers: [{ material: mat('석고보드'), thickness: 100, part: 'interior' }] }).typeId as GlobalId;
-  const floor = (levelId: GlobalId, profile: Point2[], typeId = slabs[0]!, holes?: Point2[][]): GlobalId => run('floor.create', { levelId, typeId, profiles: [{ profile, ...(holes ? { holes: holes.map((h) => ({ profile: h })) } : {}) }] }).elementIds[0];
+  const floor = (levelId: GlobalId, profile: Point2[], typeId = slabs[0]!, holes?: Point2[][]): GlobalId => run('floor.create', { levelId, typeId, closeSides: false, profiles: [{ profile, ...(holes ? { holes: holes.map((h) => ({ profile: h })) } : {}) }] }).elementIds[0];
   const el = (id: GlobalId) => q().get(id, 'element') as FloorElement;
   const recipe = (id: GlobalId): FloorRecipe => el(id).recipe;
   const solids = (id?: GlobalId) =>
@@ -164,7 +164,7 @@ describe('높이 점', () => {
   });
   it('경계 위의 점, 구멍, 호: 높이가 이어진다', () => {
     const s = setup();
-    const id = s.run('floor.create', { levelId: s.l1, typeId: s.slabs[0]!, profiles: [{ profile: rect(0, 0, 4000, 3000), arcs: [{ edge: 1, mid: [5000, 1500] }], holes: [{ profile: rect(1000, 1000, 1500, 1500) }] }] }).elementIds[0] as GlobalId;
+    const id = s.run('floor.create', { levelId: s.l1, typeId: s.slabs[0]!, closeSides: false, profiles: [{ profile: rect(0, 0, 4000, 3000), arcs: [{ edge: 1, mid: [5000, 1500] }], holes: [{ profile: rect(1000, 1000, 1500, 1500) }] }] }).elementIds[0] as GlobalId;
     s.run('floor.setPoints', { elementId: id, points: [{ at: [2000, 0], z: 40 }, { at: [4000, 3000], z: 60 }, { at: [1000, 1000], z: -20 }] });
     const r = s.recipe(id);
     expect(heightAt(r, [1000, 0])).toBeCloseTo(20, 3);

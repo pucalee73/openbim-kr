@@ -372,6 +372,8 @@ export interface OpeningPlaceArgs {
   /** 빼면 벽의 레벨 */
   levelId?: GlobalId;
   faceFlipped?: boolean;
+  /** 개구부의 옆면 막기 (기본 켬) */
+  lining?: boolean;
   handFlipped?: boolean;
   values?: FamilyValues;
   name?: string;
@@ -381,11 +383,11 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
   name: 'opening.place',
   termKey: 'command.opening.place',
   description:
-    '벽(hostId)에 문이나 창, 또는 구멍만 있는 개구부(문 없는 통로)를 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다. '
+    '벽(hostId)에 문이나 창, 또는 구멍만 있는 개구부(문 없는 통로)를 놓는다. 벽은 저절로 뚫리고, 벽을 옮기거나 지우면 함께 움직이거나 지워진다. at은 폭의 가운데 [x, y](벽 선에 가장 가까운 자리로 맞춘다), sill은 레벨에서 아래까지의 높이(기본 창 900, 문 0). 크기는 유형(typeId, 패밀리의 유형)이 정한다. faceFlipped는 안팎, handFlipped는 좌우를 뒤집는다. values는 인스턴스 파라미터. 폭이 벽의 끝을 벗어나면 거부한다. lining(개구부만, 기본 true)은 개구부의 옆면을 벽의 내부마감 가운데 가장 얇은 재료로 막는다. 유형의 폭과 높이는 막고 남은 크기. '
     + '벽 요소가 없는 곳(모델 인플레이스로 만든 벽에 직접 뚫은 자리 등)에는 hostId 대신 free { angle 실외 쪽의 방향(도, +X에서 반시계), thickness 벽 두께 }와 levelId를 준다. 이때 at은 두께의 가운데이고 아무것도 뚫지 않는다.',
   argsSchema: {
     type: 'object',
-    properties: { hostId: globalId, free: freeWall, typeId: globalId, at: point2, sill: num, levelId: globalId, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, values, name: nonBlank },
+    properties: { hostId: globalId, free: freeWall, typeId: globalId, at: point2, sill: num, levelId: globalId, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, lining: { type: 'boolean' }, values, name: nonBlank },
     required: ['typeId', 'at'],
     additionalProperties: false,
   },
@@ -395,6 +397,8 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
     if (onFloor(family.category)) throw new CommandError('opening.category', '바닥 위에 놓는 패밀리는 component.place로');
     if (!args.hostId === !args.free) throw new CommandError('opening.where', 'hostId(붙을 벽)와 free(벽 요소가 없는 자리) 가운데 하나를 주어야 함');
     if (family.category === 'opening' && !args.hostId) throw new CommandError('opening.needsWall', '개구부는 벽에만 둘 수 있음 (뚫을 벽이 없음)');
+    if (args.lining && family.category !== 'opening') throw new CommandError('opening.lining', '옆면 막기는 개구부에만 (문·창은 패밀리의 측면 마감으로)');
+    const lining = family.category === 'opening' && args.lining !== false;
     const wall = args.hostId ? hostOf(q, registry, args.hostId) : null;
     const levelId = args.levelId ?? (wall ? q.levelOf(wall.id)?.id : undefined);
     if (!levelId || !tx.get(levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${levelId}`);
@@ -403,7 +407,7 @@ export const openingPlace = defineCommand<OpeningPlaceArgs, { elementId: GlobalI
     const sill = roundInput(args.sill ?? DEFAULT_SILL[family.category]);
     const el: Element = {
       kind: 'element', ifcClass: CLASS_OF[family.category], id: newId(), name: args.name?.trim() ?? t(`element.${family.category}`),
-      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at) : roundAt(args.at), ...(wall ? {} : { free: roundFree(args.free!) }), ...(args.faceFlipped ? { faceFlipped: true as const } : {}), ...(args.handFlipped ? { handFlipped: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at) : roundAt(args.at), ...(wall ? {} : { free: roundFree(args.free!) }), ...(args.faceFlipped ? { faceFlipped: true as const } : {}), ...(args.handFlipped ? { handFlipped: true as const } : {}), ...(lining ? { lining: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
       params: sill ? { baseOffset: sill } : {},
     };
     tx.add(el, relation('contains', levelId, el.id, newId), relation('definesByType', type.id, el.id, newId), ...(wall ? [relation('hosts', wall.id, el.id, newId)] : []));
@@ -424,16 +428,18 @@ export interface OpeningEditArgs {
   shift?: number;
   /** 벽을 뚫지 않음 */
   noCut?: boolean;
+  /** 개구부의 옆면 막기 */
+  lining?: boolean;
   values?: FamilyValues;
 }
 
 export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId }>({
   name: 'opening.edit',
   termKey: 'command.opening.edit',
-  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId, 또는 벽 없이 free), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 두께 방향으로 옮긴 거리(shift, 실외 쪽이 +), 벽을 뚫지 않음(noCut, 다른 문·창이 뚫은 자리에 끼울 때), 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
+  description: '벽에 놓은 문·창의 자리(at), 붙은 벽(hostId, 또는 벽 없이 free), 씰 높이(sill), 안팎(faceFlipped)·좌우(handFlipped) 뒤집기, 두께 방향으로 옮긴 거리(shift, 실외 쪽이 +), 벽을 뚫지 않음(noCut, 다른 문·창이 뚫은 자리에 끼울 때), 개구부의 옆면 막기(lining), 인스턴스 파라미터(values, 넣은 것만)를 바꾼다. 크기와 재료는 유형에서(familyType.edit).',
   argsSchema: {
     type: 'object',
-    properties: { elementId: globalId, at: point2, hostId: globalId, free: freeWall, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, shift: num, noCut: { type: 'boolean' }, values },
+    properties: { elementId: globalId, at: point2, hostId: globalId, free: freeWall, sill: num, faceFlipped: { type: 'boolean' }, handFlipped: { type: 'boolean' }, shift: num, noCut: { type: 'boolean' }, lining: { type: 'boolean' }, values },
     required: ['elementId'],
     minProperties: 2,
     additionalProperties: false,
@@ -459,13 +465,15 @@ export const openingEdit = defineCommand<OpeningEditArgs, { elementId: GlobalId 
     const shift = args.shift === undefined ? el.recipe.shift : roundInput(args.shift);
     const noCut = args.noCut ?? el.recipe.noCut;
     if (family.category === 'opening' && (shift || noCut)) throw new CommandError('opening.mustCut', '개구부는 벽을 뚫어야 함');
+    const lining = args.lining ?? el.recipe.lining;
+    if (lining && family.category !== 'opening') throw new CommandError('opening.lining', '옆면 막기는 개구부에만 (문·창은 패밀리의 측면 마감으로)');
     const v = { ...v0, ...roundValues(family, args.values ?? {}) };
     checkValues(family, v, 'instance');
     const { baseOffset, ...params } = el.params;
     const sill = args.sill === undefined ? baseOffset : roundInput(args.sill);
     tx.put({
       ...el,
-      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at ?? at0) : roundAt(args.at ?? at0), ...(free ? { free } : {}), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(shift ? { shift } : {}), ...(noCut ? { noCut: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
+      recipe: { kind: 'family', at: wall ? onWall(wall, q, registry, args.at ?? at0) : roundAt(args.at ?? at0), ...(free ? { free } : {}), ...(face ? { faceFlipped: true as const } : {}), ...(hand ? { handFlipped: true as const } : {}), ...(shift ? { shift } : {}), ...(noCut ? { noCut: true as const } : {}), ...(lining ? { lining: true as const } : {}), ...(Object.keys(v).length ? { values: v } : {}) },
       params: sill ? { ...params, baseOffset: sill } : params,
     });
     return { elementId: el.id };

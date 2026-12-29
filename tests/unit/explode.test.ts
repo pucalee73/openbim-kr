@@ -30,7 +30,7 @@ function setup() {
   const l2 = run('level.create', { elevation: 3300 }).levelId as GlobalId;
   const typeId = (name: string) => q().all('type').find((x) => x.name.startsWith(name))!.id;
   const wall = (t: string, a: Pt, b: Pt, extra: object = {}): GlobalId => run('wall.create', { levelId: l1, typeId: typeId(t), lines: [{ a, b, ...(extra as any).mid ? { mid: (extra as any).mid } : {} }], topLevelId: l2, ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'mid')) }).elementIds[0];
-  const floor = (profile: Pt[], extra: object = {}): GlobalId => run('floor.create', { levelId: l2, typeId: typeId('주택'), profiles: [{ profile }], ...extra }).elementIds[0];
+  const floor = (profile: Pt[], extra: object = {}): GlobalId => run('floor.create', { levelId: l2, typeId: typeId('주택'), profiles: [{ profile }], closeSides: false, ...extra }).elementIds[0];
   const els = () => q().all('element') as Element[];
   /** 모든 요소의 조각들 (절대 높이). 요소가 어떻게 나뉘었는지와 상관없이 같은 모양이면 같은 값 */
   const shape = () => {

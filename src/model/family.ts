@@ -1,6 +1,6 @@
 // 패밀리(문·창): 파라미터와 수식 → 값 → 형상. 형상은 저장하지 않는다 (결정사항 2026-12-26 (6)).
 // 좌표계(types.ts FamilyForm): 원점 = 개구부 아래 가운데, x = 폭, y = 실외 쪽 +(0 = 벽 구조의 중심), z = 위.
-import { regionOf, type Region } from '../geometry/clip';
+import { intersect, regionOf, unite, type Region } from '../geometry/clip';
 import type { SolidForm } from '../geometry/kernel';
 import { evaluate, ExprError, NAME, namesIn, RESERVED, type ExprValue } from './expr';
 import type { GlobalId } from './globalId';
@@ -13,7 +13,7 @@ import type { BuiltinPart, Element, ElementType, Expr, Family, FamilyCategory, F
 import { FOLDING_DOOR } from './foldingDoor';
 import { STAIR_PRESETS } from './stairPresets';
 import { STAIR_RAILING, type PresetNested } from './stairRailing';
-import { coreSpan, isWall, lineDepth, wallPlan, wallWidth, type WallElement } from './wall';
+import { coreSpan, isWall, lineDepth, wallBand, wallPlan, wallWidth, type WallElement } from './wall';
 import { WallJoins } from './wallJoin';
 
 export type FamilyElement = Element & { readonly recipe: FamilyRecipe };
@@ -80,6 +80,8 @@ export interface HostFrame {
   readonly levelH?: number;
   /** 벽의 겉 마감: 실외 쪽 첫 레이어가 외부마감이고 속이 찬 것일 때 */
   readonly skin?: { readonly thickness: number; readonly material: GlobalId | null; readonly finish?: GlobalId };
+  /** 벽의 내부마감 가운데 가장 얇은 것(같으면 실내 쪽)과 그것을 가진 벽(익스플로드한 조각): 개구부의 옆면을 막는 재료 */
+  readonly board?: { readonly thickness: number; readonly material: GlobalId | null; readonly finish?: GlobalId; readonly wall: GlobalId };
 }
 
 /** 벽이 없는 곳에서 미리 계산해 볼 때 (검사, IFC의 자기 좌표계) */
@@ -125,21 +127,21 @@ export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: Wall
   const mid = side * (ref - (c0 + c1) / 2);
   // 벽 선에서 왼쪽으로 잰 두 면과 레이어마다의 가운데 (익스플로드한 다른 조각까지)
   const faces = [ref, ref - wallWidth(plan.layers)].map((v) => side * v);
-  const layers: { part: PartRole; o: number; l: WallLayer }[] = [];
-  const stack = (p: typeof plan, k: number, shift: number) => {
+  const layers: { part: PartRole; o: number; l: WallLayer; wall: GlobalId }[] = [];
+  const stack = (p: typeof plan, k: number, shift: number, wall: GlobalId) => {
     let d = lineDepth(p);
     for (const l of p.layers) {
-      layers.push({ part: l.part, l, o: k * (d - l.thickness / 2) + shift });
+      layers.push({ part: l.part, l, wall, o: k * (d - l.thickness / 2) + shift });
       d -= l.thickness;
     }
   };
-  stack(plan, side, 0);
+  stack(plan, side, 0, wall.id);
   for (const m of WallJoins.of(q, registry).mates(wall.id)) {
     const el = q.get(m.id, 'element');
     if (!isWall(el)) continue;
     const p = wallPlan(el, q, registry);
     const k = p.flipped ? -1 : 1;
-    stack(p, k, m.shift);
+    stack(p, k, m.shift, m.id);
     faces.push(k * lineDepth(p) + m.shift, k * (lineDepth(p) - wallWidth(p.layers)) + m.shift);
   }
   const face = faceFlipped ? -1 : 1;
@@ -158,12 +160,14 @@ export function hostFrame(q: ModelQuery, registry: ParameterRegistry, wall: Wall
   const joint: readonly [number, number] = !outer.length && both(inner) ? [wallOut, wallOut] : !inner.length && both(outer) ? [wallIn, wallIn] : hasCore ? [coreOut, coreIn] : [(Math.min(...outer) + Math.max(...inner)) / 2, (Math.min(...outer) + Math.max(...inner)) / 2];
   const first = layers.reduce((a, b) => (across(b.o) > across(a.o) ? b : a)).l;
   const skin = first.part === 'exterior' && !isHollow(first) ? { thickness: first.thickness, material: first.material ?? q.defaultMaterial('exterior'), ...(first.finish ? { finish: first.finish } : {}) } : null;
+  const thin = layers.filter((x) => x.part === 'interior' && !isHollow(x.l)).sort((a, b) => a.l.thickness - b.l.thickness || across(a.o) - across(b.o))[0];
+  const board = thin && { thickness: thin.l.thickness, material: thin.l.material ?? q.defaultMaterial('interior'), ...(thin.l.finish ? { finish: thin.l.finish } : {}), wall: thin.wall };
   const y: Point2 = [on.left[0] * side * face || 0, on.left[1] * side * face || 0];
   return {
     origin: [on.at[0] + on.left[0] * mid, on.at[1] + on.left[1] * mid],
     x: [y[1], -y[0] || 0], y,
     wallOut, wallIn, coreOut, coreIn, jointOut: joint[0], jointIn: joint[1], hasCore, swapped,
-    s: on.s, length: on.length, radius: on.radius, ...(skin ? { skin } : {}),
+    s: on.s, length: on.length, radius: on.radius, ...(skin ? { skin } : {}), ...(board ? { board } : {}),
   };
 }
 
@@ -475,6 +479,8 @@ export interface WallOpening {
   /** 두께의 일부만 더 크게 뚫는 자리 */
   readonly deep: readonly { readonly part: FamilyVoid['part']; readonly region: Region; readonly z0: number; readonly z1: number }[];
   readonly id: GlobalId;
+  /** 옆면을 막는 판들 (절대 높이). owner = 판을 갖는 벽 */
+  readonly lining?: { readonly owner: GlobalId; readonly thickness: number; readonly material: GlobalId | null; readonly finish?: GlobalId; readonly boards: readonly { readonly region: Region; readonly z0: number; readonly z1: number }[] };
   /** 벽의 구분마다 뚫는 자리. 높이는 절대 높이. 그 밖의 구분은 구조처럼 */
   readonly cuts: Readonly<Record<BuiltinPart, { readonly region: Region; readonly z0: number; readonly z1: number }>>;
   /** 폭의 가운데 (벽의 시작점에서) */
@@ -565,7 +571,12 @@ export class Families {
       const pad = 10 + (f.radius ? s.width ** 2 / (4 * f.radius) : 0); // 휜 벽은 폭만큼 더 두껍다
       const at = (x: number, v: number): Point2 => { const y = v - (f.shift ?? 0); return [f.origin[0] + f.x[0] * x + f.y[0] * y, f.origin[1] + f.x[1] * x + f.y[1] * y]; };
       const z0 = this.q.baseZ(el, this.registry);
-      const cut = ([x0, a, x1, b]: VoidRect) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
+      // 옆면 막기: 다 막고 남는 크기가 개구부의 폭 × 높이. 벽을 판의 두께만큼 더 뚫는다
+      const own = el.recipe.lining ? f.board : undefined;
+      const g = own?.thickness ?? 0;
+      const host = this.host(id);
+      const foot = own && host && z0 > this.q.baseZ(host, this.registry) + 1 ? g : 0; // 벽 바닥에서 시작하면 아래는 막지 않는다
+      const cut = ([x0_, a_, x1_, b_]: VoidRect, [x0, a, x1, b] = [x0_ - g, a_ - foot, x1_ + g, b_ + g]) => ({ region: regionOf({ outer: [at(x0, f.wallIn - pad), at(x1, f.wallIn - pad), at(x1, f.wallOut + pad), at(x0, f.wallOut + pad)] }), z0: z0 + a, z1: z0 + b });
       const [structure, interior, exterior] = [cut(s.voids.structure), cut(s.voids[f.swapped ? 'exterior' : 'interior']), cut(s.voids[f.swapped ? 'interior' : 'exterior'])];
       const rest = Object.fromEntries(PART_ROLES.map((p) => [p, structure])) as Record<BuiltinPart, typeof structure>; // 나머지 구분은 구조처럼
       const deep = s.deep.map((d) => {
@@ -574,7 +585,15 @@ export class Families {
         const [y0, y1] = [d.from <= f.wallIn + 0.01 ? f.wallIn - pad : d.from, d.to >= f.wallOut - 0.01 ? f.wallOut + pad : d.to];
         return { part: f.swapped && d.part !== 'structure' ? (d.part === 'interior' ? 'exterior' as const : 'interior' as const) : d.part, region: regionOf({ outer: [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)] }), z0: z0 + a, z1: z0 + b };
       });
-      return [{ id, deep, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
+      const slab = (x0: number, x1: number, a: number, b: number) => {
+        const list = [regionOf({ outer: [at(x0, f.wallIn - (f.radius ? pad : 0)), at(x1, f.wallIn - (f.radius ? pad : 0)), at(x1, f.wallOut + (f.radius ? pad : 0)), at(x0, f.wallOut + (f.radius ? pad : 0))] })];
+        // 휜 벽에서는 벽의 면을 따라 자른다
+        const cutBy = f.radius ? walls.flatMap((x) => { const e = this.q.get(x, 'element'); const p = isWall(e) && wallPlan(e, this.q, this.registry); const band = p && wallBand(p, 0, wallWidth(p.layers)); return band ? [regionOf(band)] : []; }) : null;
+        return (cutBy ? intersect(list, unite(cutBy)) : list).map((region) => ({ region, z0: z0 + a, z1: z0 + b }));
+      };
+      const [w, h] = [s.width / 2, s.height];
+      const lining = own && { lining: { owner: own.wall, thickness: g, material: own.material, ...(own.finish ? { finish: own.finish } : {}), boards: [...slab(-w - g, -w, -foot, h + g), ...slab(w, w + g, -foot, h + g), ...slab(-w, w, h, h + g), ...(foot ? slab(-w, w, -g, 0) : [])] } };
+      return [{ id, deep, ...lining, cuts: { ...rest, structure, interior, exterior }, s: f.s, z0, z1: z0 + s.height, width: s.width, height: s.height }];
     });
   }
 }

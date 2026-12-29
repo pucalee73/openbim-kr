@@ -1547,7 +1547,7 @@ export class App {
   };
 
   // ───────── 문 · 창 · 패밀리 ─────────
-  private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0, opening: 0 }, faceFlipped: false, handFlipped: false };
+  private readonly opening: OpeningSettings = { type: {}, sill: { window: 900, door: 0, opening: 0 }, faceFlipped: false, handFlipped: false, lining: true };
   private startOpening(category: WallCategory): void {
     if (this.sketch || this.inPlace) return;
     const again = this.op instanceof OpeningTool && this.op.op === category;
@@ -4062,7 +4062,7 @@ export class App {
     const on = flat ? this.grid.on2d : this.grid.on3d;
     const ip = this.inPlace;
     const set = ip && !this.sketch && this.ipPlane ? ((f): Frame => ({ ...f, o: [f.o[0], f.o[1], f.o[2] + ip.setup.baseZ] }))(planeFrame(this.ipPlane.plane)) : null; // 정해 둔 작업면
-    this.viewport.setGrid({ frame: this.space?.frame ?? flat ?? set ?? planeFrame({ z: this.gridLevel }), layer: flat ? 'paper' : this.sketch || set ? 'front' : 'back' }, on, this.grid);
+    this.viewport.setGrid({ frame: this.space?.frame ?? flat ?? set ?? planeFrame({ z: this.gridLevel }), layer: !flat && (this.sketch || set) ? 'front' : 'paper' }, on, this.grid);
     this.viewBar.setGrid(on, this.grid);
   }
   private setGrid(next: GridSettings): void {

@@ -91,6 +91,8 @@ function withPresetFamilies(doc: Record<string, unknown>, only?: readonly Family
 
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
+  // 34: 개구부의 옆면 막기, 바닥의 옆면 막기 (둘 다 없으면 끈 것이라 고칠 것이 없다)
+  33: (doc) => doc,
   // 33: 벽 프로파일 (선택이라 고칠 것이 없다)
   32: (doc) => doc,
   // 32: 스윕의 끝 단면 (선택이라 고칠 것이 없다)

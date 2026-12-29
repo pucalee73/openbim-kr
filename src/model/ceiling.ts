@@ -113,9 +113,22 @@ export function ceilingSolids(c: CeilingInput): CeilingSolid[] {
 
 const ringArea = (r: readonly Point2[]) => r.reduce((n, p, i) => n + p[0] * r[(i + 1) % r.length]![1] - r[(i + 1) % r.length]![0] * p[1], 0) / 2;
 
-/** 벽이나 옆 천장에 닿지 않은 가장자리를 따라 안쪽으로 t만큼의 띠 */
-export function edgeStrips(region: Region, solid: readonly Region[], t: number): Region[] {
-  const probe = 2; // 벽이 이 거리 안에 있으면 닿은 것
+/** 가장자리의 변 하나. quad(s0, s1, w) = 변을 따라 s0~s1, 안쪽으로 w(음수면 바깥으로)만큼의 네모 */
+export interface RimEdge {
+  readonly L: number;
+  readonly d: Point2;
+  quad(s0: number, s1: number, w: number): Region;
+  /** 도형들이 변을 따라 차지하는 범위 */
+  spans(list: readonly Region[]): [number, number][];
+}
+/** 벽이나 옆 천장에 닿지 않은 범위: 바로 바깥을 살핀다 */
+const PROBE = 2;
+const outsideOpen = (solid: readonly Region[]) => (e: RimEdge) =>
+  subtract([e.quad(0, e.L, -PROBE)], solid).flatMap((r): [number, number][] => ((s) => (regionArea([r]) < (s[1] - s[0]) * PROBE * 0.5 ? [] : [s]))(e.spans([r])[0]!));
+
+/** 막히지 않은 가장자리(open)를 따라 안쪽으로 t만큼의 띠 */
+export function edgeStrips(region: Region, solid: readonly Region[] | ((e: RimEdge) => readonly (readonly [number, number])[]), t: number): Region[] {
+  const open = typeof solid === 'function' ? solid : outsideOpen(solid);
   const quads: Region[] = [];
   const add = (ring: readonly Point2[], hole: boolean) => {
     const side = ringArea(ring) > 0 !== hole ? 1 : -1; // 안쪽이 왼쪽이면 1
@@ -130,10 +143,9 @@ export function edgeStrips(region: Region, solid: readonly Region[], t: number):
         const pts = [at(s0, 0), at(s1, 0), at(s1, w), at(s0, w)];
         return { outer: ringArea(pts) > 0 ? pts : pts.reverse(), holes: [] };
       };
-      for (const r of subtract([quad(0, L, -probe)], solid)) {
-        const s = r.outer.map((p) => (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]);
-        const [s0, s1] = [Math.max(0, Math.min(...s)), Math.min(L, Math.max(...s))];
-        if (s1 - s0 < 1 || regionArea([r]) < (s1 - s0) * probe * 0.5) continue;
+      const spans = (list: readonly Region[]) => list.map((r) => ((s): [number, number] => [Math.max(0, Math.min(...s)), Math.min(L, Math.max(...s))])(r.outer.map((p) => (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1])));
+      for (const [s0, s1] of open({ L, d, quad, spans })) {
+        if (s1 - s0 < 1) continue;
         // 모서리에서는 옆 변의 띠와 이어지게 늘인다 (넘친 부분은 아래에서 잘린다)
         quads.push(quad(s0 < 1 ? -t : s0, s1 > L - 1 ? L + t : s1, t));
       }

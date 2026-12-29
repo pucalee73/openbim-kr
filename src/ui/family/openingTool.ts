@@ -30,7 +30,7 @@ export interface OpeningHost {
   settings: OpeningSettings;
   labels(specs: readonly LabelSpec[]): void;
   ghost(segments: readonly Float32Array[]): void;
-  place(args: { hostId?: GlobalId; free?: { angle: number; thickness: number }; typeId: GlobalId; at: Point2; sill: number; levelId: GlobalId; faceFlipped: boolean; handFlipped: boolean }): boolean;
+  place(args: { hostId?: GlobalId; free?: { angle: number; thickness: number }; typeId: GlobalId; at: Point2; sill: number; levelId: GlobalId; faceFlipped: boolean; handFlipped: boolean; lining?: boolean }): boolean;
   toast(msg: string): void;
   done(): void;
   changed(): void;
@@ -94,8 +94,8 @@ export class OpeningTool {
     this.pointerMove(ev);
     const s = this.spot;
     if (!s) return this.host.toast(this.problem ?? t('msg.opening.noWall'));
-    const { faceFlipped, handFlipped, sill } = this.host.settings;
-    this.host.place({ ...(s.wall ? { hostId: s.wall.id } : { free: s.free! }), typeId: s.typeId, at: [...s.frame.origin], sill: sill[this.op], levelId: s.levelId, faceFlipped, handFlipped });
+    const { faceFlipped, handFlipped, sill, lining } = this.host.settings;
+    this.host.place({ ...(s.wall ? { hostId: s.wall.id } : { free: s.free! }), typeId: s.typeId, at: [...s.frame.origin], sill: sill[this.op], levelId: s.levelId, faceFlipped, handFlipped, ...(this.op === 'opening' ? { lining } : {}) });
     this.update();
   }
 

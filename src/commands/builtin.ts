@@ -8,7 +8,7 @@ import { isPlain, withLine } from '../model/wallProfile';
 import { isWall, lineLength, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallBaseHeight, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
-import { canExplode, faceCount, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
+import { canExplode, faceCount, hidesSides, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
 import { ModelQuery } from '../model/query';
 import { transformShape, withProfile } from '../model/floorShape';
 import { movedFloors, roomAt } from '../model/floorJoin';
@@ -1638,6 +1638,7 @@ export interface FloorCreateArgs {
   typeId: GlobalId;
   profiles: { profile: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[] }[];
   baseOffset?: number;
+  closeSides?: boolean;
   name?: string;
 }
 
@@ -1645,7 +1646,7 @@ export const floorCreate = defineCommand<FloorCreateArgs, { elementIds: GlobalId
   name: 'floor.create',
   termKey: 'command.floor.create',
   description:
-    '경계(profile)마다 바닥을 하나씩 만든다. 슬라브와 마감이 유형의 레이어로 함께 들어간다. 바닥 윗면(마감면) = 레벨 + baseOffset(기본 0)이고 두께는 아래로 간다. 외벽이 있으면 경계는 벽 구조의 바깥면까지로 한다: 슬라브는 벽 콘크리트와 붙고 마감은 벽 구조에서 저절로 멈춘다. holes = 개구부.',
+    '경계(profile)마다 바닥을 하나씩 만든다. 슬라브와 마감이 유형의 레이어로 함께 들어간다. 바닥 윗면(마감면) = 레벨 + baseOffset(기본 0)이고 두께는 아래로 간다. 외벽이 있으면 경계는 벽 구조의 바깥면까지로 한다: 슬라브는 벽 콘크리트와 붙고 마감은 벽 구조에서 저절로 멈춘다. holes = 개구부. closeSides: 벽이나 옆 바닥에 닿지 않는 옆면을 내부마감의 기본 재료(석고보드) 50 mm로 막는다. 경계선 안쪽에 서고 맨 위 재료는 그 위를 덮는다. 벽이 붙으면 그 자리는 저절로 없어진다. 빼면 마감 재료가 있는 유형에서 켜진다. 나중에는 params.set의 closeSides로.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1653,6 +1654,7 @@ export const floorCreate = defineCommand<FloorCreateArgs, { elementIds: GlobalId
       typeId: globalId,
       profiles: { type: 'array', minItems: 1, items: { type: 'object', properties: { profile, arcs, holes }, required: ['profile'], ...threePointsUnlessArcs, additionalProperties: false } },
       baseOffset: { type: 'number' },
+      closeSides: { type: 'boolean' },
       name: nonBlank,
     },
     required: ['levelId', 'typeId', 'profiles'],
@@ -1660,11 +1662,11 @@ export const floorCreate = defineCommand<FloorCreateArgs, { elementIds: GlobalId
   },
   run(args, { tx, newId }) {
     if (!tx.get(args.levelId, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${args.levelId}`);
-    floorTypeOf(tx, args.typeId);
+    const closeSides = args.closeSides ?? hidesSides(floorTypeOf(tx, args.typeId).layers ?? []);
     const { profiles, ...rest } = args;
     return {
       elementIds: profiles.map((p) => {
-        const out = newFloor({ ...rest, ...p }, newId);
+        const out = newFloor({ ...rest, ...p, closeSides }, newId);
         tx.add(...out);
         return out[0]!.id;
       }),

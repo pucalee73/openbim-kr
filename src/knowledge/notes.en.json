@@ -71,7 +71,7 @@
     "title": "Decide how an exposed floor edge ends",
     "rule": "Where the side of a floor shows, as at a stairwell or void, extend the top finish slightly and cover what is below with a finish wall.",
     "why": "Otherwise the section through concrete, insulation and mortar stays visible. The extended finish also hides the top edge of the finish below.",
-    "inApp": "Draw the floor to the end of the finish, turn on [Control Exposed Edge], pull in the layers below with [Edit Boundary of the Rest…], then model a wall. For ceilings, keep the bottom material and do the same.",
+    "inApp": "New floors close sides without walls with 50 mm gypsum board. To decide the edge yourself: draw the floor to the end of the finish, turn on [Control Exposed Edge], pull in the layers below with [Edit Boundary of the Rest…], then model a wall. For ceilings, keep the bottom material and do the same.",
     "caution": "Match the extension to the thickness of the finish wall below. Where a railing stands, decide it together with how the railing is fixed.",
     "basis": "Decision log 2026-12-28 (3)"
   },

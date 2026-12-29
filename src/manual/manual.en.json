@@ -161,11 +161,13 @@
     "notes": [
       "The finished top is at the level. Concrete joins wall concrete, and the finish stops at it.",
       "Drywall partitions stand below the mortar. Change this with [After Drywall] in the floor type.",
-      "For a floor with a visible edge, draw it to the end of the top material, turn on [Control Exposed Edge], and use [Edit Boundary of the Rest…] to pull in the materials below. Then build a wall under the top material to cover the edge."
+      "A new floor closes sides that touch no wall or neighboring floor with 50 mm gypsum board. The board stands inside the boundary and the top material still runs to the edge. When a wall joins, the board there disappears.",
+      "To decide a visible edge yourself, draw the floor to the end of the top material, turn on [Control Exposed Edge], and use [Edit Boundary of the Rest…] to pull in the materials below. Then build a wall under the top material to cover the edge."
     ],
     "limits": [
       "Floors do not join each other. Slope symbols do not appear in drawings yet.",
-      "After you turn on [Control Exposed Edge], changing the floor size changes only the top material. Edit the boundary of the rest as well."
+      "After you turn on [Control Exposed Edge], changing the floor size changes only the top material. Edit the boundary of the rest as well.",
+      "Things other than walls, such as stairs, are not recognized, so the side there is closed. Turn off [Close Sides Without Walls] for such floors. Floors made only of concrete start with it off."
     ]
   },
   "ceiling": {
@@ -193,10 +195,12 @@
     ],
     "notes": [
       "How much larger to cut the structure and each finish is set in the type values.",
-      "You can place them on in-place walls too. Those walls are not cut, so cut the hole yourself."
+      "You can place them on in-place walls too. Those walls are not cut, so cut the hole yourself.",
+      "An opening covers its sides and top with an interior finish of the wall, the thinnest if there are several. Width and height are the clear size that remains. Turn off [Close Opening Sides] in Properties if you do not want it."
     ],
     "limits": [
-      "A window cuts one wall only. If it spans two stories or two walls, the other wall stays solid."
+      "A window cuts one wall only. If it spans two stories or two walls, the other wall stays solid.",
+      "In walls without an interior finish the sides of an opening are not covered."
     ]
   },
   "component": {

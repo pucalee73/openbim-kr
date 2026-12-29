@@ -91,6 +91,7 @@
   "mirror.axis": "The two points of the mirror axis are the same",
   "move.held": "Both ends of the wall are attached to other walls, so it cannot move along its length. Turn on [Disjoin from connected walls] to detach and move it",
   "name.empty": "The name is empty",
+  "opening.lining": "Only openings can have closed sides. For doors and windows use the side finish of the family",
   "opening.category": "The type can only change within the same category (door to door, window to window…)",
   "opening.mustCut": "An opening must cut the wall",
   "opening.needsWall": "Openings can only be placed on walls",

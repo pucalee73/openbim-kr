@@ -47,7 +47,7 @@ function setup() {
   const floorTypes = q().all('type').filter((x) => x.ifcClass === 'IfcSlabType');
   const wall = (typeId: GlobalId, levelId: GlobalId, line: WallLine, extra: object = {}): GlobalId => run('wall.create', { levelId, typeId, lines: [line], ...extra }).elementIds[0];
   const floor = (levelId: GlobalId, p: Profile, typeId = floorTypes[0]!.id): GlobalId =>
-    run('floor.create', { levelId, typeId, profiles: [{ profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}), ...(p.holes ? { holes: p.holes.map((h) => ({ profile: h.outer })) } : {}) }] }).elementIds[0];
+    run('floor.create', { levelId, typeId, closeSides: false, profiles: [{ profile: p.outer, ...(p.arcs ? { arcs: p.arcs } : {}), ...(p.holes ? { holes: p.holes.map((h) => ({ profile: h.outer })) } : {}) }] }).elementIds[0];
   const joins = () => FloorJoins.of(q(), registry);
   /** 절대 높이의 솔리드들 */
   const solids = (id?: GlobalId) =>

@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 33 },
+    "version": { "const": 34 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -564,6 +564,7 @@
         "shift": { "type": "number" },
         "angle": { "type": "number" },
         "noCut": { "const": true },
+        "lining": { "const": true },
         "values": { "$ref": "#/$defs/familyValues" }
       }
     },
