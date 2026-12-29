@@ -3,8 +3,9 @@ import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { transformForm } from '../model/forms';
 import { storedf as tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
-import { MAX_SPLINE_POINTS, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
-import { isWall, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallPlan, type WallElement, type WallLocation } from '../model/wall';
+import { MAX_SPLINE_POINTS, profileToLoop, tessellateLoop, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
+import { isPlain, withLine } from '../model/wallProfile';
+import { isWall, lineLength, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallBaseHeight, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
 import { canExplode, faceCount, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
@@ -559,7 +560,7 @@ function transformed(el: Element, T: PlaneTransform): Element {
   if (r.kind === 'wall') {
     const { a, b, mid } = r.line;
     const line = roundLine2({ a: transformPoint(a, T), b: transformPoint(b, T), ...(mid ? { mid: transformPoint(mid, T) } : {}) });
-    const moved: Element = { ...el, recipe: { kind: 'wall', line } };
+    const moved: Element = { ...el, recipe: { ...r, line } };
     return T.kind === 'mirror' ? flippedWall(moved) : moved; // 대칭하면 그린 방향의 왼쪽·오른쪽이 바뀐다
   }
   if (r.kind === 'family') {
@@ -692,9 +693,9 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
       for (const el of els) {
         if (!isWall(el)) continue;
         const now = tx.get(el.id, 'element')!;
-        tx.put({ ...now, recipe: { kind: 'wall', line: follow.lines.get(el.id) ?? el.recipe.line } });
+        tx.put({ ...now, recipe: withLine(el.recipe, follow.lines.get(el.id) ?? el.recipe.line) });
       }
-      for (const [id, line] of follow.lines) if (!args.ids.includes(id)) tx.put({ ...tx.get(id, 'element')!, recipe: { kind: 'wall', line } });
+      for (const [id, line] of follow.lines) if (!args.ids.includes(id)) ((w) => tx.put({ ...w, recipe: withLine(w.recipe, line) }))(tx.get(id, 'element') as WallElement);
       for (const [id, recipe] of movedFloors(before, tx.query(), registry, new Set(args.ids))) tx.put({ ...tx.get(id, 'element')!, recipe });
     }
     return { elementIds: args.ids };
@@ -1050,6 +1051,11 @@ const line3: JsonSchema = { type: 'array', prefixItems: [xyz, xyz], items: false
 type Line3 = [Point3, Point3];
 const roundLine3 = (l: Readonly<Line3>): Line3 => l.map((p) => p.map((v) => roundInput(v)) as unknown as Point3) as Line3;
 
+const unitDir = (d: Point3): Point3 => {
+  const L = Math.hypot(...d) || 1;
+  return Math.abs(L - 1) < 1e-12 ? [d[0], d[1], d[2]] : [d[0] / L, d[1] / L, d[2] / L];
+};
+
 export interface RefPlaneCreateArgs {
   /** 빼면 자리로 짓는다 */
   name?: string;
@@ -1068,9 +1074,7 @@ export const refPlaneCreate = defineCommand<RefPlaneCreateArgs, { refPlaneId: Gl
   run(args, { tx, newId }) {
     const id = newId();
     const line = roundLine3(args.line);
-    const d = args.dir ?? [0, 0, 1];
-    const L = Math.hypot(...d) || 1;
-    const dir: Point3 = Math.abs(L - 1) < 1e-12 ? [d[0], d[1], d[2]] : [d[0] / L, d[1] / L, d[2] / L];
+    const dir = unitDir(args.dir ?? [0, 0, 1]);
     const taken = (n: string) => tx.query().refPlanes().some((r) => r.name === n);
     const given = args.name?.trim();
     if (given && taken(given)) throw new CommandError('refPlane.nameTaken', `같은 이름의 참조 평면이 있음: ${given}`);
@@ -1080,17 +1084,17 @@ export const refPlaneCreate = defineCommand<RefPlaneCreateArgs, { refPlaneId: Gl
   },
 });
 
-export const refPlaneEdit = defineCommand<{ refPlaneId: GlobalId; name?: string; line?: Line3 }, null>({
+export const refPlaneEdit = defineCommand<{ refPlaneId: GlobalId; name?: string; line?: Line3; dir?: Point3 }, null>({
   name: 'refPlane.edit',
   termKey: 'command.refPlane.edit',
-  description: '참조 평면의 이름(name)이나 선(line)을 바꾼다. 이미 그 평면에 그린 형상은 따라 움직이지 않는다.',
-  argsSchema: { type: 'object', properties: { refPlaneId: globalId, name: nonBlank, line: line3 }, required: ['refPlaneId'], additionalProperties: false },
+  description: '참조 평면의 이름(name)이나 선(line), 선을 미는 방향(dir)을 바꾼다. 이미 그 평면에 그린 형상은 따라 움직이지 않는다.',
+  argsSchema: { type: 'object', properties: { refPlaneId: globalId, name: nonBlank, line: line3, dir: xyz }, required: ['refPlaneId'], additionalProperties: false },
   run(args, { tx }) {
     const r = tx.get(args.refPlaneId, 'refPlane');
     if (!r) throw new CommandError('refPlane.notFound', `없는 참조 평면: ${args.refPlaneId}`);
     const name = args.name?.trim() ?? r.name;
     if (tx.query().refPlanes().some((x) => x.id !== r.id && x.name === name)) throw new CommandError('refPlane.nameTaken', `같은 이름의 참조 평면이 있음: ${name}`);
-    tx.put({ ...r, name, line: args.line ? roundLine3(args.line) : r.line });
+    tx.put({ ...r, name, line: args.line ? roundLine3(args.line) : r.line, ...(args.dir ? { dir: unitDir(args.dir) } : {}) });
     return null;
   },
 });
@@ -1503,15 +1507,45 @@ export const wallEdit = defineCommand<{ elementId: GlobalId; line?: WallLine; lo
   argsSchema: { type: 'object', properties: { elementId: globalId, line: wallLine, locationLine }, required: ['elementId'], minProperties: 2, additionalProperties: false },
   run(args, { tx, registry }) {
     let el = wallsOf(tx, [args.elementId])[0]!;
-    if (args.line) el = { ...el, recipe: { kind: 'wall', line: roundLine2(args.line) } };
+    if (args.line) el = { ...el, recipe: withLine(el.recipe, roundLine2(args.line)) };
     if (args.locationLine) {
       const line = relocated({ ...wallPlan(el, tx.query(), registry), line: el.recipe.line }, args.locationLine);
       if (!line) throw new CommandError('wall.radius', '호의 반지름이 벽 두께보다 작음');
       const { locationLine: _old, lineOffset: _gap, ...params } = el.params;
       // 익스플로드한 조각은 선을 옮겨도 조각으로 남는다 (lineOffset 0)
-      el = { ...el, recipe: { kind: 'wall', line: roundLine2(line) }, params: { ...params, ...(args.locationLine === 'coreCenter' ? {} : { locationLine: args.locationLine }), ...(_gap === undefined ? {} : { lineOffset: 0 }) } };
+      el = { ...el, recipe: withLine(el.recipe, roundLine2(line)), params: { ...params, ...(args.locationLine === 'coreCenter' ? {} : { locationLine: args.locationLine }), ...(_gap === undefined ? {} : { lineOffset: 0 }) } };
     }
     tx.put(el);
+    return { elementId: el.id };
+  },
+});
+
+export const wallSetProfile = defineCommand<{ elementId: GlobalId; profile: Point2[] | null; arcs?: ProfileArc[]; holes?: HoleInput[] }, { elementId: GlobalId }>({
+  name: 'wall.setProfile',
+  termKey: 'command.wall.setProfile',
+  description:
+    '곧은 벽을 정면에서 본 모양을 고친다(박공벽, 계단식 윗선, 아치, 창이 아닌 구멍). profile은 [x, y] 목록: x = 위치선의 시작점(line.a)에서 끝점 쪽으로 잰 거리, y = 벽 아래면에서 잰 높이. arcs·holes 형식은 extrusion.create와 같다. 벽 끝까지 가는 변은 x를 0과 벽 길이에 정확히 맞춘다(접합한 모서리까지 이어짐). 벽보다 높은 점도 된다. null이면 길이 × 높이의 네모로 되돌린다. 창과 문은 opening.place로 따로 놓는다. 벽 높이가 바뀌면 벽 윗면 이상에 있던 점이, 길이가 바뀌면 끝에 닿은 점이 따라 움직인다.',
+  argsSchema: { type: 'object', properties: { elementId: globalId, profile: { oneOf: [{ type: 'null' }, { type: 'array', items: point2, minItems: 2 }] }, arcs, holes }, required: ['elementId', 'profile'], additionalProperties: false },
+  run(args, { tx, registry }) {
+    const el = wallsOf(tx, [args.elementId])[0]!;
+    const { profile: _old, ...recipe } = el.recipe;
+    if (!args.profile) {
+      tx.put({ ...el, recipe });
+      return { elementId: el.id };
+    }
+    if (recipe.line.mid) throw new CommandError('wall.profileArc', '휜 벽은 프로파일을 고칠 수 없음');
+    let height = wallBaseHeight(el, tx.query(), registry);
+    let p = normalizeProfile(args.profile, args.arcs ?? [], args.holes ?? []);
+    // 아래면보다 낮은 곳까지 그렸으면 벽을 그만큼 내린다
+    const low = Math.min(...tessellateLoop(profileToLoop(p)).map((v) => v[1]));
+    let params = el.params;
+    if (low < -0.02) {
+      const down = roundInput(-low);
+      p = transformProfile(p, { kind: 'move', d: [0, down] });
+      height += down;
+      params = { ...params, baseOffset: roundInput(Number(registry.valueOf(params, 'baseOffset')) - down), ...(registry.valueOf(params, 'topLevel') ? {} : { height: roundInput(height) }) };
+    }
+    tx.put({ ...el, params, recipe: isPlain(p, lineLength(recipe.line), height) ? recipe : { ...recipe, profile: { ...p, height } } });
     return { elementId: el.id };
   },
 });
@@ -1985,6 +2019,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   underlayDelete,
   wallCreate,
   wallEdit,
+  wallSetProfile,
   wallFlip,
   wallSetType,
   wallTypeCreate,

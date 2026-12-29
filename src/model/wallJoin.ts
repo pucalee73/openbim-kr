@@ -97,7 +97,7 @@ function wallInfo(el: WallElement, q: ModelQuery, registry: ParameterRegistry): 
   const out: Wall = {
     id: el.id, curve, L, strips, inward, min: strips[0]!.o0, max: strips.at(-1)!.o1,
     core: solid.length ? [solid[0]!.o0, solid.at(-1)!.o1] : null,
-    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') }, capTop: !flag('capTop'), side, piece: el.params.lineOffset !== undefined, mates: [],
+    z0, z1: z0 + wallHeight(el, q, registry), free: { a: flag('noJoinStart'), b: flag('noJoinEnd') }, capTop: !flag('capTop') && !el.recipe.profile, side, piece: el.params.lineOffset !== undefined, mates: [],
   };
   return curve.arc && Math.min(curve.R - curve.sgn * out.min, curve.R - curve.sgn * out.max) <= 1 ? null : out;
 }

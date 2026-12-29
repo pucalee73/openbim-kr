@@ -77,7 +77,7 @@ export function resolveRef(ref: DimensionRef, view: DrawingView, q: ModelQuery, 
   const base = q.baseZ(el, registry);
   if (ref.kind === 'edge') {
     // 바닥이나 익스트루전의 경계 한 변. 변의 수가 달라지면 어느 변인지 알 수 없다
-    if (side || !('profile' in el.recipe)) return null;
+    if (side || el.recipe.kind === 'wall' || !('profile' in el.recipe)) return null;
     const { outer, arcs } = el.recipe.profile;
     const [i, n] = ref.at.split('/').map(Number) as [number, number];
     if (outer.length !== n || arcs?.some((a) => a.edge === i)) return null;
@@ -222,7 +222,7 @@ export function dimensionCandidates(view: DrawingView, q: ModelQuery, registry: 
       if (!f || !s) continue;
       pts = [-s.width / 2, s.width / 2].flatMap((x) => [f.wallIn, f.wallOut].map((y): Point2 => [f.origin[0] + f.x[0] * x + f.y[0] * y, f.origin[1] + f.x[1] * x + f.y[1] * y]));
       z1 = base + s.height;
-    } else if ('profile' in el.recipe) pts = [...el.recipe.profile.outer];
+    } else if (el.recipe.kind !== 'wall' && 'profile' in el.recipe) pts = [...el.recipe.profile.outer];
     if (!pts.length) continue;
     let near = true;
     if (level && view.viewType === 'plan') {
@@ -242,7 +242,7 @@ export function dimensionCandidates(view: DrawingView, q: ModelQuery, registry: 
       if (side) for (const at of ['top', 'bottom'] as const) put({ kind: 'wallZ', id: el.id, at }, near);
     } else if (isFamily(el)) for (const at of ['left', 'right', 'center', 'bottom', 'top'] as const) put({ kind: 'opening', id: el.id, at }, near);
     else if (side && isPlate(el)) for (const at of PLATE_FACES) put({ kind: 'plate', id: el.id, at }, near);
-    else if (!side && 'profile' in el.recipe) for (let i = 0, n = el.recipe.profile.outer.length; i < n && n > 2; i++) put({ kind: 'edge', id: el.id, at: `${i}/${n}` }, near);
+    else if (!side && el.recipe.kind !== 'wall' && 'profile' in el.recipe) for (let i = 0, n = el.recipe.profile.outer.length; i < n && n > 2; i++) put({ kind: 'edge', id: el.id, at: `${i}/${n}` }, near);
   }
   return out;
 }

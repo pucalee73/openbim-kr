@@ -84,6 +84,7 @@ import type { PartRole, Point2, ProfileArc, ProfileSpline, SweepPath } from '../
 import { SketchSession } from '../tools/sketchSession';
 import { fmtS, roundTo } from '../format';
 import { boxMatches, BoxSelect } from '../boxSelect';
+import { calc, STARTS_NUMBER } from '../calc';
 import { lineSnapLabel, parseNumbers, type LabelSpec, type NumberInput, type Overlays } from '../overlays';
 import type { Viewport } from '../viewport';
 import { addHighlight } from '../highlight';
@@ -205,8 +206,8 @@ export interface SketchSetup {
   readonly initial?: Partial<SketchState>;
 }
 
-/** 인플레이스 형상 스케치의 종류: 익스트루전 단면, 회전 단면 + 축, 스윕 경로, 스윕 단면 */
-export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile';
+/** 스케치의 종류: (인플레이스 형상) 익스트루전 단면, 회전 단면 + 축, 스윕 경로, 스윕 단면, (벽) 프로파일 */
+export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile' | 'wall';
 export interface FormSketchInfo {
   readonly void: boolean;
   readonly kind: FormSketchKind;
@@ -474,7 +475,7 @@ export class SketchController {
 
   /** 스플라인을 쓸 수 있는 스케치: 모델 인플레이스 형상의 단면 (결정사항 2026-12-28 (11)) */
   get canSpline(): boolean {
-    return !!this._setup.form && this._setup.form.kind !== 'path';
+    return !!this._setup.form && this._setup.form.kind !== 'path' && this._setup.form.kind !== 'wall';
   }
   /** 벽을 그리는 중인가 */
   get isWall(): boolean {
@@ -975,7 +976,7 @@ export class SketchController {
     const size = { width: this.host.vp.width, height: this.host.vp.height };
     const from = this.session.state;
     this.host.numInput.edit(at, size, fmtS(d.value), t(d.kind === 'radius' ? 'sketch.input.radius' : 'sketch.input.dim'), (str) => {
-      const v = roundTo(Number(str.trim()), 0);
+      const v = roundTo(calc(str), 0);
       const e = this.picked[0];
       if (!str.trim() || !e || this.session.state !== from) return;
       if (!Number.isFinite(v)) return this.host.toast(t('sketch.msg.badNumber'));
@@ -1573,7 +1574,7 @@ export class SketchController {
   /** 선택한 변 하나를 커서 쪽으로 L만큼 밀기 (숫자 입력). L이 음수면 반대쪽 */
   private pushSelected(str: string): void {
     const e = this.picked[0];
-    const L = parseFloat(str);
+    const L = calc(str);
     if (!e || this.picked.length !== 1) return;
     if (!Number.isFinite(L)) return this.host.toast(t('sketch.msg.badNumber'));
     const s = this.session.state;
@@ -2116,7 +2117,7 @@ export class SketchController {
       this.host.changed();
       return true;
     }
-    if (/^[0-9.\-@]$/.test(e.key)) {
+    if (STARTS_NUMBER.test(e.key)) {
       this.openNumberInput(e.key);
       return true;
     }
@@ -2152,7 +2153,7 @@ export class SketchController {
     if (this.tool === 'fillet' && this.filletPair) {
       // 반지름 조정 중 숫자 = 그 반지름으로 확정
       return this.host.numInput.open(at, size, first, t('sketch.input.fillet'), (v) => {
-        const R = parseFloat(v);
+        const R = calc(v);
         if (!(R > 0)) return this.host.toast(t('sketch.msg.positive'));
         this.commitFillet(R);
       });
@@ -2184,7 +2185,7 @@ export class SketchController {
   }
 
   private applyOption(str: string): void {
-    const v = roundTo(parseFloat(str), 0);
+    const v = roundTo(calc(str), 0);
     if (!str.trim()) return;
     if (!(v > 0)) return this.host.toast(t('sketch.msg.positive'));
     if (this.tool === 'offset') this.options.offset = v;
@@ -2606,7 +2607,7 @@ export class SketchController {
   }
 
   /** 고른 곡선에 변환 적용. copies = 0이면 제자리 변환, n이면 원본을 두고 n개 복사(이동은 1·d, 2·d …) */
-  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror' | 'sketch.step.rotate'): void {
+  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror' | 'sketch.step.rotate', again = false): void {
     const s = this.session.state;
     const targets = this.transformTargets();
     if (!targets.length) return;
@@ -2621,7 +2622,8 @@ export class SketchController {
       return this.apply(label, { ...s, loops: r.loops, opens: r.opens }, moved);
     }
     const r = copyEdges(s, edges, Array.from({ length: copies }, (_, k) => step(k + 1)));
-    this.apply(label, { ...s, loops: r.loops, opens: r.opens });
+    // 다중 복사: 원본을 고른 채로 두어야 다음 자리에 또 복사된다
+    this.apply(label, { ...s, loops: r.loops, opens: r.opens }, again ? targets.map((tg): [Point2, Point2] => [xy(tg.pts[0]!), xy(tg.pts[1]!)]) : []);
   }
 
   /** 대칭축 후보: 스케치 곡선과 다른 요소의 직선 변 */

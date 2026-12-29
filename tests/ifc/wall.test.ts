@@ -8,6 +8,9 @@ import { extrusionInputsFromModel, levelsFromModel } from '../../src/ifc/fromMod
 import { addEntities, createEmptyModel, newLevel, newWall } from '../../src/model/factory';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelQuery } from '../../src/model/query';
+import { createDefaultCommands } from '../../src/commands/builtin';
+import { CommandExecutor } from '../../src/commands/executor';
+import { ModelStore } from '../../src/model/store';
 import { hasErrors, validateModel } from '../../src/model/validate';
 
 const outDir = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
@@ -39,4 +42,25 @@ it('외벽·내벽·칸막이·곡면 벽', () => {
   expect(count(/IFCBOOLEANRESULT\(/g)).toBe(0);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(resolve(outDir, 'wall.ifc'), ifc);
+});
+
+it('프로파일을 고친 벽: 박공, 아치, 구멍', () => {
+  const registry = createDefaultRegistry();
+  const store = new ModelStore(createEmptyModel({ projectName: '벽 프로파일' }), registry);
+  const ex = new CommandExecutor(store, createDefaultCommands());
+  const run = (command: string, args: object): any => {
+    const r = ex.execute<any>({ command, args });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    return r.result;
+  };
+  const q = store.query();
+  const typeId = q.all('type').find((x) => x.ifcClass === 'IfcWallType' && x.name.includes('외벽'))!.id;
+  const c = [[0, 0], [0, 6000], [8000, 6000], [8000, 0]];
+  const ids = run('wall.create', { typeId, levelId: q.levels()[0]!.id, height: 3000, lines: c.map((a, i) => ({ a, b: c[(i + 1) % 4] })) }).elementIds;
+  run('wall.setProfile', { elementId: ids[0], profile: [[0, 0], [6000, 0], [6000, 3000], [3000, 5000], [0, 3000]] });
+  run('wall.setProfile', { elementId: ids[3], profile: [[0, 0], [5000, 0], [5000, 1500], [7000, 1500], [7000, 0], [8000, 0], [8000, 3000], [0, 3000]], arcs: [{ edge: 2, mid: [6000, 2500] }], holes: [{ profile: [[2500, 900], [3500, 900], [3500, 1900], [2500, 1900]] }] });
+  const ifc = exportExtrusionsIfc(extrusionInputsFromModel(store.doc, registry), { projectName: '벽 프로파일', fileName: 'wallProfile.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(store.doc) });
+  expect(ifc.match(/IFCWALL\(/g)).toHaveLength(4);
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(resolve(outDir, 'wallProfile.ifc'), ifc);
 });

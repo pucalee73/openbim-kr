@@ -135,16 +135,19 @@
     "steps": [
       "Press [Wall] (`WA`) and choose the type, [Location Line] and [Top Constraint] in Properties.",
       "Click points and right-click to finish. The left side of the drawing direction is the exterior. Press `Space` to flip.",
-      "Use [Pick Lines] (`PL`) to follow existing lines."
+      "Use [Pick Lines] (`PL`) to follow existing lines.",
+      "To change the front shape, select a straight wall and press [Edit Model], or [Edit Profile…] in Properties. Edit the shape as seen from outside and press [Finish]."
     ],
     "notes": [
       "Walls that touch join by themselves: structure to structure, finish to finish.",
       "Drag an end point to change the length. Right-click it to turn the join on or off. An end without a join is wrapped with the same finish as the long faces.",
       "For walls that do not reach the slab above, [Cap Top with Finish] covers the top as well.",
-      "Connected walls follow when you move a wall. Turn on [Disjoin from connected walls] while moving to move only that wall."
+      "Connected walls follow when you move a wall. Turn on [Disjoin from connected walls] while moving to move only that wall.",
+      "When the height changes, points at or above the wall top follow. When the length changes, points at the ends follow. [Reset to Rectangle] restores the plain shape."
     ],
     "limits": [
-      "Walls are drawn only in plans and 3D views. Corners sharper than about 10° do not join."
+      "Walls are drawn only in plans and 3D views. Corners sharper than about 10° do not join.",
+      "Curved walls have no editable profile. To draw past a wall end, extend the wall first. [Cap Top with Finish] does not apply to an edited wall."
     ]
   },
   "floor": {
@@ -243,14 +246,15 @@
     "lead": "Lines are drawn the same way for walls, floors and in-place models.",
     "steps": [
       "Draw with [Line] (`LI`), [Rectangle] (`RC`), [Arc] (`AR`), [Center-Ends Arc] (`AC`), [Tangent End Arc] (`AT`), [Circle] (`CI`) and [Polygon] (`PG`).",
-      "Press a number key to type. `3000` is a length toward the cursor, `1200,800` a coordinate, and `@500,0` an offset from the last point.",
+      "Press a number key to type. `3000` is a length toward the cursor, `1200,800` a coordinate, and `@500,0` an offset from the last point. Each value can be a calculation such as `3600/2+150` or `(1200+300)*2`.",
       "Select and drag lines with [Modify] (`MD`). `Tab` selects the whole chain.",
       "Refine with [Offset] (`OF`), [Fillet Arc] (`FL`), [Trim Corner] (`TR`) and [Split Line] (`SL`)."
     ],
     "notes": [
       "A closed line inside another closed line becomes a hole.",
       "[Spline] (`SP`) is a free curve through the points you pick. It works only in in-place profiles.",
-      "Select one line to see its length and spacing, and click a number to change it."
+      "Select one line to see its length and spacing, and click a number to change it.",
+      "On-screen dimensions and number fields in Properties also accept + - * / and parentheses. Only the result is kept, not the formula."
     ],
     "limits": []
   },
@@ -303,11 +307,13 @@
     "lead": "Use these to draw on walls or slopes instead of the level.",
     "steps": [
       "Inside an in-place model, press [Set Work Plane] and click a flat face of the model.",
-      "For a plane you use often, draw a [Ref. Plane] (`RP`) with two points and name it. You can then pick it by name."
+      "For a plane you use often, draw a [Ref. Plane] (`RP`) with two points and name it. You can then pick it by name.",
+      "Click a reference plane to select it, then use [Move], [Copy], [Rotate], [Mirror Pick] or [Mirror Draw]."
     ],
     "notes": [
       "Solids come out of the face and voids go in.",
-      "Drawing, moving and placing snap to reference planes. Turn this off with [Ref. Planes] in the status bar."
+      "Drawing, moving and placing snap to reference planes. Turn this off with [Ref. Planes] in the status bar.",
+      "While you drag or move a reference plane it snaps to end points and midpoints, and to parallel faces and other reference planes nearby."
     ],
     "limits": [
       "Shapes already drawn do not follow when a reference plane moves."

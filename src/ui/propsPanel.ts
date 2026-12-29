@@ -13,6 +13,7 @@ import { allParts, partName } from '../model/parts';
 import type { PartRole } from '../model/types';
 import type { Element, ParamValue, RefPlane, View, Point3, Point2, WorkPlane } from '../model/types';
 import { pathLength } from '../geometry/path3d';
+import { calc } from './calc';
 import { h, rich, type Child, nameValue } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
@@ -264,8 +265,12 @@ function commitOnEnter(e: KeyboardEvent, el: HTMLInputElement): void {
 }
 
 export function numberInput(value: number, onCommit: (v: number) => void, testid: string, attrs: Record<string, string> = {}): HTMLInputElement {
-  const el = h('input', { type: 'number', step: '0.01', value: fmt(value), 'data-testid': testid, ...attrs });
-  el.addEventListener('change', () => onCommit(parseFloat(el.value)));
+  const el = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', class: 'n', value: fmt(value), 'data-testid': testid, ...attrs });
+  el.addEventListener('change', () => {
+    const v = calc(el.value); // "3600/2" 같은 셈도 된다
+    if (Number.isFinite(v)) el.value = fmt(v);
+    onCommit(v);
+  });
   el.addEventListener('keydown', (e) => commitOnEnter(e, el));
   return el;
 }
@@ -297,6 +302,7 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
 
 /** 인플레이스 형상 스케치의 제목 */
 export function formSketchTitle(form: FormSketchInfo, editing: boolean): TermKey {
+  if (form.kind === 'wall') return 'ribbon.tab.wallProfile';
   if (form.kind === 'path') return form.void ? 'ribbon.tab.pathVoid' : 'ribbon.tab.pathSolid';
   if (form.kind === 'profile' && form.end) return form.void ? 'ribbon.tab.endVoid' : 'ribbon.tab.endSolid';
   if (form.kind === 'profile') return form.void ? 'ribbon.tab.profileVoid' : 'ribbon.tab.profileSolid';
@@ -309,7 +315,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   const form = sk.setup.form;
   const title = own ? own.title : form ? t(formSketchTitle(form, !!sk.editingId)) : t(sk.editingId ? 'props.sketchEdit' : 'props.sketch');
   const out: HTMLElement[] = [h('h3', { text: title })];
-  if (sk.setup.editing && !form) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
+  if (sk.setup.editing && (!form || form.kind === 'wall')) out.push(row(t('props.editTarget'), ro(sk.setup.editing.name)));
   out.push(sec(t('group.constraints')));
   if (form) {
     // 인플레이스 형상: 익스트루전 시작·끝 (새 형상만 — 고칠 때는 형상의 값을 그대로 둔다)

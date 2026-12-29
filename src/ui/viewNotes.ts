@@ -30,6 +30,10 @@ export interface ViewNotesHost {
   showAllRefs(): boolean;
   selectRef(id: GlobalId): void;
   commitRef(id: GlobalId, line: [Point3, Point3]): void;
+  /** 참조 평면을 면에 수직으로 d만큼 옮길 때 붙을 거리: 나란한 면, 아니면 커서 가까이의 점. 없으면 null */
+  alignRef(r: RefPlane, d: number, e: PointerEvent): number | null;
+  /** 커서 가까이의 끝점·중간점 등. 없으면 null */
+  snapPoint(e: PointerEvent): Vec3 | null;
   selected(): GlobalId | null;
   /** 다른 도구를 쓰는 중이면 false (연하게 보이기만) */
   interactive(): boolean;
@@ -70,6 +74,8 @@ export class ViewNotes {
   /** 화면에 그려진 참조 평면의 선분들 (작업면을 고를 때 맞히기용) */
   private refSegs: { r: RefPlane; a: THREE.Vector2; b: THREE.Vector2 }[] = [];
   private refHover: GlobalId | null = null;
+  /** 이동·복사·회전·대칭의 미리보기. hide면 원본 대신 보인다 */
+  private refGhost: { id: GlobalId; hide: boolean; at: RefPlane } | null = null;
 
   constructor(private readonly host: ViewNotesHost) {
     this.svg.classList.add('view-notes');
@@ -192,6 +198,11 @@ export class ViewNotes {
     return ray.origin.addScaledVector(ray.direction, s);
   }
 
+  previewRef(at: RefPlane | null, hide = false): void {
+    this.refGhost = at && { id: at.id, hide, at };
+    this.host.vp.requestRender();
+  }
+
   private moveRef(e: PointerEvent): void {
     const d = this.refDrag!;
     if (!d.moved && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 3) return;
@@ -204,7 +215,8 @@ export class ViewNotes {
     if (d.part === 'rline') {
       // 면에 수직으로만 옮긴다 (면을 따라 미끄러지는 것은 같은 면)
       const n = new THREE.Vector3(...refPlaneNormal(d.r));
-      const m = n.multiplyScalar(roundTo(p.clone().sub(d.grab).dot(n), inc));
+      const raw = p.clone().sub(d.grab).dot(n);
+      const m = n.multiplyScalar(this.host.alignRef(d.r, raw, e) ?? roundTo(raw, inc));
       line = [out(a.add(m)), out(b.add(m))];
     } else {
       const fixed = d.part === 'ra' ? b : a;
@@ -221,7 +233,9 @@ export class ViewNotes {
         if (diff(near) < ORTHO_TOL) ang = near;
       }
       const len = Math.max(MIN_DEPTH, roundTo(v.length() * Math.cos(raw - ang), inc));
-      const q = out(fixed.clone().addScaledVector(right, len * Math.cos(ang)).addScaledVector(up, len * Math.sin(ang)));
+      const at = this.host.snapPoint(e);
+      const s = at && new THREE.Vector3(...at).sub(fixed);
+      const q = out(s && Math.hypot(s.dot(right), s.dot(up)) >= MIN_DEPTH ? fixed.clone().addScaledVector(right, s.dot(right)).addScaledVector(up, s.dot(up)) : fixed.clone().addScaledVector(right, len * Math.cos(ang)).addScaledVector(up, len * Math.sin(ang)));
       line = d.part === 'ra' ? [q, d.r.line[1]] : [d.r.line[0], q];
     }
     this.refDraft = { id: d.r.id, line };
@@ -299,7 +313,9 @@ export class ViewNotes {
     for (const v of this.host.sections()) parts.push(this.section(this.draft?.id === v.id ? { ...v, ...this.draft } : v, v.id === sel));
     for (const v of this.host.cameras()) parts.push(this.camera(v.id, v.name, this.camDraft?.id === v.id ? this.camDraft.camera : v.camera, v.id === sel));
     this.refSegs = [];
-    for (const r of this.host.refPlanes()) parts.push(this.refPlane(this.refDraft?.id === r.id ? { ...r, line: this.refDraft.line } : r, r.id === sel, r.id === this.refHover));
+    const g = this.refGhost;
+    if (g) parts.push(this.refPlane(g.at, true, false));
+    for (const r of this.host.refPlanes()) if (!(g?.hide && g.id === r.id)) parts.push(this.refPlane(this.refDraft?.id === r.id ? { ...r, line: this.refDraft.line } : r, r.id === sel, r.id === this.refHover));
     const lv = this.host.levels();
     if (lv) parts.push(...this.levelLines(lv));
     const html = parts.join('');

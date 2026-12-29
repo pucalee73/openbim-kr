@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 32;
+export const MODEL_VERSION = 33;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -160,6 +160,13 @@ export interface WallLine {
 export interface WallRecipe {
   readonly kind: 'wall';
   readonly line: WallLine;
+  /** 정면의 모양을 고쳤으면 그것 (곧은 벽만). 없으면 길이 × 높이의 네모 */
+  readonly profile?: WallProfile;
+}
+/** 벽 프로파일: x = 위치선의 시작에서, y = 벽 아래면에서 (src/model/wallProfile.ts) */
+export interface WallProfile extends Profile {
+  /** 그릴 때의 벽 높이. 이 높이 이상에 있는 점은 벽 높이가 바뀌면 따라 움직인다 */
+  readonly height: number;
 }
 
 /** 바닥 (IfcSlab): 경계선만 저장하고, 두께는 유형의 레이어에서. 윗면이 기준면 */

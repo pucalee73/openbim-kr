@@ -6,6 +6,7 @@ import { arcInfo, arcMid, bulgeOf, bulgeThrough, loopArea, loopToProfile, revers
 import type { ModelQuery } from './query';
 import type { BuiltinPart, Element, ElementType, PartRole, Point2, Profile, WallLayer, WallLine, WallRecipe } from './types';
 import { roundInput } from './units';
+import { profileAt, profileTop } from './wallProfile';
 
 /** 위치선: 그린 선이 벽 두께의 어디인가 */
 export const WALL_LOCATIONS = ['coreCenter', 'wallCenter', 'finishExterior', 'finishInterior', 'coreExterior', 'coreInterior'] as const;
@@ -122,8 +123,14 @@ export function wallPlan(el: WallElement, q: ModelQuery, registry: ParameterRegi
   };
 }
 
-/** 벽 높이: 상단 구속이 있으면 그 레벨 + 상단 간격띄우기까지, 없으면 높이 값 */
+/** 벽의 맨 위: 프로파일을 고쳤으면 그 꼭대기까지 */
 export function wallHeight(el: WallElement, q: ModelQuery, registry: ParameterRegistry): number {
+  const h = wallBaseHeight(el, q, registry);
+  return el.recipe.profile ? profileTop(profileAt(el.recipe.profile, h)) : h;
+}
+
+/** 프로파일을 고치기 전의 벽 높이: 상단 구속이 있으면 그 레벨 + 상단 간격띄우기까지, 없으면 높이 값 */
+export function wallBaseHeight(el: WallElement, q: ModelQuery, registry: ParameterRegistry): number {
   const topId = registry.valueOf(el.params, 'topLevel');
   const top = topId ? q.get(String(topId), 'level') : undefined;
   if (!top) return Number(registry.valueOf(el.params, 'height'));

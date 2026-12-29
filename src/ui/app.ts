@@ -17,7 +17,7 @@ import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessel
 import { ModelStore } from '../model/store';
 import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
-import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
+import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
@@ -41,7 +41,7 @@ import { allPoints, FloorGrips } from './floorGrips';
 import { floorFacets, heightAt, SAME } from '../model/floorShape';
 import { zAt } from '../geometry/prism';
 import { currentFloorType, floorMultiRows, floorProps, floorSketchRows, floorTypes, type FaceActions, type FloorActions } from './floorPanel';
-import { isWall, lineOf, typeLayers, wallBands, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
+import { isWall, lineOf, typeLayers, wallBands, wallBaseHeight, wallHeight, wallPlan, type WallElement, type WallPlan } from '../model/wall';
 import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
@@ -72,6 +72,8 @@ import { Autosave, type DraftContent } from './recovery/autosave';
 import { askRecover } from './recovery/recoverDialog';
 import { middle, RotateTool } from './rotateTool';
 import { ViewNotes } from './viewNotes';
+import { faceOffsets } from '../geometry/faceSnap';
+import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { UnderlayFiles } from './underlay/files';
 import { pickUnderlayFile, underlayFormat } from './underlay/formats';
@@ -101,6 +103,7 @@ import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
 import { ToolHost } from './link/toolHost';
 import type { CaptureView } from '../mcp/tools';
+import { calc } from './calc';
 import { KEY_COMMANDS } from './keyCommands';
 import { openManualDialog } from './manualDialog';
 import { HOME_VIEW, Viewport } from './viewport';
@@ -454,7 +457,7 @@ export class App {
         },
         askDistance: (_id, key, at) =>
           this.numInput.open(at, { width: this.viewport.width, height: this.viewport.height }, '', t('grip.input'), (str) => {
-            const v = parseFloat(str);
+            const v = calc(str);
             if (!str.trim()) return;
             if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
             const edit = applyGrip(this.sectionBox.shape(), key, roundTo(v, 0));
@@ -501,6 +504,8 @@ export class App {
       showAllRefs: () => this.op?.op === 'pickFace' || this.op?.op === 'workPlane',
       selectRef: (id) => this.selectRef(id),
       commitRef: (id, line) => this.run({ command: 'refPlane.edit', args: { refPlaneId: id, line } }),
+      alignRef: (r, d, e) => this.alignRef(r, d) ?? this.throughPoint(r, e),
+      snapPoint: (e) => this.pointNear(e),
       selected: () => this.sectionSel ?? this.refSel,
       interactive: () => !this.op && !this.sketch && !this.inPlace,
       ortho: () => this.ortho,
@@ -510,7 +515,7 @@ export class App {
       commit: (id, change) => this.run({ command: 'view.edit', args: { viewId: id, ...change } }),
       editLevel: (id, z, at) =>
         this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(z), t('props.level.elevation'), (str) => {
-          const v = Number(str.trim());
+          const v = calc(str);
           if (!str.trim() || !Number.isFinite(v)) return this.toast(t('msg.needNumber'));
           if (v !== z) this.run({ command: 'level.edit', args: { levelId: id, elevation: roundTo(v, 0) } });
         }),
@@ -904,11 +909,11 @@ export class App {
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
     const loose = !!this.underSel && !this.store.query().get(this.underSel, 'underlay')?.pinned;
-    if (noTargets && (!this.op || this.underSel)) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) if (!(loose && !sk && (o === 'move' || o === 'rotate'))) disabled.push(`op-${o}`, `sk-op-${o}`);
+    if (noTargets && !(this.refSel && !sk && !ip) && (!this.op || this.underSel)) for (const o of ['move', 'copy', 'rotate', 'mirrorPick', 'mirrorDraw']) if (!(loose && !sk && (o === 'move' || o === 'rotate'))) disabled.push(`op-${o}`, `sk-op-${o}`);
     if (!this.store.canUndo) disabled.push('undo');
     if (!this.store.canRedo) disabled.push('redo');
     if (!this.selected) disabled.push('editModel');
-    if (!this.selection.length) disabled.push('delete');
+    if (!this.selection.length && !(this.refSel && !ip)) disabled.push('delete');
     if (!this.selection.some((id) => canExplode(this.store.query().get(id, 'element')))) disabled.push('explode');
     if (sk && !sk.session.canUndo) disabled.push('sk-undo');
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
@@ -939,7 +944,6 @@ export class App {
       if (this.store.canRedo) disabled.splice(0, disabled.length, ...disabled.filter((d) => d !== 'sk-redo'));
     }
     if (sk?.setup.floor) hidden.push('sk-plane', 'sk-pickEdges', 'sk-path3d');
-    if (isWall(this.store.query().get(this.selected ?? ('' as GlobalId), 'element'))) disabled.push('editModel');
     this.ribbon.update(mode, context, { on, disabled, hidden });
     const undoBtn = document.querySelector<HTMLButtonElement>('[data-testid="rb-undo"]');
     if (undoBtn) undoBtn.title = this.store.undoLabel ? tf('ribbon.undo.titleWith', { name: this.store.undoLabel }) : t('ribbon.undo.title');
@@ -1338,7 +1342,7 @@ export class App {
     if (this.op instanceof RotateTool) {
       text = this.op.guide();
       extra.length = 0;
-    }
+    } else if (this.wallJob && !this.op) text = t('guide.wallProfile');
     this.guideEl.hidden = !text;
     if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);
   }
@@ -1373,7 +1377,7 @@ export class App {
   private askGripDistance(id: GlobalId, key: FaceKey, at: { x: number; y: number }): void {
     this.numInput.open(at, { width: this.viewport.width, height: this.viewport.height }, '', t('grip.input'), (str) => {
       if (!str.trim()) return;
-      const v = parseFloat(str);
+      const v = calc(str);
       if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
       const shape = this.inPlace ? this.inPlace.gripTarget(id)?.shape : this.modelView.shapeOf(id);
       if (!shape) return;
@@ -1484,6 +1488,8 @@ export class App {
   }
 
   private readonly wallActions: WallActions = {
+    editProfile: (id) => this.enterSketch(id),
+    resetProfile: (id) => void this.run({ command: 'wall.setProfile', args: { elementId: id, profile: null } }),
     settings: (c) => this.setWall(c),
     setType: (ids, typeId) => void this.run({ command: 'wall.setType', args: { ids, typeId } }),
     flip: (ids) => void this.run({ command: 'wall.flip', args: { ids } }),
@@ -1654,7 +1660,7 @@ export class App {
     this.overlays.set(gapLabels(f, wall, shape.width, q.baseZ(el, this.registry), (side, at) => {
       const now = side === 'a' ? f.s - shape.width / 2 : f.length - f.s - shape.width / 2;
       this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(roundTo(now, 0)), t('opening.gap.title'), (str) => {
-        const v = Number(str.trim());
+        const v = calc(str);
         if (!str.trim() || !Number.isFinite(v)) return this.toast(t('msg.needNumber'));
         const s = side === 'a' ? v + shape.width / 2 : f.length - v - shape.width / 2;
         this.run({ command: 'opening.edit', args: { elementId: el.id, at: pointOnLine(wall.recipe.line, s) } });
@@ -1973,7 +1979,7 @@ export class App {
     if (el?.recipe.kind === 'inPlace') return this.enterInPlace(el.id);
     const type0 = isFamily(el) ? q.typeOf(el.id) : undefined;
     if (type0?.family) return this.editFamily(type0.family, type0.id);
-    if (isWall(el)) return this.toast(t('msg.wallNoSketch'));
+    if (isWall(el)) return this.enterWallProfile(el);
     const ceiling = newFloor === 'ceiling' || isCeiling(el);
     const floor = !!newFloor || isPlate(el);
     if (floor && this.sideFrame()) return this.toast(t(ceiling ? 'msg.ceilingPlanOnly' : 'msg.floorPlanOnly'));
@@ -2010,7 +2016,7 @@ export class App {
         tool: floor ? 'line' : this.sketchDefaults.tool,
         height: floor ? 1 : el ? Number(this.registry.valueOf(el.params, 'height')) : this.sketchDefaults.height,
         baseOffset: el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : ceiling ? this.ceilingHeight : floor ? 0 : this.sketchDefaults.baseOffset,
-        editing: el && (el.recipe.kind === 'extrusion' || isPlate(el)) && 'profile' in el.recipe ? { id: el.id, name: el.name, ...((p) => ({ loop: profileToLoop(p), holes: profileHoleLoops(p) }))((face && isPlate(el) && el.recipe.face) || el.recipe.profile) } : undefined,
+        editing: el && (el.recipe.kind === 'extrusion' || isPlate(el)) && el.recipe.kind !== 'wall' && 'profile' in el.recipe ? { id: el.id, name: el.name, ...((p) => ({ loop: profileToLoop(p), holes: profileHoleLoops(p) }))((face && isPlate(el) && el.recipe.face) || el.recipe.profile) } : undefined,
       },
       this.sketchOptions,
     );
@@ -2019,6 +2025,90 @@ export class App {
     this.selection = [];
     this.modelView.setSelected([]);
     this.refresh();
+  }
+
+  // ───────── 벽 프로파일 (결정사항 2026-12-29 (14)) ─────────
+  /** 고치는 벽. back = 화면의 왼쪽이 벽의 끝점인가 (바깥에서 보므로) */
+  private wallJob: { readonly id: GlobalId; readonly back: boolean; readonly length: number } | null = null;
+
+  /** 벽을 바깥에서 정면으로 보며 모양을 고친다 */
+  private enterWallProfile(el: WallElement): void {
+    const { line } = el.recipe;
+    if (line.mid) return this.toast(t('msg.wallProfileArc'));
+    const q = this.store.query();
+    const level = q.levelOf(el.id);
+    if (!level) return;
+    const L = Math.hypot(line.b[0] - line.a[0], line.b[1] - line.a[1]);
+    const H = wallBaseHeight(el, q, this.registry);
+    const back = this.registry.valueOf(el.params, 'flipped') !== true; // 바깥은 그린 방향의 왼쪽
+    const z = q.baseZ(el, this.registry);
+    const on = planeFrame({ line: back ? [line.b, line.a] : [line.a, line.b] });
+    const frame: Frame = { ...on, o: [on.o[0], on.o[1], z] };
+    const own: Profile = el.recipe.profile ? profileAt(el.recipe.profile, H) : { outer: [[0, 0], [L, 0], [L, H], [0, H]] };
+    const p = back ? mirrored(own, L) : own;
+    this.wallJob = { id: el.id, back, length: L };
+    this.grips.show(null);
+    this.faceFrame(frame, [[0, 0], [L, H * 1.5], ...tessellateLoop(profileToLoop(p))], 1000, null);
+    this.space = new PlaneSpace(this.viewport, this.overlays, frame);
+    // 원래의 네모와 문·창 자리를 점선으로 깔아 둔다
+    const box = (x0: number, y0: number, x1: number, y1: number): Point2[] => [[x0, y0], [x1, y0], [x1, y0], [x1, y1], [x1, y1], [x0, y1], [x0, y1], [x0, y0]];
+    this.space.guide(box(0, 0, L, H), 0x8d969e, 60);
+    const holes = Families.of(q, this.registry).openings(el.id).map((o) => ((s) => box(s - o.width / 2, o.z0 - z, s + o.width / 2, o.z1 - z))(back ? L - o.s : o.s));
+    for (const h of holes) this.space.guide(h, 0x1f6fd1, 40);
+    const corners = [...box(0, 0, L, H), ...holes.flat()];
+    const edges = this.projectedEdges(frame, el.id);
+    const lines = () => [...this.levelLines(frame), ...this.refLines(frame)];
+    this.sketch = new SketchController(
+      {
+        vp: this.space.vp,
+        overlays: this.space.overlays,
+        numInput: this.numInput,
+        toast: (m) => this.toast(m),
+        ortho: () => this.ortho,
+        snapIncrement: () => this.snapInc,
+        elementSnapPoints: () => [...corners, ...this.keyPoints(el.id, null).map((v) => toLocal(frame, v)), ...refCrossings(lines())],
+        levelLines: lines,
+        elementEdges: () => edges,
+        nearEdges: (px) => this.underlayEdges(px, frame),
+        opActive: () => !!this.op,
+        changed: () => this.refresh(),
+      },
+      this.executor,
+      {
+        levelId: level.id,
+        levelName: level.name,
+        elevation: 0,
+        tool: 'line',
+        height: 1,
+        baseOffset: 0,
+        editing: { id: el.id, name: el.name, loop: profileToLoop(p), holes: profileHoleLoops(p) },
+        form: { void: false, kind: 'wall', vertical: true, planeName: t('props.workPlane.wall') },
+      },
+      this.sketchOptions,
+    );
+    this.modelView.setVisible(el.id, false);
+    this.updateSectionCaps();
+    this.selection = [];
+    this.modelView.setSelected([]);
+    this.refresh();
+  }
+
+  private finishWallProfile(sk: SketchController, job: NonNullable<App['wallJob']>): void {
+    const got = sk.collectProfiles();
+    if (!got) return;
+    const c = got[0]!;
+    const drawn = normalizeProfile(c.profile, c.arcs ?? [], c.holes ?? []);
+    const p = job.back ? mirrored(drawn, job.length) : drawn;
+    const xs = tessellateLoop(profileToLoop(p)).map((v) => v[0]);
+    if (Math.min(...xs) < -PROFILE_OVERHANG || Math.max(...xs) > job.length + PROFILE_OVERHANG) return this.toast(t('msg.wallProfileLong'));
+    const ring = (l: Pick<Profile, 'outer' | 'arcs'>) => ({ profile: [...l.outer], ...(l.arcs?.length ? { arcs: [...l.arcs] } : {}) });
+    const res = this.run({ command: 'wall.setProfile', args: { elementId: job.id, ...ring(p), ...(p.holes?.length ? { holes: p.holes.map(ring) } : {}) } });
+    if (!res.ok) return; // 스케치를 그대로 두고 고치게 한다
+    sk.session.cancel();
+    this.exitSketch();
+    this.restoreView();
+    this.toast(t('msg.wallProfileDone'));
+    this.select(job.id);
   }
 
   private elementSnapPoints(except: GlobalId | null): Point2[] {
@@ -2063,7 +2153,11 @@ export class App {
     const sk = this.sketch;
     if (!sk) return;
     this.endOp();
-    if (sk.setup.form) {
+    if (this.wallJob) {
+      this.modelView.setVisible(this.wallJob.id, true);
+      this.updateSectionCaps();
+      this.wallJob = null;
+    } else if (sk.setup.form) {
       if (this.inPlace) {
         this.inPlace.hidden = null;
         this.inPlace.redraw();
@@ -2086,6 +2180,7 @@ export class App {
   finishSketch(): void {
     const sk = this.sketch;
     if (!sk) return;
+    if (this.wallJob) return this.finishWallProfile(sk, this.wallJob);
     if (sk.setup.form) return this.finishFormSketch(sk);
     if (sk.isWall) {
       sk.rightClick(); // 그리던 선까지 벽으로
@@ -2514,7 +2609,7 @@ export class App {
           // 클릭의 기본 동작이 지나간 뒤에 입력창을 연다
           setTimeout(() =>
             this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(now), t('underlay.calibrate.input'), (str) => {
-              const v = Number(str.trim().replace(/,/g, ''));
+              const v = calc(str);
               if (!(v > 0)) return this.toast(t('msg.needNumber'));
               const k = v / now;
               const lz = z - u.origin[2];
@@ -2575,6 +2670,82 @@ export class App {
   private refCorners(r: RefPlane): Vec3[] {
     const [t0, t1] = this.refExtent(r);
     return r.line.flatMap((p) => [t0, t1].map((k): Vec3 => [p[0] + r.dir[0] * k, p[1] + r.dir[1] * k, p[2] + r.dir[2] * k]));
+  }
+
+  /** 나란한 면들의 자리. 끄는 동안 자꾸 부르므로 1초 동안 다시 쓴다 */
+  private faceCache: { t: number; id: GlobalId; list: readonly number[] } | null = null;
+  private parallelFaces(r: RefPlane): readonly number[] {
+    const now = performance.now();
+    if (this.faceCache?.id === r.id && now - this.faceCache.t < 1000) return this.faceCache.list;
+    const n = refPlaneNormal(r);
+    const seen = this.modelEdges().filter((e) => e.owner === 'inPlace' || this.modelView.isShown(e.owner as GlobalId));
+    const others = this.store.query().refPlanes().filter((x) => x.id !== r.id && Math.hypot(...cross3(refPlaneNormal(x), n)) < 1e-6).map((x) => dot3(x.line[0], n));
+    const list = [...faceOffsets(seen, n), ...others];
+    this.faceCache = { t: now, id: r.id, list };
+    return list;
+  }
+
+  /** 참조 평면을 면에 수직으로 d만큼 옮긴 자리에서 화면 10픽셀 안에 나란한 면이 있으면 거기까지의 거리 */
+  private alignRef(r: RefPlane, d: number): number | null {
+    const at = dot3(r.line[0], refPlaneNormal(r));
+    const near = 10 * (2 * this.viewport.view.halfHeight) / Math.max(1, this.viewport.height);
+    let best: number | null = null;
+    for (const f of this.parallelFaces(r)) if (Math.abs(f - at - d) < near && (best === null || Math.abs(f - at - d) < Math.abs(best - d))) best = f - at;
+    return best;
+  }
+
+  /** 커서 가까이의 끝점·중간점·중심점 (절대 좌표) */
+  private pointNear(e: PointerEvent): Vec3 | null {
+    const m = this.viewport.local(e);
+    let best = 10;
+    let at: Vec3 | null = null;
+    for (const p of [...this.keyPoints(null, null), ...this.underlayPoints(), ...this.osnapPoints(null).map((o) => o.p)]) {
+      const s = this.viewport.toScreen(p[0], p[1], p[2]);
+      const d = Math.hypot(s.x - m.x, s.y - m.y);
+      if (d < best) [best, at] = [d, [p[0], p[1], p[2]]];
+    }
+    return at;
+  }
+  /** 참조 평면이 커서 가까이의 점을 지나게 하는 거리 */
+  private throughPoint(r: RefPlane, e: PointerEvent): number | null {
+    const [p, n] = [this.pointNear(e), refPlaneNormal(r)];
+    return p && dot3(p, n) - dot3(r.line[0], n);
+  }
+
+  /** 참조 평면 하나의 이동·복사·회전·대칭: 평면도에서는 바닥 면, 옆에서 볼 때는 화면과 나란한 면 안에서 */
+  private refOpHost(id: GlobalId, frame: Frame | null): TransformHost {
+    const r = this.store.query().get(id, 'refPlane')!;
+    const f = frame ?? planeFrame({ z: 0 });
+    const go = (p: Vec3, T: PlaneTransform): Vec3 => toWorld(f, transformPoint(toLocal(f, p), T), dot3(p, f.w) - dot3(f.o, f.w));
+    const moved = (T: PlaneTransform): RefPlane => {
+      const [a, b] = [go(r.line[0], T), go(r.line[1], T)];
+      const c = go([r.line[0][0] + r.dir[0], r.line[0][1] + r.dir[1], r.line[0][2] + r.dir[2]], T);
+      return { ...r, line: [a, b], dir: T.kind === 'move' ? r.dir : [c[0] - a[0], c[1] - a[1], c[2] - a[2]] };
+    };
+    const n = refPlaneNormal(r);
+    const n2: Point2 = [dot3(n, f.u), dot3(n, f.v)];
+    return {
+      ...this.viewOpHost(),
+      snapPoints: () => inFrame(frame, [[0, 0, 0], ...this.keyPoints(null, null), ...this.underlayPoints(), ...r.line]),
+      axisEdges: () => (frame ? this.projectedEdges(frame, null).filter((e) => e.seg.length === 2) : this.elementEdges(null).filter((e) => !(e.seg[0]![2] ?? 0))),
+      // 면을 옆에서 볼 때만 나란한 면에 붙일 수 있다
+      align: (a, p) => {
+        if (Math.hypot(...n2) < 0.999) return null;
+        const d = (p[0] - a[0]) * n2[0] + (p[1] - a[1]) * n2[1];
+        const to = Math.abs(d) < 0.01 ? null : this.alignRef(r, d);
+        return to === null ? null : [roundInput(p[0] + (to - d) * n2[0]), roundInput(p[1] + (to - d) * n2[1])];
+      },
+      preview: (T, copies) => this.notes.previewRef(T && moved(T), !copies),
+      commit: (T, copies, op) => {
+        this.notes.previewRef(null);
+        const { line, dir } = moved(T);
+        const res = this.run<{ refPlaneId: GlobalId } | null>(copies ? { command: 'refPlane.create', args: { line, dir } } : { command: 'refPlane.edit', args: { refPlaneId: id, line, dir } });
+        if (!res.ok) return false;
+        this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: 1 }));
+        if (copies && res.result && !(op === 'copy' && this.opOptions.multiple)) this.refSel = res.result.refPlaneId;
+        return true;
+      },
+    };
   }
 
   private selectRef(id: GlobalId): void {
@@ -3098,6 +3269,8 @@ export class App {
   private opPlaneZ(): number {
     if (this.sketch) return this.sketch.z;
     if (this.inPlace) return this.inPlace.setup.baseZ;
+    const r = this.refSel ? this.store.query().get(this.refSel, 'refPlane') : undefined;
+    if (r) return r.line[0][2];
     const first = this.selection[0];
     const shape = first ? this.modelView.shapesOf(first)[0] : null;
     if (!shape || !first) return 0;
@@ -3112,9 +3285,10 @@ export class App {
       if ((op !== 'move' && op !== 'copy' && op !== 'rotate') || (this.op && !(this.op instanceof TransformTool))) return;
     }
     const under = !sk && !ip && this.underSel;
+    const ref = !sk && !ip && this.refSel;
     if (under && this.store.query().get(under, 'underlay')?.pinned) return this.toast(t('underlay.msg.isPinned'));
     if (under && op !== 'move' && op !== 'rotate') return this.toast(t('underlay.msg.moveOnly'));
-    if (sk ? !sk.picked.length : ip ? !ip.picked.length : !under && !this.selection.length) {
+    if (sk ? !sk.picked.length : ip ? !ip.picked.length : !under && !ref && !this.selection.length) {
       this.toast(t(sk ? 'op.msg.selectCurves' : ip ? 'msg.selectForm' : 'op.msg.selectElements'));
       return;
     }
@@ -3136,15 +3310,16 @@ export class App {
 
   /** 요소·인플레이스 형상의 이동·복사는 수평으로 볼 때(정면·측면) 화면과 나란한 수직면에서, 나머지는 레벨 면에서 (결정사항 2026-12-22 (6)) */
   private startElementOp(op: TransformOp, anchor: Vec3 | null = null): void {
-    const frame = op === 'move' || op === 'copy' ? this.viewFrame() : null;
+    const ref = this.inPlace ? null : this.refSel; // 참조 평면은 옆에서 볼 때 회전·대칭도 화면과 나란한 면에서
+    const frame = op === 'move' || op === 'copy' || ref ? this.viewFrame() : null;
     this.opSpace = frame ? new PlaneSpace(this.viewport, this.overlays, frame) : null;
     let start = anchor;
     if (anchor && frame) {
       const [x, y] = toLocal(frame, anchor);
       start = [x, y, dot3(anchor, frame.w) - dot3(frame.o, frame.w)];
     }
-    const host = this.inPlace ? this.formOpHost(this.inPlace, frame) : this.underSel ? this.underlayOpHost(this.underSel, frame) : this.elementOpHost(frame);
-    this.op = op === 'rotate' ? new RotateTool(host, this.opOptions, middle(this.selectedPoints())) : new TransformTool(host, op, this.opOptions, start);
+    const host = this.inPlace ? this.formOpHost(this.inPlace, frame) : this.underSel ? this.underlayOpHost(this.underSel, frame) : ref ? this.refOpHost(ref, frame) : this.elementOpHost(frame);
+    this.op = op === 'rotate' ? new RotateTool(host, this.opOptions, middle(ref ? inFrame(frame, this.selectedPoints() as Vec3[]) : this.selectedPoints())) : new TransformTool(host, op, this.opOptions, start);
   }
 
   /** 이동·복사 중에 뷰를 돌리면 작업면도 따라 바꾼다. 찍어 둔 기준점은 그대로 */
@@ -3181,6 +3356,8 @@ export class App {
     const ip = this.inPlace;
     const u = !ip && this.underSel ? this.store.query().get(this.underSel, 'underlay') : undefined;
     if (u) return [u.origin];
+    const r = !ip && this.refSel ? this.store.query().get(this.refSel, 'refPlane') : undefined;
+    if (r) return [...r.line];
     const forms = ip ? ip.picked.map((id) => ip.outline(id)) : [];
     const form = forms.length ? { shapes: forms.flatMap((f) => f.shapes), segments: forms.flatMap((f) => f.segments) } : null;
     const flat = this.selection.filter((id) => !this.modelView.isCurved(id));
@@ -3351,7 +3528,7 @@ export class App {
       axisEdges: () => sk.axisCandidates(),
       preview: (T) => sk.setGhost(T ? targets.map((tg) => ({ pts: transformLoop(tg.pts, T), closed: tg.closed })) : null),
       commit: (T, copies, op) => {
-        sk.applyTransform(T, copies, op === 'move' ? 'sketch.step.move' : op === 'copy' ? 'sketch.step.copy' : op === 'rotate' ? 'sketch.step.rotate' : 'sketch.step.mirror');
+        sk.applyTransform(T, copies, op === 'move' ? 'sketch.step.move' : op === 'copy' ? 'sketch.step.copy' : op === 'rotate' ? 'sketch.step.rotate' : 'sketch.step.mirror', op === 'copy' && this.opOptions.multiple);
         this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: targets.length * Math.max(1, copies) }));
         return true;
       },
@@ -3430,7 +3607,7 @@ export class App {
     const last = this.lastTool;
     this.menu.open(e, [
       last && this.ribbon.enabled(last) ? [item('repeat', tf('menu.repeat', { name: t(button(last).label) }), () => this.onRibbon(last), last)] : [],
-      n ? [rb('editModel'), rb('op-move'), rb('op-copy'), rb('op-rotate'), { ...rb('delete'), key: 'Del' }].filter((m) => m.id !== 'editModel' || !m.disabled) : [],
+      n ? [rb('editModel'), rb('op-move'), rb('op-copy'), rb('op-rotate'), { ...rb('delete'), key: 'Del' }].filter((m) => m.id !== 'editModel' || !m.disabled) : this.refSel ? [rb('op-move'), rb('op-copy'), rb('op-rotate'), rb('op-mirrorPick'), { ...rb('delete'), key: 'Del' }] : [],
       same.length > n ? [item('same-type', tf('menu.sameType', { n: same.length }), () => this.setSelection(same))] : [],
       [...zoom(n > 0), ...(n && this.activeView()?.viewType === '3d' ? [item('box-picked', t('menu.boxPicked'), () => this.boxPicked())] : [])],
       [
@@ -3543,7 +3720,7 @@ export class App {
       case 'explode':
         return this.explodeSelected();
       case 'delete':
-        return this.deleteSelected();
+        return this.refSel ? this.deleteRef() : this.deleteSelected();
       case 'fit':
         return this.viewport.fit();
       case 'ip-plane':
@@ -4340,7 +4517,7 @@ const sketchLoops = (p: Profile) => [profileToSketch(p), ...(p.holes ?? []).map(
 /** 벽 검증 오류의 알림 문구 */
 /** 평면도에서 그 층의 바닥은 뷰 깊이보다 이만큼 낮아도 보인다 (레빗과 같은 4피트) */
 const FLOOR_VIEW_DEPTH = 1220;
-const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 'wall.height': 'msg.wallHeight', 'wall.line': 'msg.wallShort', 'floor.thin': 'msg.floorThin', 'floor.fold': 'msg.floorFold' };
+const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 'wall.height': 'msg.wallHeight', 'wall.line': 'msg.wallShort', 'floor.thin': 'msg.floorThin', 'floor.fold': 'msg.floorFold', 'wall.profile': 'msg.wallProfileBad', 'wall.profileArc': 'msg.wallProfileArc' };
 
 /** 스윕 경로에서 안 쓰는 스케치 버튼: 경로는 이어진 선 하나라 닫힌 도형과 변형 도구가 필요 없다 (단축키도 막는다) */
 const PATH_HIDDEN = ['tool-rect', 'tool-arcCenter', 'tool-arcTangent', 'tool-circle', 'tool-polygon', 'tool-offset', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-mirrorPick', 'sk-op-mirrorDraw'];

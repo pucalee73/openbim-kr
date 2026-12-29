@@ -12,6 +12,7 @@ import { samePoint } from '../geometry/sketch2d';
 import { arcPoints, bulgeOf, xy, type Loop, type PlaneTransform } from '../model/profile';
 import type { Point2 } from '../model/types';
 import { fmtS, roundTo } from './format';
+import { STARTS_NUMBER } from './calc';
 import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, type SnapMark, lineSnapLabel } from './overlays';
 import type { OsnapKind } from '../geometry/osnap';
 import type { Viewport } from './viewport';
@@ -52,6 +53,8 @@ export interface TransformHost {
   osnaps?(): readonly { readonly p: readonly [number, number, number]; readonly kind: OsnapKind }[];
   /** 붙을 선: 옆에서 보이는 레벨 면(화면 기준으로 움직일 때)과 참조 평면 */
   levelLines?(): readonly SnapLine[];
+  /** 목표점 p를 고쳐, 옮긴 물체의 면이 나란한 면에 붙게 한다. 가까운 면이 없으면 null */
+  align?(anchor: Point2, p: Point2): Point2 | null;
   /** 대칭축으로 고를 수 있는 직선 변 */
   axisEdges(): readonly AxisEdge[];
   /** 미리보기 (null이면 지움) */
@@ -241,6 +244,9 @@ export class TransformTool {
       });
       if (line) p = [roundTo(line.p[0], 0), roundTo(line.p[1], 0)];
     }
+    // 옮기는 면이 나란한 면에 가까우면 딱 붙는다 (참조 평면)
+    const near = a && !snap ? this.host.align?.(a, p) : null;
+    if (near) return { p: near, snap: true, w: z, mark: 'face' };
     return { p, snap, w, line, ...(mark ? { mark } : {}) };
   }
 
@@ -345,7 +351,7 @@ export class TransformTool {
       this.cancelStep();
       return true;
     }
-    if (/^[0-9.\-@]$/.test(e.key) && this.op !== 'mirrorPick') {
+    if (STARTS_NUMBER.test(e.key) && this.op !== 'mirrorPick') {
       const ph = this.host.viewPlane ? t(this.anchor ? 'op.input.viewTarget' : 'op.input.viewBase') : t(this.anchor ? (LINE_OPS.includes(this.op) ? 'op.input.axis2' : 'op.input.target') : 'op.input.base');
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, ph, (v) => this.applyNumeric(v));
       return true;
