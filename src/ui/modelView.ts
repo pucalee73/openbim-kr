@@ -18,7 +18,7 @@ import { profileHoleLoops, profileToLoop, tessellateLoop, type Loop } from '../m
 import type { ModelStore } from '../model/store';
 import type { Entity, Element, PartRole, Profile } from '../model/types';
 import { AIR } from '../model/types';
-import { BatchDraw, COLOR, EDGE_COLOR } from './batchDraw';
+import { BatchDraw, COLOR, EDGE_COLOR, type PaintOf } from './batchDraw';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
 import type { Vec3 } from '../geometry/workPlane';
@@ -95,11 +95,7 @@ export class ModelView {
       before.apply(vp.scene, a);
       this.settleEdges();
     };
-    this.draw = new BatchDraw(vp.scene, false, (material, finish) => {
-      const q = store.query();
-      if (finish === AIR) return { transparency: 88, color: this.colored ? AIR_COLOR : null, hollow: true };
-      return { transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
-    });
+    this.draw = new BatchDraw(vp.scene, false, this.paintOf);
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
@@ -120,6 +116,13 @@ export class ModelView {
     });
     for (const el of store.query().all('element')) this.rebuild(el.id);
   }
+
+  /** 열린 뷰에서 재료와 마감색을 칠하는 색과 투명도 (편집 중인 인플레이스도 같은 규칙) */
+  readonly paintOf: PaintOf = (material, finish) => {
+    const q = this.store.query();
+    if (finish === AIR) return { transparency: 88, color: this.colored ? AIR_COLOR : null, hollow: true };
+    return { transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
+  };
 
   // ── 구성 필터 ──
   /** 열린 뷰의 필터. 바뀌었으면 true */
@@ -652,6 +655,19 @@ const setCuts = (geo: THREE.BufferGeometry, list: readonly { material: GlobalId 
   let start = 0;
   geo.userData.cuts = list.map(({ material, finish, count }): CutRange => ({ material, ...(finish ? { finish } : {}), start: (start += count) - count, count }));
 };
+
+/** 재료마다의 구간(cuts)을 저마다의 색과 투명도로 칠한다. 묶어 그리지 않는 메시용 (편집 중인 인플레이스) */
+export function paintMesh(m: THREE.Mesh, paintOf: PaintOf): void {
+  const old = m.material;
+  m.geometry.clearGroups();
+  m.material = ((m.geometry.userData.cuts ?? []) as readonly CutRange[]).map((c, i) => {
+    m.geometry.addGroup(c.start, c.count, i);
+    const p = paintOf(c.material, c.finish);
+    const clear = p.transparency ?? 0;
+    return new THREE.MeshLambertMaterial({ color: p.color ?? COLOR, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, ...(clear ? { transparent: true, opacity: 1 - clear / 100, depthWrite: false } : {}) });
+  });
+  for (const x of Array.isArray(old) ? old : [old]) x.dispose();
+}
 
 /** 구분·재료마다의 커널 결과를 나란히 담은 메시 */
 export function resultMesh(rs: readonly Pick<PartResult, 'material' | 'finish' | 'result'>[]): THREE.Mesh {

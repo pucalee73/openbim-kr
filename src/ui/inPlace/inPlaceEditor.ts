@@ -19,7 +19,8 @@ import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
 import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import { formShape, kernelGeometry, resultMesh, type ExtrusionShape } from '../modelView';
+import type { PaintOf } from '../batchDraw';
+import { formShape, kernelGeometry, paintMesh, resultMesh, type CutRange, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
 import { t } from '../../i18n';
 
@@ -47,6 +48,8 @@ export interface InPlaceHost {
   /** 구성 필터에 보이는가 */
   shows(part: PartRole): boolean;
   defaultMaterial(part: PartRole): GlobalId | null;
+  /** 재료와 마감색 → 열린 뷰에서의 색과 투명도 */
+  readonly paintOf: PaintOf;
   /** 지금 뷰에서 새로 만드는 것의 구성 (필터가 없으면 undefined = 구분없음) */
   newPart(): PartRole | undefined;
   changed(): void;
@@ -114,6 +117,8 @@ export class InPlaceEditor {
   private readonly pickMeshes: THREE.Mesh[] = [];
   private resultKey = '';
   private result: THREE.Mesh | null = null;
+  /** 결과를 칠한 색과 투명도 */
+  private paintKey = '';
   private resultCurves: SolidResult['curves'] = [];
   /** 커널 결과의 체적 (mm³) */
   volume: number | null = null;
@@ -481,8 +486,9 @@ export class InPlaceEditor {
 
   private applyClip(): void {
     this.group.traverse((o) => {
-      const mat = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (mat && mat.clippingPlanes !== this.clip) {
+      const own = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const mat of Array.isArray(own) ? own : own ? [own] : []) {
+        if (mat.clippingPlanes === this.clip) continue;
         mat.clippingPlanes = this.clip;
         mat.needsUpdate = true;
       }
@@ -528,7 +534,21 @@ export class InPlaceEditor {
       disposeObj(this.result);
     }
     this.result = m;
+    this.paintKey = '';
     if (m) this.group.add(m);
+    this.repaint();
+  }
+
+  /** 결과를 재료의 색으로 칠한다. 뷰의 [재료 색]이나 재료의 색이 바뀌었을 때도 (형상은 다시 계산하지 않음) */
+  repaint(): void {
+    const m = this.result;
+    if (!m) return;
+    const key = JSON.stringify(((m.geometry.userData.cuts ?? []) as readonly CutRange[]).map((c) => this.host.paintOf(c.material, c.finish)));
+    if (key === this.paintKey) return;
+    this.paintKey = key;
+    paintMesh(m, this.host.paintOf);
+    this.applyClip();
+    this.host.vp.requestRender();
   }
 
   dispose(): void {

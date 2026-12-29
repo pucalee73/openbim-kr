@@ -476,10 +476,12 @@ export class Viewport {
     // 단면 상자: 잘린 면(캡)을 클릭하면 광선이 상자 안에서 처음 만나는 면은 그 솔리드의 뒷면이다 — 뒷면도 맞힌다
     const sides = new Map<THREE.Material, THREE.Side>();
     for (const o of objects) {
-      const m = (o as THREE.Mesh).material as THREE.Material | undefined;
-      if (!m || sides.has(m)) continue; // 요소들은 재질을 함께 쓴다
-      sides.set(m, m.side);
-      m.side = THREE.DoubleSide;
+      const own = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      for (const m of Array.isArray(own) ? own : own ? [own] : []) {
+        if (sides.has(m)) continue; // 요소들은 재질을 함께 쓴다
+        sides.set(m, m.side);
+        m.side = THREE.DoubleSide;
+      }
     }
     try {
       return this.raycaster.intersectObjects(objects, false).find((h) => h.distance > after && (!this.clipPlanes || this.unclipped(h.point)));

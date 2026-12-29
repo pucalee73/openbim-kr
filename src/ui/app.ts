@@ -878,6 +878,7 @@ export class App {
     this.autosave.touch();
     this.notes?.sync();
     this.applyView();
+    this.inPlace?.repaint(); // 뷰의 [재료 색]이나 재료의 색이 바뀌었을 때
     const sk = this.sketch;
     const ip = this.inPlace;
     const mode = sk ? 'sketch' : ip ? 'inPlace' : 'idle';
@@ -2003,7 +2004,7 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
-    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), defaultMaterial: (p) => this.store.query().defaultMaterial(p), changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
+    this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), defaultMaterial: (p) => this.store.query().defaultMaterial(p), paintOf: this.modelView.paintOf, changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,
       baseZ: level.elevation + baseOffset,
