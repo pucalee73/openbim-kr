@@ -126,3 +126,27 @@ test('리본 [3D 뷰]: 어느 뷰에서든 기본 3D 뷰로 간다', async ({ pa
   expect(await now()).toEqual(['3d', false]);
   await page.screenshot({ path: 'test-results/ribbon-3d.png' });
 });
+
+test('왼쪽 창의 폭: 가장자리를 끌면 화면이 따라 바뀌고, 기억하고, 더블클릭하면 처음 폭', async ({ page }) => {
+  const w = async (id: string) => Math.round((await page.getByTestId(id).boundingBox())!.width);
+  const [dock, view] = [await w('dock'), await w('viewport')];
+  const drag = async (to: number) => {
+    const b = (await page.getByTestId('dock-edge').boundingBox())!;
+    await page.mouse.move(b.x + 3, b.y + 200);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 3 + (to - (await w('dock'))), b.y + 200, { steps: 5 });
+    await page.mouse.up();
+  };
+  await drag(460);
+  expect(await w('dock')).toBe(460);
+  expect(await w('viewport')).toBe(view - (460 - dock));
+  await expect.poll(() => page.evaluate(() => { const v = (window as any).__openbim.viewport; return Math.round(v.width) === Math.round(v.canvas.getBoundingClientRect().width); })).toBe(true);
+  await page.screenshot({ path: 'test-results/dock-wide.png' });
+  await drag(50);
+  expect(await w('dock')).toBe(220);
+  await drag(400);
+  await page.reload();
+  expect(await w('dock')).toBe(400);
+  await page.getByTestId('dock-edge').dblclick();
+  expect(await w('dock')).toBe(280);
+});

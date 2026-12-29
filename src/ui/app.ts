@@ -1338,6 +1338,10 @@ export class App {
         }
       }
     }
+    if (this.op instanceof RotateTool) {
+      text = this.op.guide();
+      extra.length = 0;
+    }
     this.guideEl.hidden = !text;
     if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);
   }

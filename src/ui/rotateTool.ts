@@ -1,5 +1,5 @@
-// 회전(RO) — 3D 요소·인플레이스 형상·스케치 곡선에 같이 쓴다. 레빗처럼 중심(처음엔 선택한 것의 가운데) → 시작선 → 끝선.
-// 중심은 스페이스바나 중심점 클릭으로 옮긴다. 숫자를 넣으면 그 각도로 바로 돌린다(반시계가 +).
+// 회전(RO) — 3D 요소·인플레이스 형상·스케치 곡선에 같이 쓴다. 중심점 → 시작선 → 끝선 (결정사항 2026-12-29 (12)).
+// 중심점 단계에서 Enter는 선택한 것의 가운데. 다시 정하려면 스페이스바나 중심점 클릭. 숫자를 넣으면 그 각도로 바로 돌린다(반시계가 +).
 // 요소는 레벨 평면에서(수직축 둘레로) 돌린다.
 import * as THREE from 'three';
 import { t, tf } from '../i18n';
@@ -15,8 +15,10 @@ const STEP = 15;
 const STEP_TOL = 2;
 
 export class RotateTool extends TransformTool {
+  /** 고른 것의 가운데: 중심점을 찍을 때 스냅되고, Enter로 고른다 */
+  private readonly mid: Point2 = [0, 0];
   private center: Point2 = [0, 0];
-  private step: 'start' | 'end' | 'center' = 'start';
+  private step: 'start' | 'end' | 'center' = 'center';
   private start: Point2 | null = null;
   /** 지금 각도 (도, 반시계 +) */
   private angle: number | null = null;
@@ -25,13 +27,26 @@ export class RotateTool extends TransformTool {
 
   constructor(host: TransformHost, options: TransformOptions, center: Point2) {
     super(host, 'rotate', options);
-    this.center = [roundTo(center[0], 0), roundTo(center[1], 0)];
+    this.mid = this.center = [roundTo(center[0], 0), roundTo(center[1], 0)];
     this.ready = true;
     this.redraw();
   }
 
   override hint(): string {
     return t(this.step === 'center' ? 'hint.op.rotateCenter' : this.step === 'end' ? 'hint.op.rotateEnd' : 'hint.op.rotateStart');
+  }
+
+  /** 화면 위 가운데의 안내 */
+  guide(): string {
+    return t(this.step === 'center' ? 'guide.rotate.center' : this.step === 'end' ? 'guide.rotate.end' : 'guide.rotate.start');
+  }
+
+  protected override pointAt(ev: PointerEvent): ReturnType<TransformTool['pointAt']> {
+    const pt = super.pointAt(ev);
+    if (!pt || pt.snap || this.step !== 'center') return pt;
+    const z = this.host.planeZ();
+    const [m, q] = [this.host.vp.local(ev), this.host.vp.toScreen(this.mid[0], this.mid[1], z)];
+    return Math.hypot(q.x - m.x, q.y - m.y) < 11 ? { p: this.mid, snap: true, w: z } : pt;
   }
 
   protected override currentTransform(): PlaneTransform | null {
@@ -71,7 +86,7 @@ export class RotateTool extends TransformTool {
   override pointerDown(ev: PointerEvent): void {
     this.host.numInput.close();
     // 평면을 옆에서 보면 점을 찍을 수 없다 (숫자 입력은 된다)
-    if (!this.track(ev)) return this.host.toast(t('op.msg.rotateView'));
+    if (!this.track(ev)) return this.host.toast(t(this.step === 'center' ? 'op.msg.rotateCenterView' : 'op.msg.rotateView'));
     const p = this.at!.p;
     if (this.step === 'center') return this.setCenter(p);
     if (this.step === 'start') {
@@ -97,14 +112,16 @@ export class RotateTool extends TransformTool {
 
   private setCenter(p: Point2): void {
     this.center = p;
+    this.at = null;
     this.step = 'start';
     this.redraw();
     this.host.changed();
   }
 
   override cancelStep(): void {
-    if (this.step === 'start') return this.host.done();
-    this.step = 'start';
+    // 끝선 → 시작선 → 중심점 → 끝내기
+    if (this.step === 'center') return this.host.done();
+    this.step = this.step === 'end' ? 'start' : 'center';
     this.start = this.angle = null;
     this.host.preview(null, 0);
     this.redraw();
@@ -115,6 +132,10 @@ export class RotateTool extends TransformTool {
     if (e.ctrlKey || e.metaKey) return false;
     if (e.key === ' ') {
       this.moveCenter();
+      return true;
+    }
+    if (e.key === 'Enter' && this.step === 'center') {
+      this.setCenter(this.mid);
       return true;
     }
     if (/^[0-9.\-]$/.test(e.key)) {
@@ -129,7 +150,7 @@ export class RotateTool extends TransformTool {
     const v = parseNumbers(str)?.values;
     if (!v) return this.host.toast(t('sketch.msg.badNumber'));
     if (this.step === 'center') {
-      if (v.length !== 2) return this.host.toast(t('sketch.msg.firstPointXY'));
+      if (v.length !== 2) return this.host.toast(t('op.msg.rotateCenterFirst'));
       return this.setCenter([roundTo(v[0]!, 0), roundTo(v[1]!, 0)]);
     }
     if (v.length !== 1) return this.host.toast(t('sketch.msg.tooManyValues'));
@@ -154,6 +175,12 @@ export class RotateTool extends TransformTool {
     this.line(ring(r, 0, 2 * Math.PI), z);
     this.line([[c[0] - r * 1.6, c[1]], [c[0] + r * 1.6, c[1]]], z);
     this.line([[c[0], c[1] - r * 1.6], [c[0], c[1] + r * 1.6]], z);
+    if (this.step === 'center' && this.at) {
+      // 고른 것의 가운데 자리 (다른 곳을 가리키는 동안)
+      const [x, y] = this.mid;
+      this.line([[x - r, y - r], [x + r, y + r]], z, false, 0.45);
+      this.line([[x - r, y + r], [x + r, y - r]], z, false, 0.45);
+    }
     if (this.step === 'start' && this.at) this.line([c, this.at.p], z, true, 0.6);
     if (this.step === 'end' && this.start) {
       const s = this.start;

@@ -62,14 +62,18 @@ test('3D 요소: 가운데 중심으로 숫자, 중심을 옮겨 마우스로, �
   await look(page, TOP);
   // 숫자만: 가운데(1000, 500) 둘레로 90°
   await page.keyboard.type('RO');
-  await expect(page.getByTestId('status-hint')).toContainText('시작선');
+  await expect(page.getByTestId('status-hint')).toContainText('중심점');
+  await expect(page.getByTestId('guide')).toContainText('회전 1/3');
+  // 중심을 정하기 전의 각도는 받지 않는다
+  await type(page, '90');
+  await expect(page.getByTestId('toast')).toContainText('먼저 중심점');
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('guide')).toContainText('회전 2/3');
   await type(page, '90');
   expect(sort((await outer(page))[0])).toEqual([[500, -500], [500, 1500], [1500, -500], [1500, 1500]]);
   await page.keyboard.press('Control+z');
-  // 스페이스 → 중심을 꼭짓점 (0,0)으로 → 시작선 +X → 끝선은 43.8°쯤 = 45°에 붙음
+  // 중심을 꼭짓점 (0,0)으로 → 시작선 +X → 끝선은 43.8°쯤 = 45°에 붙음
   await rb(page, 'op-rotate');
-  await page.keyboard.press('Space');
-  await expect(page.getByTestId('status-hint')).toContainText('새 회전 중심');
   await click(page, 0, 0);
   await click(page, 2000, 0);
   await move(page, 2000, 1920);
@@ -88,7 +92,8 @@ test('3D 요소: 가운데 중심으로 숫자, 중심을 옮겨 마우스로, �
   await rb(page, 'op-rotate');
   await page.getByTestId('opt-rotate-copy').uncheck();
   await click(page, 1500, 0);
-  await expect(page.getByTestId('toast')).toContainText('이 뷰에서는');
+  await expect(page.getByTestId('toast')).toContainText('중심점을 찍을 수 없습니다');
+  await page.keyboard.press('Enter');
   await type(page, '-90');
   expect(sort((await outer(page))[0])).toEqual([[500, -500], [500, 1500], [1500, -500], [1500, 1500]]);
 });
@@ -104,6 +109,7 @@ test('인플레이스 형상과 스케치 선', async ({ page }) => {
   await page.keyboard.press('Tab');
   await click(page, 1000, 0);
   await page.keyboard.type('RO');
+  await click(page, 1000, 500); // 고른 것의 가운데에 붙는다
   await type(page, '90');
   const loop = await page.evaluate(() => (window as any).__openbim.app.sketch.session.state.loops[0].map((v: any) => [v[0], v[1]]));
   expect(sort(loop)).toEqual([[500, -500], [500, 1500], [1500, -500], [1500, 1500]]);
@@ -111,6 +117,7 @@ test('인플레이스 형상과 스케치 선', async ({ page }) => {
   // 형상 하나
   await page.evaluate(() => { const ip = (window as any).__openbim.app.inPlace; ip.select(ip.forms[0].id); (window as any).__openbim.app.refresh(); });
   await rb(page, 'ip-op-rotate');
+  await page.keyboard.press('Enter');
   await type(page, '90');
   const f = await page.evaluate(() => (window as any).__openbim.app.inPlace.forms[0].profile.outer);
   expect(sort(f)).toEqual([[0, 0], [0, 1000], [2000, 0], [2000, 1000]]);

@@ -1,6 +1,7 @@
 // 왼쪽 도킹 영역: [속성]과 [프로젝트 탐색기]. 배치를 사용자가 바꾼다(결정사항 2026-12-21 (5)).
 // - 위아래로 나란히(가운데 경계를 끌어 크기 조절) 또는 탭으로 겹치기
 // - 위아래 순서 바꾸기
+// - 오른쪽 가장자리를 끌어 폭 조절
 // 배치는 이 브라우저에 기억한다(모델과 무관한 화면 설정).
 import { t } from '../i18n';
 import { h, icon, setTitle } from './dom';
@@ -12,12 +13,16 @@ interface DockState {
   first: 'props' | 'browser';
   /** stack: 위쪽 칸 비율 0.15~0.85 */
   ratio: number;
+  /** 폭 (px) */
+  width: number;
   /** tabs: 지금 탭 */
   tab: 'props' | 'browser';
 }
 
 const KEY = 'openbim-kr.dock';
-const DEFAULT: DockState = { layout: 'stack', first: 'props', ratio: 0.62, tab: 'props' };
+const DEFAULT: DockState = { layout: 'stack', first: 'props', ratio: 0.62, width: 280, tab: 'props' };
+/** 폭의 한도. 창이 좁으면 화면의 60%까지만 보인다 (style.css) */
+const [MIN_WIDTH, MAX_WIDTH] = [220, 900];
 
 const ICON_STACK = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="2" y="2" width="12" height="12" rx="1"/><path d="M2 8h12"/></svg>';
 const ICON_TABS = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 5h5V3h7v11H2z"/><path d="M7 5h7"/></svg>';
@@ -29,6 +34,7 @@ export class Dock {
   private readonly panes: Record<'props' | 'browser', { head: HTMLElement; body: HTMLElement; wrap: HTMLElement }>;
   private readonly splitter: HTMLElement;
   private readonly tabBar: HTMLElement;
+  private readonly edge: HTMLElement;
 
   constructor(propsBody: HTMLElement, browserBody: HTMLElement) {
     this.state = load();
@@ -47,6 +53,12 @@ export class Dock {
     this.splitter = h('div', { class: 'dock-split', 'data-testid': 'dock-split', title: t('dock.split') });
     this.splitter.addEventListener('pointerdown', (e) => this.dragSplit(e));
     this.tabBar = h('div', { class: 'dock-tabbar', 'data-testid': 'dock-tabs' });
+    this.edge = h('div', { class: 'dock-edge', 'data-testid': 'dock-edge', title: t('dock.width') });
+    this.edge.addEventListener('pointerdown', (e) => this.dragWidth(e));
+    this.edge.addEventListener('dblclick', () => {
+      this.state.width = DEFAULT.width;
+      this.save();
+    });
     this.el = h('aside', { class: 'dock', 'data-testid': 'dock' });
     this.render();
   }
@@ -81,16 +93,21 @@ export class Dock {
   }
 
   private save(): void {
+    this.store();
+    this.render();
+  }
+
+  private store(): void {
     try {
       localStorage.setItem(KEY, JSON.stringify(this.state));
     } catch {
       // 저장소를 못 쓰면 이번만
     }
-    this.render();
   }
 
   private render(): void {
     const s = this.state;
+    this.applyWidth();
     const order = s.first === 'props' ? (['props', 'browser'] as const) : (['browser', 'props'] as const);
     for (const b of this.el.querySelectorAll<HTMLElement>('.pane-btn')) this.decorate(b);
     for (const key of order) for (const b of this.panes[key].head.querySelectorAll<HTMLElement>('.pane-btn')) this.decorate(b);
@@ -100,7 +117,7 @@ export class Dock {
       this.panes[a].wrap.style.flex = `${s.ratio} 1 0`;
       this.panes[b].wrap.style.flex = `${1 - s.ratio} 1 0`;
       for (const k of order) this.panes[k].wrap.hidden = false;
-      this.el.replaceChildren(this.panes[a].wrap, this.splitter, this.panes[b].wrap);
+      this.el.replaceChildren(this.panes[a].wrap, this.splitter, this.panes[b].wrap, this.edge);
     } else {
       this.tabBar.replaceChildren(
         ...order.map((k) => {
@@ -117,7 +134,7 @@ export class Dock {
         this.panes[k].wrap.hidden = s.tab !== k;
         this.panes[k].wrap.style.flex = '1 1 0';
       }
-      this.el.replaceChildren(this.tabBar, ...order.map((k) => this.panes[k].wrap));
+      this.el.replaceChildren(this.tabBar, ...order.map((k) => this.panes[k].wrap), this.edge);
     }
   }
 
@@ -133,6 +150,31 @@ export class Dock {
     const layoutBtn = b.dataset.kind === 'dock-layout';
     b.replaceChildren(icon(layoutBtn ? (this.state.layout === 'stack' ? ICON_TABS : ICON_STACK) : ICON_SWAP));
     setTitle(b, t(layoutBtn ? (this.state.layout === 'stack' ? 'dock.toTabs' : 'dock.toStack') : 'dock.swap'));
+  }
+
+  private applyWidth(): void {
+    document.documentElement.style.setProperty('--dock-width', `${this.state.width}px`);
+  }
+
+  private dragWidth(e: PointerEvent): void {
+    if (e.button !== 0) return;
+    e.preventDefault();
+    const left = this.el.getBoundingClientRect().left;
+    const off = this.el.getBoundingClientRect().right - e.clientX;
+    this.edge.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent) => {
+      this.state.width = Math.round(Math.min(MAX_WIDTH, window.innerWidth * 0.6, Math.max(MIN_WIDTH, ev.clientX + off - left)));
+      this.applyWidth();
+    };
+    const up = () => {
+      this.edge.removeEventListener('pointermove', move);
+      this.edge.removeEventListener('pointerup', up);
+      this.edge.removeEventListener('pointercancel', up);
+      this.store(); // 다시 그리면 가장자리가 새로 붙어 더블클릭이 끊긴다
+    };
+    this.edge.addEventListener('pointermove', move);
+    this.edge.addEventListener('pointerup', up);
+    this.edge.addEventListener('pointercancel', up);
   }
 
   private dragSplit(e: PointerEvent): void {

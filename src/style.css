@@ -20,7 +20,7 @@ body {
   color: var(--text);
   font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
-#app { display: grid; grid-template-columns: 280px 1fr; grid-template-rows: auto 1fr auto 28px; height: 100vh; }
+#app { display: grid; grid-template-columns: min(var(--dock-width, 280px), 60vw) minmax(0, 1fr); grid-template-rows: auto 1fr auto 28px; height: 100vh; }
 .muted { color: var(--muted); }
 
 /* 리본 */
@@ -194,7 +194,7 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .prow select.lsel { width: 100%; font: inherit; padding: 2px 4px; }
 
 /* 왼쪽 도킹: 속성 + 프로젝트 탐색기 (위아래 / 탭) */
-.dock { grid-row: 2 / 4; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
+.dock { position: relative; grid-row: 2 / 4; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--line); }
 .dock .pane { display: flex; flex-direction: column; min-height: 0; }
 .dock .pane[hidden] { display: none; }
 .dock .pane > .props, .dock .pane > .browser { flex: 1 1 auto; overflow: auto; min-height: 0; border-right: none; }
@@ -207,6 +207,9 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 /* 14 px로 줄이면 리본의 얇은 선이 흐려져 굵게 */
 .pane-btn svg[viewBox="0 0 32 32"] path { stroke-width: 3; }
 .dock-split { flex: 0 0 5px; cursor: row-resize; background: #e3e7eb; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+/* 오른쪽 가장자리: 폭 조절. 스크롤 막대를 가리지 않게 바깥쪽으로 걸친다 */
+.dock-edge { position: absolute; top: 0; bottom: 0; right: -5px; width: 6px; cursor: col-resize; z-index: 7; touch-action: none; }
+.dock-edge:hover, .dock-edge:active { background: #1f6fd155; }
 .dock-split:hover { background: #cfe0f7; }
 .dock-tabbar { display: flex; align-items: flex-end; gap: 2px; padding: 4px 4px 0 6px; background: #eceff2; border-bottom: 1px solid var(--line); }
 .dock-tab { font: inherit; font-size: 12px; padding: 4px 10px; border: 1px solid transparent; border-bottom: none; border-radius: 4px 4px 0 0; background: none; color: var(--muted); cursor: pointer; }
