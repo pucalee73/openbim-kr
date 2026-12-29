@@ -101,15 +101,11 @@ import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
 import { ToolHost } from './link/toolHost';
 import type { CaptureView } from '../mcp/tools';
+import { KEY_COMMANDS } from './keyCommands';
+import { openManualDialog } from './manualDialog';
 import { HOME_VIEW, Viewport } from './viewport';
 
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
-const KEY_COMMANDS: Record<string, string> = {
-  ZF: 'fit', ZE: 'fit', EX: 'extrude', IP: 'inPlace', WA: 'wall', SB: 'floor', CL: 'ceiling', WN: 'window', DR: 'door', OP: 'opening', CM: 'component', BX: 'sectionBox', // EX는 인플레이스 편집 중 솔리드 익스트루전
-  MD: 'tool-modify', LI: 'tool-line', RC: 'tool-rect', AR: 'tool-arc', AC: 'tool-arcCenter', AT: 'tool-arcTangent', SP: 'tool-spline',
-  CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
-  MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', DI: 'dimension', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
-};
 
 /** 오른쪽 버튼 메뉴의 [반복]으로 다시 쓸 도구 */
 const REPEATABLE = ['wall', 'floor', 'ceiling', 'window', 'door', 'opening', 'component', 'inPlace', 'dimension', 'refPlane', 'view-section', 'view-elevation', 'view-camera'];
@@ -342,6 +338,7 @@ export class App {
     this.linkDialog.update('off');
     this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
     this.ribbon.onLang = (next) => this.switchLang(next);
+    this.ribbon.manualButton.addEventListener('click', () => void openManualDialog(this.vpHost.parentElement!, () => this.ribbon.markManual()));
     this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
 
     this.viewport = new Viewport(vpHost);
@@ -1337,6 +1334,10 @@ export class App {
           extra.push(h('label', {}, box, t('guide.sweep.wantEnd')));
         }
       }
+    }
+    if (this.op instanceof RotateTool) {
+      text = this.op.guide();
+      extra.length = 0;
     }
     this.guideEl.hidden = !text;
     if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);

@@ -3,6 +3,8 @@ import { dimensionLayout, viewScale } from '../../model/dimension';
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
 import { CAPTURE_VIEWS, toolList, toolName, type CaptureView, type ToolDef, type ToolResult } from '../../mcp/tools';
+import { takeForClaude, updatesNow } from '../../manual/updates';
+import { updateDate, type ManualSection, type Update } from '../../manual/types';
 import { findNotes, NOTE_CATEGORIES } from '../../knowledge';
 import { mergeResults } from '../../geometry/kernel';
 import { defaultPart } from '../../model/family';
@@ -16,6 +18,7 @@ type Args = Readonly<Record<string, unknown>>;
 
 const text = (value: unknown): ToolResult => ({ content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] });
 const fail = (value: unknown): ToolResult => ({ ...text(value), isError: true });
+const news = (u: Update) => ({ date: updateDate(u), title: u.title, items: u.items, manual: u.see });
 const mm = (v: number) => Math.round(v * 100) / 100;
 
 export class ToolHost {
@@ -43,6 +46,10 @@ export class ToolHost {
           return await this.regionGet();
         case 'knowledge_notes':
           return text(findNotes(String(args.query ?? ''), NOTE_CATEGORIES.find((c) => c === args.category) ?? null));
+        case 'manual_read':
+          return text(await this.manual(args));
+        case 'updates_list':
+          return text({ updates: updatesNow().slice(0, Number(args.limit ?? 5)).map(news), total: updatesNow().length });
         case 'selection_set':
           return this.select(args);
         case 'history_undo':
@@ -55,6 +62,18 @@ export class ToolHost {
       console.error('클로드 도구 실패', name, e);
       return fail(`프로그램 오류: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+
+  /** 사용법: 맞는 것이 많으면 앞의 몇 개만 온전히 */
+  private async manual(args: Args) {
+    const { findManual, manualNow } = await import('../../manual');
+    const toc = (l: readonly ManualSection[]) => l.map((s) => ({ id: s.id, title: s.title }));
+    if (args.id) return manualNow().find((s) => s.id === args.id) ?? { error: '없는 id', contents: toc(manualNow()) };
+    const query = String(args.query ?? '').trim();
+    if (!query) return { contents: toc(manualNow()) };
+    const found = findManual(query);
+    if (!found.length) return { found: 0, note: '맞는 것이 없음. 다른 낱말로 찾거나 목차에서 골라 id로 읽을 것', contents: toc(manualNow()) };
+    return { found: found.length, sections: found.slice(0, 4), ...(found.length > 4 ? { more: toc(found.slice(4)) } : {}) };
   }
 
   /** 사용자가 편집 중이면 모델을 바꾸지 않는다 (편집 세션이 옛 값을 덮어쓰게 됨) */
@@ -137,7 +156,9 @@ export class ToolHost {
     const { app } = this;
     const q = app.store.query();
     const all = q.all('element');
+    const fresh = takeForClaude();
     return {
+      ...(fresh.length ? { whatsNew: { note: '사용자에게 아직 알리지 않은 업데이트. 답에 한두 문장으로 알려 줄 것. 자세한 쓰는 법은 manual_read', updates: fresh.slice(0, 5).map(news), ...(fresh.length > 5 ? { more: fresh.length - 5 } : {}) } } : {}),
       project: q.project().name,
       unit: 'mm',
       levels: q.levels().map((l) => ({ id: l.id, name: l.name, elevation: l.elevation })),

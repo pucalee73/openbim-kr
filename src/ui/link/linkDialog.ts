@@ -12,7 +12,7 @@ export class LinkDialog {
     this.toggle.addEventListener('click', onToggle);
     const close = h('button', { class: 'pbtn', text: t('link.close'), 'data-testid': 'link-close' });
     close.addEventListener('click', () => this.show(false));
-    const step = (key: 'link.step1' | 'link.step2' | 'link.step3') => h('li', { text: t(key) });
+    const step = (key: 'link.step1' | 'link.step2' | 'link.step3' | 'link.step4') => h('li', { text: t(key) });
     this.el = h(
       'div',
       { class: 'dlg', 'data-testid': 'link-dialog' },
@@ -22,7 +22,7 @@ export class LinkDialog {
         h('header', { text: t('link.title') }),
         this.status,
         h('p', { text: t('link.body') }),
-        h('ol', { class: 'link-steps' }, h('li', {}, h('a', { href: `${import.meta.env.BASE_URL}openbim-kr.mcpb`, download: 'openbim-kr.mcpb', text: t('link.download'), 'data-testid': 'link-download' }), ` ${t('link.step0')}`), step('link.step1'), step('link.step2'), step('link.step3')),
+        h('ol', { class: 'link-steps' }, h('li', {}, h('a', { href: `${import.meta.env.BASE_URL}openbim-kr.mcpb`, download: 'openbim-kr.mcpb', text: t('link.download'), 'data-testid': 'link-download' }), ` ${t('link.step0')}`), step('link.step1'), step('link.step2'), step('link.step3'), step('link.step4')),
         h('footer', {}, this.toggle, close),
       ),
     );

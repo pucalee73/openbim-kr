@@ -1,7 +1,8 @@
 // 리본: 탭 + 버튼 그룹. 모드(기본 / 스케치 / 모델 인플레이스)에 따라 다른 그룹을 보인다.
 import type { LinkState } from './link/claudeLink';
 import { t, tf, type TermKey, lang, type Lang } from '../i18n';
-import { h, icon } from './dom';
+import { unseenByPerson } from '../manual/updates';
+import { h, icon, setTitle } from './dom';
 import { ICONS as I } from './icons';
 
 export type RibbonMode = 'idle' | 'sketch' | 'inPlace';
@@ -220,6 +221,14 @@ export class Ribbon {
   /** 클로드 연결 창 열기 + 상태 표시 */
   readonly linkButton = h('button', { class: 'link-btn', title: t('link.button.title'), 'data-testid': 'link-button' });
 
+  /** 사용법 창 열기. 안 본 업데이트가 있으면 점 */
+  readonly manualButton = h('button', { class: 'link-btn', text: t('manual.title'), title: t('manual.button.title'), 'data-testid': 'manual-button' });
+  markManual(): void {
+    const n = unseenByPerson().length;
+    this.manualButton.classList.toggle('new', n > 0);
+    setTitle(this.manualButton, n ? tf('manual.button.new', { n }) : t('manual.button.title'));
+  }
+
   /** 지식 노트 창 열기 */
   readonly notesButton = h('button', { class: 'link-btn', text: t('knowledge.title'), title: t('knowledge.button.title'), 'data-testid': 'knowledge-button' });
 
@@ -236,6 +245,7 @@ export class Ribbon {
   /** 언어가 바뀐 뒤 상태에 따라 달라지는 문구를 다시 쓴다 */
   relabel(): void {
     for (const b of this.langButtons) b.classList.toggle('on', b.lang === lang());
+    this.markManual();
     this.setLink(this.linkButton.dataset.state as LinkState);
     this.setAutosave(this.savedAt);
   }
@@ -251,6 +261,7 @@ export class Ribbon {
       this.fileEl,
       this.autosaveEl,
       h('div', { class: 'lang', role: 'group', 'aria-label': '언어 / Language' }, ...this.langButtons),
+      this.manualButton,
       this.notesButton,
       this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),

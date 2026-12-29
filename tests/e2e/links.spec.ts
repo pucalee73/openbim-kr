@@ -109,6 +109,7 @@ test('자리·단위·회전·도면층·숨기기, 이동 도구로 맞추기, 
   // 회전은 원점(도면 기준점) 둘레로 숫자
   await page.keyboard.press('r');
   await page.keyboard.press('o');
+  await page.keyboard.press('Enter'); // 중심점 = 링크의 원점
   await page.keyboard.type('90');
   await page.keyboard.press('Enter');
   expect((await links(page))[0]).toMatchObject({ angle: 90, origin: [-6000, 0, 0] });

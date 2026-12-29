@@ -1,0 +1,708 @@
+{
+  "first": {
+    "title": "Getting started",
+    "lead": "No installation: open bimbly.org in Chrome on a PC. Use a mouse with a wheel.",
+    "steps": [
+      "Press [Wall] (`WA`) on the ribbon and click points on the plan. Right-click or `Esc` ends the line and makes the walls.",
+      "Add a [Floor] (`SB`), [Ceiling] (`CL`), [Window] (`WN`) and [Door] (`DR`).",
+      "For shapes the standard elements cannot make, model freely with [In-Place] (`IP`).",
+      "Press [Save] (`Ctrl+S`) to keep an `.obm` file."
+    ],
+    "notes": [
+      "If you know Revit, most shortcuts and controls are the same.",
+      "For tools with several steps, the blue strip at the top center says what to do now. The status bar at the bottom has more detail."
+    ],
+    "limits": []
+  },
+  "screen": {
+    "title": "The screen",
+    "lead": "The ribbon is at the top, Properties and the Project Browser on the left, the model in the middle, and the view buttons and status bar at the bottom.",
+    "steps": [
+      "Drag the right edge of the left panels to change their width. Double-click it to reset.",
+      "Use the buttons in the panel heads to stack the two panels or make them tabs, and to swap their order.",
+      "Switch between Korean and English in the top line. Your work stays as it is."
+    ],
+    "notes": [
+      "Properties follows the selection. With nothing selected it shows the settings of the current view and the levels.",
+      "The layout and language are remembered in this browser only."
+    ],
+    "limits": [
+      "The left panels cannot be detached and moved to another monitor."
+    ]
+  },
+  "files": {
+    "title": "Saving, opening and autosave",
+    "lead": "Work files are `.obm` and are saved only on your computer. Nothing is sent to a server.",
+    "steps": [
+      "Use [Save] (`Ctrl+S`), [Save As] (`Ctrl+Shift+S`) and [Open] (`Ctrl+O`). You can also drop a file onto the window.",
+      "If the tab froze or was closed by mistake, press [Restore] when you open it again."
+    ],
+    "notes": [
+      "Autosave is only a temporary copy inside the browser. Always press [Save] to keep a file.",
+      "`Ctrl+Z` undoes and `Ctrl+Y` redoes."
+    ],
+    "limits": [
+      "Several people cannot edit one file at the same time."
+    ]
+  },
+  "navigate": {
+    "title": "Moving around",
+    "lead": "The wheel does zoom, pan and orbit.",
+    "steps": [
+      "Turn the wheel to zoom, drag with the wheel pressed to pan, and hold `Shift` while dragging the wheel to orbit.",
+      "Double-click the wheel or press `ZF` for [Zoom to Fit].",
+      "Click a face or edge of the view cube at the top right to look from that side."
+    ],
+    "notes": [
+      "Orbit turns about the selection, or about the average center of the visible elements when nothing is selected.",
+      "Right-click with no tool running for a menu with [Zoom to Selection], [Isolate], [Section Box Around Selection] and more.",
+      "Floor plans do not orbit."
+    ],
+    "limits": []
+  },
+  "views": {
+    "title": "Plans, sections and elevations",
+    "lead": "Open a view with a single click in the Project Browser on the left.",
+    "steps": [
+      "Every level has a floor plan. Set the visible range with [Cut Plane Height] and [View Depth] in Properties.",
+      "Press [Section] and pick two points on a plan. Click the section line to edit its ends and depth, or double-click to open it.",
+      "[Elevation] shows the whole model from outside. Four directions are there from the start."
+    ],
+    "notes": [
+      "Click a level height in a section or elevation to change it.",
+      "The thin lines button at the bottom (`TL`) shows every line thin, cut lines included."
+    ],
+    "limits": [
+      "Jogged section lines, hatches, sheets and PDF output do not exist yet."
+    ]
+  },
+  "camera": {
+    "title": "Camera views",
+    "lead": "Make a perspective view from eye height.",
+    "steps": [
+      "Press [Camera] and click where to stand and where to look on a plan.",
+      "Turn the wheel to move closer, `Ctrl`+wheel drag to look around, and walk with the arrow keys.",
+      "Press [Save This Viewpoint] where you like it. Until then the saved viewpoint does not change."
+    ],
+    "notes": [
+      "Edit [Eye Height (mm)], [Lens (mm)] and [Straighten Verticals] in Properties."
+    ],
+    "limits": []
+  },
+  "sectionbox": {
+    "title": "Section box",
+    "lead": "Cut the model with a box in a 3D view to look inside.",
+    "steps": [
+      "Turn on [Section Box] (`BX`).",
+      "Click the edge of the box to select it, then drag a face grip or click it and type a distance."
+    ],
+    "notes": [
+      "It is stored per view and does not change the model.",
+      "Select something, right-click and choose [Section Box Around Selection] to cut around it."
+    ],
+    "limits": []
+  },
+  "hide": {
+    "title": "Filtering and hiding",
+    "lead": "Filter by element category or hide elements from the bar at the bottom.",
+    "steps": [
+      "Press [Structure], [Int. Finish], [Ext. Finish] and so on to see only that category. [All] brings everything back.",
+      "For a temporary change, `HH` hides, `HI` isolates and `HR` ends it.",
+      "To save it with the file, `EH` hides in this view. `RH` reveals hidden elements, and `EU` unhides the selected ones."
+    ],
+    "notes": [
+      "Add up to 8 categories of your own with the + at the end of the bar.",
+      "[Colors] switches each view between material colors and gray."
+    ],
+    "limits": []
+  },
+  "level": {
+    "title": "Levels",
+    "lead": "Levels are the base heights of floors. Elements belong to a level and move with it.",
+    "steps": [
+      "With nothing selected, press [+ Add Level] in Properties. Edit names and heights there too.",
+      "Click ● or change [Level] in the status bar to draw on another level."
+    ],
+    "notes": [
+      "Change the [Base Level] of an element in Properties.",
+      "A level that has elements cannot be deleted."
+    ],
+    "limits": []
+  },
+  "wall": {
+    "title": "Walls",
+    "lead": "Draw structure and both finishes at once. The layers are in the wall type.",
+    "steps": [
+      "Press [Wall] (`WA`) and choose the type, [Location Line] and [Top Constraint] in Properties.",
+      "Click points and right-click to finish. The left side of the drawing direction is the exterior. Press `Space` to flip.",
+      "Use [Pick Lines] (`PL`) to follow existing lines."
+    ],
+    "notes": [
+      "Walls that touch join by themselves: structure to structure, finish to finish.",
+      "Drag an end point to change the length. Right-click it to turn the join on or off. An end without a join is wrapped with the same finish as the long faces.",
+      "For walls that do not reach the slab above, [Cap Top with Finish] covers the top as well.",
+      "Connected walls follow when you move a wall. Turn on [Disjoin from connected walls] while moving to move only that wall."
+    ],
+    "limits": [
+      "Walls are drawn only in plans and 3D views. Corners sharper than about 10° do not join."
+    ]
+  },
+  "floor": {
+    "title": "Floors",
+    "lead": "Make the slab and the floor finish at once.",
+    "steps": [
+      "Press [Floor] (`SB`), draw the boundary or press [From Wall Exteriors], then [Finish].",
+      "Another closed line inside the boundary becomes an opening.",
+      "To slope a floor, select it and press [Draw Slope Arrow] or [Edit Elevation Points] in Properties."
+    ],
+    "notes": [
+      "The finished top is at the level. Concrete joins wall concrete, and the finish stops at it.",
+      "Drywall partitions stand below the mortar. Change this with [After Drywall] in the floor type.",
+      "[Control Exposed Edge] lets you extend only the top material."
+    ],
+    "limits": [
+      "Floors do not join each other. Slope symbols do not appear in drawings yet."
+    ]
+  },
+  "ceiling": {
+    "title": "Ceilings",
+    "lead": "Click a room to make a ceiling up to the wall finishes.",
+    "steps": [
+      "Press [Ceiling] (`CL`), set the [Ceiling Height] in Properties and click a room.",
+      "For part of a room or an open room, press [Draw Boundary…]."
+    ],
+    "notes": [
+      "The ceiling height is kept, and the [Plenum] up to the slab above grows or shrinks.",
+      "Ceilings show in 3D views and sections."
+    ],
+    "limits": [
+      "Sloped ceilings and ceiling plans do not exist yet."
+    ]
+  },
+  "opening": {
+    "title": "Windows, doors and openings",
+    "lead": "Click on a wall to place one. The wall is cut by itself.",
+    "steps": [
+      "Press [Window] (`WN`), [Door] (`DR`) or [Opening] (`OP`) and choose a type.",
+      "Press `Space` over the wall to flip it, then click.",
+      "Select it and click a distance on screen to fix its position. Change size and materials in Properties."
+    ],
+    "notes": [
+      "How much larger to cut the structure and each finish is set in the type values.",
+      "You can place them on in-place walls too. Those walls are not cut, so cut the hole yourself."
+    ],
+    "limits": [
+      "A window cuts one wall only. If it spans two stories or two walls, the other wall stays solid."
+    ]
+  },
+  "component": {
+    "title": "Furniture, stairs and railings",
+    "lead": "These families stand on the floor. A bookshelf, a railing and three stairs are included.",
+    "steps": [
+      "Press [Component] (`CM`), choose a type and click. `Space` turns it 90°.",
+      "Then edit length, rise and so on in Properties."
+    ],
+    "notes": [
+      "A stair takes its number of risers from the story height. Enter the floor it meets in [Upper Floor Structure Thickness (0 = no joint)] and [Upper Floor Finish Thickness].",
+      "Its sides or center snap to reference planes."
+    ],
+    "limits": [
+      "There are no curved stairs. Placed components do not follow when a floor or wall moves."
+    ]
+  },
+  "material": {
+    "title": "Materials and finish colors",
+    "lead": "Cut line weights and quantities follow materials, not only colors.",
+    "steps": [
+      "Press [Materials] to edit color, transparency and cut line weight, or to add a material.",
+      "Select an element and set [Material] and [Finish Color] in Properties. For walls and floors, set them per layer in the type."
+    ],
+    "notes": [
+      "Use a finish color when only the color differs, and another material when the material itself differs."
+    ],
+    "limits": []
+  },
+  "inplace": {
+    "title": "Model In-Place",
+    "lead": "A workspace for free shapes: add solids and carve them with voids.",
+    "steps": [
+      "Press [In-Place] (`IP`).",
+      "Press [Solid Extrusion] or [Void Extrusion], draw the profile and [Finish]. Set the height in Properties.",
+      "Press [Finish Model] when done."
+    ],
+    "notes": [
+      "Click a form to push and pull its faces with grips. Click a grip to type a distance.",
+      "Double-click to edit the sketch again. Double-click a finished element to come back to this workspace.",
+      "Each solid can have its own material and category. Where they overlap, structure cuts finish.",
+      "Voids cut only the solids in the same in-place model."
+    ],
+    "limits": []
+  },
+  "sketch": {
+    "title": "Sketch tools",
+    "lead": "Lines are drawn the same way for walls, floors and in-place models.",
+    "steps": [
+      "Draw with [Line] (`LI`), [Rectangle] (`RC`), [Arc] (`AR`), [Center-Ends Arc] (`AC`), [Tangent End Arc] (`AT`), [Circle] (`CI`) and [Polygon] (`PG`).",
+      "Press a number key to type. `3000` is a length toward the cursor, `1200,800` a coordinate, and `@500,0` an offset from the last point.",
+      "Select and drag lines with [Modify] (`MD`). `Tab` selects the whole chain.",
+      "Refine with [Offset] (`OF`), [Fillet Arc] (`FL`), [Trim Corner] (`TR`) and [Split Line] (`SL`)."
+    ],
+    "notes": [
+      "A closed line inside another closed line becomes a hole.",
+      "[Spline] (`SP`) is a free curve through the points you pick. It works only in in-place profiles.",
+      "Select one line to see its length and spacing, and click a number to change it."
+    ],
+    "limits": []
+  },
+  "forms": {
+    "title": "Making revolves",
+    "lead": "Turn a profile around an axis for shapes such as column capitals or domes.",
+    "steps": [
+      "Press [Solid Revolve] and set the work plane. Two points on the plan give a vertical plane, and `Enter` uses the level plane.",
+      "Draw the axis with two points.",
+      "Draw the profile on one side of the axis and press [Finish]."
+    ],
+    "notes": [
+      "For a partial turn, edit [Start Angle] and [End Angle] in Properties."
+    ],
+    "limits": [
+      "A profile that crosses the axis cannot be made."
+    ]
+  },
+  "sweep": {
+    "title": "Sweeps and handrails",
+    "lead": "Push a profile along a path, for moldings, copings and handrails.",
+    "steps": [
+      "Press [Solid Sweep], draw the path with [Line], [Arc] or [Pick Lines], then [Finish].",
+      "When the view faces the start of the path, draw the profile and press [Finish]. The cross marks the path.",
+      "For a shape that changes along the way, turn on [Different end profile] in the strip while drawing the profile and draw the end profile too."
+    ],
+    "notes": [
+      "To follow edges of the model, press [Pick Edges]. `Tab` takes the whole chain.",
+      "When the height changes, as in a railing, use [3D Path]. Edit the height of each point in the table in Properties.",
+      "Later, double-click to edit the profile, [Edit Path] for the path, and [End Profile] in Properties for the end."
+    ],
+    "limits": [
+      "A closed path cannot have a separate end profile. Both profiles need the same number of holes."
+    ]
+  },
+  "cut": {
+    "title": "Cut and uncut",
+    "lead": "Choose which solids a void cuts. At first it cuts every solid it touches.",
+    "steps": [
+      "Press [Uncut] and click a solid or a void to release every cut it is part of.",
+      "Press [Cut], then click a solid and a void to cut again."
+    ],
+    "notes": [
+      "You can also start with something selected. Cut then asks only for the other side, and uncut releases the selection first."
+    ],
+    "limits": []
+  },
+  "workplane": {
+    "title": "Work planes and reference planes",
+    "lead": "Use these to draw on walls or slopes instead of the level.",
+    "steps": [
+      "Inside an in-place model, press [Set Work Plane] and click a flat face of the model.",
+      "For a plane you use often, draw a [Ref. Plane] (`RP`) with two points and name it. You can then pick it by name."
+    ],
+    "notes": [
+      "Solids come out of the face and voids go in.",
+      "Drawing, moving and placing snap to reference planes. Turn this off with [Ref. Planes] in the status bar."
+    ],
+    "limits": [
+      "Shapes already drawn do not follow when a reference plane moves."
+    ]
+  },
+  "select": {
+    "title": "Selecting",
+    "lead": "Click for one, drag for several.",
+    "steps": [
+      "Drag left to right to select only what is fully inside.",
+      "Drag right to left to include what the box touches.",
+      "`Ctrl`+click adds or removes. `Esc` clears the selection."
+    ],
+    "notes": [
+      "This works the same for elements, in-place forms and sketch lines.",
+      "Right-click for [Select All Visible] or to select everything of the same type."
+    ],
+    "limits": []
+  },
+  "move": {
+    "title": "Move, copy, rotate and mirror",
+    "lead": "Select first, then press the tool. It works the same for elements and sketch lines.",
+    "steps": [
+      "For [Move] (`MV`) and [Copy] (`CO`), click a base point and a target. A number is a distance toward the cursor.",
+      "For [Rotate] (`RO`), click the center, the start line and the end line. `Enter` at the center uses the middle of the selection, and you can type an angle instead of the start line.",
+      "[Mirror Pick] (`MM`) uses an existing line as the axis, and [Mirror Draw] (`DM`) uses two points."
+    ],
+    "notes": [
+      "In front and side views you can also move up and down. Type `@horizontal,height`.",
+      "Turn on [Multiple] in Properties to copy repeatedly."
+    ],
+    "limits": [
+      "3D elements turn only about the vertical axis. They cannot be tilted."
+    ]
+  },
+  "snap": {
+    "title": "Snaps and Ortho",
+    "lead": "The cursor snaps to end, middle, center and tangent points by itself.",
+    "steps": [
+      "`F8` turns Ortho on and off. When on, lines snap to 0°, 45° and 90°. Holding `Shift` reverses it.",
+      "Choose the increment under [Snap] in the status bar."
+    ],
+    "notes": [
+      "Lines also align when nearly parallel or perpendicular to nearby lines. This turns on and off with Ortho."
+    ],
+    "limits": []
+  },
+  "explode": {
+    "title": "Explode",
+    "lead": "Split walls and floors drawn in one go into structure, interior finish and exterior finish.",
+    "steps": [
+      "Select elements and press `XP`. Do it again on a piece to split it layer by layer."
+    ],
+    "notes": [
+      "Walls stay walls, floors stay floors, and the joined corners keep their shape.",
+      "Windows and doors split into parts, and the hole in the wall stays as an opening."
+    ],
+    "limits": [
+      "There is no way to merge them again. Undo right away if you need to."
+    ]
+  },
+  "links": {
+    "title": "Linking drawings and models",
+    "lead": "Use DWG, DXF, PDF, images, Rhino 3DM, SketchUp SKP, IFC, STEP, OBJ, STL, FBX and glTF files as underlays.",
+    "steps": [
+      "Press [Link File] (`LK`) or drop a file onto the window.",
+      "For PDFs and images, press [Set Scale], pick two points and type the real distance.",
+      "Once it is in place, [Pin] (`PN`) it so it does not move. [Unpin] is `UP`."
+    ],
+    "notes": [
+      "Sketches snap to the ends in the drawing, and [Pick Lines] (`PL`) copies its lines.",
+      "Turn layers on and off. Press [Reload] when the file changes."
+    ],
+    "limits": [
+      "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited or exported to IFC."
+    ]
+  },
+  "dimension": {
+    "title": "Dimensions",
+    "lead": "Dimensions are attached to the model. The numbers follow when it changes.",
+    "steps": [
+      "Press [Dimension] (`DI`) in a plan, section or elevation.",
+      "Click the places to measure, then an empty spot to place it. `Tab` cycles through overlapping places."
+    ],
+    "notes": [
+      "Under [Wall reference] in Properties you can limit it to core faces, finish faces or centerlines.",
+      "Change font, size and tick marks in [Edit Type…], and the scale in Properties with nothing selected."
+    ],
+    "limits": [
+      "Angle, radius and height symbols do not exist yet. The numbers cannot be overwritten."
+    ]
+  },
+  "ifc": {
+    "title": "Exporting IFC",
+    "lead": "Make an IFC4 file that opens in Revit, Archicad and others.",
+    "steps": [
+      "Press [Export IFC] on the ribbon."
+    ],
+    "notes": [
+      "Walls, floors, ceilings, windows and doors keep their own classes, with volumes and areas.",
+      "Names are written in the language of the screen."
+    ],
+    "limits": [
+      "Dimensions, linked files and camera views are not exported."
+    ]
+  },
+  "family": {
+    "title": "Family editor",
+    "lead": "Edit the shape and sizes of windows, doors and furniture. Sizes can use formulas.",
+    "steps": [
+      "Double-click a placed window or door, or press [Family].",
+      "Add parameters and write positions and sizes as formulas, for example `W/2 - 50`.",
+      "Save it to a file to use it in other projects."
+    ],
+    "notes": [
+      "A family can contain other windows and doors."
+    ],
+    "limits": [
+      "Shapes in the editor are set with numbers and formulas, not drawn with the mouse."
+    ]
+  },
+  "notes": {
+    "title": "Knowledge notes",
+    "lead": "Rules and reasons for common questions, such as how walls and floors should meet.",
+    "steps": [
+      "Press [Knowledge Notes] at the top right and search."
+    ],
+    "notes": [
+      "Notes based on law show the date they were checked. The law may have changed since, so check the source."
+    ],
+    "limits": []
+  },
+  "claude-connect": {
+    "title": "Connecting Claude",
+    "lead": "Once connected, Claude can see, build and edit the open model. You need Chrome and the Claude desktop app.",
+    "steps": [
+      "Press [Connect Claude] at the top right and download the extension file (openbim-kr.mcpb).",
+      "In the Claude desktop app, open Settings and go to Extensions.",
+      "Drag the downloaded file onto that window and press Install. You do this only once.",
+      "Back in BIMBLY, press [Connect] in the [Connect Claude] window. Allow local network (this device) access if the browser asks."
+    ],
+    "notes": [
+      "On some computers double-clicking the file does not open the installer. Drag it as described above.",
+      "If you see no place to drop it, choose the file with Install Extension… under Advanced settings.",
+      "It communicates only inside this computer. Closing the tab or pressing [Disconnect] ends it."
+    ],
+    "limits": []
+  },
+  "claude-ask": {
+    "title": "Asking Claude",
+    "lead": "Ask Claude in plain words, both to model and to learn how to use the program.",
+    "steps": [
+      "Ask something like \"Place a U-shaped stair for a 3300 story height in BIMBLY\".",
+      "Ask \"How do I make a railing in BIMBLY?\" and Claude looks it up in this manual.",
+      "To point at a place, draw a rectangle with [Ask] (`AQ`) in the bottom bar and ask \"What is wrong here?\""
+    ],
+    "notes": [
+      "`Ctrl+Z` undoes what Claude did as well. You have to save yourself.",
+      "If Claude is not connected, give it the address bimbly.org/manual.md to read the same manual."
+    ],
+    "limits": [
+      "Claude cannot change the model while you are in a sketch or an in-place edit. Finish or cancel first."
+    ]
+  },
+  "claude-updates": {
+    "title": "Finding out what changed",
+    "lead": "New features are listed by date under Updates in this window.",
+    "steps": [
+      "A dot on the [Manual] button means there are updates you have not seen.",
+      "If Claude is connected, it briefly mentions new updates in its first answer."
+    ],
+    "notes": [
+      "Claude cannot start the conversation. It tells you when you ask it for anything."
+    ],
+    "limits": []
+  },
+  "shortcuts": {
+    "title": "Shortcuts",
+    "lead": "Press the two letters one after the other. Every feature also has a button.",
+    "steps": [],
+    "notes": [],
+    "limits": [],
+    "keys": [
+      [
+        "WA",
+        "Wall"
+      ],
+      [
+        "SB",
+        "Floor"
+      ],
+      [
+        "CL",
+        "Ceiling"
+      ],
+      [
+        "WN",
+        "Window"
+      ],
+      [
+        "DR",
+        "Door"
+      ],
+      [
+        "OP",
+        "Opening"
+      ],
+      [
+        "CM",
+        "Component"
+      ],
+      [
+        "IP",
+        "Model In-Place"
+      ],
+      [
+        "EX",
+        "Solid extrusion (inside in-place)"
+      ],
+      [
+        "RP",
+        "Reference plane"
+      ],
+      [
+        "DI",
+        "Dimension"
+      ],
+      [
+        "LK",
+        "Link file"
+      ],
+      [
+        "MV",
+        "Move"
+      ],
+      [
+        "CO",
+        "Copy"
+      ],
+      [
+        "RO",
+        "Rotate"
+      ],
+      [
+        "MM",
+        "Mirror - pick axis"
+      ],
+      [
+        "DM",
+        "Mirror - draw axis"
+      ],
+      [
+        "XP",
+        "Explode"
+      ],
+      [
+        "PN",
+        "Pin"
+      ],
+      [
+        "UP",
+        "Unpin"
+      ],
+      [
+        "MD",
+        "Modify (select)"
+      ],
+      [
+        "LI",
+        "Line"
+      ],
+      [
+        "RC",
+        "Rectangle"
+      ],
+      [
+        "AR",
+        "Arc"
+      ],
+      [
+        "AC",
+        "Center-ends arc"
+      ],
+      [
+        "AT",
+        "Tangent end arc"
+      ],
+      [
+        "CI",
+        "Circle"
+      ],
+      [
+        "PG",
+        "Polygon"
+      ],
+      [
+        "SP",
+        "Spline"
+      ],
+      [
+        "PL",
+        "Pick lines"
+      ],
+      [
+        "OF",
+        "Offset"
+      ],
+      [
+        "FL",
+        "Fillet arc"
+      ],
+      [
+        "TR",
+        "Trim corner"
+      ],
+      [
+        "SL",
+        "Split line"
+      ],
+      [
+        "ZF",
+        "Zoom to fit"
+      ],
+      [
+        "ZE",
+        "Zoom to fit"
+      ],
+      [
+        "BX",
+        "Section box"
+      ],
+      [
+        "TL",
+        "Thin lines"
+      ],
+      [
+        "HH",
+        "Hide temporarily"
+      ],
+      [
+        "HI",
+        "Isolate temporarily"
+      ],
+      [
+        "HR",
+        "End temporary hide"
+      ],
+      [
+        "EH",
+        "Hide in view"
+      ],
+      [
+        "RH",
+        "Reveal hidden elements"
+      ],
+      [
+        "EU",
+        "Unhide in view"
+      ],
+      [
+        "AQ",
+        "Ask about an area"
+      ],
+      [
+        "F8",
+        "Ortho on/off"
+      ],
+      [
+        "Ctrl+Z",
+        "Undo"
+      ],
+      [
+        "Ctrl+Y",
+        "Redo"
+      ],
+      [
+        "Ctrl+S",
+        "Save"
+      ],
+      [
+        "Ctrl+Shift+S",
+        "Save as"
+      ],
+      [
+        "Ctrl+O",
+        "Open"
+      ],
+      [
+        "Delete",
+        "Delete"
+      ],
+      [
+        "Esc",
+        "Cancel a step, clear selection"
+      ]
+    ]
+  }
+}
