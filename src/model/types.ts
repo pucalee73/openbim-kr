@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 31;
+export const MODEL_VERSION = 32;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -276,6 +276,8 @@ export interface SweepForm extends FormBase {
   readonly kind: 'sweep';
   readonly plane: WorkPlane;
   readonly path: SweepPath;
+  /** 끝의 단면이 다르면 그것 (레빗의 스윕 블렌드). 열린 경로만, 구멍의 수는 시작 단면과 같아야 함 */
+  readonly endProfile?: Profile;
 }
 
 /** 모델 좌표 점 (z는 요소 기준면에서) */
@@ -292,6 +294,7 @@ export interface Path3D {
 export interface Sweep3DForm extends FormBase {
   readonly kind: 'sweep3d';
   readonly path: Path3D;
+  readonly endProfile?: Profile;
 }
 
 /** 모델 인플레이스: 솔리드를 모두 합치고 보이드를 모두 뺀 형상 (보이드는 이 안의 솔리드만 자르고, uncut에 적은 솔리드는 자르지 않는다) */

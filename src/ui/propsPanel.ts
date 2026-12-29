@@ -16,7 +16,7 @@ import { pathLength } from '../geometry/path3d';
 import { h, rich, type Child, nameValue } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
-import type { FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
+import type { DraftForm, FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
 import type { EdgePicker } from './edgePicker';
 import type { OpeningTool } from './family/openingTool';
 import type { FacePicker } from './facePicker';
@@ -34,6 +34,9 @@ export interface PropsActions {
   sketchParam(key: SketchParamKey, value: number): void;
   /** 모델 인플레이스 편집: 고른 형상의 시작·끝·솔리드/보이드 */
   formParam(change: FormChange): void;
+  /** 고른 스윕의 끝 단면 그리기·고치기, 없애기(시작과 같게) */
+  editEnd(): void;
+  dropEnd(): void;
   /** 고른 보이드가 다시 모든 솔리드를 자르게 */
   cutAll(): void;
   toast(msg: string): void;
@@ -134,6 +137,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
     planeRow.push(b);
   }
   out.push(row(t('props.workPlane'), h('div', { class: 'planerow' }, ...planeRow), 'prop-ip-plane'));
+  if (ip.picked.length > 1) return [...out, ...manyFormProps(ip, q, act), help(t('help.inPlaceMany'))];
   const f = ip.form(ip.selected);
   if (f) {
     out.push(sec(t('props.form')));
@@ -163,6 +167,17 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
     }
+    if ((f.kind === 'sweep' || f.kind === 'sweep3d') && !f.path.closed) {
+      const b = h('button', { class: 'pbtn', text: t(f.endProfile ? 'props.endProfile.edit' : 'props.endProfile.add'), 'data-testid': 'form-end-edit' });
+      b.addEventListener('click', () => act.editEnd());
+      const line: HTMLElement[] = [ro(t(f.endProfile ? 'props.endProfile.own' : 'props.endProfile.same')), b];
+      if (f.endProfile) {
+        const x = h('button', { class: 'ibtn', text: '×', title: t('props.endProfile.reset'), 'data-testid': 'form-end-reset' });
+        x.addEventListener('click', () => act.dropEnd());
+        line.push(x);
+      }
+      out.push(row(t('props.endProfile'), h('div', { class: 'planerow' }, ...line), 'prop-form-end-profile'));
+    }
     if (f.kind !== undefined) {
       if (f.kind === 'revolve') {
         out.push(row(`${t('props.angleStart')} (°)`, numberInput(f.startAngle, (v) => act.formParam({ startAngle: v }), 'prop-form-angle0')));
@@ -176,6 +191,29 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
   }
   if (f) out.push(help(t('help.part.form')));
   out.push(help(t('help.inPlace')));
+  return out;
+}
+
+/** 형상을 여러 개 골랐을 때: 구분, 재료, 마감색을 한꺼번에 */
+function manyFormProps(ip: InPlaceEditor, q: ModelQuery, act: PropsActions): HTMLElement[] {
+  const forms = ip.picked.map((id) => ip.form(id)!);
+  const solids = forms.filter((f) => !f.void);
+  const out = [sec(t('props.form')), row(t('props.picked'), ro(tf('props.formsCount', { s: solids.length, v: forms.length - solids.length })), 'prop-form-picked')];
+  /** 값이 모두 같으면 그 값, 아니면 섞임 */
+  const common = <T>(of: readonly DraftForm[], get: (f: DraftForm) => T | undefined): { value: T | null; mixed: boolean } => {
+    const all = new Set(of.map((f) => get(f) ?? null));
+    return { value: all.size === 1 ? [...all][0]! : null, mixed: all.size > 1 };
+  };
+  if (!solids.length || solids.length === forms.length) {
+    const p = common(forms, (f) => f.part);
+    const none = solids.length ? tf('part.follow', { name: partName(q, ip.part) }) : t('part.voidAll');
+    out.push(row(t('param.part'), partSelect(q, p.value, (part) => act.formParam({ part }), 'prop-form-part', { text: p.mixed ? t('part.mixed') : none, disabled: p.mixed })));
+  }
+  if (solids.length) {
+    const [m, c] = [common(solids, (f) => f.material), common(solids, (f) => f.finish)];
+    out.push(row(t('param.material'), materialSelect(q, m.value, null, (material) => act.formParam({ material }), 'prop-form-material', m.mixed)));
+    out.push(row(t('param.finish'), finishSelect(q, c.value, (finish) => act.formParam({ finish }), 'prop-form-finish', c.mixed)));
+  }
   return out;
 }
 
@@ -260,6 +298,7 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
 /** 인플레이스 형상 스케치의 제목 */
 export function formSketchTitle(form: FormSketchInfo, editing: boolean): TermKey {
   if (form.kind === 'path') return form.void ? 'ribbon.tab.pathVoid' : 'ribbon.tab.pathSolid';
+  if (form.kind === 'profile' && form.end) return form.void ? 'ribbon.tab.endVoid' : 'ribbon.tab.endSolid';
   if (form.kind === 'profile') return form.void ? 'ribbon.tab.profileVoid' : 'ribbon.tab.profileSolid';
   if (form.kind === 'revolve') return form.void ? 'ribbon.tab.revolveVoid' : 'ribbon.tab.revolveSolid';
   return editing ? 'ribbon.tab.formEdit' : form.void ? 'ribbon.tab.formVoid' : 'ribbon.tab.formSolid';
@@ -294,7 +333,7 @@ export function sketchProps(sk: SketchController, q: ModelQuery, act: PropsActio
   out.push(
     row(
       t('props.workPlane'),
-      form?.vertical ? ro(form.planeName ?? t(form.kind === 'profile' ? 'props.workPlane.profile' : 'props.workPlane.vertical')) : form?.planeName ? ro(form.planeName) : sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
+      form?.vertical ? ro(form.planeName ?? t(form.end ? 'props.workPlane.end' : form.kind === 'profile' ? 'props.workPlane.profile' : 'props.workPlane.vertical')) : form?.planeName ? ro(form.planeName) : sk.editingId || form ? ro(tf('props.workPlane.value', { name: sk.setup.levelName, z: fmtS(sk.setup.elevation) })) : levelSelect(q, sk.setup.levelId, (id) => act.setActiveLevel(id), 'prop-sk-level'),
       'prop-workplane',
     ),
   );

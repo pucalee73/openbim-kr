@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 31 },
+    "version": { "const": 32 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -268,6 +268,7 @@
                 "required": ["kind", "plane", "path"],
                 "properties": {
                   "kind": { "const": "sweep" },
+                  "endProfile": { "$ref": "#/$defs/curvedProfile" },
                   "plane": { "$ref": "#/$defs/workPlane" },
                   "path": {
                     "type": "object",
@@ -285,6 +286,7 @@
                 "required": ["kind", "path"],
                 "properties": {
                   "kind": { "const": "sweep3d" },
+                  "endProfile": { "$ref": "#/$defs/curvedProfile" },
                   "path": {
                     "type": "object",
                     "required": ["points"],

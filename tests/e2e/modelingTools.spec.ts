@@ -100,16 +100,16 @@ test('절단 해제와 절단: 보이드가 자를 솔리드를 고른다. 완�
   const volume = () => ip(page, (i) => i.volume && Math.round(i.volume / 1e6) / 1e3);
   await expect.poll(volume, { timeout: 60_000 }).toBe(1.5);
   await expect(page.getByTestId('prop-form-cuts')).toContainText('모두');
-  // 보이드를 고른 채 [절단 해제] → 솔리드 클릭
   const click = async (p: number[]) => {
     const at = await page.evaluate((p) => { const { app } = (window as any).__openbim; const s = app.viewport.toScreen(...p); const r = app.viewport.canvas.getBoundingClientRect(); return { x: s.x + r.left, y: s.y + r.top }; }, p);
     await page.mouse.click(at.x, at.y);
   };
+  // 솔리드 하나를 클릭해 그 솔리드만 풀기
+  await ip(page, (i, app) => (i.select(null), app.refresh()));
   await rb(page, 'ip-uncut');
   await expect(page.locator('[data-testid^="grip-"]')).toHaveCount(0);
   await click([2500, 0, 200]);
   await expect.poll(volume).toBe(1.75);
-  await expect(page.getByTestId('prop-form-cuts')).toContainText('2개 중 1개');
   await click([500, 0, 200]);
   await expect.poll(volume).toBe(2);
   await page.keyboard.press('Control+z');
@@ -123,11 +123,14 @@ test('절단 해제와 절단: 보이드가 자를 솔리드를 고른다. 완�
   await click([2500, 0, 200]); // 솔리드 먼저
   await click([1500, 250, 850]); // 두 상자 사이의 보이드
   await expect.poll(volume).toBe(1.5);
-  // 지운 솔리드는 관계에서도 빠진다
-  await rb(page, 'ip-uncut');
-  await expect(page.getByTestId('rb-ip-uncut')).toHaveClass(/on|active/);
-  await click([1500, 250, 850]);
+  // 고른 보이드의 속성창에 자르는 솔리드 수
   await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  await rb(page, 'ip-uncut');
+  await click([2500, 0, 200]);
+  await page.keyboard.press('Escape');
+  await click([1500, 250, 850]);
+  await expect(page.getByTestId('prop-form-cuts')).toContainText('2개 중 1개');
 });
 
 test('스케치를 고쳐도 형상의 재료와 구분, 절단 관계가 남는다', async ({ page }) => {

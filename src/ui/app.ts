@@ -32,7 +32,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
-import { AIR } from '../model/types';
+import { AIR, type Profile } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
 import { ceilingMultiRows, ceilingPlaceProps, ceilingProps, ceilingSketchRows, ceilingTypes, currentCeilingType, type CeilingActions } from './ceilingPanel';
@@ -52,7 +52,7 @@ import { openKnowledgeDialog } from './knowledgeDialog';
 import { openPartDialog } from './partDialog';
 import { allParts, partName } from '../model/parts';
 import { openWallTypeDialog } from './wallTypeDialog';
-import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
+import { checkRevolve, elementForms, elementPart, elementParts, simpleVolume, formKeyPoints, isExtrusionForm, checkEndProfile, sweepEndFrame, isExtrusionSolid, needsKernel, solidForm } from '../model/forms';
 import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea, profileKeyPoints, profileToSketch } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
@@ -150,6 +150,12 @@ interface FormJob {
   readonly focus?: readonly Vec3[];
   /** 고른 면에서 모델 안쪽이 작업면의 +쪽인가 −쪽인가 (면을 고른 경우만) */
   readonly into?: 1 | -1;
+  /** 새 스윕의 단면 단계: 끝 단면을 따로 그리겠다고 함 */
+  wantEnd?: boolean;
+  /** 끝 단면 단계: 그려 둔 시작 단면 */
+  readonly endOf?: Profile;
+  /** 끝 단면에서 시작 단면으로 돌아왔을 때: 그려 두었던 것 */
+  readonly start?: Profile;
   /** 경로 단계: 모서리에서 가져온 선 */
   readonly draft?: { readonly loops: readonly Loop[]; readonly opens: readonly Loop[] };
 }
@@ -339,7 +345,7 @@ export class App {
     this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
 
     this.viewport = new Viewport(vpHost);
-    vpHost.append(toastEl);
+    vpHost.append(toastEl, this.guideEl);
     this.toaster = new Toast(toastEl);
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
@@ -911,7 +917,8 @@ export class App {
     if (sk && !sk.session.canRedo) disabled.push('sk-redo');
     if (ip && !ip.session.canUndo) disabled.push('ip-undo');
     if (ip && !ip.session.canRedo) disabled.push('ip-redo');
-    if (ip && !ip.selected) disabled.push('ip-editForm', 'ip-delete', 'ip-op-move', 'ip-op-copy', 'ip-op-rotate');
+    if (ip && !ip.selected) disabled.push('ip-editForm');
+    if (ip && !ip.picked.length) disabled.push('ip-delete', 'ip-op-move', 'ip-op-copy', 'ip-op-rotate');
     if (!ip?.form(ip.selected)?.kind?.startsWith('sweep')) disabled.push('ip-editPath');
     const job = this.formJob;
     if (!sk || !this.canChangePlane(sk)) disabled.push('sk-plane', 'sk-pickEdges');
@@ -928,7 +935,7 @@ export class App {
           ? t(ip.editingId ? 'ribbon.tab.inPlaceEdit' : 'ribbon.tab.inPlaceCreate')
           : '';
     // 회전축은 회전 스케치에서만, 작업면 지정은 회전·경로 스케치에서만 보인다
-    const hidden = [...(sk?.canSpline ? [] : ['tool-spline']), ...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job && job.kind !== 'profile' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d'])];
+    const hidden = [...(sk?.canSpline ? [] : ['tool-spline']), ...(job?.kind === 'revolve' ? [] : ['tool-axis']), ...(job && job.kind !== 'profile' ? [] : ['sk-plane']), ...(job?.kind === 'path' ? [] : ['sk-pickEdges', 'sk-path3d']), ...(job?.kind === 'path' ? PATH_HIDDEN : [])];
     if (sk?.isWall) {
       hidden.push(...WALL_HIDDEN);
       if (this.store.canUndo) disabled.splice(0, disabled.length, ...disabled.filter((d) => d !== 'sk-undo'));
@@ -950,7 +957,11 @@ export class App {
         : this.sectionBox.selected
           ? t('hint.sectionBox')
         : ip
-          ? t(this.cutMode ? (ip.selected ? (ip.form(ip.selected)?.void ? 'hint.cut.solid' : 'hint.cut.void') : 'hint.cut.first') : ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
+          ? this.cutMode
+            ? t(this.cutMode === 'uncut' ? 'hint.uncut' : 'hint.cut')
+            : ip.picked.length > 1
+              ? tf('hint.inPlaceMany', { n: ip.picked.length })
+              : t(ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
           : this.selection.length > 1
           ? tf('hint.selectedMany', { n: this.selection.length })
           : this.selected
@@ -963,6 +974,7 @@ export class App {
     this.refreshLevels();
     this.browser.render(this.store.query(), this.underSel ?? this.activeView()?.id ?? null, (id) => this.under.status(id));
     this.renderProps();
+    this.updateGuide();
     this.updateGrips();
   }
 
@@ -1050,6 +1062,16 @@ export class App {
       setFinish: (ids, finishId) => this.run({ command: 'elements.setFinish', args: { ids, finishId } }),
       setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
+      editEnd: () => {
+        const ip = this.inPlace;
+        const f = ip?.form(ip.selected);
+        if (f) this.editForm(f, false, true);
+      },
+      dropEnd: () => {
+        const ip = this.inPlace;
+        if (ip?.selected) ip.setEndProfile(ip.selected, null);
+        this.refresh();
+      },
       cutAll: () => {
         if (this.inPlace?.selected) this.inPlace.cutAll(this.inPlace.selected);
         this.refresh();
@@ -1191,6 +1213,12 @@ export class App {
     const b = this.box.end(ev);
     if (!b) return;
     const found: GlobalId[] = [];
+    const ip = this.inPlace;
+    if (ip) {
+      for (const { id, lines } of ip.meshLines()) if (boxMatches(b, lines.map((l) => l.map((p) => this.viewport.toScreen(...p))))) found.push(id);
+      ip.select(b.additive ? [...this.boxFrom.filter((id) => !found.includes(id)), ...found] : found);
+      return this.refresh();
+    }
     for (const id of this.modelView.ids()) {
       if (this.modelView.isCurved(id)) {
         // 회전·스윕: 화면 메시의 삼각형 변으로 판정
@@ -1233,32 +1261,85 @@ export class App {
     this.grips.show(shape && this.selected ? { id: this.selected, shape } : null);
   }
 
-  /** 절단(컷)·절단 해제(언컷) 도구: 보이드와 솔리드를 차례로 클릭. 순서는 상관없고, 첫 형상을 고른 채 이어서 할 수 있다 */
+  /**
+   * [절단]: 솔리드 → 보이드 차례로 클릭. 고른 채 시작하면 반대쪽만 클릭하고, 둘 다 골라 두었으면 바로 자른다.
+   * [절단 해제]: 클릭한 것과 걸친 절단을 모두 푼다. 고른 채 시작하면 그것부터 푼다.
+   */
   private cutMode: 'cut' | 'uncut' | null = null;
   private setCutMode(mode: 'cut' | 'uncut' | null): void {
     const ip = this.inPlace;
     if (mode && ip) {
       this.endOp();
       if (!ip.forms.some((f) => f.void) || !ip.forms.some((f) => !f.void)) return this.toast(t('msg.cut.needBoth'));
+      const [voids, solids] = [true, false].map((v) => ip.picked.filter((id) => !!ip.form(id)?.void === v)) as [GlobalId[], GlobalId[]];
+      if (mode === 'uncut' && ip.picked.length) this.uncutForms(ip.picked);
+      else if (voids.length && solids.length) this.cutForms(voids, solids);
     }
+    if (!mode && this.cutMode) ip?.select(null); // 끝내면 고른 것도 놓는다 (남은 그립이 다음 클릭을 가로채지 않게)
     this.cutMode = ip ? mode : null;
     this.refresh();
   }
 
+  private uncutForms(ids: readonly GlobalId[]): void {
+    const ip = this.inPlace!;
+    const n = ip.releaseCuts(ids);
+    ip.select(null);
+    this.toast(n ? tf('msg.uncut.done', { n }) : t('msg.uncut.none'));
+  }
+
+  private cutForms(voids: readonly GlobalId[], solids: readonly GlobalId[]): void {
+    const ip = this.inPlace!;
+    const blocked = voids.map((id) => ip.form(id)!).find((v) => !ip.cuttable(v).some((s) => solids.includes(s.id)));
+    if (blocked) return this.toast(tf('msg.cut.part', { part: partName(this.store.query(), blocked.part!) }));
+    const n = ip.addCuts(voids, solids);
+    const apart = !voids.some((v) => ip.touching(v).some((s) => solids.includes(s.id)));
+    this.toast(t(apart ? 'msg.cut.apart' : n ? 'msg.cut.on' : 'msg.cut.already'));
+  }
+
   private pickCut(e: PointerEvent): void {
     const ip = this.inPlace!;
-    const first = ip.form(ip.selected);
-    const id = ip.pick(e, first ? (first.void ? 'solid' : 'void') : undefined);
-    const hit = ip.form(id);
-    if (!first || !hit) {
-      ip.select(id); // 빈 곳 = 처음부터
+    if (this.cutMode === 'uncut') {
+      const id = ip.pick(e);
+      if (id) this.uncutForms([id]);
       return this.refresh();
     }
-    const [v, s] = first.void ? [first, hit] : [hit, first];
-    if (!ip.cuttable(v).some((x) => x.id === s.id)) this.toast(tf('msg.cut.part', { part: partName(this.store.query(), v.part!) }));
-    else if (ip.setCut(v.id, s.id, this.cutMode === 'cut')) this.toast(t(this.cutMode === 'cut' ? 'msg.cut.on' : 'msg.cut.off'));
-    else this.toast(t(this.cutMode === 'cut' ? 'msg.cut.already' : 'msg.uncut.already'));
+    const first = ip.form(ip.picked[0] ?? null);
+    const id = ip.pick(e, first && !first.void ? 'void' : 'solid');
+    if (!first || !id) ip.select(id); // 빈 곳 = 솔리드부터 다시
+    else if (first.void) this.cutForms(ip.picked, [id]);
+    else this.cutForms([id], ip.picked);
     this.refresh();
+  }
+
+  /** 화면 위 가운데의 안내: 여러 단계로 된 도구가 지금 무엇을 기다리는지 */
+  private readonly guideEl = h('div', { class: 'guide', 'data-testid': 'guide', hidden: true });
+  private updateGuide(): void {
+    const job = this.formJob;
+    const ip = this.inPlace;
+    let text = '';
+    const extra: HTMLElement[] = [];
+    if (this.cutMode && ip) {
+      const first = ip.form(ip.picked[0] ?? null);
+      text = t(this.cutMode === 'uncut' ? 'guide.uncut' : !first ? 'guide.cut.first' : first.void ? 'guide.cut.solid' : 'guide.cut.void');
+    } else if (job && (job.kind === 'path' || job.kind === 'profile') && this.op?.op !== 'workPlane' && this.op?.op !== 'pickFace') {
+      const step = job.kind === 'path' ? 'path' : job.endOf ? 'end' : 'profile';
+      if (job.edit) text = t(`guide.sweep.${step}.edit`);
+      else {
+        text = tf(`guide.sweep.${step}`, { i: { path: 1, profile: 2, end: 3 }[step], n: job.wantEnd ? 3 : 2 });
+        const closed = !!(job.path3d ?? job.path)?.closed;
+        if (step === 'profile' && !closed) {
+          const box = h('input', { type: 'checkbox', 'data-testid': 'guide-end' });
+          box.checked = !!job.wantEnd;
+          box.addEventListener('change', () => {
+            job.wantEnd = box.checked;
+            this.refresh();
+          });
+          extra.push(h('label', {}, box, t('guide.sweep.wantEnd')));
+        }
+      }
+    }
+    this.guideEl.hidden = !text;
+    if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);
   }
 
   /** 인플레이스 형상 그립을 놓았을 때: 편집 세션 한 단계 (모델은 [모델 완료] 때) */
@@ -2028,12 +2109,14 @@ export class App {
     const job = this.formJob;
     if (job?.kind === 'profile' && !job.edit && job.path3d) {
       this.restoreView();
+      if (job.endOf) return this.openFormSketch({ ...job, endOf: undefined, start: job.endOf });
       return this.drawPath3d(job, job.path3d);
     }
     if (job?.kind === 'profile' && !job.edit && job.path) {
       // 새 스윕의 단면을 취소하면 그려 둔 경로로 돌아간다
       this.restoreView();
-      return this.openFormSketch({ ...job, kind: 'path' });
+      if (job.endOf) return this.openFormSketch({ ...job, endOf: undefined, start: job.endOf });
+      return this.openFormSketch({ ...job, kind: 'path', start: undefined });
     }
     this.endFormJob();
     this.refresh();
@@ -2132,11 +2215,11 @@ export class App {
     else this.openFormSketch(job);
   }
 
-  /** 고른 형상의 스케치 고치기. 스윕은 단면(path면 경로) */
-  editForm(f: DraftForm, path = false): void {
+  /** 고른 형상의 스케치 고치기. 스윕은 단면(path면 경로, end면 끝 단면) */
+  editForm(f: DraftForm, path = false, end = false): void {
     if (!this.inPlace || this.sketch) return;
     this.endOp();
-    const base = { void: !!f.void, edit: f };
+    const base = { void: !!f.void, edit: f, ...(end ? { endOf: f.profile } : {}) };
     if (f.kind === 'revolve') this.openFormSketch({ ...base, kind: 'revolve', plane: f.plane });
     else if (f.kind === 'extrude') this.openFormSketch({ ...base, kind: 'extrude', plane: f.plane });
     else if (f.kind === 'sweep3d') {
@@ -2672,16 +2755,17 @@ export class App {
         nearEdges: () => this.under.near(this.mouse, 14).map((n) => n.edge),
         levels: () => this.store.query().levels(),
         done: (p) => {
+          const endProfile = edit && 'endProfile' in edit ? edit.endProfile : undefined;
+          if (endProfile && p.closed) return this.toast(t('msg.sweepEndClosed'));
           leave();
           if (edit) {
             const { id, profile } = edit;
-            ip.replaceForm({ id, profile, ...(edit.void ? { void: true as const } : {}), kind: 'sweep3d', path: p });
+            ip.replaceForm({ id, profile, ...(edit.void ? { void: true as const } : {}), kind: 'sweep3d', path: p, ...(endProfile ? { endProfile } : {}) });
             ip.select(id);
             this.toast(t('msg.formSketched'));
             return this.endFormJob();
           }
           this.openFormSketch({ kind: 'profile', void: job.void, edit: null, plane: { z: 0 }, path3d: p });
-          this.toast(t('msg.sweepProfile'));
         },
         cancel: () => {
           leave();
@@ -2711,7 +2795,7 @@ export class App {
     ip.select(edit?.id ?? null);
 
     // 작업면: 수평이면 지금 화면 그대로, 아니면 면 좌표 어댑터를 끼우고 정면으로 본다
-    const local = kind === 'profile' ? (job.path3d ? path3dStartFrame(job.path3d) : sweepProfileFrame(plane, job.path!)) : 'z' in plane ? null : planeFrame(plane);
+    const local = kind === 'profile' ? (job.endOf ? sweepEndFrame(job.path3d ? { kind: 'sweep3d', path: job.path3d } : { kind: 'sweep', plane, path: job.path! }) : job.path3d ? path3dStartFrame(job.path3d) : sweepProfileFrame(plane, job.path!)) : 'z' in plane ? null : planeFrame(plane);
     const initial =
       kind === 'path' && job.draft
         ? job.draft
@@ -2719,8 +2803,10 @@ export class App {
         ? { [job.path.closed ? 'loops' : 'opens']: [pathLoop(job.path)] }
         : kind === 'revolve' && edit?.kind === 'revolve'
           ? { axis: edit.axis }
+          : !edit && kind === 'profile' && (job.endOf ?? job.start)
+            ? { loops: sketchLoops((job.endOf ?? job.start)!) } // 끝 단면은 시작 단면을 고치는 데서 시작한다
           : undefined;
-    const old = edit && kind !== 'path' ? [profileToSketch(edit.profile), ...(edit.profile.holes ?? []).map(profileToSketch)] : [];
+    const old = edit && kind !== 'path' ? sketchLoops(job.endOf ? ('endProfile' in edit && edit.endProfile) || job.endOf : edit.profile) : [];
     let host: SketchHost = {
       vp: this.viewport,
       overlays: this.overlays,
@@ -2742,13 +2828,20 @@ export class App {
     if (local) {
       const frame: Frame = { ...local, o: [local.o[0], local.o[1], local.o[2] + ip.setup.baseZ] };
       const axis = kind === 'revolve' && edit?.kind === 'revolve' ? edit.axis : [];
-      const pts: (readonly number[])[] = [...old.flatMap((l) => tessellateLoop(l)), ...axis, ...(kind !== 'path' ? [] : job.draft ? [...job.draft.loops, ...job.draft.opens].flatMap((l) => l.map((v): Point2 => [v[0], v[1]])) : (job.path?.points ?? []))];
+      const pts: (readonly number[])[] = [...(kind === 'profile' && initial?.loops ? initial.loops : old).flatMap((l) => tessellateLoop(l)), ...axis, ...(kind !== 'path' ? [] : job.draft ? [...job.draft.loops, ...job.draft.opens].flatMap((l) => l.map((v): Point2 => [v[0], v[1]])) : (job.path?.points ?? []))];
       const focus = kind !== 'profile' && !pts.length && job.focus?.length ? job.focus.map((p) => toLocal(frame, p)) : null;
       this.faceFrame(frame, focus ?? pts, kind === 'profile' ? 600 : focus ? 800 : 3000, 'line' in plane && kind !== 'profile' ? plane : null);
       this.space = new PlaneSpace(this.viewport, this.overlays, frame);
       const far = 100_000;
       // 참고선: 단면이면 원점(경로) 십자, 수직면이면 요소 기준면 높이
-      if (kind === 'profile') this.space.guide([[-150, 0], [150, 0], [0, -150], [0, 150]], 0xc800c8, 15);
+      if (kind === 'profile') {
+        this.space.guide([[-150, 0], [150, 0], [0, -150], [0, 150]], 0xc800c8, 15);
+        // 끝 단면을 그릴 때는 시작 단면을 회색 점선으로 깔아 둔다
+        for (const l of job.endOf ? sketchLoops(job.endOf) : []) {
+          const p = tessellateLoop(l);
+          this.space.guide(p.flatMap((a, i) => [a, p[(i + 1) % p.length]!]), 0x8d969e, 30);
+        }
+      }
       else if (Math.abs(frame.v[2]) > 0.02) {
         const y = (ip.setup.baseZ - frame.o[2]) / frame.v[2];
         this.space.guide([[-far, y], [far, y]], 0x8d969e, 150);
@@ -2773,7 +2866,7 @@ export class App {
         baseOffset: span.start,
         editing: old.length ? { id: edit!.id, name: t('props.form'), loop: old[0]!, holes: old.slice(1) } : undefined,
         initial,
-        form: { void: job.void, kind, vertical: !!local, ...(kind === 'profile' ? {} : job.planeName ? { planeName: job.planeName } : local && 'origin' in plane ? { planeName: planeText(plane) } : {}) },
+        form: { void: job.void, kind, end: !!job.endOf, vertical: !!local, ...(kind === 'profile' ? {} : job.planeName ? { planeName: job.planeName } : local && 'origin' in plane ? { planeName: planeText(plane) } : {}) },
       },
       this.sketchOptions,
     );
@@ -2794,18 +2887,28 @@ export class App {
     if (job.kind === 'path') {
       const path = sk.collectPath();
       if (!path) return;
+      if (edit?.kind === 'sweep' && edit.endProfile && path.closed) return this.toast(t('msg.sweepEndClosed'));
       leave();
       if (edit?.kind === 'sweep') {
         ip.replaceForm({ ...edit, plane: job.plane, path });
         this.toast(t('msg.formSketched'));
         return this.endFormJob();
       }
-      this.openFormSketch({ ...job, kind: 'profile', path, draft: undefined });
-      return this.toast(t('msg.sweepProfile'));
+      return this.openFormSketch({ ...job, kind: 'profile', path, draft: undefined });
     }
     const got = sk.collectProfiles();
     if (!got) return;
     const profiles = got.map((c: CollectedProfile) => normalizeProfile(c.profile, c.arcs ?? [], c.holes ?? [], c.splines ?? []));
+    if (job.kind === 'profile') {
+      if ((job.endOf || job.wantEnd) && profiles.length !== 1) return this.toast(t('msg.sweepEndOne'));
+      const own = edit?.kind === 'sweep' || edit?.kind === 'sweep3d' ? edit : null;
+      const pair = job.endOf ? { profile: job.endOf, endProfile: profiles[0]! } : own?.endProfile ? { profile: profiles[0]!, endProfile: own.endProfile } : null;
+      if (pair && checkEndProfile({ ...pair, path: {} })) return this.toast(t('msg.sweepEndHoles'));
+      if (job.wantEnd && !job.endOf && !edit) {
+        leave();
+        return this.openFormSketch({ ...job, endOf: profiles[0]!, start: undefined });
+      }
+    }
     const axis = sk.session.state.axis;
     if (job.kind === 'revolve') {
       if (!axis) return this.toast(t('sketch.error.noAxis'));
@@ -2814,10 +2917,22 @@ export class App {
     }
     const v = job.void ? { void: true as const } : {};
     const { angles } = sk;
-    const made = profiles.map((profile): NewForm => {
+    // 끝 단면을 그렸는데 시작과 같으면 따로 두지 않는다
+    const same = (a: Profile, b: Profile) => JSON.stringify(a) === JSON.stringify(b);
+    if (edit && job.endOf) {
+      leave();
+      ip.setEndProfile(edit.id, same(profiles[0]!, job.endOf) ? null : profiles[0]!);
+      this.toast(t('msg.formSketched'));
+      return this.endFormJob();
+    }
+    const kept = edit && 'endProfile' in edit ? edit.endProfile : undefined;
+    const made = profiles.map((drawn): NewForm => {
+      const profile = job.endOf ?? drawn;
+      const last = job.endOf ? drawn : kept;
+      const end = last && !same(last, profile) ? { endProfile: last } : {};
       if (job.kind === 'revolve') return { kind: 'revolve', plane: job.plane, axis: axis!, startAngle: angles.start, endAngle: angles.end, profile, ...v };
-      if (job.kind === 'profile' && job.path3d) return { kind: 'sweep3d', path: job.path3d, profile, ...v };
-      if (job.kind === 'profile') return { kind: 'sweep', plane: job.plane, path: job.path!, profile, ...v };
+      if (job.kind === 'profile' && job.path3d) return { kind: 'sweep3d', path: job.path3d, profile, ...end, ...v };
+      if (job.kind === 'profile') return { kind: 'sweep', plane: job.plane, path: job.path!, profile, ...end, ...v };
       if (!('z' in job.plane)) return { kind: 'extrude', plane: job.plane, profile, start: sk.baseOffset, end: sk.baseOffset + sk.height, ...v };
       return { profile, start: sk.baseOffset, end: sk.baseOffset + sk.height, ...v };
     });
@@ -2938,13 +3053,14 @@ export class App {
 
   private setFormParam(change: FormChange): void {
     const ip = this.inPlace;
-    if (!ip?.selected) return;
+    if (!ip?.picked.length) return;
     const nums = Object.entries(change).filter((e): e is [string, number] => typeof e[1] === 'number');
-    const hadFinish = !!ip.form(ip.selected)?.finish;
+    const finished = () => ip.picked.filter((id) => ip.form(id)?.finish).length;
+    const hadFinish = finished();
     const c: FormChange = { ...change, ...Object.fromEntries(nums.map(([k, v]) => [k, roundTo(v, 0)])) };
     if (nums.some(([, v]) => !Number.isFinite(v))) this.toast(t('msg.needNumber'));
-    else if (!ip.setForm(ip.selected, c)) this.toast(t(ip.form(ip.selected)?.kind === 'revolve' ? 'msg.revolveAngle' : 'msg.inPlaceRange'));
-    else if (hadFinish && change.finish === undefined && !ip.form(ip.selected)?.finish) this.toast(t('msg.finishCleared'));
+    else if (!ip.setForms(ip.picked, (f) => (f.void && (c.material !== undefined || c.finish !== undefined) ? {} : c))) this.toast(t(ip.form(ip.selected)?.kind === 'revolve' ? 'msg.revolveAngle' : 'msg.inPlaceRange'));
+    else if (hadFinish && change.finish === undefined && finished() < hadFinish) this.toast(t('msg.finishCleared'));
     (document.activeElement as HTMLElement | null)?.blur();
     this.refresh();
     this.renderPropsForce();
@@ -2997,7 +3113,7 @@ export class App {
     const under = !sk && !ip && this.underSel;
     if (under && this.store.query().get(under, 'underlay')?.pinned) return this.toast(t('underlay.msg.isPinned'));
     if (under && op !== 'move' && op !== 'rotate') return this.toast(t('underlay.msg.moveOnly'));
-    if (sk ? !sk.picked.length : ip ? !ip.selected : !under && !this.selection.length) {
+    if (sk ? !sk.picked.length : ip ? !ip.picked.length : !under && !this.selection.length) {
       this.toast(t(sk ? 'op.msg.selectCurves' : ip ? 'msg.selectForm' : 'op.msg.selectElements'));
       return;
     }
@@ -3064,7 +3180,8 @@ export class App {
     const ip = this.inPlace;
     const u = !ip && this.underSel ? this.store.query().get(this.underSel, 'underlay') : undefined;
     if (u) return [u.origin];
-    const form = ip?.selected ? ip.outline(ip.selected) : null;
+    const forms = ip ? ip.picked.map((id) => ip.outline(id)) : [];
+    const form = forms.length ? { shapes: forms.flatMap((f) => f.shapes), segments: forms.flatMap((f) => f.segments) } : null;
     const flat = this.selection.filter((id) => !this.modelView.isCurved(id));
     const shapes = form ? form.shapes : flat.flatMap((id) => this.modelView.shapesOf(id).filter((s) => !s.void));
     const pts: (readonly number[])[] = shapes.flatMap((s) => tessellateLoop(s.loop));
@@ -3182,24 +3299,25 @@ export class App {
     return { ...this.commonOpHost(), ...(sp ? { vp: sp.vp, overlays: sp.overlays, planeZ: () => 0, viewPlane: true, levelLines: () => [...this.levelLines(sp.frame), ...this.refLines(sp.frame)] } : {}) };
   }
 
-  /** 인플레이스 형상 하나: 미리보기는 모서리, 적용은 편집 세션 1단계 (모델은 [모델 완료] 때) */
+  /** 고른 인플레이스 형상들: 미리보기는 모서리, 적용은 편집 세션 1단계 (모델은 [모델 완료] 때) */
   private formOpHost(ip: InPlaceEditor, frame: Frame | null): TransformHost {
-    const id = ip.selected!;
+    const ids = ip.picked;
     return {
       ...this.viewOpHost(),
       snapPoints: () => inFrame(frame, [[0, 0, 0], ...this.keyPoints(ip.editingId, null), ...this.underlayPoints()]),
       axisEdges: () => [],
       preview: (local) => {
         const m = local && toModel(frame, local);
-        const { shapes, segments } = ip.outline(id);
+        const all = ids.map((id) => ip.outline(id));
+        const [shapes, segments] = [all.flatMap((o) => o.shapes), all.flatMap((o) => o.segments)];
         this.modelView.ghost(m && shapes.map((s) => movedShape(s, m)), m ? segments.map((p) => movedSegments(p, m)) : []);
       },
       commit: (local, copies, op) => {
         const { T, dz } = toModel(frame, local);
         this.modelView.ghost(null);
-        const made = ip.transform(id, T, dz, copies > 0);
+        const made = ip.transform(ids, T, dz, copies > 0);
         if (!made) return false;
-        this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: 1 }));
+        this.toast(tf('op.msg.done', { op: t(OP_DONE[op]), n: made.length }));
         // 복사본을 선택 (다중 복사 중에는 원본 선택 유지)
         if (!(op === 'copy' && this.opOptions.multiple)) ip.select(made);
         return true;
@@ -3251,7 +3369,7 @@ export class App {
   /** 돌리는 중심: 고른 것이 있으면 그 중심, 없으면 보이는 요소들의 중심의 평균 */
   private turnCenter(): THREE.Vector3 | null {
     const ip = this.inPlace;
-    const picked = ip ? (ip.selected ? ip.boxes(ip.selected) : []) : this.selection.length ? this.modelView.boxes(this.selection) : [];
+    const picked = ip ? ip.picked.flatMap((id) => ip.boxes(id)) : this.selection.length ? this.modelView.boxes(this.selection) : [];
     const boxes = picked.length ? picked : [...this.modelView.boxes(), ...(ip?.boxes() ?? [])];
     if (!boxes.length) return null;
     const sum = new THREE.Vector3();
@@ -3261,7 +3379,8 @@ export class App {
 
   /** 고른 것의 범위. 없으면 null */
   private pickedBox(): THREE.Box3 | null {
-    const list = this.inPlace ? (this.inPlace.selected ? this.inPlace.boxes(this.inPlace.selected) : []) : this.modelView.boxes(this.selection);
+    const ip = this.inPlace;
+    const list = ip ? ip.picked.flatMap((id) => ip.boxes(id)) : this.modelView.boxes(this.selection);
     return list.length ? list.reduce((a, b) => a.union(b), new THREE.Box3()) : null;
   }
 
@@ -3283,7 +3402,7 @@ export class App {
     // 누른 자리에 고르지 않은 것이 있으면 그것을 고른다. 빈 곳이면 고른 것을 그대로 둔다
     if (!this.sketch) {
       const hit = ip ? ip.pick(e) : this.modelView.pick(e);
-      if (hit && ip && hit !== ip.selected) ip.select(hit), this.refresh();
+      if (hit && ip && !ip.picked.includes(hit)) ip.select(hit), this.refresh();
       else if (hit && !ip && !this.selection.includes(hit)) this.select(hit);
     }
     const key = (cmd: string) => Object.keys(KEY_COMMANDS).find((k) => KEY_COMMANDS[k] === cmd);
@@ -3297,11 +3416,11 @@ export class App {
     ];
     if (this.sketch) return this.menu.open(e, [zoom(false), [rb('finish'), rb('cancel')]]);
     if (ip) {
-      const form = ip.form(ip.selected);
+      const form = ip.picked.length > 0;
       return this.menu.open(e, [
         form ? [rb('ip-editForm'), rb('ip-op-move'), rb('ip-op-copy'), rb('ip-op-rotate'), { ...rb('ip-delete'), key: 'Del' }] : [],
         ip.forms.some((f) => f.void) ? [rb('ip-cut'), rb('ip-uncut')] : [],
-        zoom(!!form),
+        zoom(form),
         [rb('ip-finish'), rb('ip-cancel')],
       ]);
     }
@@ -3997,8 +4116,14 @@ export class App {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         if (this.cutMode) return this.pickCut(e);
         this.grips.noteCanvasDown(e);
-        this.inPlace.select(this.inPlace.pick(e));
+        const ip = this.inPlace;
+        const hit = ip.pick(e);
+        this.boxFrom = ip.picked;
+        if (!(e.ctrlKey || e.metaKey)) ip.select(hit);
+        else if (hit) ip.select(ip.picked.includes(hit) ? ip.picked.filter((id) => id !== hit) : [...ip.picked, hit]); // Ctrl+클릭 = 더하기/빼기
         this.refresh();
+        this.box.begin(e);
+        c.setPointerCapture(e.pointerId);
         return;
       }
       this.grips.noteCanvasDown(e);
@@ -4197,6 +4322,8 @@ export class App {
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();
         else return;
+      } else if (this.sketch && this.formJob?.kind === 'path' && (PATH_HIDDEN.includes(cmd) || PATH_HIDDEN.includes(`sk-${cmd}`))) {
+        this.toast(t('msg.notInPath'));
       } else if (cmd.startsWith('tool-') && this.sketch) {
         this.endOp();
         this.sketch.setTool(cmd.slice(5) as SketchTool);
@@ -4207,11 +4334,15 @@ export class App {
   }
 }
 
+const sketchLoops = (p: Profile) => [profileToSketch(p), ...(p.holes ?? []).map(profileToSketch)];
+
 /** 벽 검증 오류의 알림 문구 */
 /** 평면도에서 그 층의 바닥은 뷰 깊이보다 이만큼 낮아도 보인다 (레빗과 같은 4피트) */
 const FLOOR_VIEW_DEPTH = 1220;
 const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 'wall.height': 'msg.wallHeight', 'wall.line': 'msg.wallShort', 'floor.thin': 'msg.floorThin', 'floor.fold': 'msg.floorFold' };
 
+/** 스윕 경로에서 안 쓰는 스케치 버튼: 경로는 이어진 선 하나라 닫힌 도형과 변형 도구가 필요 없다 (단축키도 막는다) */
+const PATH_HIDDEN = ['tool-rect', 'tool-arcCenter', 'tool-arcTangent', 'tool-circle', 'tool-polygon', 'tool-offset', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-mirrorPick', 'sk-op-mirrorDraw'];
 /** 벽 그리기에서 안 쓰는 스케치 버튼 */
 const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk-path3d', 'tool-offset', 'tool-fillet', 'tool-trim', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-mirrorPick', 'sk-op-mirrorDraw', 'sk-clear', 'cancel'];
 

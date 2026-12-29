@@ -346,6 +346,8 @@ export interface SweepFormInput extends FormInputBase {
   kind: 'sweep';
   plane: WorkPlaneInput;
   path: SweepPath;
+  /** 끝의 단면이 다르면 그것 */
+  endProfile?: HoleInput & { holes?: readonly HoleInput[] };
 }
 
 export interface NewInPlaceInput {
@@ -359,6 +361,7 @@ export interface NewInPlaceInput {
 export interface Sweep3DFormInput extends FormInputBase {
   kind: 'sweep3d';
   path: Path3D;
+  endProfile?: HoleInput & { holes?: readonly HoleInput[] };
 }
 
 const rp = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
@@ -378,6 +381,8 @@ function normalizePlane(p: WorkPlaneInput): WorkPlane {
   return { origin: [p.origin[0], p.origin[1], p.origin[2]], normal, xDir: unit(x) };
 }
 
+const end = (p: SweepFormInput['endProfile']) => (p ? { endProfile: normalizeProfile(p.profile, p.arcs ?? [], p.holes ?? [], p.splines ?? []) } : {});
+
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
@@ -392,11 +397,11 @@ export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSour
       return { ...base, kind: 'revolve', plane: normalizePlane(f.plane), axis: [rp(f.axis[0]), rp(f.axis[1])], startAngle: roundInput(f.startAngle ?? 0), endAngle: roundInput(f.endAngle ?? 360) };
     if (f.kind === 'sweep') {
       const { points, arcs, closed } = f.path;
-      return { ...base, kind: 'sweep', plane: normalizePlane(f.plane), path: { points: points.map(rp), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) } };
+      return { ...base, kind: 'sweep', plane: normalizePlane(f.plane), path: { points: points.map(rp), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) }, ...end(f.endProfile) };
     }
     if (f.kind === 'sweep3d') {
       const { points, arcs, closed } = f.path;
-      return { ...base, kind: 'sweep3d', path: { points: points.map((p): Point3 => [roundInput(p[0]), roundInput(p[1]), roundInput(p[2])]), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) } };
+      return { ...base, kind: 'sweep3d', path: { points: points.map((p): Point3 => [roundInput(p[0]), roundInput(p[1]), roundInput(p[2])]), ...(arcs?.length ? { arcs: [...arcs] } : {}), ...(closed ? { closed: true as const } : {}) }, ...end(f.endProfile) };
     }
     return { ...base, start: roundInput(f.start ?? 0), end: roundInput(f.end) };
   });

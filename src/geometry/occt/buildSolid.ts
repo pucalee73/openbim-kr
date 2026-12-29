@@ -3,9 +3,10 @@ import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'oc
 import { arcMid, bulgeOf, plainProfile, profileToLoop, reverseRing, tessellateLoop, xy, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
 import { cutGroups, MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
+import { blendRuns, type BlendRun, type SectionEdge } from '../blend';
 import { classifyCurve } from '../modelEdges';
 import { sweepRuns, type MiterCut } from '../path3d';
-import { carryFrame, cross3, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
+import { carryFrame, cross3, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepPath3d, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
 
 const V = (x: number, y: number, z: number) => ({ x, y, z });
 
@@ -111,7 +112,22 @@ function sweep3d(k: OcctKernel, s: Sweep3DSolid): ShapeHandle {
   return parts.length > 1 ? k.fuseAll(parts) : parts[0]!;
 }
 
+/** 시작과 끝의 단면이 다른 스윕: 경로의 변마다 단면들을 이어 만들고 합친다 */
+function blend(k: OcctKernel, runs: readonly BlendRun[] | null): ShapeHandle {
+  if (!runs) throw new Error('시작과 끝의 단면을 이을 수 없음');
+  const wire = (edges: readonly SectionEdge[]) => k.makeWire(edges.map((e) => (e.straight ? k.makeLineEdge(vec(e.p), vec(e.q)) : k.makeArcEdge(vec(e.p), vec(e.m), vec(e.q)))));
+  const parts = runs.map((r) => {
+    const [outer, ...holes] = r.stations[0]!.map((_, i) => k.loft(r.stations.map((s) => wire(s[i]!)), true, !r.smooth));
+    return holes.length ? k.cutAll(outer!, holes) : outer!;
+  });
+  return parts.length > 1 ? k.fuseAll(parts) : parts[0]!;
+}
+
 function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
+  if ((f.kind === 'sweep' || f.kind === 'sweep3d') && f.endProfile) {
+    const { path, dirs } = f.kind === 'sweep' ? sweepPath3d(f.plane, f.path) : { path: f.path, dirs: null };
+    return blend(k, blendRuns(path, f.profile, f.endProfile, dirs));
+  }
   if (f.kind === 'revolve') return revolve(k, f);
   if (f.kind === 'sweep') return sweep(k, f);
   if (f.kind === 'sweep3d') return sweep3d(k, f);
@@ -125,7 +141,7 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
 }
 
 export function buildSolid(k: OcctKernel, input: SolidJob): SolidResult {
-  const plain = (f: SolidForm): SolidForm => ({ ...f, profile: plainProfile(f.profile), ...(f.carve ? { carve: f.carve.map(plain) } : {}) });
+  const plain = (f: SolidForm): SolidForm => ({ ...f, profile: plainProfile(f.profile), ...('endProfile' in f && f.endProfile ? { endProfile: plainProfile(f.endProfile) } : {}), ...(f.carve ? { carve: f.carve.map(plain) } : {}) });
   const job: SolidJob = { forms: input.forms.map(plain) };
   try {
     const prisms = job.forms.map((f) => ({ void: f.void, shape: formShape(k, f) }));

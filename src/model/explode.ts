@@ -150,7 +150,7 @@ export function explodeFamily(tx: Transaction, el: FamilyElement, registry: Para
   const pieces = [...own1].map(([formId, list]): Element => {
     const s = list[0]!;
     const forms = list.flatMap(({ solid: f }): InPlaceForm[] => {
-      if (f.kind === 'sweep3d') return [{ id: newId(), kind: 'sweep3d', profile: f.profile, path: f.path }];
+      if (f.kind === 'sweep3d') return [{ id: newId(), kind: 'sweep3d', profile: f.profile, path: f.path, ...(f.endProfile ? { endProfile: f.endProfile } : {}) }];
       if (f.kind !== undefined && f.kind !== 'extrude') return [];
       const form = { id: newId(), profile: f.profile, start: f.z0, end: f.z1 };
       return [f.kind === 'extrude' ? { kind: 'extrude', plane: f.plane, ...form } : form];
