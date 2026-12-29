@@ -57,7 +57,7 @@ import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea, profileKeyPoints, profileToSketch } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
 import { help, elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey, planeText, refPlaneProps, type PlaneChoices } from './propsPanel';
-import { Ribbon } from './ribbon';
+import { RIBBON, Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool, type SketchDraft } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { EdgePicker } from './edgePicker';
@@ -95,6 +95,7 @@ import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
 import { RegionAsk } from './region/regionAsk';
 import { ViewBar } from './viewBar';
+import { ContextMenu, type MenuItem } from './contextMenu';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -109,6 +110,9 @@ const KEY_COMMANDS: Record<string, string> = {
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', DI: 'dimension', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
+
+/** 오른쪽 버튼 메뉴의 [반복]으로 다시 쓸 도구 */
+const REPEATABLE = ['wall', 'floor', 'ceiling', 'window', 'door', 'opening', 'component', 'inPlace', 'dimension', 'refPlane', 'view-section', 'view-elevation', 'view-camera'];
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
 interface EditDraft {
@@ -339,6 +343,7 @@ export class App {
     this.toaster = new Toast(toastEl);
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
+    this.viewport.pivotProvider = () => this.turnCenter();
     this.cube = new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
@@ -3235,7 +3240,97 @@ export class App {
   }
 
   // ───────── 입력 ─────────
+  // ───────── 오른쪽 버튼 메뉴 ─────────
+  private readonly menu = new ContextMenu();
+  /** 마지막에 쓴 도구 (메뉴의 [반복]) */
+  private lastTool: string | null = null;
+  private noteTool(id: string): void {
+    if (!this.sketch && !this.inPlace && REPEATABLE.includes(id)) this.lastTool = id;
+  }
+
+  /** 돌리는 중심: 고른 것이 있으면 그 중심, 없으면 보이는 요소들의 중심의 평균 */
+  private turnCenter(): THREE.Vector3 | null {
+    const ip = this.inPlace;
+    const picked = ip ? (ip.selected ? ip.boxes(ip.selected) : []) : this.selection.length ? this.modelView.boxes(this.selection) : [];
+    const boxes = picked.length ? picked : [...this.modelView.boxes(), ...(ip?.boxes() ?? [])];
+    if (!boxes.length) return null;
+    const sum = new THREE.Vector3();
+    for (const b of boxes) sum.add(b.getCenter(new THREE.Vector3()));
+    return sum.divideScalar(boxes.length);
+  }
+
+  /** 고른 것의 범위. 없으면 null */
+  private pickedBox(): THREE.Box3 | null {
+    const list = this.inPlace ? (this.inPlace.selected ? this.inPlace.boxes(this.inPlace.selected) : []) : this.modelView.boxes(this.selection);
+    return list.length ? list.reduce((a, b) => a.union(b), new THREE.Box3()) : null;
+  }
+
+  private fitPicked(): void {
+    const box = this.pickedBox();
+    if (box) this.viewport.fit(box);
+  }
+
+  /** 고른 것과 유형이 같은, 이 뷰에 보이는 요소들 */
+  private sameType(): GlobalId[] {
+    const q = this.store.query();
+    const types = new Set(this.selection.map((id) => q.typeOf(id)?.id).filter(Boolean));
+    return types.size ? q.all('element').filter((e) => types.has(q.typeOf(e.id)?.id) && this.modelView.boxes([e.id]).length).map((e) => e.id) : [];
+  }
+
+  private openMenu(e: PointerEvent): void {
+    const q = this.store.query();
+    const ip = this.inPlace;
+    // 누른 자리에 고르지 않은 것이 있으면 그것을 고른다. 빈 곳이면 고른 것을 그대로 둔다
+    if (!this.sketch) {
+      const hit = ip ? ip.pick(e) : this.modelView.pick(e);
+      if (hit && ip && hit !== ip.selected) ip.select(hit), this.refresh();
+      else if (hit && !ip && !this.selection.includes(hit)) this.select(hit);
+    }
+    const key = (cmd: string) => Object.keys(KEY_COMMANDS).find((k) => KEY_COMMANDS[k] === cmd);
+    const button = (id: string) => RIBBON.flatMap((g) => g.buttons).find((b) => b.id === id)!;
+    /** 리본의 단추와 같은 것. 단추가 꺼져 있으면 메뉴에서도 끈다 */
+    const rb = (id: string, cmd = id.replace(/^(ip|sk)-op-/, 'op-')): MenuItem => ({ id, text: t(button(id).label), key: key(cmd), disabled: !this.ribbon.enabled(id), run: () => this.onRibbon(id) });
+    const item = (id: string, text: string, run: () => void, cmd?: string, disabled = false): MenuItem => ({ id, text, run, disabled, ...(cmd ? { key: key(cmd) } : {}) });
+    const zoom = (picked: boolean): MenuItem[] => [
+      ...(picked ? [item('fit-picked', t('menu.fitPicked'), () => this.fitPicked())] : []),
+      item('fit', t('ribbon.fit'), () => this.viewport.fit(), 'fit'),
+    ];
+    if (this.sketch) return this.menu.open(e, [zoom(false), [rb('finish'), rb('cancel')]]);
+    if (ip) {
+      const form = ip.form(ip.selected);
+      return this.menu.open(e, [
+        form ? [rb('ip-editForm'), rb('ip-op-move'), rb('ip-op-copy'), rb('ip-op-rotate'), { ...rb('ip-delete'), key: 'Del' }] : [],
+        ip.forms.some((f) => f.void) ? [rb('ip-cut'), rb('ip-uncut')] : [],
+        zoom(!!form),
+        [rb('ip-finish'), rb('ip-cancel')],
+      ]);
+    }
+    const n = this.selection.length;
+    const same = n ? this.sameType() : [];
+    const last = this.lastTool;
+    this.menu.open(e, [
+      last && this.ribbon.enabled(last) ? [item('repeat', tf('menu.repeat', { name: t(button(last).label) }), () => this.onRibbon(last), last)] : [],
+      n ? [rb('editModel'), rb('op-move'), rb('op-copy'), rb('op-rotate'), { ...rb('delete'), key: 'Del' }].filter((m) => m.id !== 'editModel' || !m.disabled) : [],
+      same.length > n ? [item('same-type', tf('menu.sameType', { n: same.length }), () => this.setSelection(same))] : [],
+      [...zoom(n > 0), ...(n && this.activeView()?.viewType === '3d' ? [item('box-picked', t('menu.boxPicked'), () => this.boxPicked())] : [])],
+      [
+        ...(n ? [item('hide', t('menu.hide'), () => this.hideSelected(false), 'hide'), item('isolate', t('menu.isolate'), () => this.hideSelected(true), 'isolate')] : []),
+        ...(this.hiddenHere().size ? [item('endTemp', t('menu.endTemp'), () => this.endTemp(), 'endTemp')] : []),
+      ],
+      q.all('element').length && !n ? [item('select-all', t('menu.selectAll'), () => this.setSelection(q.all('element').filter((x) => this.modelView.boxes([x.id]).length).map((x) => x.id)))] : [],
+    ]);
+  }
+
+  /** 고른 것에 딱 맞는 단면 상자 */
+  private boxPicked(): void {
+    const box = this.pickedBox();
+    if (!box || !this.saveSectionBox(box.expandByScalar(200))) return;
+    this.toast(t('msg.sectionBoxOn'));
+    this.refresh();
+  }
+
   private onRibbon(id: string): void {
+    this.noteTool(id);
     const sk = this.sketch;
     if (this.cutMode && id === 'ip-select') return this.setCutMode(null);
     if (id === 'select' || id === 'ip-select') return this.selectMode();
@@ -3879,8 +3974,9 @@ export class App {
       if (e.button === 2) {
         // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
         if (this.op) return this.op.cancelStep();
-        this.sketch?.rightClick();
-        return;
+        if (this.sketch?.rightClick()) return;
+        if (this.cutMode) return this.setCutMode(null);
+        return this.openMenu(e);
       }
       if (e.button !== 0) return;
       this.numInput.close();
@@ -4075,6 +4171,7 @@ export class App {
       this.keyBuf = (this.keyBuf + e.key.toUpperCase()).slice(-2);
       const cmd = KEY_COMMANDS[this.keyBuf];
       if (!cmd) return;
+      this.noteTool(cmd);
       if (cmd === 'fit') this.viewport.fit();
       else if (cmd === 'tool-modify' && !this.sketch) this.selectMode();
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);

@@ -285,6 +285,11 @@ export class Ribbon {
     this.autosaveEl.textContent = d ? tf('recover.status', { time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }) : '';
   }
 
+  /** 지금 누를 수 있는 단추인가 */
+  enabled(id: string): boolean {
+    return !this.buttons.get(id)?.disabled;
+  }
+
   setFile(text: string): void {
     this.fileEl.textContent = text;
   }

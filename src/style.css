@@ -456,3 +456,12 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .dt-buttons { display: flex; gap: 6px; margin: 6px 0; }
 .dt-sample { margin: 8px 0 12px; padding: 12px; border: 1px solid var(--line); border-radius: 4px; font-size: 22px; text-align: center; white-space: pre; overflow: hidden; }
 .dt-sample span { display: inline-block; }
+
+/* 오른쪽 버튼 메뉴 */
+.ctx-menu { position: fixed; display: none; flex-direction: column; min-width: 190px; padding: 5px; background: #fff; border: 1px solid #cfd6dd; border-radius: 7px; box-shadow: 0 6px 22px rgba(20, 30, 40, .2); z-index: 15; }
+.ctx-menu.show { display: flex; }
+.ctx-menu button { display: flex; justify-content: space-between; gap: 26px; padding: 6px 10px; border: 0; border-radius: 4px; background: none; font: inherit; font-size: 12.5px; color: inherit; text-align: left; cursor: default; }
+.ctx-menu button:not(:disabled):hover, .ctx-menu button:focus-visible { background: #e4effc; outline: none; }
+.ctx-menu button:disabled { color: #a9b2bb; }
+.ctx-menu kbd { font: inherit; font-size: 11px; color: #8a949e; }
+.ctx-sep { height: 1px; margin: 4px 6px; background: #e3e8ec; }

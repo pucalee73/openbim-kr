@@ -434,6 +434,11 @@ export class InPlaceEditor {
   }
 
   /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
+  /** 보이는 솔리드마다의 범위 (id가 있으면 그 형상만, 보이드도) */
+  boxes(id?: GlobalId | null): THREE.Box3[] {
+    return this.pickMeshes.filter((m) => (id ? m.userData.formId === id : !m.userData.void)).map((m) => new THREE.Box3().setFromObject(m));
+  }
+
   pick(ev: { clientX: number; clientY: number }, only?: 'solid' | 'void'): GlobalId | null {
     const voids = only === 'solid' ? [] : this.pickMeshes.filter((m) => m.userData.void);
     const hit = this.host.vp.intersect(ev, voids) ?? (only === 'void' ? null : this.host.vp.intersect(ev, this.pickMeshes.filter((m) => !m.userData.void)));

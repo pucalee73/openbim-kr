@@ -41,7 +41,7 @@ export class ViewCube {
   private readonly faces: THREE.Mesh[] = [];
   private readonly highlight: THREE.Mesh;
   private readonly raycaster = new THREE.Raycaster();
-  private drag: { x: number; y: number; moved: boolean; theta: number; phi: number } | null = null;
+  private drag: { x: number; y: number; moved: boolean; theta: number; phi: number; pivot: THREE.Vector3 | null } | null = null;
 
   /** 화면의 언어가 바뀜 */
   relabel(): void {
@@ -122,14 +122,14 @@ export class ViewCube {
     const v = new THREE.Vector3(...reg).normalize();
     const phi = Math.asin(clamp(v.z, -1, 1));
     const theta = Math.abs(v.x) < 1e-9 && Math.abs(v.y) < 1e-9 ? -Math.PI / 2 : Math.atan2(v.y, v.x);
-    this.vp.animateTo(theta, phi);
+    this.vp.animateTo(theta, phi, undefined, this.vp.turnPivot());
   }
 
   private bind(): void {
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
-      this.drag = { x: e.clientX, y: e.clientY, moved: false, theta: this.vp.view.theta, phi: this.vp.view.phi };
+      this.drag = { x: e.clientX, y: e.clientY, moved: false, theta: this.vp.view.theta, phi: this.vp.view.phi, pivot: this.vp.turnPivot() };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
@@ -140,8 +140,7 @@ export class ViewCube {
         if (!d.moved && Math.hypot(dx, dy) > 3) d.moved = true;
         if (d.moved) {
           this.vp.stopAnimation();
-          this.vp.view.theta = d.theta - dx * 0.012;
-          this.vp.view.phi = clamp(d.phi + dy * 0.012, -Math.PI / 2, Math.PI / 2);
+          this.vp.turnTo(d.theta - dx * 0.012, clamp(d.phi + dy * 0.012, -Math.PI / 2, Math.PI / 2), d.pivot);
           this.showHighlight(null);
           this.vp.updateCamera();
         }

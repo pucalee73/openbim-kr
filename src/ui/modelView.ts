@@ -597,6 +597,18 @@ export class ModelView {
     return m ? new THREE.Box3().setFromObject(m) : new THREE.Box3();
   }
 
+  /** 보이는 요소마다의 범위 (ids가 있으면 그것만) */
+  boxes(ids?: readonly GlobalId[]): THREE.Box3[] {
+    const out: THREE.Box3[] = [];
+    for (const [id, m] of this.meshes) {
+      if (!m.visible || m.userData.empty || (ids && !ids.includes(id))) continue;
+      if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+      const b = m.geometry.boundingBox!;
+      if (!b.isEmpty()) out.push(b.clone().translate(m.position));
+    }
+    return out;
+  }
+
   bounds(): THREE.Box3 {
     const box = new THREE.Box3();
     for (const m of this.meshes.values()) if (m.visible) box.expandByObject(m);

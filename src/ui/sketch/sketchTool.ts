@@ -692,8 +692,10 @@ export class SketchController {
     this.host.changed();
   }
 
-  /** 우클릭: 그리던 선을 끝낸다 (그린 선은 열린 선으로 남음) */
-  rightClick(): void {
+  /** 우클릭: 그리던 선을 끝낸다 (그린 선은 열린 선으로 남음). 하던 것이 없으면 false */
+  rightClick(): boolean {
+    const before = this.session.state;
+    const held = !!(this.filletPair || this.filletFirst || this.splitFirst);
     this.host.numInput.close();
     const s = this.session.state;
     if (s.rectStart || s.arcEnd || s.center || s.arcStart || s.axisStart) {
@@ -714,6 +716,7 @@ export class SketchController {
     }
     this.preview = null;
     this.redraw();
+    return held || this.session.state !== before;
   }
 
   /** [완료] */
