@@ -22,7 +22,7 @@ export interface Paint {
   /** 공기로 채운 자리: 잘린 면을 채우지 않는다 */
   readonly hollow?: boolean;
 }
-type PaintOf = (material: string | null, finish?: string) => Paint;
+export type PaintOf = (material: string | null, finish?: string) => Paint;
 
 /** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
 interface Item {

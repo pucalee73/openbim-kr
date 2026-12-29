@@ -119,3 +119,45 @@ test('모델 인플레이스: 솔리드마다 재료, 단면도 절단선도 재
   await page.evaluate(() => { const { app } = (window as any).__openbim; const r = app.run({ command: 'view.create', args: { viewType: 'section', line: [[2000, -1000], [2000, 1000]], depth: 5000 } }); app.openView(r.result.viewId); });
   expect(await cuts(page)).toEqual([[1, 6200], [2.5, 6400]]);
 });
+
+test('모델 인플레이스를 편집하는 동안에도 재료를 고르면 바로 그 색과 투명도로 보인다', async ({ page }) => {
+  await page.evaluate(() => {
+    const { app, store } = (window as any).__openbim;
+    app.openView(store.query().views().find((v: any) => v.viewType === '3d').id);
+    const r = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+    const { elementId } = app.run({ command: 'inPlace.create', args: { levelId: store.query().levels()[0].id, part: 'structure', forms: [{ profile: r(0, 0, 4000, 200), end: 3000 }, { profile: r(0, -100, 4000, 0), end: 3000, part: 'exterior' }] } }).result;
+    app.enterInPlace(elementId);
+    app.inPlace.select(app.inPlace.forms[1].id);
+    app.refresh();
+  });
+  /** 화면에 칠한 것: 재료 이름 → 색과 불투명도 */
+  const painted = () => page.evaluate(() => {
+    const { app, store } = (window as any).__openbim;
+    const m = app.inPlace.resultMesh();
+    return m && Object.fromEntries(m.geometry.userData.cuts.map((c: any, i: number) => [store.query().get(c.material, 'material').name, [`#${m.material[i].color.getHexString()}`, m.material[i].opacity]]));
+  });
+  const colorOf = (name: string) => page.evaluate((name) => {
+    const x = (window as any).__openbim.store.query().all('material').find((m: any) => m.name === name);
+    return [x.color.toLowerCase(), 1 - (x.transparency ?? 0) / 100];
+  }, name);
+  const [concrete, stone, wool, glass] = [await colorOf('콘크리트'), await colorOf('일반석재'), await colorOf('단열재'), await colorOf('유리')];
+  await expect.poll(painted, { timeout: 60_000 }).toEqual({ 콘크리트: concrete, 일반석재: stone });
+  // [모델 완료] 없이 바로
+  const sel = page.getByTestId('prop-form-material');
+  await sel.selectOption({ label: '단열재' });
+  await expect.poll(painted).toEqual({ 콘크리트: concrete, 단열재: wool });
+  await sel.selectOption({ label: '유리' });
+  await expect.poll(painted).toEqual({ 콘크리트: concrete, 유리: glass });
+  expect(glass[1]).toBeLessThan(1);
+  // 실행 취소도, 뷰의 [재료 색]을 끄는 것도 따라간다
+  await page.keyboard.press('Control+z');
+  await expect.poll(painted).toEqual({ 콘크리트: concrete, 단열재: wool });
+  await page.getByTestId('view-colored').click();
+  await expect.poll(async () => new Set(Object.values((await painted())!).map((x: any) => x[0])).size).toBe(1);
+  await page.getByTestId('view-colored').click();
+  await expect.poll(painted).toEqual({ 콘크리트: concrete, 단열재: wool });
+  // 단면 상자를 켜도 색이 남고 잘린다
+  await page.getByTestId('rb-ip-sectionBox').click();
+  await expect.poll(painted).toEqual({ 콘크리트: concrete, 단열재: wool });
+  expect(await page.evaluate(() => (window as any).__openbim.app.inPlace.resultMesh().material.every((m: any) => m.clippingPlanes?.length === 6))).toBe(true);
+});
