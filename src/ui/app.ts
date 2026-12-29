@@ -7,6 +7,7 @@ import { CommandExecutor } from '../commands/executor';
 import type { CommandCall, CommandResult } from '../commands/types';
 import { t, tf, lang, setLang, shown, stored, storedf, type Lang } from '../i18n';
 import type { SnapLine } from '../geometry/lineSnap';
+import { modelOsnaps, type OsnapKind } from '../geometry/osnap';
 import { refCrossings, traceOf } from '../geometry/refSnap';
 import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
@@ -20,7 +21,7 @@ import { dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, 
 import { h, retranslate } from './dom';
 import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
-import { applyGrip, Grips, type FaceKey, type GripEdit } from './grips';
+import { applyGrip, gripReach, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog, safeName } from './ifcDialog';
 import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
 import { NO_MATERIAL_WEIGHT, SectionBox, type ClipState } from './sectionBox';
@@ -56,7 +57,7 @@ import { facingAngles, PlaneSpace } from './planeSpace';
 import { normalizeProfile, profileArea, profileKeyPoints, profileToSketch } from '../model/profile';
 import { NumberInput, Overlays, Toast } from './overlays';
 import { help, elementProps, inPlaceEditorProps, sectionBoxProps, multiProps, opProps, projectProps, sketchProps, formSketchTitle, type KernelInfo, type PropsActions, type SketchParamKey, planeText, refPlaneProps, type PlaneChoices } from './propsPanel';
-import { Ribbon } from './ribbon';
+import { RIBBON, Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool, type SketchDraft } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { EdgePicker } from './edgePicker';
@@ -94,6 +95,7 @@ import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
 import { RegionAsk } from './region/regionAsk';
 import { ViewBar } from './viewBar';
+import { ContextMenu, type MenuItem } from './contextMenu';
 import { ViewCube } from './viewCube';
 import { ClaudeLink, type LinkEnd, type LinkState } from './link/claudeLink';
 import { LinkDialog } from './link/linkDialog';
@@ -108,6 +110,9 @@ const KEY_COMMANDS: Record<string, string> = {
   CI: 'tool-circle', PG: 'tool-polygon', PL: 'tool-pick', OF: 'tool-offset', FL: 'tool-fillet', TR: 'tool-trim', SL: 'tool-split',
   MV: 'op-move', CO: 'op-copy', RO: 'op-rotate', RP: 'refPlane', DI: 'dimension', LK: 'link', PN: 'pin', UP: 'unpin', XP: 'explode', TL: 'thinLines', AQ: 'askRegion', HH: 'hide', HI: 'isolate', HR: 'endTemp', EH: 'hideInView', RH: 'reveal', EU: 'unhideInView', MM: 'op-mirrorPick', DM: 'op-mirrorDraw',
 };
+
+/** 오른쪽 버튼 메뉴의 [반복]으로 다시 쓸 도구 */
+const REPEATABLE = ['wall', 'floor', 'ceiling', 'window', 'door', 'opening', 'component', 'inPlace', 'dimension', 'refPlane', 'view-section', 'view-elevation', 'view-camera'];
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
 interface EditDraft {
@@ -338,6 +343,7 @@ export class App {
     this.toaster = new Toast(toastEl);
     this.overlays = new Overlays(this.viewport);
     this.numInput = new NumberInput(vpHost);
+    this.viewport.pivotProvider = () => this.turnCenter();
     this.cube = new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
@@ -380,7 +386,8 @@ export class App {
         if (f) this.editForm(f);
         else if (!this.inPlace) this.enterSketch(id);
       },
-      rejected: () => this.toast(t('grip.dropped')),
+      valid: (id, edit) => !this.inPlace || this.inPlace.canApply(id, edit.shape),
+      rejected: (reach) => this.toast(reach === null ? t('grip.dropped.zero') : tf('grip.dropped', { d: fmtS(reach) })),
       labels: (specs) => this.overlays.set(specs, null),
       alignCandidates: (except) => this.alignCandidates(except),
       alignPlanes: () => (this.refSnap ? this.store.query().refPlanes().map((r) => ({ at: new THREE.Vector3(...r.line[0]), n: new THREE.Vector3(...refPlaneNormal(r)) })) : []),
@@ -885,10 +892,11 @@ export class App {
     const on: string[] = sk ? [`tool-${sk.tool}`] : [];
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
+    if (this.cutMode) on.push(`ip-${this.cutMode}`);
     if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension') on.push(this.op.op);
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
-    if (!this.op && !sk) on.push('select', 'ip-select');
+    if (!this.op && !sk && !this.cutMode) on.push('select', 'ip-select');
     if (this.op) on.push(`${sk ? 'sk-' : ip ? 'ip-' : ''}op-${this.op.op}`);
     const disabled: string[] = [];
     const noTargets = sk ? !sk.picked.length : !this.selection.length;
@@ -942,7 +950,7 @@ export class App {
         : this.sectionBox.selected
           ? t('hint.sectionBox')
         : ip
-          ? t(ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
+          ? t(this.cutMode ? (ip.selected ? (ip.form(ip.selected)?.void ? 'hint.cut.solid' : 'hint.cut.void') : 'hint.cut.first') : ip.selected ? 'hint.inPlaceSelected' : 'hint.inPlace')
           : this.selection.length > 1
           ? tf('hint.selectedMany', { n: this.selection.length })
           : this.selected
@@ -1042,6 +1050,10 @@ export class App {
       setFinish: (ids, finishId) => this.run({ command: 'elements.setFinish', args: { ids, finishId } }),
       setPart: (ids, part) => this.run({ command: 'elements.setPart', args: { ids, part } }),
       formParam: (change) => this.setFormParam(change),
+      cutAll: () => {
+        if (this.inPlace?.selected) this.inPlace.cutAll(this.inPlace.selected);
+        this.refresh();
+      },
       activeView: this.shownView(),
       openView: this.sectionSel ? () => this.openView(this.sectionSel!) : null,
       deleteView: () => this.deleteView(this.shownView()?.id ?? null),
@@ -1215,11 +1227,38 @@ export class App {
     const ip = this.inPlace;
     if (ip) {
       // 인플레이스 편집: 고른 솔리드·보이드 형상에 밀고 당기는 그립
-      const shape = ip.selected ? ip.shapeOf(ip.selected) : null;
-      return this.grips.show(shape && ip.selected ? { id: ip.selected, shape } : null);
+      return this.grips.show(ip.selected && !this.cutMode ? ip.gripTarget(ip.selected) : null);
     }
     const shape = this.selected ? this.modelView.shapeOf(this.selected) : null;
     this.grips.show(shape && this.selected ? { id: this.selected, shape } : null);
+  }
+
+  /** 절단(컷)·절단 해제(언컷) 도구: 보이드와 솔리드를 차례로 클릭. 순서는 상관없고, 첫 형상을 고른 채 이어서 할 수 있다 */
+  private cutMode: 'cut' | 'uncut' | null = null;
+  private setCutMode(mode: 'cut' | 'uncut' | null): void {
+    const ip = this.inPlace;
+    if (mode && ip) {
+      this.endOp();
+      if (!ip.forms.some((f) => f.void) || !ip.forms.some((f) => !f.void)) return this.toast(t('msg.cut.needBoth'));
+    }
+    this.cutMode = ip ? mode : null;
+    this.refresh();
+  }
+
+  private pickCut(e: PointerEvent): void {
+    const ip = this.inPlace!;
+    const first = ip.form(ip.selected);
+    const id = ip.pick(e, first ? (first.void ? 'solid' : 'void') : undefined);
+    const hit = ip.form(id);
+    if (!first || !hit) {
+      ip.select(id); // 빈 곳 = 처음부터
+      return this.refresh();
+    }
+    const [v, s] = first.void ? [first, hit] : [hit, first];
+    if (!ip.cuttable(v).some((x) => x.id === s.id)) this.toast(tf('msg.cut.part', { part: partName(this.store.query(), v.part!) }));
+    else if (ip.setCut(v.id, s.id, this.cutMode === 'cut')) this.toast(t(this.cutMode === 'cut' ? 'msg.cut.on' : 'msg.cut.off'));
+    else this.toast(t(this.cutMode === 'cut' ? 'msg.cut.already' : 'msg.uncut.already'));
+    this.refresh();
   }
 
   /** 인플레이스 형상 그립을 놓았을 때: 편집 세션 한 단계 (모델은 [모델 완료] 때) */
@@ -1228,7 +1267,7 @@ export class App {
     if (!ip) return;
     if (!ip.applyShape(id, edit.shape)) {
       ip.previewShape(id, null);
-      this.toast(t('grip.broken'));
+      this.toast(t('grip.dropped.plain'));
     }
     this.refresh();
   }
@@ -1254,10 +1293,17 @@ export class App {
       if (!str.trim()) return;
       const v = parseFloat(str);
       if (!Number.isFinite(v)) return this.toast(t('msg.needNumber'));
-      const shape = this.inPlace ? this.inPlace.shapeOf(id) : this.modelView.shapeOf(id);
+      const shape = this.inPlace ? this.inPlace.gripTarget(id)?.shape : this.modelView.shapeOf(id);
       if (!shape) return;
-      const edit = applyGrip(shape, key, roundTo(v, 0));
-      if (!edit) return this.toast(t('grip.broken'));
+      const tryAt = (s: number) => {
+        const r = applyGrip(shape, key, s);
+        return r && (!this.inPlace || this.inPlace.canApply(id, r.shape)) ? r : null;
+      };
+      const edit = tryAt(roundTo(v, 0));
+      if (!edit) {
+        const reach = v ? gripReach(v, (s) => !!tryAt(s)) : null;
+        return this.toast(reach === null ? t('grip.broken.zero') : tf('grip.broken', { d: fmtS(reach) }));
+      }
       if (this.inPlace) this.commitFormGrip(id, edit);
       else this.commitGrip(id, edit);
       this.toast(tf('grip.moved', { d: `${v > 0 ? '+' : ''}${fmtS(v)}` }));
@@ -1268,8 +1314,9 @@ export class App {
     const out = [new THREE.Vector3()];
     const q = this.store.query();
     // 인플레이스 편집 중: 같은 인플레이스의 다른 형상에도 맞춘다
-    for (const s of this.inPlace?.forms.filter((f) => f.id !== except).flatMap((f) => this.inPlace!.shapeOf(f.id) ?? []) ?? []) {
-      for (const [x, y] of s.loop) out.push(new THREE.Vector3(x, y, s.baseZ), new THREE.Vector3(x, y, s.baseZ + s.height));
+    for (const g of this.inPlace?.forms.filter((f) => f.id !== except).flatMap((f) => this.inPlace!.gripTarget(f.id) ?? []) ?? []) {
+      const { shape: s, frame } = g;
+      for (const [x, y] of s.loop) for (const z of [s.baseZ, s.baseZ + s.height]) out.push(frame ? new THREE.Vector3(...toWorld(frame, [x, y], z)) : new THREE.Vector3(x, y, z));
     }
     for (const el of q.all('element')) {
       if (el.id === except || el.id === this.inPlace?.editingId) continue;
@@ -2004,6 +2051,7 @@ export class App {
     if (!level) return;
     const baseOffset = el ? Number(this.registry.valueOf(el.params, 'baseOffset')) : 0;
     this.grips.show(null);
+    this.kernel.warm(); // 첫 형상을 스케치하는 동안 준비되게
     this.inPlace = new InPlaceEditor({ vp: this.viewport, kernel: this.kernel, shows: (p) => this.modelView.shows(p), newPart: () => this.newPart(), defaultMaterial: (p) => this.store.query().defaultMaterial(p), paintOf: this.modelView.paintOf, changed: () => (this.updateSectionCaps(), this.refresh()) }, this.executor, {
       levelId: level.id,
       levelName: level.name,
@@ -2026,6 +2074,7 @@ export class App {
     if (ip.editingId) this.modelView.setVisible(ip.editingId, true);
     ip.dispose();
     this.inPlace = null;
+    this.cutMode = null;
     this.ipPlane = null;
     this.updateSectionCaps();
   }
@@ -2653,6 +2702,7 @@ export class App {
   private openFormSketch(job: FormJob): void {
     const ip = this.inPlace;
     if (!ip || this.sketch) return;
+    this.cutMode = null;
     const level = this.store.query().get(ip.setup.levelId, 'level');
     if (!level) return;
     this.formJob = job;
@@ -3024,6 +3074,7 @@ export class App {
   }
 
   endOp(): void {
+    this.cutMode = null;
     if (!this.op) return;
     const op = this.op;
     this.op = null;
@@ -3032,6 +3083,19 @@ export class App {
     this.opSpace = null;
     this.sketch?.redraw();
     this.refresh();
+  }
+
+  /** 보이는 모서리의 중간점·중심점·사분점. 마우스를 움직일 때마다 부르므로 1초 동안 다시 쓴다 */
+  private osnapCache: { t: number; frame: Frame | null; list: { p: Vec3; kind: OsnapKind }[] } | null = null;
+  private osnapPoints(frame: Frame | null): readonly { p: Vec3; kind: OsnapKind }[] {
+    const now = performance.now();
+    const c = this.osnapCache;
+    if (c && c.frame === frame && now - c.t < 1000) return c.list;
+    const seen = this.modelEdges().filter((e) => e.owner === 'inPlace' || this.modelView.isShown(e.owner as GlobalId));
+    const pts = seen.flatMap((e) => modelOsnaps(e));
+    const at = inFrame(frame, pts.map((o) => o.p));
+    this.osnapCache = { t: now, frame, list: pts.map((o, i) => ({ p: at[i]!, kind: o.kind })) };
+    return this.osnapCache.list;
   }
 
   private commonOpHost(): Omit<TransformHost, 'snapPoints' | 'axisEdges' | 'preview' | 'commit'> {
@@ -3043,6 +3107,7 @@ export class App {
       ortho: () => this.ortho,
       snapIncrement: () => this.snapInc,
       planeZ: () => this.opPlaneZ(),
+      osnaps: () => this.osnapPoints(this.opSpace?.frame ?? this.space?.frame ?? null),
       levelLines: () => this.refLines(),
       done: () => this.endOp(),
       changed: () => this.refresh(),
@@ -3175,8 +3240,99 @@ export class App {
   }
 
   // ───────── 입력 ─────────
+  // ───────── 오른쪽 버튼 메뉴 ─────────
+  private readonly menu = new ContextMenu();
+  /** 마지막에 쓴 도구 (메뉴의 [반복]) */
+  private lastTool: string | null = null;
+  private noteTool(id: string): void {
+    if (!this.sketch && !this.inPlace && REPEATABLE.includes(id)) this.lastTool = id;
+  }
+
+  /** 돌리는 중심: 고른 것이 있으면 그 중심, 없으면 보이는 요소들의 중심의 평균 */
+  private turnCenter(): THREE.Vector3 | null {
+    const ip = this.inPlace;
+    const picked = ip ? (ip.selected ? ip.boxes(ip.selected) : []) : this.selection.length ? this.modelView.boxes(this.selection) : [];
+    const boxes = picked.length ? picked : [...this.modelView.boxes(), ...(ip?.boxes() ?? [])];
+    if (!boxes.length) return null;
+    const sum = new THREE.Vector3();
+    for (const b of boxes) sum.add(b.getCenter(new THREE.Vector3()));
+    return sum.divideScalar(boxes.length);
+  }
+
+  /** 고른 것의 범위. 없으면 null */
+  private pickedBox(): THREE.Box3 | null {
+    const list = this.inPlace ? (this.inPlace.selected ? this.inPlace.boxes(this.inPlace.selected) : []) : this.modelView.boxes(this.selection);
+    return list.length ? list.reduce((a, b) => a.union(b), new THREE.Box3()) : null;
+  }
+
+  private fitPicked(): void {
+    const box = this.pickedBox();
+    if (box) this.viewport.fit(box);
+  }
+
+  /** 고른 것과 유형이 같은, 이 뷰에 보이는 요소들 */
+  private sameType(): GlobalId[] {
+    const q = this.store.query();
+    const types = new Set(this.selection.map((id) => q.typeOf(id)?.id).filter(Boolean));
+    return types.size ? q.all('element').filter((e) => types.has(q.typeOf(e.id)?.id) && this.modelView.boxes([e.id]).length).map((e) => e.id) : [];
+  }
+
+  private openMenu(e: PointerEvent): void {
+    const q = this.store.query();
+    const ip = this.inPlace;
+    // 누른 자리에 고르지 않은 것이 있으면 그것을 고른다. 빈 곳이면 고른 것을 그대로 둔다
+    if (!this.sketch) {
+      const hit = ip ? ip.pick(e) : this.modelView.pick(e);
+      if (hit && ip && hit !== ip.selected) ip.select(hit), this.refresh();
+      else if (hit && !ip && !this.selection.includes(hit)) this.select(hit);
+    }
+    const key = (cmd: string) => Object.keys(KEY_COMMANDS).find((k) => KEY_COMMANDS[k] === cmd);
+    const button = (id: string) => RIBBON.flatMap((g) => g.buttons).find((b) => b.id === id)!;
+    /** 리본의 단추와 같은 것. 단추가 꺼져 있으면 메뉴에서도 끈다 */
+    const rb = (id: string, cmd = id.replace(/^(ip|sk)-op-/, 'op-')): MenuItem => ({ id, text: t(button(id).label), key: key(cmd), disabled: !this.ribbon.enabled(id), run: () => this.onRibbon(id) });
+    const item = (id: string, text: string, run: () => void, cmd?: string, disabled = false): MenuItem => ({ id, text, run, disabled, ...(cmd ? { key: key(cmd) } : {}) });
+    const zoom = (picked: boolean): MenuItem[] => [
+      ...(picked ? [item('fit-picked', t('menu.fitPicked'), () => this.fitPicked())] : []),
+      item('fit', t('ribbon.fit'), () => this.viewport.fit(), 'fit'),
+    ];
+    if (this.sketch) return this.menu.open(e, [zoom(false), [rb('finish'), rb('cancel')]]);
+    if (ip) {
+      const form = ip.form(ip.selected);
+      return this.menu.open(e, [
+        form ? [rb('ip-editForm'), rb('ip-op-move'), rb('ip-op-copy'), rb('ip-op-rotate'), { ...rb('ip-delete'), key: 'Del' }] : [],
+        ip.forms.some((f) => f.void) ? [rb('ip-cut'), rb('ip-uncut')] : [],
+        zoom(!!form),
+        [rb('ip-finish'), rb('ip-cancel')],
+      ]);
+    }
+    const n = this.selection.length;
+    const same = n ? this.sameType() : [];
+    const last = this.lastTool;
+    this.menu.open(e, [
+      last && this.ribbon.enabled(last) ? [item('repeat', tf('menu.repeat', { name: t(button(last).label) }), () => this.onRibbon(last), last)] : [],
+      n ? [rb('editModel'), rb('op-move'), rb('op-copy'), rb('op-rotate'), { ...rb('delete'), key: 'Del' }].filter((m) => m.id !== 'editModel' || !m.disabled) : [],
+      same.length > n ? [item('same-type', tf('menu.sameType', { n: same.length }), () => this.setSelection(same))] : [],
+      [...zoom(n > 0), ...(n && this.activeView()?.viewType === '3d' ? [item('box-picked', t('menu.boxPicked'), () => this.boxPicked())] : [])],
+      [
+        ...(n ? [item('hide', t('menu.hide'), () => this.hideSelected(false), 'hide'), item('isolate', t('menu.isolate'), () => this.hideSelected(true), 'isolate')] : []),
+        ...(this.hiddenHere().size ? [item('endTemp', t('menu.endTemp'), () => this.endTemp(), 'endTemp')] : []),
+      ],
+      q.all('element').length && !n ? [item('select-all', t('menu.selectAll'), () => this.setSelection(q.all('element').filter((x) => this.modelView.boxes([x.id]).length).map((x) => x.id)))] : [],
+    ]);
+  }
+
+  /** 고른 것에 딱 맞는 단면 상자 */
+  private boxPicked(): void {
+    const box = this.pickedBox();
+    if (!box || !this.saveSectionBox(box.expandByScalar(200))) return;
+    this.toast(t('msg.sectionBoxOn'));
+    this.refresh();
+  }
+
   private onRibbon(id: string): void {
+    this.noteTool(id);
     const sk = this.sketch;
+    if (this.cutMode && id === 'ip-select') return this.setCutMode(null);
     if (id === 'select' || id === 'ip-select') return this.selectMode();
     if (id.startsWith('tool-')) {
       this.endOp();
@@ -3242,6 +3398,11 @@ export class App {
       case 'ip-editForm': {
         const f = this.inPlace?.form(this.inPlace.selected);
         return f ? this.editForm(f) : this.toast(t('msg.selectForm'));
+      }
+      case 'ip-cut':
+      case 'ip-uncut': {
+        const mode = id === 'ip-cut' ? 'cut' : 'uncut';
+        return this.setCutMode(this.cutMode === mode ? null : mode);
       }
       case 'ip-delete':
         return this.deleteForm();
@@ -3813,8 +3974,9 @@ export class App {
       if (e.button === 2) {
         // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
         if (this.op) return this.op.cancelStep();
-        this.sketch?.rightClick();
-        return;
+        if (this.sketch?.rightClick()) return;
+        if (this.cutMode) return this.setCutMode(null);
+        return this.openMenu(e);
       }
       if (e.button !== 0) return;
       this.numInput.close();
@@ -3833,6 +3995,7 @@ export class App {
       this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
+        if (this.cutMode) return this.pickCut(e);
         this.grips.noteCanvasDown(e);
         this.inPlace.select(this.inPlace.pick(e));
         this.refresh();
@@ -3891,7 +4054,7 @@ export class App {
     });
     c.addEventListener('pointerleave', () => this.sketch?.pointerLeave());
     c.addEventListener('dblclick', (e) => {
-      if (this.sketch || this.op || e.button !== 0) return;
+      if (this.sketch || this.op || this.cutMode || e.button !== 0) return;
       if (this.inPlace) {
         const f = this.inPlace.form(this.inPlace.pick(e));
         if (f) this.editForm(f);
@@ -3963,6 +4126,7 @@ export class App {
       }
       if (e.key === 'Delete' || e.key === 'Backspace') return this.endFormOp(), this.deleteForm();
       if (e.key === 'Escape') {
+        if (this.cutMode) return this.setCutMode(null);
         ip.select(null);
         this.sectionBox.select(false);
         return this.refresh();
@@ -4007,6 +4171,7 @@ export class App {
       this.keyBuf = (this.keyBuf + e.key.toUpperCase()).slice(-2);
       const cmd = KEY_COMMANDS[this.keyBuf];
       if (!cmd) return;
+      this.noteTool(cmd);
       if (cmd === 'fit') this.viewport.fit();
       else if (cmd === 'tool-modify' && !this.sketch) this.selectMode();
       else if (cmd === 'extrude' && !this.sketch && this.inPlace) this.endFormOp(), this.startForm('extrude', false);

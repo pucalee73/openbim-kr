@@ -108,8 +108,9 @@ test('유형: 글꼴과 크기를 고치면 모두 바뀌고, 축척을 바꾸�
   await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => [...document.fonts].some((f) => f.family.includes('BIMBLY Pretendard') && f.status === 'loaded'))).toBe(true);
   const px = async () => Number((await font()).split('|')[1]!.replace('px', ''));
-  await expect.poll(px).toBeGreaterThan(5); // 글꼴을 읽으면 다시 그린다
-  const size = await px();
+  // 글꼴을 읽으면 다시 그리고, 그 순간에는 크기가 0으로 읽힌다: 확인한 바로 그 값을 쓴다
+  let size = 0;
+  await expect.poll(async () => (size = await px())).toBeGreaterThan(5);
   await page.getByTestId('prop-view-scale').fill('50');
   await page.getByTestId('prop-view-scale').press('Enter');
   await expect.poll(px).toBeCloseTo(size / 2, 1);

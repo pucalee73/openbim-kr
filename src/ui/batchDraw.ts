@@ -2,6 +2,7 @@
 // 요소마다의 메시(ModelView가 가진다)는 화면에 직접 올리지 않고 고르기·스냅·범위 계산에만 쓴다.
 // 요소가 바뀌면 그 요소가 든 묶음에 표시만 해 두고, 화면을 그리기 직전에 표시된 묶음만 다시 만든다.
 import * as THREE from 'three';
+import { silhouetteCandidates } from './edgeLines';
 import type { HiddenSeams } from '../geometry/flush';
 
 export const COLOR = 0xd6d6d6;
@@ -351,8 +352,27 @@ function fill(to: Uint16Array, at: number, count: number, hex: number): void {
  * 곡면 윤곽선: 후보 변을 모두 그래픽 칩에 두고, 지금 보는 방향에서 한 삼각형은 앞면·다른 하나는 뒷면인 변만 그린다.
  * 화면을 돌려도 다시 계산해 올릴 것이 없다. 거의 옆에서 보는 면(둘 다 0에 가까움)은 뺀다 — 위에서 본 원기둥 옆면처럼 점으로만 보이고 깜빡임.
  */
-function silhouetteMaterial(): THREE.LineBasicMaterial {
-  const m = new THREE.LineBasicMaterial({ vertexColors: true });
+/** 묶어 그리지 않는 메시(편집 중인 인플레이스)의 곡면 윤곽선. 없으면 null */
+export function outlineOf(geo: THREE.BufferGeometry): THREE.LineSegments | null {
+  const c = silhouetteCandidates(geo);
+  if (!c.length) return null;
+  const n = (c.length / 12) * 2;
+  const [pos, n1, n2] = [new Float32Array(n * 3), new Float32Array(n * 3), new Float32Array(n * 3)];
+  for (let k = 0, s = 0; k < c.length; k += 12) {
+    for (let end = 0; end < 2; end++, s += 3) {
+      pos.set(c.subarray(k + end * 3, k + end * 3 + 3), s);
+      n1.set(c.subarray(k + 6, k + 9), s);
+      n2.set(c.subarray(k + 9, k + 12), s);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  for (const [name, a] of [['position', pos], ['n1', n1], ['n2', n2]] as const) g.setAttribute(name, new THREE.BufferAttribute(a, 3));
+  return new THREE.LineSegments(g, silhouetteMaterial(EDGE_COLOR));
+}
+
+/** @param color 정점마다의 색 대신 한 색으로 */
+function silhouetteMaterial(color?: number): THREE.LineBasicMaterial {
+  const m = new THREE.LineBasicMaterial(color === undefined ? { vertexColors: true } : { color });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nattribute vec3 n1;\nattribute vec3 n2;')

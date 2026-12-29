@@ -1,11 +1,14 @@
 // 면 그립: 선택한 요소의 면 중심에 바깥 법선 방향 화살표.
-// 윗면 = 높이, 아랫면 = 기준 간격띄우기(윗면 고정), 옆면 = 변 평행 이동, 원통면 = 반지름.
+// 윗면 = 높이, 아랫면 = 기준 간격띄우기(윗면 고정), 옆면 = 변 평행 이동(사선과 호 포함), 원통면 = 반지름.
+// 작업면에 그린 익스트루전은 그 면의 좌표(frame)로 다룬다.
 // 드래그 중에는 메시만 미리보기, 놓을 때 extrusion.edit 명령 1회. 클릭(드래그 없음)은 거리 입력.
 import * as THREE from 'three';
 import { t, tf, type TermKey } from '../i18n';
-import { circleInfo, pushEdge, scaleCircle } from '../geometry/sketch2d';
+import { edgeFace, pushLoopEdge } from '../geometry/pushLoop';
+import { circleInfo, scaleCircle } from '../geometry/sketch2d';
+import { dirToWorld, toWorld, type Frame } from '../geometry/workPlane';
 import type { GlobalId } from '../model/globalId';
-import { arcMid, bulgeOf, tessellateLoop, type LoopVertex } from '../model/profile';
+import { arcInfo, arcMid, bulgeOf, tessellateLoop, type LoopVertex } from '../model/profile';
 import { fmtS, roundTo } from './format';
 import type { ExtrusionShape } from './modelView';
 import type { LabelSpec } from './overlays';
@@ -72,7 +75,7 @@ function interiorPoint(pts: readonly (readonly [number, number])[]): [number, nu
   return best;
 }
 
-/** 그립을 붙일 면들. 호에 닿은 직선 변·일반 호 변은 아직 그립 없음 */
+/** 그립을 붙일 면들 (형상의 좌표). 스플라인과 그 옆 변에는 없다 */
 export function faceList(shape: ExtrusionShape): Face[] {
   const { loop, baseZ, height } = shape;
   const m = loop.length;
@@ -93,16 +96,16 @@ export function faceList(shape: ExtrusionShape): Face[] {
     return faces;
   }
   for (let i = 0; i < m; i++) {
-    if (bulgeOf(loop[(i - 1 + m) % m]!) || bulgeOf(loop[i]!) || bulgeOf(loop[(i + 1) % m]!)) continue;
-    const a = loop[i]!;
-    const b = loop[(i + 1) % m]!;
-    const dx = b[0] - a[0];
-    const dy = b[1] - a[1];
-    const L = Math.hypot(dx, dy);
-    faces.push({ key: i, p: new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, zm), n: new THREE.Vector3(dy / L, -dx / L, 0) });
+    if (shape.splineEdges && [(i - 1 + m) % m, i, (i + 1) % m].some((k) => shape.splineEdges!.includes(k))) continue;
+    const { p, n } = edgeFace(loop, i);
+    faces.push({ key: i, p: new THREE.Vector3(p[0], p[1], zm), n: new THREE.Vector3(n[0], n[1], 0) });
   }
   return faces;
 }
+
+/** 형상의 좌표 → 모델 좌표 */
+const placed = (faces: Face[], fr: Frame | undefined): Face[] =>
+  fr ? faces.map((f) => ({ key: f.key, p: new THREE.Vector3(...toWorld(fr, [f.p.x, f.p.y], f.p.z)), n: new THREE.Vector3(...dirToWorld(fr, [f.n.x, f.n.y])).addScaledVector(new THREE.Vector3(...fr.w), f.n.z) })) : faces;
 
 /** 면을 s만큼 민 결과. 마주 보는 면을 지나치면 반대편으로 뒤집힌다. 두께가 0이 되거나 형상이 깨지면 null */
 export function applyGrip(orig: ExtrusionShape, key: FaceKey, s: number): GripEdit | null {
@@ -121,8 +124,20 @@ export function applyGrip(orig: ExtrusionShape, key: FaceKey, s: number): GripEd
     const loop = c && scaleCircle(orig.loop, roundTo(c.radius + s, 0));
     return loop ? { shape: { ...orig, loop }, baseDelta: 0, key } : null;
   }
-  const loop = pushEdge(orig.loop, key, s);
+  const loop = pushLoopEdge(orig.loop, key, s);
   return loop ? { shape: { ...orig, loop }, baseDelta: 0, key } : null;
+}
+
+/** s만큼 밀 수 없을 때, 같은 쪽으로 어디까지 되는가 (mm). 바로 그 자리에서만 두께가 0이고 더 밀면 되면 null */
+export function gripReach(s: number, ok: (s: number) => boolean): number | null {
+  if (ok(s + Math.sign(s))) return null;
+  let [lo, hi] = [0, Math.abs(s)];
+  for (let i = 0; i < 24 && hi - lo > 0.5; i++) {
+    const m = (lo + hi) / 2;
+    if (ok(Math.sign(s) * m)) lo = m;
+    else hi = m;
+  }
+  return Math.floor(lo);
 }
 
 const TITLE: Record<'top' | 'bottom' | 'radius' | 'side', TermKey> = {
@@ -142,8 +157,10 @@ export interface GripHost {
   askDistance(id: GlobalId, key: FaceKey, at: { x: number; y: number }): void;
   /** 그립 위 두 번째 클릭 = 더블클릭 (스케치 편집) */
   doubleClick(id: GlobalId): void;
-  /** 형상이 깨지는 자리에서 놓아 취소됐을 때 */
-  rejected(): void;
+  /** 이 결과를 쓸 수 있는가 (구멍이 밖으로 나가는 것 등). 없으면 늘 됨 */
+  valid?(id: GlobalId, edit: GripEdit): boolean;
+  /** 형상이 깨지는 자리에서 놓아 취소됐을 때. reach = 그쪽으로 밀 수 있는 거리 (mm), null = 두께가 0 */
+  rejected(reach: number | null): void;
   labels(specs: LabelSpec[]): void;
   /** 다른 요소 꼭짓점·원점 등 정렬 후보 (절대 좌표) */
   alignCandidates(exceptId: GlobalId): THREE.Vector3[];
@@ -152,10 +169,17 @@ export interface GripHost {
   snapIncrement(): number;
 }
 
+export interface GripTarget {
+  readonly id: GlobalId;
+  readonly shape: ExtrusionShape;
+  /** 형상이 놓인 면의 좌표계. 없으면 모델 좌표 */
+  readonly frame?: Frame;
+}
+
 export class Grips {
   private readonly layer: HTMLDivElement;
   private items: { el: HTMLDivElement; key: FaceKey }[] = [];
-  private target: { id: GlobalId; shape: ExtrusionShape } | null = null;
+  private target: GripTarget | null = null;
   private drag: {
     id: GlobalId;
     key: FaceKey;
@@ -168,8 +192,8 @@ export class Grips {
     x: number;
     y: number;
     edit: GripEdit | null;
-    /** 지금 자리에서는 형상이 깨진다 (두께 0, 자기 교차). 놓으면 취소 */
-    bad: boolean;
+    /** 지금 자리에서는 형상이 깨진다 (두께 0, 자기 교차). 놓으면 취소. reach = 그쪽으로 밀 수 있는 거리 */
+    bad: { readonly reach: number | null } | null;
   } | null = null;
   private lastDown = { t: 0, x: 0, y: 0 };
 
@@ -194,7 +218,7 @@ export class Grips {
   }
 
   /** 대상 요소 지정 (null이면 그립 없음) */
-  show(target: { id: GlobalId; shape: ExtrusionShape } | null): void {
+  show(target: GripTarget | null): void {
     if (this.drag) return;
     this.target = target;
     this.layer.replaceChildren();
@@ -215,10 +239,14 @@ export class Grips {
     this.host.vp.requestRender();
   }
 
+  private faces(shape: ExtrusionShape): Face[] {
+    return placed(faceList(shape), this.target?.frame);
+  }
+
   private position(): void {
     if (!this.target || !this.items.length) return;
     const shape = this.drag?.edit?.shape ?? this.target.shape;
-    const faces = new Map(faceList(shape).map((f) => [f.key, f]));
+    const faces = new Map(this.faces(shape).map((f) => [f.key, f]));
     const { theta, phi } = this.host.vp.view;
     const vd = viewDirection(theta, phi);
     const k = 20 * this.host.vp.worldPerPixel();
@@ -268,11 +296,11 @@ export class Grips {
       return;
     }
     this.lastDown = { t: now, x: ev.clientX, y: ev.clientY };
-    const f = faceList(this.target.shape).find((x) => x.key === key);
+    const f = this.faces(this.target.shape).find((x) => x.key === key);
     if (!f) return;
     const t0 = this.axisParam(ev, f.p, f.n);
     if (t0 === null) return;
-    this.drag = { id: this.target.id, key, orig: this.target.shape, P0: f.p.clone(), n: f.n.clone(), t0, s: 0, moved: false, x: ev.clientX, y: ev.clientY, edit: null, bad: false };
+    this.drag = { id: this.target.id, key, orig: this.target.shape, P0: f.p.clone(), n: f.n.clone(), t0, s: 0, moved: false, x: ev.clientX, y: ev.clientY, edit: null, bad: null };
     window.addEventListener('pointermove', this.onMove);
     window.addEventListener('pointerup', this.onUp);
   }
@@ -290,8 +318,12 @@ export class Grips {
     const raw = t - d.t0;
     const aligned = this.align(raw);
     const s = aligned ?? roundTo(raw, this.host.snapIncrement());
-    const edit = applyGrip(d.orig, d.key, s);
-    d.bad = !edit && s !== 0;
+    const tryAt = (s: number): GripEdit | null => {
+      const r = applyGrip(d.orig, d.key, s);
+      return r && (this.host.valid?.(d.id, r) ?? true) ? r : null;
+    };
+    const edit = tryAt(s);
+    d.bad = !edit && s !== 0 ? { reach: gripReach(s, (x) => !!tryAt(x)) } : null;
     if (edit) {
       d.s = s;
       d.edit = edit;
@@ -313,7 +345,7 @@ export class Grips {
     }
     if (d.bad) {
       this.host.preview(d.id, null);
-      this.host.rejected();
+      this.host.rejected(d.bad.reach);
     } else if (d.edit && d.s !== 0) this.host.commit(d.id, d.edit);
     else this.host.preview(d.id, null);
   };
@@ -360,22 +392,25 @@ export class Grips {
     const d = this.drag!;
     const shape = d.edit?.shape ?? d.orig;
     const key = d.edit?.key ?? d.key;
-    const f = faceList(shape).find((x) => x.key === key);
-    if (!f) return;
+    const f = this.faces(shape).find((x) => x.key === key);
+    const own = faceList(shape).find((x) => x.key === key);
+    if (!f || !own) return;
     const sign = d.s > 0 ? '+' : d.s < 0 ? '−' : '±';
     const delta = `${sign}${fmtS(Math.abs(d.s))}`;
     let text: string;
-    if (d.bad) text = t('grip.label.broken');
+    if (d.bad) text = d.bad.reach === null ? t('grip.label.zero') : tf('grip.label.broken', { d: fmtS(d.bad.reach) });
     else if (key === 'top') text = tf('grip.label.height', { h: fmtS(shape.height), d: delta });
     else if (key === 'bottom') text = tf('grip.label.base', { b: fmtS(shape.baseZ), h: fmtS(shape.height), d: delta });
     else if (key === 'radius') text = tf('grip.label.radius', { r: fmtS(circleInfo(shape.loop)?.radius ?? 0), d: delta });
     else {
       text = delta;
+      const bu = bulgeOf(shape.loop[key]!);
+      if (bu) text = tf('grip.label.radius', { r: fmtS(arcInfo(shape.loop[key]!, shape.loop[(key + 1) % shape.loop.length]!, bu).radius), d: delta });
       const a: LoopVertex = shape.loop[key]!;
       for (const g of faceList(shape)) {
-        if (typeof g.key !== 'number' || g.key === key || f.n.dot(g.n) >= -0.9999) continue;
+        if (bu || typeof g.key !== 'number' || g.key === key || bulgeOf(shape.loop[g.key]!) || own.n.dot(g.n) >= -0.9999) continue;
         const q = shape.loop[g.key]!;
-        text += ` · ${tf('grip.label.width', { w: fmtS(Math.abs(f.n.x * (q[0] - a[0]) + f.n.y * (q[1] - a[1]))) })}`;
+        text += ` · ${tf('grip.label.width', { w: fmtS(Math.abs(own.n.x * (q[0] - a[0]) + own.n.y * (q[1] - a[1]))) })}`;
         break;
       }
     }

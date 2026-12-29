@@ -71,9 +71,10 @@ export class Viewport {
   /** 전체 보기 범위를 알려 주는 함수 (모델·스케치) */
   boundsProvider: () => THREE.Box3 = () => new THREE.Box3();
   private dirty = true;
+  private pivot: THREE.Vector3 | null = null;
   private drag: { mode: 'pan' | 'orbit' | 'look'; x: number; y: number } | null = null;
   private lastMiddle = 0;
-  private anim: { t0: number; dur: number; th0: number; ph0: number; dth: number; dph: number; then?: () => void } | null = null;
+  private anim: { t0: number; dur: number; th0: number; ph0: number; dth: number; dph: number; then?: () => void; pivot: THREE.Vector3 | null } | null = null;
   private readonly raycaster = new THREE.Raycaster();
 
   constructor(private readonly host: HTMLElement) {
@@ -97,8 +98,7 @@ export class Viewport {
       if (this.anim) {
         const a = this.anim;
         const k = Math.min(1, (now - a.t0) / a.dur);
-        this.view.theta = a.th0 + a.dth * ease(k);
-        this.view.phi = a.ph0 + a.dph * ease(k);
+        this.turnTo(a.th0 + a.dth * ease(k), a.ph0 + a.dph * ease(k), a.pivot);
         if (k >= 1) this.anim = null;
         this.updateCamera();
         if (k >= 1) a.then?.();
@@ -499,21 +499,52 @@ export class Viewport {
   }
 
   /** 시점 이동 (뷰큐브). 방위각은 가까운 쪽으로 돈다 */
-  animateTo(theta: number, phi: number, then?: () => void): void {
+  animateTo(theta: number, phi: number, then?: () => void, pivot: THREE.Vector3 | null = null): void {
     let dth = theta - this.view.theta;
     dth = ((((dth % TAU) + TAU + Math.PI) % TAU) - Math.PI);
-    this.anim = { t0: performance.now(), dur: 380, th0: this.view.theta, ph0: this.view.phi, dth, dph: phi - this.view.phi, then };
+    this.anim = { t0: performance.now(), dur: 380, th0: this.view.theta, ph0: this.view.phi, dth, dph: phi - this.view.phi, then, pivot };
+  }
+
+  /** 돌리는 중심: 보이는 물체들의 중심. 앱이 정한다. null이면 화면 가운데(target) */
+  pivotProvider: () => THREE.Vector3 | null = () => null;
+
+  /** 돌리기를 시작할 때 한 번 정하는 중심. 투시 뷰는 눈의 자리가 중요해서 보던 곳(target)을 중심으로 돈다 */
+  turnPivot(): THREE.Vector3 | null {
+    return this.lens ? null : this.pivotProvider();
+  }
+
+  /** 보는 방향을 바꾸되 pivot이 화면의 같은 자리에 머물게 한다 */
+  turnTo(theta: number, phi: number, pivot: THREE.Vector3 | null = null): void {
+    const axes = (): [THREE.Vector3, THREE.Vector3, THREE.Vector3] => {
+      const back = viewDirection(this.view.theta, this.view.phi);
+      const up = upVector(this.view.theta, this.view.phi);
+      return [new THREE.Vector3().crossVectors(up, back), up, back];
+    };
+    const off = pivot && this.view.target.clone().sub(pivot);
+    const was = off && axes().map((a) => a.dot(off));
+    this.view.theta = theta;
+    this.view.phi = phi;
+    if (pivot && was) {
+      this.view.target.copy(pivot);
+      axes().forEach((a, i) => this.view.target.addScaledVector(a, was[i]!));
+    }
   }
 
   stopAnimation(): void {
     this.anim = null;
   }
 
-  /** 전체 보기: boundsProvider의 범위가 화면에 들어오게 */
-  fit(): void {
-    const box = this.boundsProvider().clone();
+  /** 전체 보기: boundsProvider의 범위(only가 있으면 그것)가 화면에 들어오게 */
+  fit(only?: THREE.Box3): void {
+    this.anim = null;
+    const box = (only ?? this.boundsProvider()).clone();
     if (box.isEmpty()) box.set(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000));
     const c = box.getCenter(new THREE.Vector3());
+    if (only && !this.lens) {
+      // 평행 투영에서는 화면 안에서만 옮긴다 (단면도의 깊이는 그대로)
+      const back = viewDirection(this.view.theta, this.view.phi);
+      c.addScaledVector(back, this.view.target.clone().sub(c).dot(back));
+    }
     this.view.target.copy(c);
     this.updateCamera();
     const { right, up } = this.axes();
@@ -569,6 +600,7 @@ export class Viewport {
       this.anim = null;
       // 평면도에서는 돌리지 않는다 (팬만)
       this.drag = { mode: this.lens && (e.ctrlKey || e.metaKey) ? 'look' : e.shiftKey && !this.lockRotation ? 'orbit' : 'pan', x: e.clientX, y: e.clientY };
+      this.pivot = this.drag.mode === 'orbit' ? this.turnPivot() : null;
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
@@ -583,8 +615,7 @@ export class Viewport {
         const { right, up } = this.axes();
         this.view.target.addScaledVector(right, -dx * s).addScaledVector(up, dy * s);
       } else {
-        this.view.theta -= dx * 0.008;
-        this.view.phi = clamp(this.view.phi + dy * 0.008, -Math.PI / 2, Math.PI / 2);
+        this.turnTo(this.view.theta - dx * 0.008, clamp(this.view.phi + dy * 0.008, -Math.PI / 2, Math.PI / 2), this.pivot);
       }
       this.updateCamera();
     });

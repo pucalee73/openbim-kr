@@ -160,6 +160,14 @@ export const RIBBON: readonly RibbonGroup[] = [
   },
   {
     mode: 'inPlace',
+    caption: 'ribbon.group.cut',
+    buttons: [
+      { id: 'ip-cut', label: 'ribbon.ipCut', title: 'ribbon.ipCut.title', icon: I.cutForm },
+      { id: 'ip-uncut', label: 'ribbon.ipUncut', title: 'ribbon.ipUncut.title', icon: I.uncutForm },
+    ],
+  },
+  {
+    mode: 'inPlace',
     caption: 'ribbon.group.edit',
     buttons: [
       { id: 'ip-undo', label: 'ribbon.undo', title: 'ribbon.skUndo.title', icon: I.undo },
@@ -275,6 +283,11 @@ export class Ribbon {
     this.savedAt = at;
     const d = at === null ? null : new Date(at);
     this.autosaveEl.textContent = d ? tf('recover.status', { time: `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}` }) : '';
+  }
+
+  /** 지금 누를 수 있는 단추인가 */
+  enabled(id: string): boolean {
+    return !this.buttons.get(id)?.disabled;
   }
 
   setFile(text: string): void {

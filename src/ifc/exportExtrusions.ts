@@ -7,6 +7,7 @@ import type { PartRole, Point2, Profile, ProfileArc, ProfileRing, WallLayer, Wal
 import { isHollow, type FamilyCategory } from '../model/types';
 import { t } from '../i18n';
 import type { PlaneExtrusionSolid, PrismSolid, RevolveSolid, SolidForm } from '../geometry/kernel';
+import { cutGroups } from '../geometry/kernel';
 import { prismFaces, range as planeRange, zAt } from '../geometry/prism';
 import { formPrism } from '../model/forms';
 import { planeFrame, rotateDir, rotatePoint, toWorld, type Vec3 } from '../geometry/workPlane';
@@ -342,7 +343,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const bodyShape = (el: BodyInput & { readonly style?: SurfaceStyle; readonly formStyles?: readonly (SurfaceStyle | undefined)[] }, name: string, reps: readonly string[] = []): string => {
     const { forms } = el;
     const whole = el.mesh?.indices.length ? faceSet(el.mesh) : null;
-    const items = whole ? [] : forms.map((f, i) => {
+    const itemOf = (f: SolidForm, i: number): string => {
       if (f.kind === 'revolve') return revolved(f);
       if (f.kind === 'extrude') return planeExtruded(f);
       if (f.kind === 'prism') return prismSolid(f);
@@ -350,9 +351,9 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       const mesh = el.sweepMeshes?.[i];
       if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${name}`);
       return faceSet(mesh);
-    });
+    };
+    const items = whole ? [] : forms.map(itemOf);
     const solids = items.filter((_, i) => !forms[i]!.void);
-    const voids = items.filter((_, i) => forms[i]!.void);
     if (el.separate) {
       if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
       items.forEach((x, i) => !forms[i]!.void && E(`IFCSTYLEDITEM(${x},(${styleOf(el.formStyles ? el.formStyles[i] : el.style)}),$)`));
@@ -361,9 +362,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${sweeps === forms.length ? "'Tessellation'" : sweeps ? "'SurfaceOrSolidModel'" : !breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
     // 솔리드 하나 = SweptSolid, 여럿이거나 보이드가 있으면 불리언 트리(CSG): 솔리드 합치기 → 보이드 빼기
-    let item = whole ?? solids[0]!;
-    for (const s of solids.slice(1)) item = E(`IFCBOOLEANRESULT(.UNION.,${item},${s})`);
-    for (const v of voids) item = E(`IFCBOOLEANRESULT(.DIFFERENCE.,${item},${v})`);
+    // 보이드마다 자르는 솔리드가 다르면 같은 보이드들이 자르는 것끼리 따로 하고 그 결과를 합친다
+    const join = (op: 'UNION' | 'DIFFERENCE', list: readonly string[]) => list.reduce((a, b) => E(`IFCBOOLEANRESULT(.${op}.,${a},${b})`));
+    const tools = new Map(whole ? [] : forms.flatMap((f, i) => (f.void ? [[i, join('DIFFERENCE', [items[i]!, ...(f.carve ?? []).map((c) => itemOf(c, -1))])] as const] : [])));
+    const item = whole ?? join('UNION', cutGroups(forms).map((g) => join('DIFFERENCE', [join('UNION', g.solids.map((i) => items[i]!)), ...g.voids.map((i) => tools.get(i)!)])));
     const csg = item !== (whole ?? solids[0]);
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${styleOf(el.style)}),$)`);

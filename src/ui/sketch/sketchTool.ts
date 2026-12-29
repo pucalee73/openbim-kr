@@ -286,6 +286,8 @@ interface Preview {
   line: LineSnap | null;
   /** 주변 선과 평행·직각으로 맞춘 방향 */
   dir: DirectionSnap | null;
+  /** 호의 중심에 붙었다 */
+  readonly center?: boolean;
 }
 
 const SK_COLOR = 0xc800c8;
@@ -690,8 +692,10 @@ export class SketchController {
     this.host.changed();
   }
 
-  /** 우클릭: 그리던 선을 끝낸다 (그린 선은 열린 선으로 남음) */
-  rightClick(): void {
+  /** 우클릭: 그리던 선을 끝낸다 (그린 선은 열린 선으로 남음). 하던 것이 없으면 false */
+  rightClick(): boolean {
+    const before = this.session.state;
+    const held = !!(this.filletPair || this.filletFirst || this.splitFirst);
     this.host.numInput.close();
     const s = this.session.state;
     if (s.rectStart || s.arcEnd || s.center || s.arcStart || s.axisStart) {
@@ -712,6 +716,7 @@ export class SketchController {
     }
     this.preview = null;
     this.redraw();
+    return held || this.session.state !== before;
   }
 
   /** [완료] */
@@ -865,7 +870,8 @@ export class SketchController {
         if (except?.(xy(a), b)) continue;
         // 스플라인은 푼 호마다
         const run = expandLoop([a, b], false);
-        for (let k = 0; k < run.length - 1; k++) out.push({ seg: [run[k]!, xy(run[k + 1]!)] });
+        const part = splineOf(a) ? { part: true as const } : {};
+        for (let k = 0; k < run.length - 1; k++) out.push({ seg: [run[k]!, xy(run[k + 1]!)], ...part });
       }
     };
     for (const l of s.loops) add(l, true);
@@ -1016,6 +1022,8 @@ export class SketchController {
         ortho,
         increment: inc,
         skipAnchorLine: this.tool !== 'arc',
+        points: true,
+        tangent: this.tool === 'line' || this.tool === 'axis',
       });
       if (line) p = [roundTo(line.p[0], 0), roundTo(line.p[1], 0)];
       return !!line;
@@ -1083,7 +1091,9 @@ export class SketchController {
         p = [roundTo(a[0] + roundTo(p[0] - a[0], inc), 0), roundTo(a[1] + roundTo(p[1] - a[1], inc), 0)];
       }
     }
-    return { p, snap, guide, align, line, dir };
+    // 호의 중심이면 표시도 그렇게
+    const center = snap && this.snapLines(m).some((l) => !!bulgeOf(l.seg[0]!) && !l.part && samePoint(arcInfo(l.seg[0]!, l.seg[1]!, bulgeOf(l.seg[0]!)).center, p));
+    return { p, snap, guide, align, line, dir, ...(center ? { center } : {}) };
   }
 
   // ───────── 점 추가 ─────────
@@ -1676,7 +1686,7 @@ export class SketchController {
       const on =
         ax || ay
           ? null
-          : snapToLines({ lines: this.snapLines(m, (a, b) => samePoint(a, old) || samePoint(b, old) || (!!own && samePoint(a, own))), mouse: m, at: p, toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z), increment: inc });
+          : snapToLines({ lines: this.snapLines(m, (a, b) => samePoint(a, old) || samePoint(b, old) || (!!own && samePoint(a, own))), mouse: m, at: p, toScreen: (q) => this.host.vp.toScreen(q[0], q[1], this.z), increment: inc, points: true });
       p = on ? on.p : [ax ? p[0] : roundTo(p[0], inc), ay ? p[1] : roundTo(p[1], inc)];
     }
     return [roundTo(p[0], 0), roundTo(p[1], 0)];
@@ -2516,10 +2526,11 @@ export class SketchController {
     if (pv?.line) {
       snap = pv.p;
       labels.push(lineSnapLabel(pv.line, pv.p, this.z));
-      if (pv.line.kind === 'perp' || pv.line.kind === 'near') this.snapHighlight(pv.line.line);
+      if (pv.line.kind !== 'cross') this.snapHighlight(pv.line.line);
     }
+    if (pv?.center) labels.push({ text: t('snap.center'), x: pv.p[0], y: pv.p[1], z: this.z, kind: 'ang', dx: 34, dy: 18 });
 
-    this.host.overlays.set(labels, snap ? [snap[0], snap[1], this.z] : null);
+    this.host.overlays.set(labels, snap ? [snap[0], snap[1], this.z] : null, pv?.center ? 'center' : pv?.line?.kind);
     this.host.wall?.preview(this.wallEdges());
     this.host.vp.requestRender();
   }

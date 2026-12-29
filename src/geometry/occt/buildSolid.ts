@@ -2,7 +2,7 @@
 import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
 import { arcMid, bulgeOf, plainProfile, profileToLoop, reverseRing, tessellateLoop, xy, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
-import { MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
+import { cutGroups, MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
 import { classifyCurve } from '../modelEdges';
 import { sweepRuns, type MiterCut } from '../path3d';
 import { carryFrame, cross3, dirToWorld, pathLoop, planeFrame, rotateDir, rotatePoint, startDir, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../workPlane';
@@ -125,16 +125,27 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
 }
 
 export function buildSolid(k: OcctKernel, input: SolidJob): SolidResult {
-  const job: SolidJob = { forms: input.forms.map((f) => ({ ...f, profile: plainProfile(f.profile) })) };
+  const plain = (f: SolidForm): SolidForm => ({ ...f, profile: plainProfile(f.profile), ...(f.carve ? { carve: f.carve.map(plain) } : {}) });
+  const job: SolidJob = { forms: input.forms.map(plain) };
   try {
     const prisms = job.forms.map((f) => ({ void: f.void, shape: formShape(k, f) }));
     // 자기 교차한 스윕은 불리언 뒤엔 드러나지 않을 수 있어 형상마다 먼저 본다
     const formsValid = job.forms.every((f, i) => f.kind === undefined || k.isValid(prisms[i]!.shape));
-    const solids = prisms.filter((p) => !p.void).map((p) => p.shape);
-    const voids = prisms.filter((p) => p.void).map((p) => p.shape);
+    const solids = prisms.filter((p) => !p.void);
+    const voids = prisms.filter((p) => p.void);
     if (!solids.length) throw new Error('솔리드 형상이 없음');
-    let shape = solids.length > 1 ? k.fuseAll(solids) : solids[0]!;
-    if (voids.length) shape = k.cutAll(shape, voids);
+    const tool = (i: number): ShapeHandle => {
+      const carve = job.forms[i]!.carve;
+      return carve?.length ? k.cutAll(prisms[i]!.shape, carve.map((c) => formShape(k, c))) : prisms[i]!.shape;
+    };
+    const tools = new Map(job.forms.flatMap((f, i) => (f.void ? [[i, tool(i)] as const] : [])));
+    // 같은 보이드들이 자르는 솔리드끼리 합쳐 자르고, 그 결과들을 합친다
+    const done = cutGroups(job.forms).map((g) => {
+      const own = g.solids.map((i) => prisms[i]!.shape);
+      const body = own.length > 1 ? k.fuseAll(own) : own[0]!;
+      return g.voids.length ? k.cutAll(body, g.voids.map((i) => tools.get(i)!)) : body;
+    });
+    let shape = done.length > 1 ? k.fuseAll(done) : done[0]!;
     // 합치기·빼기로 쪼개진 같은 평면·같은 원통면을 하나로 (모서리가 실제 모서리만 남게)
     if (solids.length > 1 || voids.length || job.forms[0]!.kind) shape = k.unifySameDomain(shape);
     const n = k.getSubShapes(shape, 'solid').length;

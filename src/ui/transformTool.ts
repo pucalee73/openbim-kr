@@ -12,7 +12,8 @@ import { samePoint } from '../geometry/sketch2d';
 import { arcPoints, bulgeOf, xy, type Loop, type PlaneTransform } from '../model/profile';
 import type { Point2 } from '../model/types';
 import { fmtS, roundTo } from './format';
-import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, lineSnapLabel } from './overlays';
+import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, type SnapMark, lineSnapLabel } from './overlays';
+import type { OsnapKind } from '../geometry/osnap';
 import type { Viewport } from './viewport';
 
 export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint' | 'ceiling';
@@ -47,6 +48,8 @@ export interface TransformHost {
   planeZ(): number;
   /** 끝점 스냅 후보 (x, y, 화면에 보일 z) */
   snapPoints(): readonly (readonly [number, number, number])[];
+  /** 모서리의 중간점·중심점·사분점 (snapPoints와 같은 좌표) */
+  osnaps?(): readonly { readonly p: readonly [number, number, number]; readonly kind: OsnapKind }[];
   /** 붙을 선: 옆에서 보이는 레벨 면(화면 기준으로 움직일 때)과 참조 평면 */
   levelLines?(): readonly SnapLine[];
   /** 대칭축으로 고를 수 있는 직선 변 */
@@ -85,7 +88,7 @@ export class TransformTool {
   private anchor: Point2 | null = null;
   /** 기준점이 작업면에서 떨어진 높이 (다른 꼭짓점에 스냅했을 때). 뷰를 돌려 작업면이 바뀌면 필요하다 */
   private anchorW = 0;
-  private cursor: { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null = null;
+  private cursor: { p: Point2; snap: boolean; w: number; line?: LineSnap | null; mark?: SnapMark } | null = null;
   private hoverAxis: AxisEdge | null = null;
   protected readonly group = new THREE.Group();
   protected lastMouse = { x: 200, y: 200 };
@@ -177,7 +180,7 @@ export class TransformTool {
   }
 
   // ───────── 점 찍기 (끝점 스냅 · Ortho · 스냅 증분) ─────────
-  protected pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number; line?: LineSnap | null } | null {
+  protected pointAt(ev: PointerEvent): { p: Point2; snap: boolean; w: number; line?: LineSnap | null; mark?: SnapMark } | null {
     const z = this.host.planeZ();
     const hit = this.host.vp.planePoint(ev, z);
     if (!hit) return null;
@@ -195,6 +198,15 @@ export class TransformTool {
         p = [c[0], c[1]];
         snap = true;
         w = c[2];
+      }
+    }
+    // 끝점이 없으면 중간점·중심점·사분점
+    let mark: SnapMark | undefined;
+    if (!snap) {
+      for (const o of this.host.osnaps?.() ?? []) {
+        const s = this.host.vp.toScreen(o.p[0], o.p[1], o.p[2]);
+        const d = Math.hypot(s.x - m.x, s.y - m.y);
+        if (d < best) [best, p, snap, w, mark] = [d, [o.p[0], o.p[1]], true, o.p[2], o.kind];
       }
     }
     const inc = this.host.snapIncrement();
@@ -229,7 +241,7 @@ export class TransformTool {
       });
       if (line) p = [roundTo(line.p[0], 0), roundTo(line.p[1], 0)];
     }
-    return { p, snap, w, line };
+    return { p, snap, w, line, ...(mark ? { mark } : {}) };
   }
 
   private axisAt(ev: PointerEvent): AxisEdge | null {
@@ -452,7 +464,9 @@ export class TransformTool {
       labels.push(lineSnapLabel(ls, c, z));
     }
     const snap = this.cursor?.snap || ls ? this.cursor!.p : null;
-    this.host.overlays.set(labels, snap ? [snap[0], snap[1], z] : null);
+    const mark = this.cursor?.mark ?? ls?.kind;
+    if (this.cursor?.mark) labels.push({ text: t(`snap.${this.cursor.mark}`), x: this.cursor.p[0], y: this.cursor.p[1], z, kind: 'ang', dx: 34, dy: 18 });
+    this.host.overlays.set(labels, snap ? [snap[0], snap[1], z] : null, mark);
     this.host.vp.requestRender();
   }
 }

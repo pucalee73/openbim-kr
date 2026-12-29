@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm, type PartBase } from '../../model/forms';
+import { cleanUncut, checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm, type PartBase } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
@@ -19,7 +19,8 @@ import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
 import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import type { PaintOf } from '../batchDraw';
+import { EDGE_COLOR, outlineOf, type PaintOf } from '../batchDraw';
+import type { GripTarget } from '../grips';
 import { formShape, kernelGeometry, paintMesh, resultMesh, type CutRange, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
 import { t } from '../../i18n';
@@ -61,6 +62,7 @@ const SEL_COLOR = 0x1f6fd1;
 export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   id: f.id,
   ...(f.void ? { void: true } : {}),
+  ...(f.uncut ? { uncut: [...f.uncut] } : {}),
   ...(f.part ? { part: f.part } : {}),
   ...(f.material ? { material: f.material } : {}),
   ...(f.finish ? { finish: f.finish } : {}),
@@ -117,6 +119,10 @@ export class InPlaceEditor {
   private readonly pickMeshes: THREE.Mesh[] = [];
   private resultKey = '';
   private result: THREE.Mesh | null = null;
+  /** 결과에 들어 있는 솔리드 */
+  private resultForms: ReadonlySet<GlobalId> = new Set();
+  /** 결과를 기다리는 솔리드의 임시 모양 */
+  private readonly drafts: THREE.Mesh[] = [];
   /** 결과를 칠한 색과 투명도 */
   private paintKey = '';
   private resultCurves: SolidResult['curves'] = [];
@@ -195,11 +201,25 @@ export class InPlaceEditor {
    * 그립 결과 반영: 형상의 프로파일·시작·끝을 한 단계로. 형상이 깨지면(자기 교차, 구멍이 밖으로, 끝 ≤ 시작) false
    */
   applyShape(id: GlobalId, shape: ExtrusionShape): boolean {
+    const next = this.reshaped(id, shape);
+    if (!next) return false;
+    this.gripPreview = null;
+    this.session.apply(t('inPlace.step.grip'), this.forms.map((x) => (x.id === id ? next : x)));
+    this.redraw();
+    return true;
+  }
+
+  /** 그립 결과를 쓸 수 있는가 (구멍이 밖으로 나가는 것까지) */
+  canApply(id: GlobalId, shape: ExtrusionShape): boolean {
+    return !!this.reshaped(id, shape);
+  }
+
+  private reshaped(id: GlobalId, shape: ExtrusionShape): DraftForm | null {
     const f = this.form(id);
-    if (!f || !isExtrusionForm(f)) return false;
+    if (!f || !(isExtrusionForm(f) || f.kind === 'extrude')) return null;
     // 그립은 아래·위로 다룬다. 움직이지 않은 쪽(시작 또는 끝)은 그대로 두고 다른 쪽만 바꾼다
     // — 끝을 시작 아래로 끌면 아래로 압출이 된다
-    const lo = roundTo(shape.baseZ - this.setup.baseZ, 0);
+    const lo = roundTo(shape.baseZ - (isExtrusionForm(f) ? this.setup.baseZ : 0), 0);
     const hi = roundTo(lo + shape.height, 0);
     const other = (v: number) => (v === lo ? hi : lo);
     const has = (v: number) => v === lo || v === hi;
@@ -208,13 +228,10 @@ export class InPlaceEditor {
     // 옆면·반지름 그립이면 바깥 경계만 바뀌고 구멍은 그대로
     const same = JSON.stringify(shape.loop) === JSON.stringify(profileToLoop(f.profile));
     const outer = same ? null : withSplines(f.profile, shape.loop);
-    if (!same && !outer) return false;
+    if (!same && !outer) return null;
     const profile: Profile = same ? f.profile : { ...outer!, ...(f.profile.holes ? { holes: f.profile.holes } : {}) };
-    if (!(hi > lo) || checkProfile(profile).length) return false;
-    this.gripPreview = null;
-    this.session.apply(t('inPlace.step.grip'), this.forms.map((x) => (x.id === id ? { ...x, profile, start, end } : x)));
-    this.redraw();
-    return true;
+    if (!(hi > lo) || checkProfile(profile).length) return null;
+    return { ...f, profile, start, end };
   }
 
   /** 그립 드래그 중 미리보기 (null = 끝) */
@@ -223,7 +240,18 @@ export class InPlaceEditor {
     this.redraw();
   }
 
-  /** 형상 하나의 절대 위치 (그립용) */
+  /** 밀고 당길 수 있는 형상과 그 면 (그립용). 회전·스윕은 없음 */
+  gripTarget(id: GlobalId): GripTarget | null {
+    const f = this.form(id);
+    if (f?.kind !== 'extrude') {
+      const shape = this.shapeOf(id);
+      return shape && { id, shape };
+    }
+    const { o, ...axes } = planeFrame(f.plane);
+    return { id, shape: planeShape(f), frame: { ...axes, o: [o[0], o[1], o[2] + this.setup.baseZ] } };
+  }
+
+  /** 형상 하나의 절대 위치 (레벨에 그린 익스트루전) */
   shapeOf(id: GlobalId): ExtrusionShape | null {
     const f = this.form(id);
     return f && isExtrusionForm(f) ? this.extrusionShape(f) : null;
@@ -236,7 +264,9 @@ export class InPlaceEditor {
 
   /** 스케치를 고친 형상으로 바꾸기 (id 유지) */
   replaceForm(form: DraftForm): void {
-    this.session.apply(t('inPlace.step.sketch'), this.forms.map((f) => (f.id === form.id ? form : f)));
+    // 스케치는 모양만 바꾼다: 구분, 재료, 마감색, 절단 관계는 그대로
+    const keep = (f: DraftForm): DraftForm => ({ ...form, ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), ...(f.uncut ? { uncut: f.uncut } : {}) });
+    this.session.apply(t('inPlace.step.sketch'), this.forms.map((f) => (f.id === form.id ? keep(f) : f)));
     this.redraw();
   }
 
@@ -316,7 +346,7 @@ export class InPlaceEditor {
       } else next = { ...rest, plane, ...kind } as SweepForm;
       if (checkPlane(plane)) return false;
     }
-    this.session.apply(t('inPlace.step.params'), this.forms.map((x) => (x.id === id ? next : x)));
+    this.session.apply(t('inPlace.step.params'), cleanUncut(this.forms.map((x) => (x.id === id ? next : x))));
     this.redraw();
     return true;
   }
@@ -326,7 +356,7 @@ export class InPlaceEditor {
     const f = this.form(id);
     if (!f) return null;
     const next: DraftForm = { ...raiseForm(transformForm(f, T), dz), id: copy ? newGlobalId() : id };
-    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms, next] : this.forms.map((x) => (x.id === id ? next : x)));
+    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms.map((x) => (x.uncut?.includes(id) ? { ...x, uncut: [...x.uncut, next.id] } : x)), next] : this.forms.map((x) => (x.id === id ? next : x)));
     this.redraw();
     return next.id;
   }
@@ -342,10 +372,31 @@ export class InPlaceEditor {
 
   deleteSelected(): boolean {
     if (!this.selected) return false;
-    this.session.apply(t('inPlace.step.delete'), this.forms.filter((f) => f.id !== this.selected));
+    this.session.apply(t('inPlace.step.delete'), cleanUncut(this.forms.filter((f) => f.id !== this.selected)));
     this.selected = null;
     this.redraw();
     return true;
+  }
+
+  /** 보이드가 자를 수 있는 솔리드들: 구분을 정한 보이드는 그 구분만 */
+  cuttable(v: DraftForm): DraftForm[] {
+    return this.forms.filter((s) => !s.void && (!v.part || (s.part ?? this.part) === v.part));
+  }
+
+  /** 보이드와 솔리드의 절단 관계를 정한다 (cut = false면 자르지 않음). 이미 그러면 false */
+  setCut(voidId: GlobalId, solidId: GlobalId, cut: boolean): boolean {
+    const v = this.form(voidId);
+    if (!v?.void || cut === !v.uncut?.includes(solidId)) return false;
+    const uncut = cut ? v.uncut!.filter((x) => x !== solidId) : [...(v.uncut ?? []), solidId];
+    this.session.apply(t(cut ? 'inPlace.step.cut' : 'inPlace.step.uncut'), cleanUncut(this.forms.map((x) => (x.id === voidId ? { ...x, uncut } : x))));
+    this.redraw();
+    return true;
+  }
+
+  /** 보이드가 다시 모두 자르게 */
+  cutAll(voidId: GlobalId): void {
+    this.session.apply(t('inPlace.step.cut'), cleanUncut(this.forms.map((x) => (x.id === voidId ? { ...x, uncut: [] } : x))));
+    this.redraw();
   }
 
   undo(): boolean {
@@ -383,9 +434,14 @@ export class InPlaceEditor {
   }
 
   /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
-  pick(ev: { clientX: number; clientY: number }): GlobalId | null {
-    const voids = this.pickMeshes.filter((m) => m.userData.void);
-    const hit = this.host.vp.intersect(ev, voids) ?? this.host.vp.intersect(ev, this.pickMeshes.filter((m) => !m.userData.void));
+  /** 보이는 솔리드마다의 범위 (id가 있으면 그 형상만, 보이드도) */
+  boxes(id?: GlobalId | null): THREE.Box3[] {
+    return this.pickMeshes.filter((m) => (id ? m.userData.formId === id : !m.userData.void)).map((m) => new THREE.Box3().setFromObject(m));
+  }
+
+  pick(ev: { clientX: number; clientY: number }, only?: 'solid' | 'void'): GlobalId | null {
+    const voids = only === 'solid' ? [] : this.pickMeshes.filter((m) => m.userData.void);
+    const hit = this.host.vp.intersect(ev, voids) ?? (only === 'void' ? null : this.host.vp.intersect(ev, this.pickMeshes.filter((m) => !m.userData.void)));
     return hit ? (hit.object.userData.formId as GlobalId) : null;
   }
 
@@ -401,6 +457,7 @@ export class InPlaceEditor {
       disposeObj(c);
     }
     this.pickMeshes.length = 0;
+    this.drafts.length = 0;
     const present = this.forms.filter((f) => f.id !== this.hidden);
     const visible = present.filter((f) => this.shown(f));
     const gp = this.gripPreview;
@@ -418,9 +475,15 @@ export class InPlaceEditor {
       } else {
         if (sel && f.kind !== 'extrude') this.drawGuide(f);
         const r = this.formSolid(f);
-        if (!r) continue;
-        geo = kernelGeometry(r);
-        edges = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(r.edges, 3));
+        const drag = gp?.id === f.id ? gp.shape : null;
+        if (f.kind === 'extrude' && (drag || !r)) {
+          // 끄는 동안과 커널을 기다리는 동안은 바로 만든 모양으로
+          geo = planeExtrudeGeo(f, drag ?? planeShape(f));
+          edges = new THREE.EdgesGeometry(geo, 15);
+        } else if (r) {
+          geo = kernelGeometry(r);
+          edges = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(r.edges, 3));
+        } else continue;
         z = this.setup.baseZ;
       }
       // 고르기용 메시 (보이지 않음)
@@ -430,7 +493,7 @@ export class InPlaceEditor {
       pm.userData = { formId: f.id, void: !!f.void };
       this.pickMeshes.push(pm);
       this.group.add(pm);
-      if (f.void || (sel && !isExtrusionForm(f))) {
+      if (f.void || (sel && !isExtrusionForm(f) && f.kind !== 'extrude')) {
         // 보이드: 주황 반투명 + 모서리. 고른 회전·스윕은 모서리가 적어 면도 파랗게
         const vm = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: f.void ? VOID_COLOR : SEL_COLOR, transparent: true, opacity: sel ? 0.28 : 0.16, depthWrite: false }));
         vm.position.z = z;
@@ -446,8 +509,38 @@ export class InPlaceEditor {
     }
     // 드래그 중엔 결과(커널)를 다시 계산하지 않는다 — 놓을 때 한 번
     if (!gp) this.updateResult(present);
+    this.drawDrafts(visible);
     this.applyClip();
     this.host.vp.requestRender();
+  }
+
+  /**
+   * 새 익스트루전은 커널을 기다리지 않고 바로 보인다: 재료 색을 입힌 임시 모양을 두었다가 결과가 오면 지운다.
+   * 합치거나 보이드로 뚫기 전의 모양이다. 회전과 스윕은 커널만 만들 수 있어 기다린다
+   */
+  private drawDrafts(visible: readonly DraftForm[]): void {
+    for (const f of visible) {
+      if (f.void || this.resultForms.has(f.id)) continue;
+      const geo = isExtrusionForm(f) ? extrudeGeo(this.extrusionShape(f)) : f.kind === 'extrude' ? planeExtrudeGeo(f, planeShape(f)) : null;
+      if (!geo) continue;
+      const { material, finish } = partJobs([f], this.base)[0]!;
+      geo.userData.cuts = [{ material, ...(finish ? { finish } : {}), start: 0, count: geo.getAttribute('position').count }] satisfies CutRange[];
+      const m = new THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>(geo, []);
+      m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({ color: EDGE_COLOR })));
+      m.position.z = isExtrusionForm(f) ? this.extrusionShape(f).baseZ : this.setup.baseZ;
+      paintMesh(m, this.host.paintOf);
+      const o = outlineOf(geo);
+      if (o) m.add(o);
+      this.drafts.push(m);
+      this.group.add(m);
+    }
+  }
+
+  private dropDrafts(): void {
+    for (const m of this.drafts.splice(0)) {
+      this.group.remove(m);
+      disposeObj(m);
+    }
   }
 
   /** 고른 회전의 축, 스윕의 경로 */
@@ -501,7 +594,9 @@ export class InPlaceEditor {
     const key = JSON.stringify(jobs.map((j) => [j.part, j.material, j.finish, j.forms, j.shown]));
     if (key === this.resultKey) return;
     this.resultKey = key;
+    const solids = new Set(forms.filter((f) => !f.void).map((f) => f.id));
     if (!jobs.length) {
+      this.resultForms = solids;
       this.setResult(null);
       this.resultCurves = [];
       this.volume = null;
@@ -515,6 +610,8 @@ export class InPlaceEditor {
         const seen = rs.filter((_, i) => jobs[i]!.shown);
         const m = seen.length ? resultMesh(jobs.flatMap((j, i) => (j.shown ? [{ material: j.material, ...(j.finish ? { finish: j.finish } : {}), result: rs[i]! }] : []))) : null;
         if (m) m.position.z = this.setup.baseZ;
+        this.resultForms = solids;
+        this.dropDrafts();
         this.setResult(m);
         this.applyClip();
         this.resultCurves = seen.flatMap((r) => r.curves);
@@ -535,7 +632,11 @@ export class InPlaceEditor {
     }
     this.result = m;
     this.paintKey = '';
-    if (m) this.group.add(m);
+    if (m) {
+      const o = outlineOf(m.geometry); // 원기둥 옆처럼 곡면이 돌아가는 자리의 선
+      if (o) m.add(o);
+      this.group.add(m);
+    }
     this.repaint();
   }
 
@@ -588,6 +689,20 @@ function extrudeGeo(s: ExtrusionShape): THREE.BufferGeometry {
   const outline = new THREE.Shape(v2(tess(s.loop)));
   for (const h of s.holes) outline.holes.push(new THREE.Path(v2(tess(h))));
   return new THREE.ExtrudeGeometry(outline, { depth: s.height, bevelEnabled: false, steps: 1 });
+}
+
+/** 작업면에 그린 익스트루전의 모양 (면의 좌표) */
+function planeShape(f: PlaneExtrusionForm): ExtrusionShape {
+  const { z0, z1 } = formSpan(f);
+  return formShape(f.profile, z0, z1 - z0, !!f.void);
+}
+
+/** 작업면에 그린 익스트루전 (요소 기준면 좌표) */
+function planeExtrudeGeo(f: PlaneExtrusionForm, s: ExtrusionShape): THREE.BufferGeometry {
+  const { u, v, w } = planeFrame(f.plane);
+  const at = toWorld(planeFrame(f.plane), [0, 0], s.baseZ);
+  const axis = (a: Vec3) => new THREE.Vector3(...a);
+  return extrudeGeo(s).applyMatrix4(new THREE.Matrix4().makeBasis(axis(u), axis(v), axis(w)).setPosition(...at));
 }
 
 const tess = (l: Loop) => tessellateLoop(l);
