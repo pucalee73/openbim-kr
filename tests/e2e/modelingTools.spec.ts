@@ -12,7 +12,8 @@ const add = (page: Page, forms: object[]) =>
   }, forms);
 const ready = (page: Page) => page.waitForFunction(() => { const i = (window as any).__openbim.app.inPlace; return i.resultMesh() && !i.drafts.length && !i.computing; }, null, { timeout: 60_000 });
 const drag = async (page: Page, testid: string, dx: number, dy: number, drop = true) => {
-  const b = (await page.getByTestId(testid).boundingBox())!;
+  let b = { x: 0, y: 0, width: 0, height: 0 };
+  await expect.poll(async () => !!(b = (await page.getByTestId(testid).boundingBox()) ?? b).width).toBe(true);
   await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
   await page.mouse.down();
   await page.mouse.move(b.x + b.width / 2 + dx / 2, b.y + b.height / 2 + dy / 2, { steps: 4 });
@@ -36,7 +37,11 @@ test('사선과 호가 있는 익스트루전: 변마다 그립, 거리 입력, 
   await add(page, [{ profile: { outer: [[0, 0], [4000, 0], [3000, 2000], [1000, 2000]] }, start: 0, end: 1000 }]);
   await expect(page.locator('[data-testid^="grip-"]')).toHaveCount(6);
   const type = async (grip: string, v: string) => {
-    await page.getByTestId(grip).click({ force: true });
+    // 형상 커널의 결과가 오면 그립을 새로 그린다 — 그 순간에 걸리면 다시 누른다
+    await expect(async () => {
+      await page.getByTestId(grip).click({ force: true, timeout: 2000 });
+      await expect(page.getByTestId('num-input')).toBeVisible({ timeout: 2000 });
+    }).toPass();
     await page.getByTestId('num-input').fill(v);
     await page.keyboard.press('Enter');
   };
@@ -82,6 +87,7 @@ test('끌다가 만들 수 없는 자리: 이름표와 알림에 되는 거리, 
   await rb(page, 'inPlace');
   await add(page, [{ profile: { outer: [[0, 0], [4000, 0], [2500, 1500], [1500, 1500]] }, start: 0, end: 500 }]);
   await page.evaluate(() => { const { app, store } = (window as any).__openbim; app.openView(store.query().views().find((v: any) => v.viewType === 'plan').id); app.viewport.fit(); });
+  await ready(page); // 형상 커널의 결과가 오면 그립을 새로 그린다 — 그 순간에 자리를 재지 않게
   const before = await ip(page, (i) => JSON.stringify(i.forms));
   await drag(page, 'grip-2', 0, -300, false);
   await expect(page.locator('.lbl-grip')).toContainText('여기서는 만들 수 없음');
