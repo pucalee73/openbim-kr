@@ -1,17 +1,17 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { transformForm } from '../model/forms';
-import { storedf as tf } from '../i18n';
+import { stored, storedf as tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { MAX_SPLINE_POINTS, profileToLoop, tessellateLoop, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isPlain, withLine } from '../model/wallProfile';
 import { isWall, lineLength, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallBaseHeight, wallPlan, type WallElement, type WallLocation } from '../model/wall';
 import { explodeElements, explodeFamily } from '../model/explode';
 import { finishUse, materialUse } from '../model/materials';
-import { canExplode, faceCount, hidesSides, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
+import { SIDE_THICKNESS, canExplode, faceCount, hidesSides, isCeiling, isFloor, isLayered, isPlate } from '../model/floor';
 import { ModelQuery } from '../model/query';
 import { transformShape, withProfile } from '../model/floorShape';
-import { movedFloors, roomAt } from '../model/floorJoin';
+import { FloorJoins, movedFloors, roomAt } from '../model/floorJoin';
 import { CEILING_HEIGHT, ceilingThickness, fixedLayers } from '../model/ceiling';
 import { newCeiling } from '../model/factory';
 import { loopToProfile } from '../model/profile';
@@ -20,7 +20,7 @@ import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
-import type { Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import type { ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -1743,6 +1743,51 @@ export const floorSetPoints = defineCommand<{ elementId: GlobalId; points: Floor
   },
 });
 
+const SIDES_NO = {
+  shaped: ['floor.sidesShaped', '기울거나 높이 점이 있는 바닥의 옆면은 벽으로 분리할 수 없음'],
+  arc: ['floor.sidesArc', '휜 변이 있는 바닥의 옆면은 벽으로 분리할 수 없음'],
+  split: ['floor.sidesSplit', '옆면만큼 들이면 바닥이 나뉘어 벽으로 분리할 수 없음'],
+} as const;
+
+export const floorDetachSides = defineCommand<{ elementId: GlobalId; typeId?: GlobalId }, { elementIds: GlobalId[] }>({
+  name: 'floor.detachSides',
+  termKey: 'command.floor.detachSides',
+  description:
+    '바닥의 막은 옆면(closeSides)을 변마다 진짜 벽 하나로 분리한다. 모양은 그대로이고, 그 뒤로는 벽이라 wall.setType으로 다른 유형으로 바꾸거나 옮기고 지울 수 있다. 벽의 바깥면이 바닥 경계에 맞아 두께를 바꾸면 안쪽으로 두꺼워진다. 바닥은 closeSides가 꺼지고 노출 측면(plate.setFace)이 켜진다: 나머지 재료의 경계는 floor.edit의 profile로. typeId를 빼면 내부마감 50 mm 벽 유형을 쓴다(없으면 만든다). 기운 바닥과 휜 변이 있는 바닥은 안 된다.',
+  argsSchema: { type: 'object', properties: { elementId: globalId, typeId: globalId }, required: ['elementId'], additionalProperties: false },
+  run(args, { tx, registry, newId }) {
+    const el = tx.get(args.elementId, 'element');
+    if (!isFloor(el)) throw new CommandError('floor.notFloor', `바닥이 아님: ${args.elementId}`);
+    const q = tx.query();
+    const s = FloorJoins.of(q, registry).sidesAsWalls(el.id);
+    if (!s) throw new CommandError('floor.noSides', '분리할 옆면이 없음 (벽 없는 옆면 막기가 꺼졌거나 모두 벽에 닿음)');
+    if (typeof s === 'string') throw new CommandError(SIDES_NO[s][0], SIDES_NO[s][1]);
+    if (args.typeId && q.get(args.typeId, 'type')?.ifcClass !== 'IfcWallType') throw new CommandError('wallType.notFound', `없는 벽 유형: ${args.typeId}`);
+    const walls = q.all('type').filter((x) => x.ifcClass === 'IfcWallType');
+    const plain = (x: ElementType) => x.layers?.length === 1 && x.layers[0]!.part === 'interior' && x.layers[0]!.thickness === SIDE_THICKNESS && !x.layers[0]!.material && !x.layers[0]!.finish && !x.layers[0]!.air && !x.layers[0]!.gap;
+    let typeId = args.typeId ?? walls.find(plain)?.id;
+    if (!typeId) {
+      const base = stored('floor.sides.type');
+      let name = base;
+      for (let i = 2; walls.some((x) => x.name === name); i++) name = `${base} (${i})`;
+      const type = newWallType({ name, layers: [{ thickness: SIDE_THICKNESS, part: 'interior' }] }, newId);
+      tx.add(type);
+      typeId = type.id;
+    }
+    const { closeSides: _off, ...params } = el.params;
+    const edges = editedProfile(el.recipe.profile, { profile: [...s.inner.outer], holes: (s.inner.holes ?? []).map((h) => ({ profile: [...h.outer] })) });
+    tx.put({ ...el, params, recipe: { ...withProfile(el.recipe, edges), ...(s.top ? { face: el.recipe.profile } : {}) } });
+    const top = Number(registry.valueOf(el.params, 'baseOffset'));
+    const elementIds = s.lines.map(({ a, b, corners }) => {
+      const [wall, ...links] = newWall({ levelId: q.levelOf(el.id)!.id, typeId: typeId!, line: { a, b }, locationLine: 'finishExterior', baseOffset: top + s.z0, height: s.z1 - s.z0 }, newId) as [Element, ...Entity[]];
+      // 다른 벽에 닿은 끝은 잇지 않는다: 분리하기 전의 모양 그대로
+      tx.add({ ...wall, params: { ...wall.params, ...(corners[0] ? {} : { noJoinStart: true }), ...(corners[1] ? {} : { noJoinEnd: true }) } }, ...links);
+      return wall.id;
+    });
+    return { elementIds };
+  },
+});
+
 export const plateSetFace = defineCommand<{ elementId: GlobalId; profile?: Point2[]; arcs?: ProfileArc[]; holes?: HoleInput[]; off?: true }, { elementId: GlobalId }>({
   name: 'plate.setFace',
   termKey: 'command.plate.setFace',
@@ -2045,6 +2090,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   floorSetType,
   floorSetSlope,
   floorSetPoints,
+  floorDetachSides,
   plateSetFace,
   floorTypeCreate,
   floorTypeEdit,

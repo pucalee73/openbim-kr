@@ -1818,6 +1818,12 @@ export class App {
     },
     editSketch: (id) => this.enterSketch(id),
     ...this.faceActions,
+    detachSides: (elementId: GlobalId) => {
+      const r = this.run<{ elementIds: GlobalId[] }>({ command: 'floor.detachSides', args: { elementId } });
+      if (!r.ok) return;
+      this.toast(tf('floor.sides.done', { n: r.result.elementIds.length }));
+      this.setSelection(r.result.elementIds);
+    },
     drawSlope: (id) => this.startFloorOp(id, 'floorSlope'),
     setSlope: (elementId, slope) => {
       if (!slope) this.floorEditing = null;

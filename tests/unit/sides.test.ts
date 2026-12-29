@@ -110,6 +110,67 @@ describe('바닥의 옆면 막기', () => {
   });
 });
 
+describe('바닥의 옆면을 벽으로 분리', () => {
+  const abs = (s: ReturnType<typeof setup>, id: GlobalId) => {
+    const base = s.q().baseZ(s.q().get(id, 'element')!, s.registry);
+    return s.solids(id).map((x) => ({ r: regionOf(x.profile), z0: x.z0 + base, z1: x.z1 + base }));
+  };
+  /** 요소들끼리 겹친 부피 */
+  const overlap = (s: ReturnType<typeof setup>, ids: readonly GlobalId[]) => {
+    const all = ids.map((id) => abs(s, id));
+    let n = 0;
+    all.forEach((a, i) => all.slice(i + 1).forEach((b) => a.forEach((x) => b.forEach((y) => { const h = Math.min(x.z1, y.z1) - Math.max(x.z0, y.z0); if (h > 0.1) n += h * regionArea(intersect([x.r], [y.r])); }))));
+    return n;
+  };
+  const shape = [[0, 0], [6000, 0], [6000, 4000], [3000, 4000], [3000, 2500], [0, 2500]] as Point2[]; // ㄱ자
+  it.each([
+    ['네모', sq(0, 0, 6000, 4000), []],
+    ['ㄱ자와 구멍', shape, [{ profile: sq(4000, 1000, 5000, 2000) }]],
+  ])('%s: 모양과 부피가 그대로이고 서로 겹치지 않는다', (_n, profile, holes) => {
+    const s = setup();
+    const id = s.run('floor.create', { levelId: s.levelId, typeId: s.type('주택 바닥'), profiles: [{ profile, ...(holes.length ? { holes } : {}) }] }).elementIds[0] as GlobalId;
+    const before = s.volume(id);
+    const { elementIds: walls } = s.run('floor.detachSides', { elementId: id }) as { elementIds: GlobalId[] };
+    expect(walls).toHaveLength(profile.length + holes.length * 4);
+    expect([id, ...walls].reduce((n, x) => n + s.volume(x), 0)).toBeCloseTo(before, -3);
+    expect(overlap(s, [id, ...walls])).toBeLessThan(1000);
+    const el = s.q().get(id, 'element')!;
+    expect(el.params.closeSides).toBeUndefined();
+    expect((el.recipe as any).face.outer).toHaveLength(profile.length);
+    // 벽은 맨 위 재료 밑에서 슬라브 밑까지
+    expect(abs(s, walls[0]!).map((x) => [x.z0, x.z1])).toEqual([[-270, -10]]);
+  });
+  it('벽이 붙은 자리는 빼고, 유형을 바꿔도 바깥면은 경계에 있다. 유형은 한 번만 만든다', () => {
+    const s = setup();
+    const id = s.floor(sq(0, 0, 6000, 4000));
+    const own = s.wall([100, -500], [100, 4500]);
+    const [v0, w0] = [s.volume(id), s.volume(own)];
+    const { elementIds: walls } = s.run('floor.detachSides', { elementId: id }) as { elementIds: GlobalId[] };
+    expect(walls).toHaveLength(3);
+    expect([id, ...walls].reduce((n, x) => n + s.volume(x), 0)).toBeCloseTo(v0, -3);
+    expect(s.volume(own)).toBeCloseTo(w0, -3);
+    expect(overlap(s, [id, own, ...walls])).toBeLessThan(1000);
+    const types = s.q().all('type').length;
+    s.run('floor.detachSides', { elementId: s.floor(sq(20000, 0, 26000, 4000)) });
+    expect(s.q().all('type').length).toBe(types);
+    const right = walls.find((x) => abs(s, x).every((y) => y.r.outer.every((p) => p[0] > 5900)))!;
+    s.run('wallType.create', { name: '벽돌 90', layers: [{ thickness: 90, part: 'exterior' }] });
+    s.run('wall.setType', { ids: [right], typeId: s.type('벽돌 90') });
+    const xs = abs(s, right).flatMap((y) => y.r.outer.map((p) => p[0]));
+    expect([Math.min(...xs), Math.max(...xs)].map(Math.round)).toEqual([5910, 6000]);
+  });
+  it('기운 바닥, 휜 변, 막은 옆면이 없는 바닥은 거절', () => {
+    const s = setup();
+    const fail = (id: GlobalId) => { try { s.run('floor.detachSides', { elementId: id }); return ''; } catch (e) { return String(e).match(/floor\.\w+/)?.[0]; } };
+    const slope = s.floor(sq(0, 0, 6000, 4000));
+    s.run('floor.setSlope', { elementId: slope, slope: { a: [0, 2000], b: [6000, 2000], za: 0, zb: -60 } });
+    expect(fail(slope)).toBe('floor.sidesShaped');
+    const arc = s.run('floor.create', { levelId: s.levelId, typeId: s.type('주택 바닥'), profiles: [{ profile: sq(20000, 0, 26000, 4000), arcs: [{ edge: 1, mid: [27000, 2000] }] }] }).elementIds[0];
+    expect(fail(arc)).toBe('floor.sidesArc');
+    expect(fail(s.floor(sq(40000, 0, 46000, 4000), '콘크리트 슬라브'))).toBe('floor.noSides');
+  });
+});
+
 describe('개구부의 옆면 막기', () => {
   const open = (s: ReturnType<typeof setup>, hostId: GlobalId, more: object = {}) => {
     const q = s.q();

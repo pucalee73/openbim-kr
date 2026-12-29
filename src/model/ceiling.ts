@@ -115,6 +115,9 @@ const ringArea = (r: readonly Point2[]) => r.reduce((n, p, i) => n + p[0] * r[(i
 
 /** 가장자리의 변 하나. quad(s0, s1, w) = 변을 따라 s0~s1, 안쪽으로 w(음수면 바깥으로)만큼의 네모 */
 export interface RimEdge {
+  readonly a: Point2;
+  /** 안쪽 */
+  readonly n: Point2;
   readonly L: number;
   readonly d: Point2;
   quad(s0: number, s1: number, w: number): Region;
@@ -144,7 +147,7 @@ export function edgeStrips(region: Region, solid: readonly Region[] | ((e: RimEd
         return { outer: ringArea(pts) > 0 ? pts : pts.reverse(), holes: [] };
       };
       const spans = (list: readonly Region[]) => list.map((r) => ((s): [number, number] => [Math.max(0, Math.min(...s)), Math.min(L, Math.max(...s))])(r.outer.map((p) => (p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1])));
-      for (const [s0, s1] of open({ L, d, quad, spans })) {
+      for (const [s0, s1] of open({ a, n, L, d, quad, spans })) {
         if (s1 - s0 < 1) continue;
         // 모서리에서는 옆 변의 띠와 이어지게 늘인다 (넘친 부분은 아래에서 잘린다)
         quads.push(quad(s0 < 1 ? -t : s0, s1 > L - 1 ? L + t : s1, t));

@@ -382,13 +382,53 @@ export class FloorJoins {
    * 벽이 붙은 자리, 높이가 겹치는 옆 바닥이 닿은 자리에는 없다. 노출 측면을 따로 그린 바닥은 그대로 둔다
    */
   private closedSides(id: GlobalId, f: Floor): readonly Solid[] {
+    const s = this.openSides(id, f);
+    if (!s) return f.layers;
+    const material = this.q.defaultMaterial('interior');
+    const inner = f.layers.flatMap((l, i) => {
+      if (i < s.keep) return [l];
+      return subtract([regionOf(l.profile)], s.strips).map((r): Solid => ({ ...l, profile: profileOf(r), ...(l.lo && l.hi ? flat(r, { lo: l.lo, hi: l.hi }) : {}) }));
+    });
+    const boards = s.rims.flatMap((p) => intersect(s.strips, [p.region]).filter((r) => regionArea([r]) > 1).map((r): Solid => ({ part: 'interior', material, profile: profileOf(r), ...flat(r, p) })));
+    return [...inner, ...boards];
+  }
+
+  /** 막은 옆면이 있는가 */
+  hasSides(id: GlobalId): boolean {
+    const f = this.info(id);
+    return !!f && !!this.openSides(id, f);
+  }
+
+  /**
+   * 막은 옆면을 벽으로 나눌 때: 변마다의 선(왼쪽이 바깥, 경계선 위), 아래와 위(바닥 윗면에서), 판만큼 들인 나머지 재료의 경계.
+   * 기운 바닥, 휜 변이 있는 바닥, 들이면 나뉘는 바닥은 부호로 알린다. 막은 옆면이 없으면 null
+   */
+  sidesAsWalls(id: GlobalId): { lines: { a: Point2; b: Point2; corners: readonly [boolean, boolean] }[]; z0: number; z1: number; inner: Profile; top: boolean } | 'shaped' | 'arc' | 'split' | null {
+    const f = this.info(id);
+    const s = f && this.openSides(id, f);
+    if (!f || !s) return null;
+    if (f.facets) return 'shaped';
+    if (f.profile.arcs?.length || f.profile.holes?.some((h) => h.arcs?.length)) return 'arc';
+    const left = subtract([f.region], s.strips);
+    if (left.length !== 1) return 'split';
+    const ends = s.spans.map((x) => [x.a, x.b] as const);
+    const corner = (p: Point2, i: number) => ends.some((e, j) => j !== i && e.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1));
+    const lines = s.spans.map((x, i) => {
+      const [p, q] = x.d[0] * x.n[1] - x.d[1] * x.n[0] > 0 ? [x.b, x.a] : [x.a, x.b]; // 안쪽이 왼쪽이면 거꾸로
+      return { a: p, b: q, corners: [corner(p, i), corner(q, i)] as const };
+    });
+    const [rim] = s.rims;
+    return { lines, z0: rim!.lo[2] - f.top, z1: rim!.hi[2] - f.top, inner: profileOf(left[0]!), top: s.keep > 0 };
+  }
+
+  private openSides(id: GlobalId, f: Floor): { strips: Region[]; spans: { a: Point2; b: Point2; d: Point2; n: Point2 }[]; keep: number; rims: readonly Prism[] } | null {
     const el = this.q.get(id, 'element');
-    if (!isFloor(el) || el.recipe.face || this.registry.valueOf(el.params, 'closeSides') !== true) return f.layers;
+    if (!isFloor(el) || el.recipe.face || this.registry.valueOf(el.params, 'closeSides') !== true) return null;
     const stack = this.stack(id);
     const first = stack[0] === id; // 익스플로드한 아래 조각은 맨 위 재료가 없다
     const keep = first ? f.rim.solids : 0;
     const rims = first ? f.rim.under : f.rim.full;
-    if (!rims.some((p) => range(p.region, p.hi)[1] - range(p.region, p.lo)[0] > 1)) return f.layers;
+    if (!rims.some((p) => range(p.region, p.hi)[1] - range(p.region, p.lo)[0] > 1)) return null;
     const box = boxOf(f.region);
     // 겹쳐 만난 벽(joins)뿐 아니라 마감면까지만 그린 바닥에 맞닿은 벽도
     const walls = this.wallBoxes().flatMap(({ id: w, box: b, z0, z1 }) => {
@@ -408,6 +448,7 @@ export class FloorJoins {
       return o && Math.min(o.max, f.max) - Math.max(o.min, f.min) > (f.max - f.min) / 2 && !apart(box, boxOf(o.region), 5) ? [o.region] : [];
     });
     const all = walls.flatMap((w) => w.hard);
+    const spans: { a: Point2; b: Point2; d: Point2; n: Point2 }[] = [];
     const strips = edgeStrips(f.region, (e) => {
       // 구조가 있는 벽은 어느 방향이든, 칸막이는 변과 나란할 때만 옆면을 가린다 (칸막이의 끝이 닿은 것은 막힌 것이 아니다)
       const along = (w: (typeof walls)[number]) => !w.d || Math.abs(w.d[0] * e.d[0] + w.d[1] * e.d[1]) > 0.999;
@@ -422,16 +463,11 @@ export class FloorJoins {
       for (const [s0, s1] of shut) open = open.flatMap(([p, q]): [number, number][] => (s1 <= p || s0 >= q ? [[p, q]] : ([[p, s0], [s1, q]] as [number, number][]).filter(([x, y]) => y - x > 5)));
       // 모서리에서 옆 변의 벽이 차지한 만큼
       for (const [s0, s1] of on(all, 3)) open = open.map(([p, q]): [number, number] => [p < 5 && s0 < 5 ? Math.max(p, s1) : p, q > e.L - 5 && s1 > e.L - 5 ? Math.min(q, s0) : q]).filter(([p, q]) => q - p > 5);
+      const at = (s: number): Point2 => [e.a[0] + e.d[0] * s, e.a[1] + e.d[1] * s];
+      for (const [p, q] of open) spans.push({ a: at(p), b: at(q), d: e.d, n: e.n });
       return open;
     }, SIDE_THICKNESS);
-    if (!strips.length) return f.layers;
-    const material = this.q.defaultMaterial('interior');
-    const inner = f.layers.flatMap((l, i) => {
-      if (i < keep) return [l];
-      return subtract([regionOf(l.profile)], strips).map((r): Solid => ({ ...l, profile: profileOf(r), ...(l.lo && l.hi ? flat(r, { lo: l.lo, hi: l.hi }) : {}) }));
-    });
-    const boards = rims.flatMap((p) => intersect(strips, [p.region]).filter((r) => regionArea([r]) > 1).map((r): Solid => ({ part: 'interior', material, profile: profileOf(r), ...flat(r, p) })));
-    return [...inner, ...boards];
+    return strips.length ? { strips, spans, keep, rims } : null;
   }
 
   private floor(id: GlobalId): WallShape | null {

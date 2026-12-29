@@ -104,6 +104,19 @@ test('바닥: 그리면 옆면이 막히고, 벽을 붙이면 그 자리만 없�
   }
   await page.evaluate((id) => (window as any).__openbim.app.select(id), f.id);
   expect(await volume()).not.toBe(before);
+  // 옆면을 벽으로 분리: 벽 셋이 골라지고, 되돌리면 한 번에 돌아온다
+  await page.getByTestId('floor-detach-sides').click();
+  await expect(page.getByTestId('toast')).toContainText('벽 3개로');
+  expect(await page.evaluate(() => (window as any).__openbim.app.selection.length)).toBe(3);
+  if (process.env.SHOT) {
+    await page.waitForTimeout(600);
+    await page.screenshot({ path: '/home/claude/out/floor-sides-detached.png' });
+  }
+  await page.evaluate((id) => (window as any).__openbim.app.select(id), f.id);
+  await expect(page.getByTestId('floor-detach-sides')).toHaveCount(0);
+  await expect(page.getByTestId('prop-face')).toBeChecked();
+  await rb(page, 'undo');
+  await page.evaluate((id) => (window as any).__openbim.app.select(id), f.id);
   await page.getByTestId('prop-closeSides').click();
   expect((await last(page, 'floor')).params.closeSides).toBe(false);
 });

@@ -162,12 +162,14 @@
       "The finished top is at the level. Concrete joins wall concrete, and the finish stops at it.",
       "Drywall partitions stand below the mortar. Change this with [After Drywall] in the floor type.",
       "A new floor closes sides that touch no wall or neighboring floor with 50 mm gypsum board. The board stands inside the boundary and the top material still runs to the edge. When a wall joins, the board there disappears.",
+      "To change a closed side, select the floor and press [Detach Sides as Walls]. Each side becomes a normal wall whose type you can change, or which you can move or delete. After that it no longer disappears or follows the floor by itself.",
       "To decide a visible edge yourself, draw the floor to the end of the top material, turn on [Control Exposed Edge], and use [Edit Boundary of the Rest…] to pull in the materials below. Then build a wall under the top material to cover the edge."
     ],
     "limits": [
       "Floors do not join each other. Slope symbols do not appear in drawings yet.",
       "After you turn on [Control Exposed Edge], changing the floor size changes only the top material. Edit the boundary of the rest as well.",
-      "Things other than walls, such as stairs, are not recognized, so the side there is closed. Turn off [Close Sides Without Walls] for such floors. Floors made only of concrete start with it off."
+      "Things other than walls, such as stairs, are not recognized, so the side there is closed. Turn off [Close Sides Without Walls] for such floors. Floors made only of concrete start with it off.",
+      "[Detach Sides as Walls] does not work on sloped floors or floors with curved edges. If you make a detached wall thicker, pull in the boundary of the rest by the same amount."
     ]
   },
   "ceiling": {
