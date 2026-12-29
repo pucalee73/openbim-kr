@@ -1,6 +1,6 @@
 {
   "name": "openbim-kr",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "private": true,
   "description": "한국형 오픈소스 BIM 저작 도구",
   "license": "AGPL-3.0-only",

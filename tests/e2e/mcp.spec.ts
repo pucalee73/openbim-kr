@@ -103,6 +103,24 @@ test('연결 → 만들기 → 읽기 → 화면 → 고치기 → 실행 취소
   expect((await call(c, 'model_overview')).isError).toBe(true);
 });
 
+test('사용법을 찾아 읽고, 새 업데이트는 한 번만 알린다', async ({ page }) => {
+  // 전에 쓰던 사람: 아주 옛날 것까지만 봄
+  await page.evaluate(() => localStorage.setItem('openbim-kr.updates', JSON.stringify({ person: '2026-12-29-06', claude: '2026-12-29-07' })));
+  await page.reload();
+  const c = await connect();
+  await link(page);
+  const first = await json(c, 'model_overview');
+  expect(first.whatsNew.updates.length).toBeGreaterThan(0);
+  expect(first.whatsNew.updates.every((u: { title: string }) => !u.title.includes('절단의 순서'))).toBe(true); // 이미 알려 준 것
+  expect((await json(c, 'model_overview')).whatsNew).toBeUndefined();
+  expect((await json(c, 'manual_read')).contents.length).toBeGreaterThan(20);
+  const rail = await json(c, 'manual_read', { query: '난간' });
+  expect(rail.sections[0].steps.length).toBeGreaterThan(0);
+  expect((await json(c, 'manual_read', { id: 'claude-connect' })).title).toBe('클로드 연결하기');
+  expect((await json(c, 'manual_read', { query: '없는낱말' })).found).toBe(0);
+  expect((await json(c, 'updates_list', { limit: 2 })).updates).toHaveLength(2);
+});
+
 test('사용자가 그린 영역을 읽는다', async ({ page }) => {
   test.setTimeout(90_000);
   const c = await connect();

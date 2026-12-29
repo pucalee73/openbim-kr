@@ -1,0 +1,169 @@
+{
+  "2026-12-29-09": {
+    "title": "Manual and update notes",
+    "items": [
+      "See how to use the program and what changed under [Manual] at the top right.",
+      "Ask a connected Claude how to do something and it answers from this manual. It also mentions new updates.",
+      "The steps for installing the Claude extension now match what actually happens."
+    ]
+  },
+  "2026-12-29-08": {
+    "title": "Rotate starts with the center, resizable panels",
+    "items": [
+      "Rotate now goes center, start line, end line. `Enter` at the center uses the middle of the selection.",
+      "Drag the edge of the left panels to change their width."
+    ]
+  },
+  "2026-12-29-07": {
+    "title": "Cut order, drag selection, sweep end profiles",
+    "items": [
+      "Cut and sweep keep showing the current step at the top of the screen.",
+      "Drag to select several in-place forms and move them together.",
+      "A sweep can start and end with different profiles."
+    ]
+  },
+  "2026-12-29-06": {
+    "title": "Grips, snaps and a right-click menu",
+    "items": [
+      "Slanted sides, arcs and forms on sloped planes have grips too. If a position is impossible, the possible distance is shown.",
+      "Snaps to middle, center, quadrant and tangent points.",
+      "There is a right-click menu, and orbit turns about the objects.",
+      "The 3D shape appears as soon as you finish a sketch."
+    ]
+  },
+  "2026-12-29-05": {
+    "title": "Material colors while editing in-place",
+    "items": [
+      "You see the material colors before pressing [Finish Model]."
+    ]
+  },
+  "2026-12-29-04": {
+    "title": "New thin-line icons",
+    "items": [
+      "Every ribbon icon was redrawn."
+    ]
+  },
+  "2026-12-29-03": {
+    "title": "New address bimbly.org",
+    "items": [
+      "The old address forwards to the new one."
+    ]
+  },
+  "2026-12-29-02": {
+    "title": "Dimensions",
+    "items": [
+      "Dimensions that follow the model, dimension types and fonts, and a scale per view."
+    ]
+  },
+  "2026-12-29-01": {
+    "title": "Finishes at wall ends and tops",
+    "items": [
+      "Wall ends without a join are finished by themselves, and [Cap Top with Finish] covers the top.",
+      "Stairs continue to the underside of the slabs they meet."
+    ]
+  },
+  "2026-12-28-07": {
+    "title": "Splines",
+    "items": [
+      "Draw free curves in in-place profiles."
+    ]
+  },
+  "2026-12-28-06": {
+    "title": "Ask about an area",
+    "items": [
+      "Draw a rectangle and ask Claude about that place."
+    ]
+  },
+  "2026-12-28-05": {
+    "title": "Folding doors",
+    "items": [
+      "Folding doors with an adjustable number of panels and folding angle."
+    ]
+  },
+  "2026-12-28-04": {
+    "title": "Three stairs and stair railings",
+    "items": [
+      "Straight, L-shaped and U-shaped stairs set their risers from the story height."
+    ]
+  },
+  "2026-12-28-03": {
+    "title": "Thin lines and section box cut lines",
+    "items": [
+      "Press `TL` to see every line thin."
+    ]
+  },
+  "2026-12-28-02": {
+    "title": "English interface",
+    "items": [
+      "Switch between Korean and English in the top line."
+    ]
+  },
+  "2026-12-28-01": {
+    "title": "Exposed edges, window reveals and knowledge notes",
+    "items": [
+      "Extend only the top material of a floor, and wrap the outer wall finish into the window frame.",
+      "Drywall partitions stand below the mortar."
+    ]
+  },
+  "2026-12-27-03": {
+    "title": "Floor-based and nested families",
+    "items": [
+      "Place bookshelves and railings, and put windows and doors inside families."
+    ]
+  },
+  "2026-12-27-02": {
+    "title": "Hiding and element categories",
+    "items": [
+      "Temporary hide, hide in view and your own element categories."
+    ]
+  },
+  "2026-12-27-01": {
+    "title": "Ceilings, openings and finishes around windows",
+    "items": [
+      "Click a room to make a ceiling. Windows cut structure and finishes at different sizes."
+    ]
+  },
+  "2026-12-26-03": {
+    "title": "Camera views, material and finish colors",
+    "items": [
+      "Place a camera and walk around."
+    ]
+  },
+  "2026-12-26-02": {
+    "title": "Windows, doors and the family editor",
+    "items": [
+      "Place windows and doors on walls and edit their shapes."
+    ]
+  },
+  "2026-12-26-01": {
+    "title": "Floors and slopes, wall joins and explode",
+    "items": [
+      "Walls and floors join structure to structure and finish to finish."
+    ]
+  },
+  "2026-12-25-01": {
+    "title": "Walls, materials and element categories",
+    "items": [
+      "Walls draw structure and finishes at once."
+    ]
+  },
+  "2026-12-24-01": {
+    "title": "Linked files, reference planes, sections and elevations",
+    "items": [
+      "Use DWG, PDF, Rhino, SketchUp and other files as underlays.",
+      "Draw directly on walls and slopes."
+    ]
+  },
+  "2026-12-23-01": {
+    "title": "Claude connection and autosave",
+    "items": [
+      "Claude builds and edits the open model."
+    ]
+  },
+  "2026-12-22-01": {
+    "title": "Saving, revolves and sweeps",
+    "items": [
+      "Save `.obm` files, and make shapes with revolves, sweeps and 3D paths."
+    ]
+  }
+}
