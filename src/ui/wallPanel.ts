@@ -6,7 +6,7 @@ import { elementParts } from '../model/forms';
 import type { ParameterRegistry } from '../model/parameters';
 import type { ModelQuery } from '../model/query';
 import type { ElementType, Level } from '../model/types';
-import { lineLength, typeLayers, WALL_LOCATIONS, wallHeight, wallWidth, type WallElement, type WallLocation } from '../model/wall';
+import { lineLength, typeLayers, WALL_LOCATIONS, wallBaseHeight, wallHeight, wallWidth, type WallElement, type WallLocation } from '../model/wall';
 import { h } from './dom';
 import { fmtS } from './format';
 import { checkbox, help, levelSelect, numberInput, partVolumeRows, ro, row, sec, textInput, type KernelInfo, type PropsActions } from './propsPanel';
@@ -76,6 +76,9 @@ export interface WallActions {
   flip(ids: GlobalId[]): void;
   setLocation(id: GlobalId, v: WallLocation): void;
   editType(typeId: GlobalId): void;
+  /** 정면의 모양 고치기 / 네모로 되돌리기 */
+  editProfile(id: GlobalId): void;
+  resetProfile(id: GlobalId): void;
 }
 
 /** 벽 그리는 중 */
@@ -120,8 +123,10 @@ export function wallProps(el: WallElement, q: ModelQuery, registry: ParameterReg
   if (top) out.push(row(`${t('param.topOffset')} (mm)`, numberInput(Number(val('topOffset')), (v) => act.setParam(el.id, 'topOffset', v), 'prop-topOffset')));
   for (const [key, id] of [['noJoinStart', 'opt-join-start'], ['noJoinEnd', 'opt-join-end']] as const) out.push(checkbox(t(`wall.${key}`), val(key) !== true, (v) => act.setParam(el.id, key, v ? null : true), id));
   out.push(checkbox(t('param.capTop'), val('capTop') === true, (v) => act.setParam(el.id, 'capTop', v || null), 'opt-cap-top'));
-  const height = wallHeight(el, q, registry);
+  const height = wallBaseHeight(el, q, registry);
   out.push(top ? row(`${t('param.height')} (mm)`, ro(fmtS(height)), 'prop-height') : row(`${t('param.height')} (mm)`, numberInput(height, (v) => act.setParam(el.id, 'height', v), 'prop-height')));
+  if (!el.recipe.line.mid) out.push(row(t('wall.profile'), button(t('wall.profile.edit'), 'wall-profile', () => wa.editProfile(el.id))));
+  if (el.recipe.profile) out.push(row('', button(t('wall.profile.reset'), 'wall-profile-reset', () => wa.resetProfile(el.id))), row(`${t('wall.profile.top')} (mm)`, ro(fmtS(wallHeight(el, q, registry))), 'prop-wall-profile-top'));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('wall.length'), ro(`${fmtS(lineLength(el.recipe.line))} mm`), 'prop-wall-length'));
   out.push(row(t('wall.width'), ro(`${fmtS(wallWidth(typeLayers(type)))} mm`), 'prop-wall-width'));

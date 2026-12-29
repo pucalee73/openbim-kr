@@ -1,4 +1,5 @@
 // 고른 바닥의 경사 화살표와 높이 점. 평면도에서는 자리를, 3D·입면·단면에서는 높이를 끈다. 누르면 높이를 숫자로 넣는다. 놓을 때 명령 1회.
+import { calc } from './calc';
 import { snapToLines, type SnapLine } from '../geometry/lineSnap';
 import { refCrossings } from '../geometry/refSnap';
 import * as THREE from 'three';
@@ -275,7 +276,7 @@ export class FloorGrips {
     const p = this.spots()[i];
     if (!tg || !p) return;
     const s = this.host.vp.toScreen(p.at[0], p.at[1], tg.z + p.z);
-    this.host.numInput.edit({ x: s.x, y: s.y + 26 }, { width: this.host.vp.width, height: this.host.vp.height }, fmtS(p.z), t('floor.point.input'), (str) => this.setHeight(i, parseFloat(str.replace(/[,\s]/g, ''))));
+    this.host.numInput.edit({ x: s.x, y: s.y + 26 }, { width: this.host.vp.width, height: this.host.vp.height }, fmtS(p.z), t('floor.point.input'), (str) => this.setHeight(i, calc(str)));
   }
   setHeight(i: number, z: number): void {
     const p = this.spots()[i];

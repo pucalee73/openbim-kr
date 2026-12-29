@@ -10,12 +10,13 @@ import type { SolidForm } from '../geometry/kernel';
 import { FloorJoins } from '../model/floorJoin';
 import { openingsArea, VOID_PARTS, Families, bodySolids, sharedShapes, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
+import { profileAt } from '../model/wallProfile';
 import type { SlopePlane } from '../geometry/prism';
 import type { Element, FamilyDef, ModelDoc, PartRole, Point2, Profile, WallLayer, WallLine } from '../model/types';
 import { isBuiltinPart, partName } from '../model/parts';
 import { AIR } from '../model/types';
 import { t } from '../i18n';
-import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
+import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallBaseHeight, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import { surfaceColor } from '../model/materials';
 import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningProduct, SurfaceStyle } from './exportExtrusions';
@@ -195,7 +196,7 @@ function wallInput(el: WallElement, q: ModelQuery, registry: ParameterRegistry):
       length,
       width,
       height,
-      netSide: Math.max(0, length * height - holes),
+      netSide: Math.max(0, (el.recipe.profile ? Math.abs(profileArea(profileAt(el.recipe.profile, wallBaseHeight(el, q, registry)))) : length * height) - holes),
     },
     volume: bodies.reduce((n, x) => n + x.volume, 0),
     ...(bodies.length > 1 ? { parts: bodies } : { part: bodies[0]?.part ?? 'none', material: bodies[0]?.material, style: bodies[0]?.style, finish: bodies[0]?.finish, forms: bodies[0]?.forms ?? [] }), // 접합으로 다 사라진 벽은 형상 없이

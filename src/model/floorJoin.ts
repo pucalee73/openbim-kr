@@ -23,7 +23,8 @@ import type { ModelQuery } from './query';
 import type { Transaction } from './store';
 import type { CeilingRecipe, FloorRecipe, ModelDoc, PartRole, Point2, Profile, WallLayer } from './types';
 import { AIR } from './types';
-import { coreSpan, isWall, lineDepth, typeLayers, wallBand, wallEdge, wallHeight, wallPlan, wallWidth } from './wall';
+import { coreSpan, isWall, lineDepth, typeLayers, wallBand, wallBaseHeight, wallEdge, wallHeight, wallPlan, wallWidth } from './wall';
+import { profileAt, wallCuts } from './wallProfile';
 import { WallJoins, type WallShape, type WallSolid } from './wallJoin';
 
 const TOL = 0.01;
@@ -241,7 +242,7 @@ export class FloorJoins {
 
   /** 문·창 자리를 뚫는다 */
   private buildWall(id: GlobalId): WallShape | null {
-    const s = this.wallOnFloors(id);
+    const s = this.profiled(id, this.wallOnFloors(id));
     const cuts = s ? Families.of(this.q, this.registry).openings(id) : [];
     if (!s || !cuts.length) return s;
     const base = this.q.baseZ(this.q.get(id, 'element')!, this.registry);
@@ -250,6 +251,21 @@ export class FloorJoins {
     const under = (z: number) => (z <= base + TOUCH && this.dry(id) ? -1e6 : z);
     for (const c of cuts) list = list.flatMap((x) => carve(x, [cutOf(c, x.part).region], under(cutOf(c, x.part).z0), cutOf(c, x.part).z1));
     for (const d of cuts.flatMap((c) => c.deep)) list = list.flatMap((x) => (x.part === d.part ? carve(x, [d.region], under(d.z0), d.z1) : [x]));
+    return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
+  }
+
+  /** 고친 벽 프로파일 밖을 비운다 */
+  private profiled(id: GlobalId, s: WallShape | null): WallShape | null {
+    const el = this.q.get(id, 'element');
+    if (!s || !isWall(el) || !el.recipe.profile) return s;
+    const base = this.q.baseZ(el, this.registry);
+    const cuts = wallCuts(el.recipe.line, profileAt(el.recipe.profile, wallBaseHeight(el, this.q, this.registry)), base);
+    // 반듯한 자리부터: 문·창처럼 높이로 나눠 비운다
+    const even = (c: Prism) => isLevel(c.lo) && isLevel(c.hi);
+    let list: Solid[] = s.solids.map((x) => lifted(x, base));
+    for (const c of cuts.filter(even)) list = list.flatMap((x) => carve(x, [c.region], c.lo[2], c.hi[2]));
+    const slanted = cuts.filter((c) => !even(c));
+    if (slanted.length) list = list.flatMap((x) => carvePrisms(x, slanted));
     return { solids: merged(list).map((x): WallSolid => lifted(x, -base)), seams: s.seams };
   }
 

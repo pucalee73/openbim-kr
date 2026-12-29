@@ -13,7 +13,8 @@ import { isPart, partName, partRefs } from './parts';
 import { ModelQuery } from './query';
 import { isFloor, isPlate, type FloorElement } from './floor';
 import { badFold, floorFacets, heightRange, isShaped, onFloor, SAME } from './floorShape';
-import { isWall, wallBands, wallHeight, wallPlan, type WallElement } from './wall';
+import { PROFILE_OVERHANG, profileAt } from './wallProfile';
+import { isWall, wallBands, wallBaseHeight, wallHeight, wallPlan, type WallElement } from './wall';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
@@ -367,6 +368,13 @@ function checkWall(el: WallElement, q: ModelQuery, registry: ParameterRegistry, 
   if (!wallBands(wallPlan(el, q, registry))) err('wall.radius', '호의 반지름이 벽 두께보다 작음', el.id);
   const top = registry.valueOf(el.params, 'topLevel');
   if (top && !q.get(String(top), 'level')) return err('wall.topLevel', `상단 레벨이 없음: ${String(top)}`, el.id);
+  const own = el.recipe.profile;
+  if (own && mid) err('wall.profileArc', '휜 벽은 프로파일을 고칠 수 없음', el.id);
+  else if (own && q.levelOf(el.id)) {
+    const p = profileAt(own, wallBaseHeight(el, q, registry));
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (checkProfile(p).length || p.outer.some((v) => v[0] < -PROFILE_OVERHANG || v[0] > L + PROFILE_OVERHANG || v[1] < -0.02)) return err('wall.profile', '벽 프로파일이 벽의 길이나 높이와 맞지 않음', el.id);
+  }
   if (q.levelOf(el.id) && !(wallHeight(el, q, registry) > 0)) err('wall.height', '벽의 위가 아래보다 높아야 함', el.id);
 }
 

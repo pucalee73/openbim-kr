@@ -12,6 +12,7 @@ import { checkPath3d } from '../model/forms';
 import type { Path3D, Point3 } from '../model/types';
 import { roundInput } from '../model/units';
 import { fmtS, roundTo } from './format';
+import { STARTS_NUMBER } from './calc';
 import { lineSnapLabel, parseNumbers, type LabelSpec, type NumberInput, type Overlays } from './overlays';
 import type { Viewport } from './viewport';
 
@@ -335,7 +336,7 @@ export class Path3DTool {
     }
     if (e.key === 'Escape') this.cancelStep();
     else if (e.key === 'Enter') this.finish();
-    else if (/^[0-9.\-@]$/.test(e.key) && this.drawing)
+    else if (STARTS_NUMBER.test(e.key) && this.drawing)
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, t(this.s.points.length ? 'path3d.input.next' : 'path3d.input.start'), (v) => this.applyNumeric(v));
     else return false;
     return true;

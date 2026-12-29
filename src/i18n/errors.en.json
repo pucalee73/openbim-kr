@@ -166,6 +166,8 @@
   "wall.line": "The wall is too short (under 1 mm)",
   "wall.notWall": "This is not a wall",
   "wall.part": "Set materials, finish colors and categories of walls, floors and ceilings by layer in their type",
+  "wall.profile": "The wall profile does not fit the wall length or height",
+  "wall.profileArc": "Curved walls have no editable profile",
   "wall.radius": "The arc radius is smaller than the wall thickness",
   "wall.topLevel": "The top level does not exist",
   "wall.type": "The wall has no type",

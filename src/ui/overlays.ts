@@ -1,4 +1,5 @@
 // 뷰포트 오버레이: 임시 치수 라벨, 스냅 표시, 숫자 입력창, 알림.
+import { calc } from './calc';
 import type { LineSnap } from '../geometry/lineSnap';
 import { t, shown } from '../i18n';
 import type { Point2 } from '../model/types';
@@ -25,7 +26,7 @@ export function lineSnapLabel(s: LineSnap, p: Point2, z: number): LabelSpec {
 }
 
 /** 스냅 표시의 모양: 끝점 등은 네모, 중간점은 세모, 중심점은 동그라미, 사분점은 마름모, 접점은 선에 닿은 동그라미 */
-export type SnapMark = LineSnap['kind'] | 'end';
+export type SnapMark = LineSnap['kind'] | 'end' | 'face';
 const MARKS: Partial<Record<SnapMark, string>> = {
   mid: '<path d="M8 2.500L14 13H2z"/>',
   center: '<circle cx="8" cy="8" r="5.500"/>',
@@ -175,13 +176,13 @@ export class Toast {
   }
 }
 
-/** "3000" / "1200,800" / "@500,0" 해석. 실패하면 null */
+/** "3000" / "1200,800" / "@500,0" 해석. 자리마다 셈을 쓸 수 있다("3600/2,800"). 실패하면 null */
 export function parseNumbers(input: string): { values: number[]; relative: boolean } | null {
   let s = input.trim().replace(/\s+/g, '');
   if (!s) return null;
   const relative = s.startsWith('@');
   if (relative) s = s.slice(1);
-  const values = s.split(/[,;]/).map(Number);
+  const values = s.split(/[,;]/).map(calc);
   if (!values.length || values.some((v) => !Number.isFinite(v))) return null;
   return { values, relative };
 }

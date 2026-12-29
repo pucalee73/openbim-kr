@@ -1,4 +1,13 @@
 {
+  "2026-12-29-10": {
+    "title": "Wall profiles, moving reference planes, calculations in number fields",
+    "items": [
+      "Edit the front shape of straight walls: gables, stepped tops, arches and holes.",
+      "Move, copy, rotate and mirror reference planes. They snap to parallel faces nearby.",
+      "Number fields accept + - * / and parentheses, such as `3600/2+150`.",
+      "Fixed [Multiple] copy in sketches, which copied only once."
+    ]
+  },
   "2026-12-29-09": {
     "title": "Manual and update notes",
     "items": [

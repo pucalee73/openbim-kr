@@ -6,6 +6,7 @@ import { t, tf } from '../i18n';
 import type { PlaneTransform } from '../model/profile';
 import type { Point2 } from '../model/types';
 import { fmtS, roundTo } from './format';
+import { STARTS_NUMBER } from './calc';
 import { parseNumbers, type LabelSpec } from './overlays';
 import { TransformTool, type TransformHost, type TransformOptions } from './transformTool';
 
@@ -138,7 +139,7 @@ export class RotateTool extends TransformTool {
       this.setCenter(this.mid);
       return true;
     }
-    if (/^[0-9.\-]$/.test(e.key)) {
+    if (STARTS_NUMBER.test(e.key) && e.key !== '@') {
       this.host.numInput.open(this.lastMouse, { width: this.host.vp.width, height: this.host.vp.height }, e.key, t(this.step === 'center' ? 'op.input.rotateCenter' : 'op.input.angle'), (v) => this.applyNumeric(v));
       return true;
     }

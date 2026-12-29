@@ -133,7 +133,7 @@ test('고른 벽: 끝점 끌기, 뒤집기, 위치선, 상단 구속, 구성 필
   await click(page, 2000, 0);
   await expect(page.getByTestId('prop-wall-parts')).toContainText('구조 · 내부마감 · 외부마감');
   await expect(page.getByTestId('prop-wall-length')).toContainText('4000');
-  await expect(page.getByTestId('rb-editModel')).toBeDisabled();
+  await expect(page.getByTestId('rb-editModel')).toBeEnabled();
   // 끝점: 원래 방향으로 붙는다
   const [from, to] = [await at(page, 4000, 0), await at(page, 5500, 30)];
   await page.mouse.move(from.x, from.y);
