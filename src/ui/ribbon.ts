@@ -48,7 +48,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     buttons: [
       { id: 'undo', label: 'ribbon.undo', title: 'ribbon.undo.title', icon: I.undo },
       { id: 'redo', label: 'ribbon.redo', title: 'ribbon.redo.title', icon: I.redo },
-      { id: 'editModel', label: 'ribbon.editModel', title: 'ribbon.editModel.title', icon: I.editSketch },
+      { id: 'editModel', label: 'ribbon.editModel', title: 'ribbon.editModel.title', icon: I.editModel },
       { id: 'explode', label: 'ribbon.explode', title: 'op.explode.title', icon: I.explode },
       { id: 'delete', label: 'ribbon.delete', title: 'ribbon.delete.title', icon: I.delete },
     ],
