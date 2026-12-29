@@ -3,6 +3,7 @@ import { partName } from '../model/parts';
 import { t, tf, tWithIfc } from '../i18n';
 import { fixedLayers } from '../model/ceiling';
 import { faceCount, isCeiling, type CeilingElement, type FloorElement } from '../model/floor';
+import { FloorJoins } from '../model/floorJoin';
 import { elementParts } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
 import type { ParameterRegistry } from '../model/parameters';
@@ -54,6 +55,8 @@ export interface FloorActions extends FaceActions {
   editType(typeId: GlobalId): void;
   /** 벽 구조의 바깥선을 경계로 넣기 */
   fromWalls(): void;
+  /** 막은 옆면을 진짜 벽으로 */
+  detachSides(id: GlobalId): void;
   editSketch(id: GlobalId): void;
   drawSlope(id: GlobalId): void;
   setSlope(id: GlobalId, slope: FloorSlope | null): void;
@@ -142,6 +145,8 @@ export function floorProps(el: FloorElement, q: ModelQuery, registry: ParameterR
   out.push(row(t('spatial.level'), levelSelect(q, q.levelOf(el.id)!.id, (id) => act.setElementLevel([el.id], id), 'prop-level')));
   out.push(row(`${t('floor.topOffset')} (mm)`, numberInput(Number(val('baseOffset')), (v) => act.setParam(el.id, 'baseOffset', v), 'prop-baseOffset')));
   out.push(row('', button(t('floor.editSketch'), 'floor-edit-sketch', () => fa.editSketch(el.id))));
+  // 노출 측면을 따로 그리면 옆면 막기는 쉰다
+  if (!el.recipe.face) out.push(checkbox(t('param.closeSides'), val('closeSides') === true, (v) => act.setParam(el.id, 'closeSides', v), 'prop-closeSides'), ...(FloorJoins.of(q, registry).hasSides(el.id) ? [row('', button(t('floor.sides.detach'), 'floor-detach-sides', () => fa.detachSides(el.id)))] : []), help(t('help.floor.closeSides')));
   out.push(...slopeRows(el, q, act, fa, editing), ...faceRows(el, q, fa));
   out.push(sec(t('group.dimensions')));
   out.push(row(t('floor.area'), ro(`${((q.derived(el, registry)?.footprintArea ?? 0) / 1e6).toFixed(4)} m²`), 'prop-footprintArea'));

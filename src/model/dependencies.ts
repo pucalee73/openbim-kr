@@ -13,11 +13,12 @@
 // 변경 전과 후 모델을 모두 살펴서, 옮겨 간 요소와 떠난 요소를 함께 잡는다.
 import { regionOf } from '../geometry/clip';
 import { apart, boxOf } from '../geometry/prism';
-import { isCeiling, isPlate } from './floor';
+import { isCeiling, isFloor, isPlate } from './floor';
 import type { GlobalId } from './globalId';
 import type { ParameterRegistry } from './parameters';
 import { ModelQuery } from './query';
 import type { Element, Entity, ModelDoc } from './types';
+import { isWall, wallBand, wallPlan, wallWidth } from './wall';
 import { WallJoins } from './wallJoin';
 
 export interface EntityPatch {
@@ -86,9 +87,16 @@ export function affectedElements(beforeDoc: ModelDoc, afterDoc: ModelDoc, patche
   }
 
   // 천장의 막음판은 위 슬라브 밑면까지 서고 옆 천장에 닿으면 없다 → 바닥이나 천장이 바뀌면 겹치거나 닿은 천장도
-  const ceilings = [...new Map([qb, qa].flatMap((q) => q.all('element').filter(isCeiling)).map((e) => [e.id, e])).values()];
+  // 옆면을 막는 바닥도 옆 바닥이 닿으면 그 자리의 판이 없어진다
+  const ceilings = [...new Map([qb, qa].flatMap((q) => q.all('element').filter((e) => isCeiling(e) || (isFloor(e) && e.params.closeSides === true)).filter(isPlate)).map((e) => [e.id, e])).values()];
   if (ceilings.length) {
-    const boxes = [qb, qa].flatMap((q) => [...hit].flatMap((id) => ((e) => (isPlate(e) ? [boxOf(regionOf(e.recipe.profile))] : []))(q.get(id, 'element'))));
+    const boxes = [qb, qa].flatMap((q) => [...hit].flatMap((id) => ((e) => {
+      if (isPlate(e)) return [boxOf(regionOf(e.recipe.profile))];
+      if (!isWall(e) || !q.typeOf(e.id)) return [];
+      const w = wallPlan(e, q, registry);
+      const band = wallBand(w, 0, wallWidth(w.layers));
+      return band ? [boxOf(regionOf(band))] : [];
+    })(q.get(id, 'element'))));
     if (boxes.length) for (const c of ceilings) if (!hit.has(c.id) && ((b) => boxes.some((x) => !apart(b, x, 5)))(boxOf(regionOf(c.recipe.profile)))) hit.add(c.id);
   }
 

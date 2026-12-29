@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 33;
+export const MODEL_VERSION = 34;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -463,6 +463,8 @@ export interface FamilyRecipe {
   readonly shift?: number;
   /** 벽을 뚫지 않음 (다른 문·창이 뚫은 자리에 끼운 것) */
   readonly noCut?: true;
+  /** 개구부의 옆면을 벽의 내부마감 재료로 막음 (결정사항 2026-12-30) */
+  readonly lining?: true;
   /** 인스턴스 파라미터 값 */
   readonly values?: FamilyValues;
 }

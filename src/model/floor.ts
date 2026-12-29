@@ -22,6 +22,11 @@ export function faceCount(layers: readonly WallLayer[], ceiling = false): number
   return n < 0 ? list.length : n;
 }
 
+/** 옆면을 막는 판의 두께 (콜리, 결정사항 2026-12-30) */
+export const SIDE_THICKNESS = 50;
+/** 새 바닥의 옆면을 막을 유형인가: 가릴 마감 재료가 있는 것. 콘크리트뿐인 슬라브는 그대로 */
+export const hidesSides = (layers: readonly WallLayer[]): boolean => layers.some((l) => l.part !== 'structure');
+
 export interface FloorTypePreset {
   readonly name: string;
   readonly layers: readonly (Omit<WallLayer, 'material'> & { readonly material: MaterialPreset })[];

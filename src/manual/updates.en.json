@@ -1,4 +1,13 @@
 {
+  "2026-12-30-01": {
+    "title": "Closed sides for openings and floors",
+    "items": [
+      "The sides of openings are covered with an interior finish of the wall. You can turn this off.",
+      "New floors close sides without walls with 50 mm gypsum board. When a wall joins, the board there disappears.",
+      "[Detach Sides as Walls] turns the closed sides of a floor into real walls you can edit or change to another type.",
+      "Fixed grid lines showing through floors."
+    ]
+  },
   "2026-12-29-11": {
     "title": "Tape measure, grid settings, exposed edges",
     "items": [

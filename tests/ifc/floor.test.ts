@@ -66,3 +66,28 @@ it.each([['floor', false], ['floor-slope', true], ['explode', false], ['explode-
   mkdirSync(out, { recursive: true });
   writeFileSync(resolve(out, `${file}.ifc`), ifc);
 });
+
+const outDir = resolve(dirname(fileURLToPath(import.meta.url)), 'out');
+it('벽 없는 옆면을 막은 바닥(평평한 것, 기운 것)과 옆면을 막은 개구부', () => {
+  const registry = createDefaultRegistry();
+  const store = new ModelStore(createEmptyModel({ projectName: '옆면 막기' }), registry);
+  const ex = new CommandExecutor(store, createDefaultCommands());
+  const run = (command: string, args: object): any => {
+    const r = ex.execute<any>({ command, args });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    return r.result;
+  };
+  const q = store.query();
+  const levelId = q.levels()[0]!.id;
+  const type = (n: string) => q.all('type').find((x) => x.name.startsWith(n))!.id;
+  const box = (x: number) => [[x, 0], [x + 6000, 0], [x + 6000, 4000], [x, 4000]];
+  const [, b] = run('floor.create', { levelId, typeId: type('주택 바닥'), profiles: [{ profile: box(0), holes: [{ profile: [[2000, 1500], [3000, 1500], [3000, 2500], [2000, 2500]] }] }, { profile: box(9000) }] }).elementIds;
+  run('floor.setSlope', { elementId: b, slope: { a: [9000, 2000], b: [15000, 2000], za: 0, zb: -60 } });
+  const [w] = run('wall.create', { typeId: type('외벽'), levelId, height: 2700, lines: [{ a: [0, 100], b: [6000, 100] }] }).elementIds;
+  const f = q.families('opening')[0]!;
+  run('opening.place', { hostId: w, typeId: q.familyTypes(f.id)[0]!.id, at: [1500, 100] });
+  run('opening.place', { hostId: w, typeId: q.familyTypes(f.id)[0]!.id, at: [4500, 100], sill: 300 });
+  const ifc = exportExtrusionsIfc(extrusionInputsFromModel(store.doc, registry), { projectName: '옆면 막기', fileName: 'sides.ifc', timestamp: '2026-01-01T00:00:00', levels: levelsFromModel(store.doc) });
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(resolve(outDir, 'sides.ifc'), ifc);
+});

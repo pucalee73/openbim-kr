@@ -165,6 +165,8 @@ export const BUILTIN_PARAMETERS: readonly ParameterDef[] = [
   { key: 'capTop', termKey: 'param.capTop', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [WALL], defaultValue: false },
   // 천장: 벽에 닿지 않고 끝나는 가장자리를 위 슬라브까지 막는다
   { key: 'closeEdges', termKey: 'param.closeEdges', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [COVERING], defaultValue: true },
+  // 바닥: 벽과 만나지 않는 옆면을 막는다. 없으면 끈 것(예전 파일), 새 바닥은 floor.create가 켠다
+  { key: 'closeSides', termKey: 'param.closeSides', dataType: 'boolean', scope: 'instance', group: 'constraints', appliesTo: [SLAB], defaultValue: false },
   {
     key: 'part',
     termKey: 'param.part',

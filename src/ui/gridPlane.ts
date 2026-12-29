@@ -32,15 +32,15 @@ export function gridSettings(raw: unknown): GridSettings {
 /** 그리드가 놓일 자리 */
 export interface GridPlace {
   readonly frame: Frame;
-  /** front: 면 바로 앞(그리는 면), back: 바로 뒤(레벨 면. 바닥이 가린다), paper: 모델 맨 뒤 */
-  readonly layer: 'front' | 'back' | 'paper';
+  /** front: 면 바로 앞(그리는 면), paper: 모델 맨 뒤 (레벨 면과 2D 뷰. 바닥 위로 비치지 않게 먼저 그린다) */
+  readonly layer: 'front' | 'paper';
 }
 
 export class GridPlane {
   readonly group = new THREE.Group();
   private readonly lines = [false, true].map(() => new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial())) as unknown as readonly [THREE.LineSegments, THREE.LineSegments];
   private built = 0;
-  private place: GridPlace = { frame: { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] }, layer: 'back' };
+  private place: GridPlace = { frame: { o: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0], w: [0, 0, 1] }, layer: 'paper' };
   private set: GridSettings = GRID_DEFAULT;
 
   constructor() {
@@ -85,8 +85,8 @@ export class GridPlane {
       else m.color.copy(PAPER).lerp(INK, k);
       m.opacity = front ? Math.min(1, k * 1.5) : 1;
       if (m.transparent !== front) (m.transparent = front), (m.needsUpdate = true);
-      m.depthTest = layer !== 'paper';
-      m.depthWrite = layer === 'back';
+      m.depthTest = front;
+      m.depthWrite = false;
       l.renderOrder = layer === 'paper' ? -10 : 0;
     });
   }
@@ -97,7 +97,7 @@ export class GridPlane {
     const step = this.set.spacing * MAJOR;
     const [x, y] = toLocal(f, view.target.toArray() as unknown as Vec3).map((v) => Math.round(v / step) * step) as [number, number];
     const side = Math.sign(f.w[0] * toEye.x + f.w[1] * toEye.y + f.w[2] * toEye.z) || 1;
-    const at = toWorld(f, [x, y], layer === 'paper' ? 0 : (layer === 'front' ? 1 : -1) * side * Math.max(0.5, worldPerPixel));
+    const at = toWorld(f, [x, y], layer === 'paper' ? 0 : side * Math.max(0.5, worldPerPixel));
     const v3 = (p: Vec3) => new THREE.Vector3(...p);
     this.group.matrix.makeBasis(v3(f.u), v3(f.v), v3(f.w)).setPosition(v3(at));
     this.group.matrixWorldNeedsUpdate = true;

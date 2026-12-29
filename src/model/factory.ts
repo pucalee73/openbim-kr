@@ -182,12 +182,14 @@ export interface NewFloorInput {
   arcs?: readonly ProfileArc[];
   holes?: readonly HoleInput[];
   baseOffset?: number;
+  /** 벽과 만나지 않는 옆면을 막기 */
+  closeSides?: boolean;
   name?: string;
 }
 
 /** 바닥 하나와 관계(레벨 포함, 유형 지정) */
 export function newFloor(input: NewFloorInput, newId: IdSource = newGlobalId): Entity[] {
-  const params: ParamValues = input.baseOffset ? { baseOffset: roundInput(input.baseOffset) } : {};
+  const params: ParamValues = { ...(input.baseOffset ? { baseOffset: roundInput(input.baseOffset) } : {}), ...(input.closeSides ? { closeSides: true } : {}) };
   const el: Element = { kind: 'element', ifcClass: 'IfcSlab', id: newId(), name: input.name ?? t('element.floor'), recipe: { kind: 'floor', profile: normalizeProfile(input.profile, input.arcs, input.holes) }, params };
   return [el, relation('contains', input.levelId, el.id, newId), relation('definesByType', input.typeId, el.id, newId)];
 }
