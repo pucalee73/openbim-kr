@@ -210,6 +210,8 @@ export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile';
 export interface FormSketchInfo {
   readonly void: boolean;
   readonly kind: FormSketchKind;
+  /** 스윕의 끝 단면 */
+  readonly end?: boolean;
   /** 수평 작업면이 아니면 true (속성창 표시용) */
   readonly vertical?: boolean;
   /** 작업면 이름 (참조 평면·면 선택 등, 속성창 표시용) */

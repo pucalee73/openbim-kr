@@ -43,12 +43,15 @@ export interface SweepSolid extends SolidBase {
   readonly kind: 'sweep';
   readonly plane: WorkPlane;
   readonly path: SweepPath;
+  /** 끝의 단면이 다르면 그것 (열린 경로만) */
+  readonly endProfile?: Profile;
 }
 
 /** 프로파일을 3D 경로를 따라 밀기 */
 export interface Sweep3DSolid extends SolidBase {
   readonly kind: 'sweep3d';
   readonly path: Path3D;
+  readonly endProfile?: Profile;
 }
 
 /** 아랫면·윗면이 기운 기둥 조각 (경사 바닥과 맞물린 벽). 커널 없이 prism.ts가 만든다 */

@@ -3,7 +3,7 @@
 import { isDrawing, refAlive, refTarget } from './dimension';
 import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
-import { checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
+import { checkEndProfile, checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
 import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, nestsFamily, isFloorFamily, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
 import { COLOR_PATTERN } from './materials';
@@ -406,6 +406,11 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     seen.add(f.id);
     const before = errCount;
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
+    if ((f.kind === 'sweep' || f.kind === 'sweep3d') && f.endProfile) {
+      checkOneProfile(f.endProfile, id, err, `${p}끝 단면: `);
+      const bad = checkEndProfile(f);
+      if (bad) err(bad[0], p + bad[1], id);
+    }
     if (f.kind === undefined) {
       if (!Number.isFinite(f.start) || !Number.isFinite(f.end) || f.end === f.start) err('inPlace.formRange', `${p}익스트루전 시작과 끝이 같음`, id);
       return;

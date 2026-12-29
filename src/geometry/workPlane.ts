@@ -1,7 +1,7 @@
 // 작업면(평면) 좌표 ↔ 3D 좌표. 회전·스윕처럼 레벨 면이 아닌 면에 그리는 형상이 쓴다 (결정사항 2026-12-22).
 // 3D 좌표는 "요소 기준면 좌표": x·y는 모델 그대로, z는 요소 기준면(레벨 + 기준 간격띄우기)에서 잰 높이.
 import { bulgeOf, profileToLoop, xy, type Loop } from '../model/profile';
-import type { Point2, RefPlane, SweepPath, WorkPlane } from '../model/types';
+import type { Path3D, Point2, RefPlane, SweepPath, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 
 export type Vec3 = readonly [number, number, number];
@@ -74,6 +74,25 @@ export function carryFrame(from: Frame, N: Vec3, o2: Vec3, T2: Vec3): Frame {
   const r2 = cross3(T2, N);
   const move = (d: Vec3): Vec3 => add(scale(r2, dot3(d, r1)), scale(N, dot3(d, N)));
   return { o: o2, u: move(from.u), v: move(from.v), w: scale(T2, -1) };
+}
+
+/** 작업면에 그린 경로를 모델 좌표(요소 기준면)의 경로로, 변마다 양 끝의 단면 방향과 함께. 단면은 경로면에 대해 돌지 않는다 */
+export function sweepPath3d(plane: WorkPlane, path: SweepPath): { readonly path: Path3D; readonly dirs: readonly (readonly [Pick<Frame, 'u' | 'v'>, Pick<Frame, 'u' | 'v'>])[] } {
+  const f = planeFrame(plane);
+  const l = pathLoop(path);
+  const n = path.closed ? l.length : l.length - 1;
+  const section = sweepProfileFrame(plane, path);
+  const dirs = Array.from({ length: n }, (_, i) => {
+    const [a, b] = [l[i]!, l[(i + 1) % l.length]!];
+    const bu = bulgeOf(a);
+    const back = startDir(xy(b), xy(a), -bu);
+    const at = (d: Point2): Pick<Frame, 'u' | 'v'> => {
+      const { u, v } = carryFrame(section, f.w, section.o, dirToWorld(f, d));
+      return { u, v };
+    };
+    return [at(startDir(xy(a), xy(b), bu)), at([-back[0], -back[1]])] as const;
+  });
+  return { path: { points: path.points.map((p) => toWorld(f, p)), ...(path.arcs ? { arcs: path.arcs.map((x) => ({ edge: x.edge, mid: toWorld(f, x.mid) })) } : {}), ...(path.closed ? { closed: true as const } : {}) }, dirs };
 }
 
 /** 점 p를 축(점 a, 단위 방향 d) 둘레로 ang(rad)만큼 돌림 */

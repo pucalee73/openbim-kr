@@ -28,7 +28,7 @@ export interface PathEdge {
   readonly t1: Vec3;
 }
 
-interface Dir {
+export interface Dir {
   readonly u: Vec3;
   readonly v: Vec3;
 }
@@ -84,7 +84,7 @@ const along = (e: PathEdge, d: Dir, back = false): Dir => {
 };
 
 /** 변마다 [시작, 끝]의 단면 방향. 곧장 위·아래로 가는 변은 "오른쪽"이 없어서 앞(없으면 뒤) 변에서 이어받는다 */
-function edgeDirs(edges: readonly PathEdge[], closed: boolean): [Dir, Dir][] {
+export function edgeDirs(edges: readonly PathEdge[], closed: boolean): [Dir, Dir][] {
   const n = edges.length;
   const out: ([Dir, Dir] | undefined)[] = edges.map((e) => {
     if (Math.abs(e.t0[2]) > VERTICAL) return undefined;

@@ -162,8 +162,8 @@ test('스윕: ㄱ자 경로 → 단면 → 경로 편집 → 보이드 스윕 �
   await rb(page, 'finish');
   await rb(page, 'ip-sweepVoid');
   await setNum(page, 'prop-sk-planeZ', '300');
-  await rb(page, 'tool-rect');
-  await type(page, '500,5500', '3000,2000');
+  await rb(page, 'tool-line');
+  await type(page, '500,5500', '3500,5500', '3500,7500', '500,7500', '500,5500');
   await rb(page, 'finish');
   await rb(page, 'tool-rect');
   await type(page, '-50,-100', '100,100');

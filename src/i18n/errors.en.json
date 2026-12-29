@@ -68,6 +68,8 @@
   "id.format": "An object has an invalid GlobalId",
   "id.keyMismatch": "An object's key and id do not match",
   "inPlace.empty": "The in-place model has no forms",
+  "sweep.endClosed": "A closed path cannot have a separate end profile",
+  "sweep.endHoles": "The start and end profiles have a different number of holes",
   "inPlace.uncut": "A void lists a solid it does not cut that is not in this in-place model",
   "inPlace.formId": "A form id is invalid or duplicated",
   "inPlace.formKind": "Unknown kind of form",

@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import type { CommandExecutor } from '../../commands/executor';
 import { CommandError, type CommandResult } from '../../commands/types';
-import { cleanUncut, checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm, type PartBase } from '../../model/forms';
+import { cleanUncut, checkEndProfile, checkPlane, checkRevolve, formSpan, isExtrusionForm, partJobs, raiseForm, solidForm, transformForm, type PartBase } from '../../model/forms';
 import type { ModelEdge } from '../../geometry/modelEdges';
 import { path3dPolyline } from '../../geometry/path3d';
 import { pathLoop, planeFrame, toWorld, type Vec3 } from '../../geometry/workPlane';
@@ -59,6 +59,12 @@ export interface InPlaceHost {
 const VOID_COLOR = 0xe8731a;
 const SEL_COLOR = 0x1f6fd1;
 
+const profileInput = (p: Profile) => {
+  const ring = (r: ProfileRing) => ({ profile: [...r.outer], ...(r.arcs ? { arcs: [...r.arcs] } : {}), ...(r.splines ? { splines: [...r.splines] } : {}) });
+  return { ...ring(p), ...(p.holes ? { holes: p.holes.map(ring) } : {}) };
+};
+const endInput = (f: SweepForm | Sweep3DForm) => (f.endProfile ? { endProfile: profileInput(f.endProfile) } : {});
+
 export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   id: f.id,
   ...(f.void ? { void: true } : {}),
@@ -66,18 +72,15 @@ export const formToInput = (f: DraftForm): InPlaceFormInput => ({
   ...(f.part ? { part: f.part } : {}),
   ...(f.material ? { material: f.material } : {}),
   ...(f.finish ? { finish: f.finish } : {}),
-  profile: [...f.profile.outer],
-  ...(f.profile.arcs ? { arcs: [...f.profile.arcs] } : {}),
-  ...(f.profile.splines ? { splines: [...f.profile.splines] } : {}),
-  ...(f.profile.holes ? { holes: f.profile.holes.map((h) => ({ profile: [...h.outer], ...(h.arcs ? { arcs: [...h.arcs] } : {}), ...(h.splines ? { splines: [...h.splines] } : {}) })) } : {}),
+  ...profileInput(f.profile),
   ...(f.kind === 'extrude'
     ? { kind: 'extrude', plane: f.plane, start: f.start, end: f.end }
     : f.kind === 'revolve'
     ? { kind: 'revolve', plane: f.plane, axis: f.axis, startAngle: f.startAngle, endAngle: f.endAngle }
     : f.kind === 'sweep'
-      ? { kind: 'sweep', plane: f.plane, path: f.path }
+      ? { kind: 'sweep', plane: f.plane, path: f.path, ...endInput(f) }
       : f.kind === 'sweep3d'
-        ? { kind: 'sweep3d', path: f.path }
+        ? { kind: 'sweep3d', path: f.path, ...endInput(f) }
         : { start: f.start, end: f.end }),
 });
 
@@ -110,8 +113,12 @@ export interface PartVolume {
 export class InPlaceEditor {
   readonly session: SketchSession<readonly DraftForm[]>;
   readonly group = new THREE.Group();
-  /** 고른 형상 */
-  selected: GlobalId | null = null;
+  /** 고른 형상들 */
+  picked: readonly GlobalId[] = [];
+  /** 하나만 골랐으면 그 형상 (그립, 스케치 편집, 값 바꾸기는 하나일 때만) */
+  get selected(): GlobalId | null {
+    return this.picked.length === 1 ? this.picked[0]! : null;
+  }
   /** 지금 스케치로 고치는 형상 (그동안 화면에서 숨김) */
   hidden: GlobalId | null = null;
   /** 그립 드래그 미리보기: 이 형상을 이 모양으로 (세션은 그대로) */
@@ -192,7 +199,7 @@ export class InPlaceEditor {
     const part = this.host.shows(this.part) ? undefined : this.host.newPart();
     const made = forms.map((f) => ({ ...f, ...(part && !f.void ? { part } : {}), id: newGlobalId() }) as DraftForm);
     this.session.apply(t('inPlace.step.add'), [...this.forms, ...made]);
-    this.selected = made.at(-1)?.id ?? null;
+    this.picked = made.slice(-1).map((f) => f.id);
     this.redraw();
     return made.map((f) => f.id);
   }
@@ -316,8 +323,24 @@ export class InPlaceEditor {
 
   /** 시작·끝(높이 또는 각도)·작업면 높이·솔리드/보이드 바꾸기. 만들 수 없는 값이면 거부(false) */
   setForm(id: GlobalId, change: FormChange): boolean {
-    const f = this.form(id);
-    if (!f) return false;
+    return this.setForms([id], () => change);
+  }
+
+  /** 여러 형상을 한 단계로 바꾼다. 하나라도 만들 수 없는 값이면 모두 그대로(false) */
+  setForms(ids: readonly GlobalId[], change: (f: DraftForm) => FormChange): boolean {
+    const next = new Map<GlobalId, DraftForm>();
+    for (const id of ids) {
+      const f = this.form(id);
+      const made = f && this.changed(f, change(f));
+      if (!made) return false;
+      next.set(id, made);
+    }
+    this.session.apply(t('inPlace.step.params'), cleanUncut(this.forms.map((x) => next.get(x.id) ?? x)));
+    this.redraw();
+    return true;
+  }
+
+  private changed(f: DraftForm, change: FormChange): DraftForm | null {
     const { void: wasVoid, part: wasPart, material: wasMaterial, finish: wasFinish, ...rest } = f;
     const part = change.part === undefined ? wasPart : change.part;
     const material = change.material === undefined ? wasMaterial : change.material;
@@ -328,12 +351,12 @@ export class InPlaceEditor {
     if (isExtrusionForm(f)) {
       const start = change.start ?? f.start;
       const end = change.end ?? f.end;
-      if (end === start) return false; // 끝이 시작보다 아래면 아래로 압출
+      if (end === start) return null; // 끝이 시작보다 아래면 아래로 압출
       next = { ...rest, start, end, ...kind } as ExtrusionForm;
     } else if (f.kind === 'extrude') {
       const start = change.start ?? f.start;
       const end = change.end ?? f.end;
-      if (end === start) return false;
+      if (end === start) return null;
       next = { ...rest, start, end, ...kind } as PlaneExtrusionForm;
     } else if (f.kind === 'sweep3d') next = { ...rest, ...kind } as Sweep3DForm;
     else {
@@ -341,24 +364,38 @@ export class InPlaceEditor {
       if (f.kind === 'revolve') {
         const startAngle = change.startAngle ?? f.startAngle;
         const endAngle = change.endAngle ?? f.endAngle;
-        if (checkRevolve(f.profile, f.axis, startAngle, endAngle)) return false;
+        if (checkRevolve(f.profile, f.axis, startAngle, endAngle)) return null;
         next = { ...rest, plane, startAngle, endAngle, ...kind } as RevolveForm;
       } else next = { ...rest, plane, ...kind } as SweepForm;
-      if (checkPlane(plane)) return false;
+      if (checkPlane(plane)) return null;
     }
-    this.session.apply(t('inPlace.step.params'), cleanUncut(this.forms.map((x) => (x.id === id ? next : x))));
-    this.redraw();
-    return true;
+    return next;
   }
 
-  /** 형상 하나를 옮기거나(copy = false) 옮긴 자리에 복사한다. 돌려주는 값은 옮긴·새 형상의 id */
-  transform(id: GlobalId, T: PlaneTransform, dz: number, copy: boolean): GlobalId | null {
+  /** 스윕의 끝 단면을 정하거나(null이면) 없앤다. 이을 수 없는 단면이면 그대로 두고 까닭의 부호를 돌려준다 */
+  setEndProfile(id: GlobalId, endProfile: Profile | null): string | null {
     const f = this.form(id);
-    if (!f) return null;
-    const next: DraftForm = { ...raiseForm(transformForm(f, T), dz), id: copy ? newGlobalId() : id };
-    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms.map((x) => (x.uncut?.includes(id) ? { ...x, uncut: [...x.uncut, next.id] } : x)), next] : this.forms.map((x) => (x.id === id ? next : x)));
+    if (f?.kind !== 'sweep' && f?.kind !== 'sweep3d') return null;
+    const { endProfile: _, ...rest } = f;
+    const next = { ...rest, ...(endProfile ? { endProfile } : {}) } as SweepForm | Sweep3DForm;
+    const bad = checkEndProfile(next);
+    if (bad) return bad[0];
+    this.session.apply(t('inPlace.step.sketch'), this.forms.map((x) => (x.id === id ? next : x)));
     this.redraw();
-    return next.id;
+    return null;
+  }
+
+  /** 형상들을 한 단계로 옮기거나(copy = false) 옮긴 자리에 복사한다. 돌려주는 값은 옮긴·새 형상의 id */
+  transform(ids: readonly GlobalId[], T: PlaneTransform, dz: number, copy: boolean): GlobalId[] | null {
+    const own = this.forms.filter((f) => ids.includes(f.id));
+    if (!own.length) return null;
+    const idOf = new Map(own.map((f) => [f.id, copy ? newGlobalId() : f.id] as const));
+    // 복사한 솔리드도 원본을 자르지 않던 보이드가 자르지 않는다
+    const widen = (f: DraftForm): DraftForm => (copy && f.uncut?.some((x) => idOf.has(x)) ? { ...f, uncut: [...f.uncut, ...f.uncut.flatMap((x) => idOf.get(x) ?? [])] } : f);
+    const moved = new Map(own.map((f) => [f.id, { ...widen(raiseForm(transformForm(f, T), dz)), id: idOf.get(f.id)! } as DraftForm] as const));
+    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms.map(widen), ...moved.values()] : this.forms.map((x) => moved.get(x.id) ?? x));
+    this.redraw();
+    return [...idOf.values()];
   }
 
   /** 이동·복사 미리보기용: 형상 하나의 모양 (익스트루전) 또는 모서리 선분 (회전·스윕), 절대 좌표 */
@@ -371,9 +408,9 @@ export class InPlaceEditor {
   }
 
   deleteSelected(): boolean {
-    if (!this.selected) return false;
-    this.session.apply(t('inPlace.step.delete'), cleanUncut(this.forms.filter((f) => f.id !== this.selected)));
-    this.selected = null;
+    if (!this.picked.length) return false;
+    this.session.apply(t('inPlace.step.delete'), cleanUncut(this.forms.filter((f) => !this.picked.includes(f.id))));
+    this.picked = [];
     this.redraw();
     return true;
   }
@@ -383,14 +420,49 @@ export class InPlaceEditor {
     return this.forms.filter((s) => !s.void && (!v.part || (s.part ?? this.part) === v.part));
   }
 
-  /** 보이드와 솔리드의 절단 관계를 정한다 (cut = false면 자르지 않음). 이미 그러면 false */
-  setCut(voidId: GlobalId, solidId: GlobalId, cut: boolean): boolean {
-    const v = this.form(voidId);
-    if (!v?.void || cut === !v.uncut?.includes(solidId)) return false;
-    const uncut = cut ? v.uncut!.filter((x) => x !== solidId) : [...(v.uncut ?? []), solidId];
-    this.session.apply(t(cut ? 'inPlace.step.cut' : 'inPlace.step.uncut'), cleanUncut(this.forms.map((x) => (x.id === voidId ? { ...x, uncut } : x))));
+  /** 형상과 걸친(범위가 겹치는) 반대쪽 형상들: 보이드면 자를 수 있는 솔리드들, 솔리드면 그것을 자를 수 있는 보이드들 */
+  touching(id: GlobalId): DraftForm[] {
+    const f = this.form(id);
+    if (!f) return [];
+    const others = f.void ? this.cuttable(f) : this.forms.filter((v) => v.void && this.cuttable(v).some((s) => s.id === id));
+    const [own] = this.boxes(id);
+    return others.filter((x) => {
+      const [b] = this.boxes(x.id);
+      return !own || !b || own.intersectsBox(b);
+    });
+  }
+
+  /** 고른 형상들과 걸친 절단 관계를 모두 푼다 (한 단계). 돌려주는 값은 푼 관계의 수 */
+  releaseCuts(ids: readonly GlobalId[]): number {
+    const add = new Map<GlobalId, Set<GlobalId>>();
+    for (const id of ids) {
+      const f = this.form(id);
+      for (const x of this.touching(id)) {
+        const [v, s] = f!.void ? [f!, x] : [x, f!];
+        if (v.uncut?.includes(s.id)) continue;
+        add.set(v.id, (add.get(v.id) ?? new Set()).add(s.id));
+      }
+    }
+    if (!add.size) return 0;
+    this.session.apply(t('inPlace.step.uncut'), this.forms.map((x) => (add.has(x.id) ? { ...x, uncut: [...(x.uncut ?? []), ...add.get(x.id)!] } : x)));
     this.redraw();
-    return true;
+    return [...add.values()].reduce((n, set) => n + set.size, 0);
+  }
+
+  /** 보이드들이 솔리드들을 자르게 한다 (한 단계). 새로 자르게 된 관계의 수 */
+  addCuts(voids: readonly GlobalId[], solids: readonly GlobalId[]): number {
+    let n = 0;
+    const next = this.forms.map((v) => {
+      if (!voids.includes(v.id) || !v.uncut) return v;
+      const uncut = v.uncut.filter((x) => !solids.includes(x));
+      n += v.uncut.length - uncut.length;
+      return { ...v, uncut };
+    });
+    if (n) {
+      this.session.apply(t('inPlace.step.cut'), cleanUncut(next));
+      this.redraw();
+    }
+    return n;
   }
 
   /** 보이드가 다시 모두 자르게 */
@@ -410,7 +482,7 @@ export class InPlaceEditor {
     return ok;
   }
   private afterHistory(): void {
-    if (this.selected && !this.form(this.selected)) this.selected = null;
+    this.picked = this.picked.filter((id) => this.form(id));
     this.redraw();
   }
 
@@ -433,20 +505,38 @@ export class InPlaceEditor {
     return this.resultCurves.map((pts) => ({ owner: 'inPlace', pts: pts.map((p): Vec3 => [p[0], p[1], p[2] + this.setup.baseZ]) }));
   }
 
-  /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
   /** 보이는 솔리드마다의 범위 (id가 있으면 그 형상만, 보이드도) */
   boxes(id?: GlobalId | null): THREE.Box3[] {
     return this.pickMeshes.filter((m) => (id ? m.userData.formId === id : !m.userData.void)).map((m) => new THREE.Box3().setFromObject(m));
   }
 
+  /** 보이는 형상마다 삼각형의 변들 (절대 좌표, 두 점씩). 드래그 선택용 */
+  meshLines(): { readonly id: GlobalId; readonly lines: readonly (readonly [Vec3, Vec3])[] }[] {
+    return this.pickMeshes.map((m) => {
+      const pos = m.geometry.getAttribute('position');
+      const index = m.geometry.index;
+      const at = (i: number): Vec3 => {
+        const k = index ? index.getX(i) : i;
+        return [pos.getX(k), pos.getY(k), pos.getZ(k) + m.position.z];
+      };
+      const lines: [Vec3, Vec3][] = [];
+      for (let i = 0; i + 2 < (index ?? pos).count; i += 3) {
+        const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
+        lines.push([a, b], [b, c], [c, a]);
+      }
+      return { id: m.userData.formId as GlobalId, lines };
+    });
+  }
+
+  /** 클릭한 형상. 보이드가 솔리드 안에 묻혀 있어도 고를 수 있게 보이드를 먼저 본다 */
   pick(ev: { clientX: number; clientY: number }, only?: 'solid' | 'void'): GlobalId | null {
     const voids = only === 'solid' ? [] : this.pickMeshes.filter((m) => m.userData.void);
     const hit = this.host.vp.intersect(ev, voids) ?? (only === 'void' ? null : this.host.vp.intersect(ev, this.pickMeshes.filter((m) => !m.userData.void)));
     return hit ? (hit.object.userData.formId as GlobalId) : null;
   }
 
-  select(id: GlobalId | null): void {
-    this.selected = id;
+  select(id: GlobalId | null | readonly GlobalId[]): void {
+    this.picked = id === null ? [] : typeof id === 'string' ? [id] : id;
     this.redraw();
   }
 
@@ -462,7 +552,7 @@ export class InPlaceEditor {
     const visible = present.filter((f) => this.shown(f));
     const gp = this.gripPreview;
     for (const f of visible) {
-      const sel = f.id === this.selected;
+      const sel = this.picked.includes(f.id);
       let geo: THREE.BufferGeometry;
       let edges: THREE.BufferGeometry;
       let z: number;

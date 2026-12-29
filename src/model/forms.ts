@@ -1,10 +1,11 @@
 // 요소 → 커널 형상 목록 (요소 기준면 = 레벨 + 기준 간격띄우기에서 높이 mm).
 // 일반 익스트루전은 솔리드 하나, 모델 인플레이스는 익스트루전·회전·스윕의 솔리드·보이드 여러 개. 화면·스냅·IFC·커널이 함께 쓴다.
 import { regionOf } from '../geometry/clip';
-import type { ExtrusionSolid, PrismSolid, SolidForm, SolidResult } from '../geometry/kernel';
+import { endFrame } from '../geometry/blend';
+import type { ExtrusionSolid, PrismSolid, SolidForm, SolidResult, Sweep3DSolid, SweepSolid } from '../geometry/kernel';
 import { level, prismResult, prismVolume, zAt, type Prism } from '../geometry/prism';
 import { path3dStartFrame, pathEdges } from '../geometry/path3d';
-import { cross3, dot3, pathLoop, planeFrame, sweepProfileFrame, toWorld, type Vec3 } from '../geometry/workPlane';
+import { cross3, dot3, pathLoop, planeFrame, sweepPath3d, sweepProfileFrame, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import type { ParameterRegistry } from './parameters';
 import {
   bulgeOf,
@@ -21,7 +22,7 @@ import {
 } from './profile';
 import { orderedParts } from './parts';
 import type { PartRole } from './types';
-import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepPath, TiltedPlane, WorkPlane } from './types';
+import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import type { ModelQuery } from './query';
 import type { GlobalId } from './globalId';
 import { roundInput } from './units';
@@ -151,13 +152,15 @@ function mayOverlap(a: SolidForm, b: SolidForm): boolean {
 export const isExtrusionForm = (f: InPlaceForm): f is ExtrusionForm => f.kind === undefined;
 export const isExtrusionSolid = (f: SolidForm): f is ExtrusionSolid => f.kind === undefined;
 
+const endOf = (f: { readonly endProfile?: Profile }) => (f.endProfile ? { endProfile: f.endProfile } : {});
+
 /** 저장한 형상 → 커널 형상 */
 export function solidForm(f: InPlaceForm): SolidForm {
   const base = { void: !!f.void, profile: f.profile };
   if (f.kind === 'extrude') return { ...base, kind: 'extrude', plane: f.plane, ...formSpan(f) };
   if (f.kind === 'revolve') return { ...base, kind: 'revolve', plane: f.plane, axis: f.axis, angle0: Math.min(f.startAngle, f.endAngle), angle1: Math.max(f.startAngle, f.endAngle) };
-  if (f.kind === 'sweep') return { ...base, kind: 'sweep', plane: f.plane, path: f.path };
-  if (f.kind === 'sweep3d') return { ...base, kind: 'sweep3d', path: f.path };
+  if (f.kind === 'sweep') return { ...base, kind: 'sweep', plane: f.plane, path: f.path, ...endOf(f) };
+  if (f.kind === 'sweep3d') return { ...base, kind: 'sweep3d', path: f.path, ...endOf(f) };
   return { ...base, ...formSpan(f) };
 }
 
@@ -176,13 +179,26 @@ export function formKeyPoints(f: SolidForm): Vec3[] {
   const profile = profileKeyPoints(f.profile);
   if (f.kind === 'sweep3d') {
     const sf = path3dStartFrame(f.path);
-    return [...f.path.points, ...profile.map((p) => toWorld(sf, p))];
+    return [...f.path.points, ...profile.map((p) => toWorld(sf, p)), ...endPoints(f)];
   }
   const pf = planeFrame(f.plane);
   if (f.kind === 'extrude') return [f.z0, f.z1].flatMap((z) => profile.map((p) => toWorld(pf, p, z)));
   if (f.kind === 'revolve') return [...f.axis, ...profile].map((p) => toWorld(pf, p));
   const sf = sweepProfileFrame(f.plane, f.path);
-  return [...f.path.points.map((p) => toWorld(pf, p)), ...profile.map((p) => toWorld(sf, p))];
+  return [...f.path.points.map((p) => toWorld(pf, p)), ...profile.map((p) => toWorld(sf, p)), ...endPoints(f)];
+}
+/** 끝 단면의 꼭짓점. 끝 단면이 따로 없으면 없음 */
+const endPoints = (f: SweepSolid | Sweep3DSolid): Vec3[] => {
+  if (!f.endProfile) return [];
+  const ef = sweepEndFrame(f);
+  return profileKeyPoints(f.endProfile).map((p) => toWorld(ef, p));
+};
+
+/** 스윕의 끝 단면을 그리는 면 (요소 기준면 좌표) */
+export function sweepEndFrame(f: Pick<SweepSolid, 'kind' | 'plane' | 'path'> | Pick<Sweep3DSolid, 'kind' | 'path'>): Frame {
+  if (f.kind === 'sweep3d') return endFrame(f.path);
+  const { path, dirs } = sweepPath3d(f.plane, f.path);
+  return endFrame(path, dirs);
 }
 
 // ───────── 이동 · 대칭 ─────────
@@ -208,7 +224,7 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
     ? { ...f.path, points: f.path.points.map(rp), ...(f.path.arcs ? { arcs: f.path.arcs.map((x) => ({ edge: x.edge, mid: transformPoint(x.mid, T) })) } : {}) }
     : f.path;
   // 단면의 x는 "진행 방향의 오른쪽"이라 대칭이면 좌우가 바뀐다
-  return { ...f, plane, path, profile: flip ? transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : f.profile };
+  return { ...f, plane, path, ...(flip ? turnSections(f, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : {}) };
 }
 
 /** 경사 작업면을 평면 변환. 대칭이면 면 안의 좌표가 그대로이도록 법선을 뒤집는다(수직면과 같은 규칙) */
@@ -263,11 +279,13 @@ function transform3d(f: Sweep3DForm, T: PlaneTransform): Sweep3DForm {
   const turn = Math.atan2(dot3(m, to.v), dot3(m, to.u));
   if (T.kind === 'rotate') {
     // 수직으로 시작하는 경로는 시작 면의 방향이 경로를 따라 돌지 않으므로 단면을 그만큼 돌린다
-    return { ...f, path, profile: Math.abs(turn) < 1e-4 ? f.profile : transformProfile(f.profile, { kind: 'rotate', c: [0, 0], angle: (turn * 180) / Math.PI }) };
+    return { ...f, path, ...(Math.abs(turn) < 1e-4 ? {} : turnSections(f, { kind: 'rotate', c: [0, 0], angle: (turn * 180) / Math.PI })) };
   }
   const half = turn / 2;
-  return { ...f, path, profile: transformProfile(f.profile, { kind: 'mirror', a: [0, 0], b: [Math.cos(half), Math.sin(half)] }) };
+  return { ...f, path, ...turnSections(f, { kind: 'mirror', a: [0, 0], b: [Math.cos(half), Math.sin(half)] }) };
 }
+/** 스윕의 시작·끝 단면을 함께 변환 */
+const turnSections = (f: SweepForm | Sweep3DForm, T: PlaneTransform) => ({ profile: transformProfile(f.profile, T), ...(f.endProfile ? { endProfile: transformProfile(f.endProfile, T) } : {}) });
 
 // ───────── 검사 ─────────
 export function checkPlane(plane: WorkPlane): ProfileProblem | null {
@@ -331,6 +349,14 @@ export function checkPath3d(path: Path3D): ProfileProblem | null {
   const e = pathEdges(path);
   // 거의 되돌아가는 꺾임은 마이터가 끝없이 길어진다
   if (e.some((x, i) => (path.closed || i < n - 1) && dot3(x.t1, e[(i + 1) % n]!.t0) < -0.999)) return ['sweep.reverse', '경로가 왔던 길로 되돌아감'];
+  return null;
+}
+
+/** 끝 단면: 열린 경로만, 구멍의 수가 시작과 같아야 이을 수 있다 (단면 자체는 checkProfile로 따로) */
+export function checkEndProfile(f: { readonly profile: Profile; readonly endProfile?: Profile; readonly path: { readonly closed?: true } }): ProfileProblem | null {
+  if (!f.endProfile) return null;
+  if (f.path.closed) return ['sweep.endClosed', '닫힌 경로에는 끝 단면을 따로 둘 수 없음'];
+  if ((f.endProfile.holes?.length ?? 0) !== (f.profile.holes?.length ?? 0)) return ['sweep.endHoles', '시작 단면과 끝 단면의 구멍 수가 다름'];
   return null;
 }
 
