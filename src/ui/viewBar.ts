@@ -7,6 +7,9 @@ import { isColored } from '../model/materials';
 import type { PartRole, View } from '../model/types';
 import { h, icon } from './dom';
 import { VIEW_ICONS } from './icons';
+import { calc } from './calc';
+import { fmtS } from './format';
+import { GRID_RANGE, type GridSettings } from './gridPlane';
 
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
@@ -15,6 +18,10 @@ export interface ViewBarActions {
   thinLines(): void;
   /** 요소 구분 더하기와 고치기 */
   editParts(): void;
+  /** 작업 기준면의 그리드: 지금 뷰에서 켜고 끄기, 간격과 진하기 */
+  grid(change: { on?: boolean; spacing?: number; ink?: number }): void;
+  /** 줄자 */
+  measure(): void;
   /** 사각형을 그려 클로드에게 묻기 */
   askRegion(): void;
   /** 임시로 숨기기 · 고른 것만 남기기 · 끝내기 · 숨긴 상태를 뷰에 저장 */
@@ -68,6 +75,14 @@ export class ViewBar {
   private readonly reveal = iconButton(VIEW_ICONS.reveal, 'view.reveal.title', 'view-reveal');
   private readonly unhideView = iconButton(VIEW_ICONS.unhideInView, 'view.unhideInView.title', 'view-unhide-in-view');
   private readonly region = h('button', { class: 'vb-icon vb-region', title: t('view.region.title'), 'aria-label': t('view.region'), 'data-testid': 'view-region' }, h('span', { text: t('view.region') }));
+  private readonly grid = iconButton(VIEW_ICONS.grid, 'view.grid.title', 'view-grid');
+  private readonly gridMore = h('button', { class: 'vb-icon vb-more', title: t('view.grid.more'), 'aria-label': t('view.grid.more'), 'data-testid': 'view-grid-more', text: '▴' });
+  private readonly spacing = h('input', { type: 'text', inputmode: 'decimal', autocomplete: 'off', 'data-testid': 'grid-spacing' });
+  private readonly ink = h('input', { type: 'range', min: GRID_RANGE.ink[0], max: GRID_RANGE.ink[1], step: 1, 'data-testid': 'grid-ink' });
+  private readonly pop: HTMLElement;
+  private gridOn = false;
+  private spacingNow = 0;
+  private readonly measure = h('button', { class: 'vb-icon vb-measure', title: t('view.measure.title'), 'aria-label': t('view.measure'), 'data-testid': 'view-measure' }, h('span', { text: t('view.measure') }));
   private colored = false;
   private show: readonly PartRole[] | null = null;
   private dimmed = false;
@@ -89,14 +104,42 @@ export class ViewBar {
     on(this.unhideView, () => act.unhideInView());
     this.region.prepend(icon(VIEW_ICONS.region));
     on(this.region, () => act.askRegion());
+    this.grid.setAttribute('aria-label', t('view.grid'));
+    this.measure.prepend(icon(VIEW_ICONS.measure));
+    on(this.measure, () => act.measure());
+    on(this.grid, () => act.grid({ on: !this.gridOn }));
+    const presets = [100, 300, 500, 1000, 5000].map((v) => {
+      const b = h('button', { class: 'part-chip', text: String(v), 'data-testid': `grid-${v}` });
+      on(b, () => act.grid({ spacing: v, on: true }));
+      return b;
+    });
+    this.pop = h('div', { class: 'vb-pop', 'data-testid': 'grid-pop', hidden: true },
+      h('label', {}, h('span', { text: t('view.grid.spacing') }), this.spacing), h('div', { class: 'vb-presets' }, ...presets),
+      h('label', {}, h('span', { text: t('view.grid.ink') }), this.ink));
+    on(this.gridMore, () => (this.pop.hidden = !this.pop.hidden));
+    document.addEventListener('pointerdown', (e) => {
+      if (!this.pop.hidden && !this.pop.contains(e.target as Node) && !this.gridMore.contains(e.target as Node)) this.pop.hidden = true;
+    }, { capture: true });
+    this.spacing.addEventListener('change', () => {
+      const v = calc(this.spacing.value);
+      if (v >= GRID_RANGE.spacing[0] && v <= GRID_RANGE.spacing[1]) act.grid({ spacing: v, on: true });
+      this.spacing.value = fmtS(this.spacingNow);
+    });
+    this.pop.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') this.spacing.blur();
+      if (e.key === 'Escape') (this.pop.hidden = true), (document.activeElement as HTMLElement | null)?.blur();
+      e.stopPropagation();
+    });
+    this.ink.addEventListener('input', () => act.grid({ ink: Number(this.ink.value), on: true }));
+    this.ink.addEventListener('change', () => this.ink.blur());
     const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
-      group('vb-look', this.color, this.thin),
+      group('vb-look', this.color, this.thin, h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView),
-      group('vb-ask', this.region));
+      group('vb-ask', this.measure, this.region));
   }
 
   /** 구분을 더하거나 이름을 바꾸면 단추를 다시 만든다 */
@@ -118,6 +161,18 @@ export class ViewBar {
 
   setRegion(on: boolean): void {
     this.region.classList.toggle('on', on);
+  }
+
+  setMeasure(on: boolean): void {
+    this.measure.classList.toggle('on', on);
+  }
+
+  setGrid(on: boolean, set: GridSettings): void {
+    this.gridOn = on;
+    this.grid.classList.toggle('on', on);
+    this.spacingNow = set.spacing;
+    if (document.activeElement !== this.spacing) this.spacing.value = fmtS(set.spacing);
+    if (document.activeElement !== this.ink) this.ink.value = String(set.ink);
   }
 
   setThin(on: boolean): void {

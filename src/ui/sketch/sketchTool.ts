@@ -201,7 +201,7 @@ export interface SketchSetup {
   /** 모델 인플레이스의 형상 스케치: [완료]는 명령을 실행하지 않고 프로파일만 돌려준다(collectProfiles) */
   readonly form?: FormSketchInfo;
   /** 바닥의 경계: [완료]가 바닥을 만든다 */
-  readonly floor?: { typeId(): GlobalId; readonly ceiling?: boolean; readonly face?: boolean };
+  readonly floor?: { typeId(): GlobalId; readonly ceiling?: boolean; readonly face?: boolean; /** 노출 측면을 켰을 때 맨 위 재료의 경계 */ readonly top?: boolean };
   /** 처음부터 들어 있는 선 (스윕 경로 편집, 회전축) */
   readonly initial?: Partial<SketchState>;
 }
@@ -463,7 +463,7 @@ export class SketchController {
           part: host.newPart?.(),
           floor: setup.floor?.typeId(),
           ceiling: setup.floor?.ceiling,
-          face: setup.floor?.face,
+          top: setup.floor?.top,
         }),
     });
     this.session = this.newSession(initial);

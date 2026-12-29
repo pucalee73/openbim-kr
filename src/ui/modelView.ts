@@ -592,6 +592,12 @@ export class ModelView {
     return hit ? (hit.object.userData.id as GlobalId) : null;
   }
 
+  /** 커서 밑의 보이는 표면 위의 점 */
+  surfaceAt(ev: { clientX: number; clientY: number }): readonly [number, number, number] | null {
+    const p = this.vp.intersect(ev, [...this.meshes.values()].filter((m) => m.visible))?.point;
+    return p ? [p.x, p.y, p.z] : null;
+  }
+
   boundsOf(id: GlobalId): THREE.Box3 {
     const m = this.meshes.get(id);
     return m ? new THREE.Box3().setFromObject(m) : new THREE.Box3();

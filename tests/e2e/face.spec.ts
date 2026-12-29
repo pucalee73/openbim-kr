@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// 노출 측면 컨트롤 (콜리, 결정사항 2026-12-28 (3)): 맨 위 재료만 따로 그려 내밀고, 그 밑에 벽을 넣는다
+// 노출 측면 컨트롤 (콜리, 결정사항 2026-12-28 (3)): 맨 위 재료만 남기고 나머지를 들인 뒤, 그 밑에 벽을 넣는다 (변경 2026-12-29 (15))
 const at = (page: Page, x: number, y: number, z = 0) => page.evaluate(([x, y, z]) => { const v = (window as any).__openbim.viewport; const r = v.canvas.getBoundingClientRect(); const q = v.toScreen(x, y, z); return [q.x + r.left, q.y + r.top] as [number, number]; }, [x, y, z] as const);
 const run = (page: Page, command: string, args: object) => page.evaluate(([command, args]) => { const r = (window as any).__openbim.executor.execute({ command, args }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.result; }, [command, args] as const) as Promise<any>;
 const pick = (page: Page, ids: string[]) => page.evaluate((ids) => { const { app } = (window as any).__openbim; app.selection = ids; app.modelView.setSelected(ids); app.refresh(); }, ids);
@@ -16,7 +16,7 @@ const pull = async (page: Page, z: number, from: number, to: number) => {
   await page.mouse.up();
 };
 
-test('바닥과 천장의 노출 측면: 켜고, 맨 위 재료를 내밀고, 밑에 벽을 넣는다', async ({ page }) => {
+test('바닥과 천장의 노출 측면: 켜고, 나머지 재료를 들이고, 밑에 벽을 넣는다', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.goto('/');
@@ -36,13 +36,20 @@ test('바닥과 천장의 노출 측면: 켜고, 맨 위 재료를 내밀고, �
   await page.getByTestId('prop-face').click();
   await expect(page.getByTestId('prop-face-material')).toContainText('지정마루');
   await page.getByTestId('face-edit').click();
-  await pull(page, 3300, 6000, 6120);
+  await pull(page, 3300, 6000, 5880);
   await page.screenshot({ path: 'test-results/face-sketch.png' });
   await page.getByTestId('rb-finish').click();
   const r = await recipe(page, floor);
-  expect(right(r.profile)).toBe(6000);
-  const out = right(r.face);
-  expect(out).toBeGreaterThan(6100);
+  expect(right(r.face)).toBe(6000);
+  expect(Math.abs(right(r.profile) - 5880)).toBeLessThan(15);
+  // 보통의 경계 편집은 맨 위 재료의 경계. 나머지는 그대로
+  await page.evaluate((id) => (window as any).__openbim.app.enterSketch(id), floor);
+  await pull(page, 3300, 6000, 6120);
+  await page.getByTestId('rb-finish').click();
+  const wide = await recipe(page, floor);
+  expect(right(wide.face)).toBeGreaterThan(6100);
+  expect(right(wide.profile)).toBe(right(r.profile));
+  await run(page, 'floor.edit', { elementId: floor, profile: box });
   // 밑에 벽을 넣는다
   await run(page, 'plate.setFace', { elementId: floor, profile: [[0, 0], [6120, 0], [6120, 4000], [0, 4000]] });
   const w = (await run(page, 'wall.create', { levelId: l1, typeId: part, topLevelId: l2, lines: [{ a: [6050, 0], b: [6050, 4000] }] })).elementIds[0];
@@ -65,5 +72,6 @@ test('바닥과 천장의 노출 측면: 켜고, 맨 위 재료를 내밀고, �
   await pick(page, [floor]);
   await page.getByTestId('prop-face').click();
   expect((await recipe(page, floor)).face).toBeUndefined();
+  expect(right((await recipe(page, floor)).profile)).toBe(6120);
   expect(errors).toEqual([]);
 });

@@ -1,4 +1,12 @@
 {
+  "2026-12-29-11": {
+    "title": "Tape measure, grid settings, exposed edges",
+    "items": [
+      "Measure between points with [Tape Measure], even while you draw.",
+      "Turn the work plane grid on or off and set its spacing and line darkness. On a slope the grid tilts with it.",
+      "For exposed edges you now keep the top material and edit the boundary of the rest."
+    ]
+  },
   "2026-12-29-10": {
     "title": "Wall profiles, moving reference planes, calculations in number fields",
     "items": [

@@ -329,6 +329,8 @@ describe('노출 측면', () => {
     expect(top(s, id)).toBe(6000);
     s.store.redo();
     s.run('plate.setFace', { elementId: id, off: true });
+    // 보이던 맨 위 재료의 경계가 전체의 경계가 된다
+    expect(s.q().get(id, 'element')!.recipe).toMatchObject({ profile: { outer: sq(6050) } });
     expect((s.q().get(id, 'element')!.recipe as any).face).toBeUndefined();
   });
   it('내민 재료 밑에 세운 벽은 그 밑에서 멈추고, 더 올라가는 벽에서는 재료가 멈춘다', () => {
