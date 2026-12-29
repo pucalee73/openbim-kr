@@ -203,6 +203,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 .pane-btn { width: 22px; height: 20px; padding: 2px; border: 1px solid transparent; border-radius: 3px; background: none; color: var(--muted); cursor: pointer; }
 .pane-btn:hover { border-color: var(--line); background: #fff; color: var(--text); }
 .pane-btn svg { width: 14px; height: 14px; display: block; margin: auto; }
+/* 14 px로 줄이면 리본의 얇은 선이 흐려져 굵게 */
+.pane-btn svg[viewBox="0 0 32 32"] path { stroke-width: 3; }
 .dock-split { flex: 0 0 5px; cursor: row-resize; background: #e3e7eb; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .dock-split:hover { background: #cfe0f7; }
 .dock-tabbar { display: flex; align-items: flex-end; gap: 2px; padding: 4px 4px 0 6px; background: #eceff2; border-bottom: 1px solid var(--line); }
