@@ -12,7 +12,7 @@ import type { SourceInfo } from './linkSources';
 import { onWhite, type UnderlayStatus } from './underlayView';
 
 export interface UnderlayActions {
-  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; pinned?: boolean; hiddenLayers?: string[]; part?: PartRole | null; layerParts?: Record<string, PartRole | null> }): void;
+  edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; attach?: boolean; pinned?: boolean; hiddenLayers?: string[]; part?: PartRole | null; layerParts?: Record<string, PartRole | null> }): void;
   op(op: 'move' | 'copy' | 'rotate' | 'scale'): void;
   calibrate(): void;
   pin(on: boolean): void;
@@ -23,6 +23,8 @@ export interface UnderlayActions {
   unlock(): void;
   chooseFolder(): void;
   fit(): void;
+  /** .obm을 우리 요소로 바꾼다 */
+  bind(): void;
   remove(): void;
   toast(msg: string): void;
 }
@@ -63,6 +65,8 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     unit.blur();
     act.edit({ unit: Number(unit.value) });
   });
+  /** 우리 모델: 크기와 단위가 정해져 있다 */
+  const own = u.format === 'obm';
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t('underlay.title')}` })];
   out.push(row(t('props.name'), textInput(u.name, (v) => v.trim() && act.edit({ name: v }), 'link-name')));
   out.push(row(t('underlay.file'), ro(u.fileName)));
@@ -72,8 +76,19 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   const more = source.state === 'locked' ? btn(t('underlay.notice.allow'), act.unlock, 'link-allow') : source.state === 'noFolder' || source.state === 'none' ? btn(t('underlay.folder.choose'), act.chooseFolder, 'link-choose-folder') : null;
   out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), ...(['same', 'changed'].includes(source.state) ? [btn(t('underlay.replace'), act.replace, 'link-replace')] : []), ...(more ? [more] : [])));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
-  out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), btn(t('op.copy'), () => act.op('copy'), 'link-copy'), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.scale'), () => act.op('scale'), 'link-resize')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), btn(t('op.copy'), () => act.op('copy'), 'link-copy'), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), ...(own ? [] : [lock(btn(t('op.scale'), () => act.op('scale'), 'link-resize')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate'))]), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
   if (u.pinned) out.push(h('div', { class: 'help', 'data-testid': 'link-pinned', text: t('underlay.pinned') }));
+  if (own) {
+    out.push(sec(t('underlay.model')));
+    const nest = h('select', { class: 'lsel', 'data-testid': 'link-attach' }, h('option', { value: '', text: t('underlay.overlay'), selected: !u.attach }), h('option', { value: '1', text: t('underlay.attach'), selected: !!u.attach }));
+    nest.addEventListener('change', () => (nest.blur(), act.edit({ attach: !!nest.value })));
+    out.push(row(t('underlay.nesting'), nest));
+    out.push(help(t(u.attach ? 'underlay.attach.help' : 'underlay.overlay.help')));
+    if ((g?.model?.count ?? 1) > 1) out.push(row(t('underlay.inside'), ro(tf('underlay.inside.n', { n: g!.model!.count - 1 })), 'link-inside'));
+    const bind = lock(btn(t('underlay.bind'), act.bind, 'link-bind'));
+    if (status !== 'ready') bind.disabled = true;
+    out.push(h('div', { class: 'lvadd' }, bind));
+  }
   if ((g?.pages ?? 1) > 1) {
     const page = h('select', { class: 'lsel', 'data-testid': 'link-page' });
     for (let i = 1; i <= g!.pages!; i++) page.append(h('option', { value: i, text: `${i} / ${g!.pages}`, selected: i === (u.page ?? 1) }));
@@ -85,8 +100,8 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   out.push(row(t('props.baseLevel'), levelSelect(q, u.levelId, (levelId) => act.edit({ levelId }), 'link-level', !!u.pinned)));
   out.push(...[row(t('underlay.x'), num(u.origin[0], at(0), 'link-x')), row(t('underlay.y'), num(u.origin[1], at(1), 'link-y')), row(t('underlay.z'), num(u.origin[2], at(2), 'link-z'))].map(lock));
   out.push(lock(row(t('underlay.angle'), num(u.angle, (angle) => act.edit({ angle }), 'link-angle'))));
-  out.push(...[row(t(u.format === 'pdf' ? 'underlay.paper' : 'underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0))].map(lock));
-  out.push(lock(checkbox(t(g?.solid ? 'underlay.yUp' : 'underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright')));
+  if (!own) out.push(...[row(t(u.format === 'pdf' ? 'underlay.paper' : 'underlay.unit'), unit), row(t('underlay.scale'), num(u.unit, (v) => act.edit({ unit: v }), 'link-scale', (v) => v > 0))].map(lock));
+  if (!own) out.push(lock(checkbox(t(g?.solid ? 'underlay.yUp' : 'underlay.upright'), !!u.upright, (upright) => act.edit({ upright }), 'link-upright')));
   out.push(checkbox(t('underlay.show'), !u.hidden, (v) => act.edit({ hidden: !v }), 'link-show'));
   out.push(checkbox(t('underlay.colored'), !!u.colored, (colored) => act.edit({ colored }), 'link-colored'));
   if (g?.layers.length) {

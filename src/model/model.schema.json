@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 35 },
+    "version": { "const": 36 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -612,6 +612,7 @@
         "hiddenLayers": { "type": "array", "items": { "type": "string" } },
         "hidden": { "const": true },
         "colored": { "const": true },
+        "attach": { "const": true, "description": ".obm만: 다른 파일에서 이 파일을 링크할 때 함께 보임 (부착)" },
         "pinned": { "const": true }
       }
     },

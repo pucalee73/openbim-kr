@@ -15,6 +15,8 @@ export interface CommandInfo {
   readonly name: string;
   readonly description: string;
   readonly argsSchema: JsonSchema;
+  /** 화면만 쓰는 명령 */
+  readonly internal?: true;
 }
 
 export class CommandRegistry {
@@ -45,6 +47,7 @@ export class CommandRegistry {
       name: def.name,
       description: def.description,
       argsSchema: def.argsSchema,
+      ...(def.internal ? { internal: true as const } : {}),
     }));
   }
 }

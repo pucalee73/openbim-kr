@@ -33,6 +33,8 @@ export interface CommandDef<A = unknown, R = unknown> {
   readonly termKey: TermKey;
   /** 명령 설명 (개발 문서·MCP 도구 설명용) */
   readonly description: string;
+  /** 화면만 쓰는 명령: 클로드의 도구로 내놓지 않는다 */
+  readonly internal?: true;
   /** 인자 JSON 스키마. 최상위는 object */
   readonly argsSchema: JsonSchema;
   /** 스키마 검사를 통과한 인자로 실행. 결과도 JSON 데이터로 돌려준다. */

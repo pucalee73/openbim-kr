@@ -26,7 +26,7 @@ export class ToolHost {
   private readonly commands: ReadonlyMap<string, string>;
 
   constructor(private readonly app: App) {
-    const list = app.executor.commands.list();
+    const list = app.executor.commands.list().filter((c) => !c.internal);
     this.tools = toolList(list);
     this.commands = new Map(list.map((c) => [toolName(c.name), c.name]));
   }

@@ -23,6 +23,8 @@ export interface ViewScene {
   readonly planes: readonly CutPlane[];
   readonly cut: CutPlane | null;
   readonly paintOf: PaintOf;
+  /** 요소가 아닌 것(링크한 .obm)의 재료와 이름 */
+  readonly linked?: { material(key: string | null): { readonly name: string } | null; name(id: GlobalId): string | null };
 }
 
 /** 보이는 선의 굵기 (mm) */
@@ -59,7 +61,7 @@ export function viewDrawing(s: ViewScene): Drawing {
   // 1. 잘린 선. 굵은 것부터: 두 재료가 맞닿은 선은 굵은 쪽으로
   for (const c of [...s.cutLines].sort((a, b) => b.weight - a.weight)) {
     const m = c.material ? q.get(c.material, 'material') : undefined;
-    const name = layer(`${t('drawing.layer.cut')}-${m ? shown(m.name) : t('drawing.layer.generic')}`, c.weight);
+    const name = layer(`${t('drawing.layer.cut')}-${m ? shown(m.name) : s.linked?.material(c.material)?.name || t('drawing.layer.generic')}`, c.weight);
     for (let i = 0; i < c.segs.length; i += 6) lines.add(name, [...flat(c.segs, i), ...flat(c.segs, i + 3)]);
   }
 
@@ -70,7 +72,7 @@ export function viewDrawing(s: ViewScene): Drawing {
   }
   const { back } = axes;
   for (const it of s.items) {
-    const name = `${t('drawing.layer.seen')}-${kindName(q.get(it.id, 'element'))}`;
+    const name = `${t('drawing.layer.seen')}-${s.linked?.name(it.id) ?? kindName(q.get(it.id, 'element'))}`;
     const put = (a: ArrayLike<number>, i: number) => {
       const p: V3 = [a[i]!, a[i + 1]!, a[i + 2]! + it.z];
       const r: V3 = [a[i + 3]!, a[i + 4]!, a[i + 5]! + it.z];

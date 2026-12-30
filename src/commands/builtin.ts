@@ -552,7 +552,7 @@ export const elementsDelete = defineCommand<ElementsDeleteArgs, null>({
 const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueItems: true };
 
 /** 요소의 프로파일(인플레이스는 형상마다)을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
-function transformed(el: Element, T: PlaneTransform): Element {
+export function transformed(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
   if (r.kind === 'floor') return { ...el, recipe: transformShape(r, transformProfile(r.profile, T), T) };
@@ -1356,11 +1356,11 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 });
 
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
-export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
+export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp', 'obm'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
 /** 프로젝트 폴더에서의 상대 경로. 폴더 밖으로 나가는 것(..)은 받지 않는다 */
 const sourcePath = { type: 'string', maxLength: 1000, pattern: '^(?!\\.{1,2}(/|$))[^/\\\\]+(/(?!\\.{1,2}(/|$))[^/\\\\]+)*$' } as const;
-const placeProps = { path: { ...sourcePath, type: ['string', 'null'] }, unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { ...part, type: ['string', 'null'] }, layerParts: { type: 'object', additionalProperties: { ...part, type: ['string', 'null'] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
+const placeProps = { path: { ...sourcePath, type: ['string', 'null'] }, unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { ...part, type: ['string', 'null'] }, layerParts: { type: 'object', additionalProperties: { ...part, type: ['string', 'null'] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, attach: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
   /** 원본의 자리. null = 모름 */
@@ -1379,6 +1379,7 @@ export interface UnderlayPlace {
   hiddenLayers?: string[];
   hidden?: boolean;
   colored?: boolean;
+  attach?: boolean;
   pinned?: boolean;
 }
 export interface UnderlayFile {
@@ -1393,12 +1394,12 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, path: oldPath, part: oldPart, layerParts: oldParts, ...rest } = u;
+  const { upright, hidden, colored, attach, pinned, hiddenLayers, page: oldPage, path: oldPath, part: oldPart, layerParts: oldParts, ...rest } = u;
   const part = a.part === undefined ? oldPart : a.part;
   const path = a.path === undefined ? oldPath : a.path;
   const parts = Object.entries({ ...oldParts, ...a.layerParts }).filter((e): e is [string, PartRole] => e[1] !== null).sort(([x], [y]) => (x < y ? -1 : 1));
   const page = a.page ?? oldPage ?? 1;
-  const flag = (k: 'upright' | 'hidden' | 'colored' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
+  const flag = (k: 'upright' | 'hidden' | 'colored' | 'attach' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
   return {
     ...rest,
@@ -1412,6 +1413,7 @@ const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
     ...(page > 1 ? { page } : {}),
     ...flag('hidden', hidden),
     ...flag('colored', colored),
+    ...(u.format === 'obm' ? flag('attach', attach) : {}),
     ...flag('pinned', pinned),
     ...(part ? { part } : {}),
     ...(parts.length ? { layerParts: Object.fromEntries(parts) } : {}),
@@ -1431,7 +1433,9 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
   run(args, { tx, newId }) {
     const id = newId();
     const name = underlayName(tx, args.name?.trim() ?? args.fileName, id, args.name !== undefined);
-    tx.add(placed({ kind: 'underlay', id, name, format: args.format, fileName: args.fileName, fileId: args.fileId, unit: 1, base: [0, 0, 0], origin: [0, 0, 0], levelId: args.levelId, angle: 0 }, args));
+    const made = placed({ kind: 'underlay', id, name, format: args.format, fileName: args.fileName, fileId: args.fileId, unit: 1, base: [0, 0, 0], origin: [0, 0, 0], levelId: args.levelId, angle: 0 }, args);
+    checkModelLink(made);
+    tx.add(made);
     return { underlayId: id };
   },
 });
@@ -1439,7 +1443,7 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
 export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
   name: 'underlay.edit',
   termKey: 'command.underlay.edit',
-  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 고정(pinned), 원본의 자리(path: 프로젝트 폴더에서의 상대 경로, null = 모름)를 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 부착(attach: .obm만, 이 파일을 다른 파일에서 링크할 때 함께 보임), 고정(pinned), 원본의 자리(path: 프로젝트 폴더에서의 상대 경로, null = 모름)를 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
   argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
     const u = tx.get(args.underlayId, 'underlay');
@@ -1448,8 +1452,42 @@ export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace 
     const file = { format: args.format ?? u.format, fileName: args.fileName ?? u.fileName, fileId: args.fileId ?? u.fileId };
     const next = placed({ ...u, ...file, name }, args);
     if (u.pinned && next.pinned && PINNED_KEYS.some((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]))) throw pinnedError(u);
+    checkModelLink(next);
     tx.put(next);
     return null;
+  },
+});
+
+/** `.obm`은 우리 모델이라 크기를 바꾸거나 세울 수 없다 (IFC로 내보내거나 가져올 때 그대로여야 하므로) */
+const checkModelLink = (u: Underlay): void => {
+  if (u.format === 'obm' && (u.unit !== 1 || u.upright || u.base.some((v) => v))) throw new CommandError('underlay.model', '링크한 .obm은 크기를 바꾸거나 세울 수 없음');
+};
+
+export interface ModelImportArgs {
+  /** 넣을 객체들 (레벨, 재료, 유형, 요소, 관계). id까지 정해진 것 */
+  entities: Entity[];
+  /** 가져오기로 바꾸는 링크: 함께 지운다 */
+  removeUnderlayId?: GlobalId;
+}
+/** 가져올 수 있는 종류 */
+const IMPORT_KINDS = ['level', 'element', 'type', 'relation', 'material', 'finish', 'family', 'part', 'view'] as const;
+
+export const modelImport = defineCommand<ModelImportArgs, { elementIds: GlobalId[] }>({
+  name: 'model.import',
+  termKey: 'command.model.import',
+  internal: true,
+  description: '다른 .obm의 요소를 이 모델에 넣는다. 화면의 [가져오기]와 링크의 [가져오기로 바꾸기]가 파일을 읽어 만든 객체들로 부르고, 클로드의 도구 목록에는 없다. removeUnderlayId를 주면 그 링크를 함께 지운다.',
+  argsSchema: { type: 'object', properties: { entities: { type: 'array', minItems: 1, items: { type: 'object', properties: { kind: { enum: IMPORT_KINDS }, id: globalId }, required: ['kind', 'id'] } }, removeUnderlayId: globalId }, required: ['entities'], additionalProperties: false },
+  run(args, { tx }) {
+    if (args.removeUnderlayId) {
+      const u = tx.get(args.removeUnderlayId, 'underlay');
+      if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${args.removeUnderlayId}`);
+      if (u.pinned) throw pinnedError(u);
+      tx.remove(u.id);
+    }
+    if (args.entities.some((e) => tx.entity(e.id))) throw new CommandError('import.idTaken', '이미 있는 GlobalId가 들어 있음');
+    tx.add(...args.entities);
+    return { elementIds: args.entities.flatMap((e) => (e.kind === 'element' ? [e.id] : [])) };
   },
 });
 
@@ -2145,6 +2183,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   underlayEdit,
   underlayCopy,
   underlaySetPaths,
+  modelImport,
   underlayDelete,
   wallCreate,
   wallEdit,

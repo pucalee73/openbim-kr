@@ -66,7 +66,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'op-mirrorDraw', label: 'op.mirrorDraw', title: 'op.mirrorDraw.title', icon: I.mirrorDraw },
     ],
   },
-  { mode: 'idle', caption: 'ribbon.group.insert', buttons: [{ id: 'link', label: 'ribbon.link', title: 'ribbon.link.title', icon: I.link }] },
+  { mode: 'idle', caption: 'ribbon.group.insert', buttons: [{ id: 'link', label: 'ribbon.link', title: 'ribbon.link.title', icon: I.link }, { id: 'import', label: 'ribbon.import', title: 'ribbon.import.title', icon: I.importFile }] },
   { mode: 'idle', caption: 'ribbon.group.datum', buttons: [{ id: 'refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane }] },
   { mode: 'idle', caption: 'ribbon.group.annotate', buttons: [{ id: 'dimension', label: 'op.dimension', title: 'op.dimension.title', icon: I.dimension }] },
   {

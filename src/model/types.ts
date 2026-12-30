@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 35;
+export const MODEL_VERSION = 36;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -613,7 +613,7 @@ export interface RefPlane {
 }
 
 /** 밑그림으로 걸 수 있는 파일 형식 */
-export type UnderlayFormat = 'dxf' | 'dwg' | '3dm' | 'ifc' | 'step' | 'pdf' | 'image' | 'mesh' | 'skp';
+export type UnderlayFormat = 'dxf' | 'dwg' | '3dm' | 'ifc' | 'step' | 'pdf' | 'image' | 'mesh' | 'skp' | 'obm';
 
 /**
  * 링크 파일 (레빗 "링크"): 다른 프로그램의 2D·3D 파일을 밑그림으로 놓는다. 보고 스냅하고 선을 따올 뿐 편집하지 않는다.
@@ -653,6 +653,8 @@ export interface Underlay {
   readonly hidden?: true;
   /** 원래 색으로 (기본은 흐린 회색) */
   readonly colored?: true;
+  /** `.obm`만: 이 파일을 다른 파일에서 링크할 때 이 링크도 함께 보인다 (부착). 없으면 여기서만 보인다 (중첩) */
+  readonly attach?: true;
   /** 고정: 자리·크기를 바꾸거나 지울 수 없다 */
   readonly pinned?: true;
 }

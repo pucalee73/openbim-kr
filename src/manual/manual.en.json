@@ -34,7 +34,7 @@
     "title": "Saving, opening and autosave",
     "lead": "Work files are `.obm` and are saved only on your computer. Nothing is sent to a server.",
     "steps": [
-      "Use [Save] (`Ctrl+S`), [Save As] (`Ctrl+Shift+S`) and [Open] (`Ctrl+O`). You can also drop a file onto the window.",
+      "Use [Save] (`Ctrl+S`), [Save As] (`Ctrl+Shift+S`) and [Open] (`Ctrl+O`). Drop a file onto the window and you are asked whether to open, link or import it.",
       "If the tab froze or was closed by mistake, press [Restore] when you open it again."
     ],
     "notes": [
@@ -42,7 +42,7 @@
       "`Ctrl+Z` undoes and `Ctrl+Y` redoes."
     ],
     "limits": [
-      "Several people cannot edit one file at the same time."
+      "Several people cannot edit one file at the same time. Split the work into files and link them."
     ]
   },
   "navigate": {
@@ -407,7 +407,7 @@
     ],
     "limits": [
       "Click the border to select an image. Where a link overlaps an element, the element is selected first. In perspective views, select links in the Project Browser.",
-      "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited or exported to IFC.",
+      "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited, and only `.obm` links can be included in IFC.",
       "Change notices only work in Chrome and Edge. After reopening the browser you may need to press [Allow Access] once. Do not use it in an incognito window."
     ]
   },
@@ -426,6 +426,28 @@
       "Angle, radius and height symbols do not exist yet. The numbers cannot be overwritten."
     ]
   },
+  "models": {
+    "title": "Splitting work into several files",
+    "lead": "Split a large building or a group of buildings into several `.obm` files and link them. When needed, import the elements into one model.",
+    "steps": [
+      "Choose another `.obm` with [Link File] (`LK`). It is placed origin to origin, for viewing only.",
+      "Select the link and position it with [Move], [Copy] and [Rotate].",
+      "When someone saves changes to the linked file, a notice appears at the top of the view. Press [Reload] to see the new content.",
+      "To edit it, select the link and press [Convert to Import]. The link goes away and its elements join this model. To bring in elements from the start, press [Import]."
+    ],
+    "notes": [
+      "Linked models are cut in plans and sections, and the Structure, Interior Finish and Exterior Finish filters apply to them.",
+      "Links inside links: Overlay shows only in this file. Attachment also shows in other files that link this one. New links start as Overlay.",
+      "When exporting IFC, choose whether to include linked models. They start excluded. DWG and SKP contain what you see.",
+      "On import, levels at the same height and materials with the same name use the ones in this model. A type with the same name but different content is added separately, with the file name after it."
+    ],
+    "limits": [
+      "Only `.obm` files can be imported. DWG and SKP cannot be turned into elements.",
+      "Door swings and dimensions in linked models are not shown. Walls cannot join linked walls, and windows cannot be placed in them.",
+      "When an attached model changes, open the file in between, reload it there and save before the change arrives here.",
+      "Imported stairs follow the storey heights of this model, so their height can change if there is another level in between."
+    ]
+  },
   "ifc": {
     "title": "Exporting IFC",
     "lead": "Make an IFC4 file that opens in Revit, Archicad and others.",
@@ -434,10 +456,11 @@
     ],
     "notes": [
       "Walls, floors, ceilings, windows and doors keep their own classes, with volumes and areas.",
-      "Names are written in the language of the screen."
+      "Names are written in the language of the screen.",
+      "If the model links other `.obm` files, you can choose to include them. They start excluded."
     ],
     "limits": [
-      "Dimensions, linked files and camera views are not exported."
+      "Dimensions, camera views and linked files other than `.obm` are not exported."
     ]
   },
   "dwg": {
@@ -455,7 +478,7 @@
       "If the file does not open, try DWG 2000 or DXF."
     ],
     "limits": [
-      "Hatches, linked files and section marks are not exported. Dimensions are exported as lines and text.",
+      "Hatches, section marks and linked files other than `.obm` are not exported. Dimensions are exported as lines and text.",
       "3D and camera views cannot be saved as DWG."
     ]
   },
@@ -473,7 +496,7 @@
     ],
     "limits": [
       "The section box is ignored; whole elements are exported.",
-      "Texture images, dimensions and linked files are not exported. Identical windows are not grouped as components."
+      "Texture images, dimensions and linked files other than `.obm` are not exported. Identical windows are not grouped as components."
     ]
   },
   "family": {

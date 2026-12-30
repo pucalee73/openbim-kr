@@ -6,9 +6,10 @@ import type { GlobalId } from '../../model/globalId';
 import type { ModelStore } from '../../model/store';
 import type { PartRole, Underlay, View } from '../../model/types';
 import { placeMatrix } from '../../underlay/place';
-import type { UnderlayGeometry } from '../../underlay/types';
+import type { UnderlayGeometry, UnderlayLayer, UnderlayMaterial } from '../../underlay/types';
+import type { ShownItem } from '../modelView';
 import type { Viewport } from '../viewport';
-import { EDGE_HIDDEN } from '../batchDraw';
+import { COLOR, EDGE_HIDDEN } from '../batchDraw';
 import type { UnderlayFiles } from './files';
 
 export type UnderlayStatus = 'loading' | 'ready' | 'missing' | 'failed';
@@ -22,6 +23,10 @@ interface Item {
   group: THREE.Group | null;
   lines: THREE.LineSegments | null;
   faces: THREE.Mesh | null;
+  /** 링크한 .obm의 투명한 재료 */
+  glass: THREE.Mesh | null;
+  /** 링크한 .obm: 절대 좌표로 옮긴 솔리드 (잘린 면과 내보내기용) */
+  solid: { readonly key: string; readonly mesh: THREE.Mesh; readonly each: readonly THREE.Mesh[] } | null;
   image: THREE.Mesh | null;
   /** 선 조각마다 모서리 번호 */
   segEdge: Uint32Array;
@@ -72,6 +77,8 @@ export class UnderlayView {
   private temp: ReadonlySet<GlobalId> = new Set();
   /** 고른 링크: 선을 파랗게 그린다 */
   selected: GlobalId | null = null;
+  /** 뷰가 재료의 색으로 그리는가 (링크한 .obm이 따른다) */
+  tinted = false;
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
 
@@ -114,7 +121,7 @@ export class UnderlayView {
     for (const u of list) {
       let it = this.items.get(u.id);
       if (!it) {
-        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, image: null, segEdge: new Uint32Array(), on: new Uint8Array(), faint: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
+        it = { u, status: 'loading', key: '', g: null, group: null, lines: null, faces: null, glass: null, solid: null, image: null, segEdge: new Uint32Array(), on: new Uint8Array(), faint: new Uint8Array(), look: '', matrix: new THREE.Matrix4(), preview: null };
         this.items.set(u.id, it);
       }
       it.u = u;
@@ -161,13 +168,14 @@ export class UnderlayView {
     if (it.group) this.vp.scene.remove(it.group);
     it.ghost?.removeFromParent();
     it.ghost = null;
-    for (const o of [it.lines, it.faces, it.image]) {
+    it.solid = null; // 그리기에 직접 쓰지 않아 놓기만 하면 된다
+    for (const o of [it.lines, it.faces, it.glass, it.image]) {
       o?.geometry.dispose();
       const m = o?.material as THREE.MeshBasicMaterial | undefined;
       m?.map?.dispose();
       m?.dispose();
     }
-    it.group = it.lines = it.faces = it.image = it.g = null;
+    it.group = it.lines = it.faces = it.glass = it.image = it.g = null;
     it.look = '';
   }
 
@@ -202,6 +210,15 @@ export class UnderlayView {
       const opt = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
       it.faces = new THREE.Mesh(fg, g.solid ? new THREE.MeshLambertMaterial(opt) : new THREE.MeshBasicMaterial({ ...opt, transparent: true, opacity: 0.35, depthWrite: false }));
       it.group.add(it.faces);
+      if (g.model?.materials.some((m) => m.transparency)) {
+        // 위치와 법선은 함께 쓰고 색에만 불투명도를 더한다
+        const gg = new THREE.BufferGeometry();
+        gg.setAttribute('position', fg.getAttribute('position'));
+        gg.setAttribute('normal', fg.getAttribute('normal'));
+        gg.setAttribute('color', new THREE.BufferAttribute(new Float32Array(g.triLayer.length * 12), 4));
+        it.glass = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ ...opt, transparent: true, depthWrite: false }));
+        it.group.add(it.glass);
+      }
     }
     if (g.image) {
       const { bitmap, w, h } = g.image;
@@ -261,7 +278,7 @@ export class UnderlayView {
       lm.color.set(picked ? PICKED : 0xffffff);
       lm.needsUpdate = true;
     }
-    for (const o of [it.lines, it.faces, it.image]) {
+    for (const o of [it.lines, it.faces, it.glass, it.image]) {
       const m = o?.material as THREE.Material | undefined;
       const planes = s.clip ? this.clip : null;
       if (m && m.clippingPlanes !== planes) {
@@ -282,13 +299,13 @@ export class UnderlayView {
     }
     const v = this.view;
     const shows = (p: PartRole | undefined) => !p || !v?.showParts || v.showParts.includes(p);
-    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}|${u.part ?? ''}|${JSON.stringify(u.layerParts ?? {})}|${v?.showParts?.join() ?? ''}|${v?.dimOthers ? 1 : 0}|${this.marked.has(u.id) ? 1 : 0}`;
+    const look = `${u.colored ? 1 : 0}|${u.hiddenLayers?.join('\u0000') ?? ''}|${u.part ?? ''}|${JSON.stringify(u.layerParts ?? {})}|${v?.showParts?.join() ?? ''}|${v?.dimOthers ? 1 : 0}|${this.marked.has(u.id) ? 1 : 0}|${g.model && this.tinted ? 1 : 0}|${g.model ? this.store.query().all('part').map((p) => p.id + p.name).join() : ''}`;
     if (it.look !== look) {
       it.look = look;
       const off = new Set(u.hiddenLayers);
-      const partOf = (name: string) => (u.layerParts && Object.hasOwn(u.layerParts, name) ? u.layerParts[name] : u.part);
-      it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) || !shows(partOf(l.name)) ? 0 : 1));
-      it.faint = Uint8Array.from(g.layers, (l) => (v?.dimOthers && !off.has(l.name) && !shows(partOf(l.name)) ? 1 : 0));
+      const partOf = (l: UnderlayLayer) => this.partOf(u, g, l);
+      it.on = Uint8Array.from(g.layers, (l) => (off.has(l.name) || !shows(partOf(l)) ? 0 : 1));
+      it.faint = Uint8Array.from(g.layers, (l) => (v?.dimOthers && !off.has(l.name) && !shows(partOf(l)) ? 1 : 0));
       this.paint(it, g);
       if (it.image) {
         // 그림은 도면층이 없어 파일의 구분만 따른다
@@ -299,10 +316,17 @@ export class UnderlayView {
     this.vp.requestRender();
   }
 
+  /** 도면층의 구분: 따로 정한 것 → 우리 모델이면 그 요소의 구분 → 링크의 구분 */
+  private partOf(u: Underlay, g: UnderlayGeometry, l: UnderlayLayer): PartRole | undefined {
+    if (u.layerParts && Object.hasOwn(u.layerParts, l.name)) return u.layerParts[l.name];
+    if (g.model) return (l.part as PartRole | undefined) ?? this.store.query().all('part').find((p) => p.name === l.name)?.id ?? u.part;
+    return u.part;
+  }
+
   /** 도면층 켜고 끄기와 색 */
   private paint(it: Item, g: UnderlayGeometry): void {
     const c = new THREE.Color();
-    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number, tone: (c: number) => number = onWhite, faint = false) => {
+    const fill = (geo: THREE.BufferGeometry, n: number, per: number, layer: (i: number) => number, color: (i: number) => number, gray: number, tone: (c: number) => number = onWhite, faint = false, only: ((i: number) => boolean) | null = null, alpha: ((i: number) => number) | null = null) => {
       const col = geo.getAttribute('color') as THREE.BufferAttribute;
       const idx = new Uint32Array(n * per);
       let k = 0;
@@ -310,18 +334,23 @@ export class UnderlayView {
         const mark = faint && this.marked.has(it.u.id);
         const pale = faint && !!it.faint[layer(i)];
         if (!it.on[layer(i)] && !pale) continue;
+        if (only && !only(i)) continue;
         c.set(pale ? FAINT : mark ? EDGE_HIDDEN : it.u.colored ? tone(color(i)) : gray);
         for (let j = i * per; j < (i + 1) * per; j++) {
           idx[k++] = j;
-          col.setXYZ(j, c.r, c.g, c.b);
+          if (alpha) col.setXYZW(j, c.r, c.g, c.b, alpha(i));
+          else col.setXYZ(j, c.r, c.g, c.b);
         }
       }
       col.needsUpdate = true;
       geo.setIndex(new THREE.BufferAttribute(idx.slice(0, k), 1));
     };
     const e = it.segEdge;
-    fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY, onWhite, true);
-    if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => g.triColor[i]!, g.solid ? GRAY_SOLID : GRAY_FACE, g.solid ? (v) => v : onWhite);
+    const md = g.model;
+    const clear = (i: number) => md!.materials[md!.triMaterial[i]!]!.transparency;
+    fill(it.lines!.geometry, e.length, 2, (i) => g.edgeLayer[e[i]!]!, (i) => g.edgeColor[e[i]!]!, GRAY, md ? (v) => v : onWhite, true);
+    if (it.faces) fill(it.faces.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => (md && !this.tinted ? COLOR : g.triColor[i]!), g.solid ? GRAY_SOLID : GRAY_FACE, g.solid ? (v) => v : onWhite, false, md ? (i) => !clear(i) : null);
+    if (it.glass) fill(it.glass.geometry, g.triLayer.length, 3, (i) => g.triLayer[i]!, (i) => (this.tinted ? g.triColor[i]! : COLOR), GRAY_SOLID, (v) => v, false, (i) => !!clear(i), (i) => 1 - clear(i) / 100);
   }
 
   /** 옮기는 중: 모델 좌표에서의 변환을 얹어 보여 준다. null이면 원래 자리 */
@@ -485,6 +514,70 @@ export class UnderlayView {
       best = t;
     }
     return best;
+  }
+
+  // ── 링크한 .obm: 요소처럼 자르고 내보낸다 ──
+  /** 재료의 키 → 재료 (잘린 면과 내보내기에서 우리 재료의 id 자리에 쓴다) */
+  material(key: string | null): UnderlayMaterial | null {
+    const [id, n] = key?.split('|') ?? [];
+    return (n && this.items.get(id as GlobalId)?.g?.model?.materials[Number(n)]) || null;
+  }
+  private models(): { it: Item; g: UnderlayGeometry }[] {
+    return [...this.items.values()].flatMap((it) => (it.g?.model && !it.preview && this.shown(it).on ? [{ it, g: it.g }] : []));
+  }
+  /** 켜진 도면층의 솔리드를 절대 좌표의 메시로: 통째로 하나(면 채우기)와 물체마다 하나(잘린 선. 이웃한 벽끼리 이어진 선을 빼려면 따로여야 한다) */
+  private solidOf(it: Item, g: UnderlayGeometry): NonNullable<Item['solid']> {
+    const key = `${it.key}|${it.on.join('')}|${it.matrix.elements.join()}`;
+    if (it.solid?.key === key) return it.solid;
+    const { triMaterial, apart } = g.model!;
+    const list = [...triMaterial.keys()].filter((i) => it.on[g.triLayer[i]!]).sort((a, b) => g.triOwner[a]! - g.triOwner[b]! || triMaterial[a]! - triMaterial[b]! || a - b);
+    const pos = new Float32Array(list.length * 9);
+    const p = new THREE.Vector3();
+    const cuts: { material: GlobalId; start: number; count: number; owner: number }[] = [];
+    list.forEach((i, n) => {
+      for (let k = 0; k < 9; k += 3) p.set(g.tris[i * 9 + k]!, g.tris[i * 9 + k + 1]!, g.tris[i * 9 + k + 2]!).applyMatrix4(it.matrix).toArray(pos, n * 9 + k);
+      const material = `${it.u.id}|${triMaterial[i]}` as GlobalId;
+      const last = cuts.at(-1);
+      if (last?.material === material && last.owner === g.triOwner[i]) last.count += 3;
+      else cuts.push({ material, start: n * 3, count: 3, owner: g.triOwner[i]! });
+    });
+    const meshOf = (own: typeof cuts) => {
+      const from = own[0]?.start ?? 0;
+      const n = own.reduce((k, c) => k + c.count, 0);
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos.subarray(from * 3, (from + n) * 3), 3));
+      geo.userData.cuts = own.map((c) => ({ material: c.material, start: c.start - from, count: c.count }));
+      if (apart.has(own[0]?.owner ?? -1)) geo.userData.apart = true;
+      return new THREE.Mesh(geo);
+    };
+    const byOwner = new Map<number, typeof cuts>();
+    for (const c of cuts) (byOwner.get(c.owner) ?? byOwner.set(c.owner, []).get(c.owner)!).push(c);
+    const whole = meshOf(cuts);
+    delete whole.geometry.userData.apart;
+    return (it.solid = { key, mesh: whole, each: [...byOwner.values()].map(meshOf) });
+  }
+  /** 보이는 .obm 링크마다의 솔리드 (잘린 면 채우기, 범위) */
+  cutMeshes(): THREE.Mesh[] {
+    return this.models().map(({ it, g }) => this.solidOf(it, g).mesh);
+  }
+  /** 물체마다의 솔리드 (잘린 선) */
+  cutBodies(): THREE.Mesh[] {
+    return this.models().flatMap(({ it, g }) => this.solidOf(it, g).each);
+  }
+  /** 보이는 .obm 링크를 요소처럼 (도면·스케치업 내보내기) */
+  shownItems(): ShownItem[] {
+    return this.models().map(({ it, g }): ShownItem => {
+      const geo = this.solidOf(it, g).mesh.geometry;
+      const p = new THREE.Vector3();
+      const at = (a: Float64Array, i: number) => p.set(a[i]!, a[i + 1]!, a[i + 2]!).applyMatrix4(it.matrix).toArray();
+      const dir = (a: Float64Array, i: number) => p.set(a[i]!, a[i + 1]!, a[i + 2]!).transformDirection(it.matrix).toArray();
+      const edges: number[] = [];
+      for (let i = 0; i < g.arc.length; i++) if (it.on[g.edgeLayer[i]!]) edges.push(...at(g.edges, i * 9), ...at(g.edges, i * 9 + 3));
+      const { outline: o, outlineLayer } = g.model!;
+      const outline: number[] = [];
+      for (let i = 0; i < outlineLayer.length; i++) if (it.on[outlineLayer[i]!]) outline.push(...at(o, i * 12), ...at(o, i * 12 + 3), ...dir(o, i * 12 + 6), ...dir(o, i * 12 + 9));
+      return { id: it.u.id, pos: geo.getAttribute('position').array, index: null, z: 0, cuts: geo.userData.cuts, edges, outline };
+    });
   }
 
   /** 보이는 3D 링크의 면들 (가림·면 고르기용) */
