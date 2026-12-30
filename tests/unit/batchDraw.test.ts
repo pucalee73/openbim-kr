@@ -51,9 +51,10 @@ describe('묶어 그리기', () => {
     d.set('b', box(500), false);
     const count = () => d.faceMeshes().map((x) => x.geometry.getIndex()!.count);
     expect(count()).toEqual([24 + 36, 12]);
-    const color = d.faceMeshes()[1]!.geometry.getAttribute('color');
-    expect(color.itemSize).toBe(4);
-    expect(color.getW(d.faceMeshes()[1]!.geometry.getIndex()!.getX(0))).toBeCloseTo(0.3, 3);
+    // 잘린 면을 그 색과 투명도로 칠할 수 있게
+    expect(d.faceMeshes().map((x) => x.userData.glass?.opacity)).toEqual([undefined, expect.closeTo(0.3, 6)]);
+    const color = (d.group.children.find((x) => (x as THREE.Mesh).geometry.getAttribute('color')?.itemSize === 4) as THREE.Mesh).geometry;
+    expect(color.getAttribute('color').getW(color.getIndex()!.getX(0))).toBeCloseTo(0.3, 3);
     t = 0;
     d.refresh();
     expect(count()).toEqual([72]);

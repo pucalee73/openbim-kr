@@ -4217,6 +4217,7 @@ export class App {
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
     this.under.selected = this.underSel;
     this.under.tinted = isColored(v);
+    this.under.edgesOff = !!v?.hideEdges;
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, ...this.hiddenNow(v));
     const cut = this.under.cutMeshes().map((m) => m.uuid).join();
     if (cut !== this.cutLinks) {
@@ -4314,6 +4315,12 @@ export class App {
     }
   }
 
+  /** 모서리 선 켜고 끄기: 뷰마다 저장 */
+  private toggleEdges(): void {
+    const v = this.activeView();
+    if (v) this.run({ command: 'view.edit', args: { viewId: v.id, hideEdges: !v.hideEdges } });
+  }
+
   // ───────── 작업 기준면의 그리드 (결정사항 2026-12-29 (15)) ─────────
   private grid: GridSettings = GRID_DEFAULT;
   private gridLevel = 0;
@@ -4373,6 +4380,8 @@ export class App {
     this.modelView.setHidden(hide);
     this.modelView.setMarked(marked);
     this.modelView.setColored(isColored(v));
+    this.modelView.setEdges(!v?.hideEdges);
+    this.sectionBox?.setOutlineShown(!(v?.viewType === '3d' && v.hideEdges)); // 도면의 잘린 선은 모서리 선과 따로다
     if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
     const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
     if (!hidden.length) return;
@@ -4596,7 +4605,7 @@ export class App {
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
     const q = this.store.query();
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...extra], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT);
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...(this.inPlace?.capMeshes() ?? [])], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT);
   }
 
   private deleteForm(): void {
@@ -4891,6 +4900,7 @@ export class App {
       else if (cmd === 'askRegion') this.region.toggle();
       else if (cmd === 'measure') this.measure.toggle();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
+      else if (cmd === 'edges') this.toggleEdges();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();

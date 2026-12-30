@@ -123,6 +123,18 @@ describe('단면도 · 입면도', () => {
     expect(total(-5)).toBe(0);
   });
 
+  it('모서리 선 숨기기: 켜면 남고 끄면 사라지고, 다른 속성을 고쳐도 그대로', () => {
+    const { store, exec } = setup();
+    const id = store.query().views()[0]!.id;
+    const edit = (args: object) => ok(exec.execute({ command: 'view.edit', args: { viewId: id, ...args } }));
+    const now = () => store.query().get(id, 'view')!;
+    edit({ hideEdges: true });
+    edit({ colored: false });
+    expect(now().hideEdges).toBe(true);
+    edit({ hideEdges: false });
+    expect('hideEdges' in now()).toBe(false);
+  });
+
   it('버전 1 문서를 열면 기본 입면도 넷이 생긴다', () => {
     const { store } = setup();
     const old: any = { ...store.doc, version: 1, entities: Object.fromEntries(Object.entries(store.doc.entities).filter(([, e]) => !(e.kind === 'view' && e.viewType === 'elevation'))) };

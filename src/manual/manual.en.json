@@ -70,7 +70,8 @@
     ],
     "notes": [
       "Click a level height in a section or elevation to change it.",
-      "The thin lines button at the bottom (`TL`) shows every line thin, cut lines included."
+      "The thin lines button at the bottom (`TL`) shows every line thin, cut lines included.",
+      "Turn off the edges button (`EL`) at the bottom of the screen to see faces without lines. It is saved per view. Cut lines in plans and sections stay, and so do the lines of selected elements."
     ],
     "limits": [
       "Jogged section lines, hatches, sheets and PDF output do not exist yet."
@@ -98,7 +99,8 @@
     ],
     "notes": [
       "It is stored per view and does not change the model.",
-      "Select something, right-click and choose [Section Box Around Selection] to cut around it."
+      "Select something, right-click and choose [Section Box Around Selection] to cut around it.",
+      "The cut faces of transparent materials such as glass show through, with the color and transparency of the material. In plans and sections they are filled like other materials."
     ],
     "limits": []
   },
@@ -763,6 +765,10 @@
       [
         "TL",
         "Thin lines"
+      ],
+      [
+        "EL",
+        "Show or hide edges"
       ],
       [
         "HH",

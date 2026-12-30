@@ -16,6 +16,7 @@ import type { CutRange, ExtrusionShape, WallSeam } from './modelView';
 import { cutSegments, sectionFrame } from '../geometry/viewPlane';
 import type { Point2 } from '../model/types';
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
+import type { CapGlass } from './batchDraw';
 import type { Viewport } from './viewport';
 
 const FRAME_COLOR = 0xe8731a;
@@ -82,6 +83,9 @@ export class SectionBox {
   private capKey = '';
   private readonly capMats: THREE.MeshBasicMaterial[] = [];
   private readonly capPlanes: THREE.Mesh[] = [];
+
+  /** 비치는 재료의 잘린 면: 그 면이 놓인 평면의 번호와 함께 (3D 단면 상자) */
+  private readonly glassPlanes: { readonly mesh: THREE.Mesh; readonly plane: number }[] = [];
 
   constructor(private readonly vp: Viewport) {
     this.frame = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: FRAME_COLOR, dashSize: 120, gapSize: 80, depthTest: false, transparent: true, opacity: 0.9 }));
@@ -217,7 +221,22 @@ export class SectionBox {
       m.lookAt(m.position.clone().sub(plane.normal));
       m.scale.set(size, size, 1);
     });
+    this.followGlass();
     this.vp.requestRender();
+  }
+
+  private followGlass(): void {
+    for (const { mesh, plane } of this.glassPlanes) {
+      const p = this.capPlanes[plane]!;
+      mesh.position.copy(p.position);
+      mesh.quaternion.copy(p.quaternion);
+      mesh.scale.copy(p.scale);
+    }
+  }
+
+  /** 잘린 선을 그리는가 (3D 뷰에서 모서리 선을 숨기면 함께 숨는다) */
+  setOutlineShown(on: boolean): void {
+    this.outline.visible = on;
   }
 
   /** 모든 선을 가늘게 (레빗의 "가는 선") */
@@ -453,31 +472,64 @@ export class SectionBox {
     // 묶음의 geometry는 내용만 바뀌므로, 구성이 그대로면 다시 만들 것이 없다
     // 자르지 않는 뷰에서는 그릴 묶음을 달라고 하지 않는다 (달라고 하면 미뤄 둔 선 계산이 명령마다 돈다)
     const meshes = this.enabled ? drawn() : [];
-    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...meshes.map((m) => m.geometry.uuid)].join() : '';
+    const glassIn = (m: THREE.Mesh) => (this.planMode ? undefined : (m.userData.glass as CapGlass | undefined));
+    const look = (g: CapGlass | undefined) => (g ? `${g.color}/${g.opacity}` : '');
+    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...meshes.map((m) => m.geometry.uuid + look(glassIn(m)))].join() : '';
     if (key === this.capKey) return this.vp.requestRender();
     this.capKey = key;
     for (const c of this.caps.children.slice()) {
       this.caps.remove(c);
       if (!this.capPlanes.includes(c as THREE.Mesh)) (c as THREE.Mesh).material && ((c as THREE.Mesh).material as THREE.Material).dispose();
     }
+    this.glassPlanes.length = 0;
     if (!this.enabled) return;
+    /** 평면도·단면도에서는 모두 한 색으로 채우고, 3D 단면 상자에서는 비치는 재료를 색마다 따로 센다 */
+    const solid = meshes.filter((m) => !glassIn(m));
+    const clear = new Map<string, { glass: CapGlass; list: THREE.Mesh[] }>();
+    for (const m of meshes) {
+      const glass = glassIn(m);
+      if (!glass) continue;
+      const g = clear.get(look(glass));
+      if (g) g.list.push(m);
+      else clear.set(look(glass), { glass, list: [m] });
+    }
     this.planes.forEach((plane, i) => {
       // 평면도·단면도는 절단면만 채운다 — 레빗처럼 뷰 깊이 면은 채우지 않음
       if (this.planMode && i !== this.cutIndex) return;
-      const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp);
-      const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp);
-      for (const mesh of meshes) {
-        mesh.updateWorldMatrix(true, false);
-        for (const [mat, k] of [[back, 0], [front, 1]] as const) {
-          const s = new THREE.Mesh(mesh.geometry, mat);
-          s.matrixAutoUpdate = false;
-          s.matrix.copy(mesh.matrixWorld);
-          s.renderOrder = i * 3 + 1 + k * 0.1;
-          this.caps.add(s);
+      const count = (list: readonly THREE.Mesh[], order: number, step: number, see: boolean) => {
+        const back = stencilMat(plane, THREE.BackSide, THREE.IncrementWrapStencilOp, see);
+        const front = stencilMat(plane, THREE.FrontSide, THREE.DecrementWrapStencilOp, see);
+        for (const mesh of list) {
+          mesh.updateWorldMatrix(true, false);
+          for (const [mat, k] of [[back, 0], [front, 1]] as const) {
+            const s = new THREE.Mesh(mesh.geometry, mat);
+            s.matrixAutoUpdate = false;
+            s.matrix.copy(mesh.matrixWorld);
+            s.renderOrder = order + k * step;
+            this.caps.add(s);
+          }
         }
-      }
+      };
+      count(solid, i * 3 + 1, 0.1, false);
       this.caps.add(this.capPlanes[i]!);
+      // 비치는 면은 불투명한 것과 유리의 겉면을 다 그린 뒤에 (three.js는 transparent인 것을 나중에 그린다). 잘린 선(19)보다는 먼저
+      [...clear.values()].forEach(({ glass, list }, k) => {
+        const order = 10 + i + k / clear.size;
+        const step = 0.2 / clear.size;
+        count(list, order, step, true);
+        const base = this.capPlanes[i]!;
+        const mat = this.capMats[i]!.clone();
+        mat.clippingPlanes = this.capMats[i]!.clippingPlanes; // clone은 평면을 복사해 상자를 따라 움직이지 않는다
+        mat.color.set(glass.color);
+        Object.assign(mat, { transparent: true, opacity: glass.opacity, depthWrite: false });
+        const m = new THREE.Mesh(base.geometry, mat);
+        m.renderOrder = order + step * 2;
+        m.onAfterRender = base.onAfterRender;
+        this.glassPlanes.push({ mesh: m, plane: i });
+        this.caps.add(m);
+      });
     });
+    this.followGlass();
     this.vp.requestRender();
   }
 }
@@ -494,9 +546,10 @@ function misses(b: THREE.Box3, o: THREE.Vector3, n: THREE.Vector3, constant: num
   return lo > 0.5 || hi < -0.5;
 }
 
-function stencilMat(plane: THREE.Plane, side: THREE.Side, op: THREE.StencilOp): THREE.MeshBasicMaterial {
+function stencilMat(plane: THREE.Plane, side: THREE.Side, op: THREE.StencilOp, transparent: boolean): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
     side,
+    transparent,
     clippingPlanes: [plane],
     depthWrite: false,
     depthTest: false,

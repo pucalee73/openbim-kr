@@ -1,4 +1,11 @@
 {
+  "2026-12-31-03": {
+    "title": "Hide edges, see-through glass sections",
+    "items": [
+      "Turn off the edges button (`EL`) at the bottom of the screen to see faces without lines. Each view keeps its own setting.",
+      "Glass cut by the section box in a 3D view now shows through instead of being filled gray."
+    ]
+  },
   "2026-12-31-02": {
     "title": "Corrected the open and save windows",
     "items": [

@@ -1,5 +1,5 @@
 // 뷰 조절 막대 (화면 아래, 레빗의 "뷰 컨트롤 막대"): 열린 뷰를 어떻게 보일지 정하는 단추들. 단추마다 단축키가 있으면 툴팁에 적는다.
-// 묶음: 표시 방식(재료 색) | 표시 필터(요소 구분) | 임시 숨기기·분리 | 이 뷰에서 숨기기 | 영역 묻기. 새 표시 설정은 첫 묶음에 더한다.
+// 묶음: 표시 방식(재료 색, 모서리 선) | 표시 필터(요소 구분) | 임시 숨기기·분리 | 이 뷰에서 숨기기 | 영역 묻기. 새 표시 설정은 첫 묶음에 더한다.
 // 표시 필터: 모두 보일 때 하나를 누르면 그것만, 그 뒤로는 누를 때마다 더하고 뺀다. 다 빼거나 다 더하면 다시 모두.
 import { t, tf } from '../i18n';
 import type { TermKey } from '../i18n';
@@ -13,7 +13,7 @@ import { GRID_RANGE, type GridSettings } from './gridPlane';
 
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
-  change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean }): void;
+  change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean; hideEdges?: boolean }): void;
   /** 모든 선을 가늘게 보기 */
   thinLines(): void;
   /** 요소 구분 더하기와 고치기 */
@@ -59,6 +59,7 @@ function iconButton(svg: string, title: TermKey, id: string): HTMLButtonElement 
 
 export class ViewBar {
   private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
+  private readonly edges = iconButton(VIEW_ICONS.edges, 'view.edges.title', 'view-edges');
   private readonly thin = iconButton(VIEW_ICONS.thinLines, 'view.thin.title', 'view-thin');
   private readonly all = chip('', 'part.all', 'part.bar.all', 'part-all');
   private chips: readonly (readonly [PartRole, HTMLButtonElement])[] = [];
@@ -84,6 +85,7 @@ export class ViewBar {
   private spacingNow = 0;
   private readonly measure = h('button', { class: 'vb-icon vb-measure', title: t('view.measure.title'), 'aria-label': t('view.measure'), 'data-testid': 'view-measure' }, h('span', { text: t('view.measure') }));
   private colored = false;
+  private edgesOff = false;
   private show: readonly PartRole[] | null = null;
   private dimmed = false;
   readonly el: HTMLElement;
@@ -92,6 +94,7 @@ export class ViewBar {
   constructor(private readonly act: ViewBarActions, private readonly prefix = '') {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
+    on(this.edges, () => act.change({ hideEdges: !this.edgesOff }));
     on(this.thin, () => act.thinLines());
     on(this.all, () => this.show && act.change({ showParts: null }));
     on(this.dim, () => act.change({ dimOthers: !this.dimmed }));
@@ -136,7 +139,7 @@ export class ViewBar {
     const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
-      group('vb-look', this.color, this.thin, h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
+      group('vb-look', this.color, this.edges, this.thin, h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView),
@@ -196,6 +199,8 @@ export class ViewBar {
     this.dimmed = !!v?.dimOthers;
     this.colored = isColored(v);
     this.color.classList.toggle('on', this.colored);
+    this.edgesOff = !!v?.hideEdges;
+    this.edges.classList.toggle('on', !this.edgesOff);
     this.all.classList.toggle('on', !this.show);
     for (const [p, b] of this.chips) b.classList.toggle('on', !!this.show?.includes(p));
     this.dim.classList.toggle('on', this.dimmed);
