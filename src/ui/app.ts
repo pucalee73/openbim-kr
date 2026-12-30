@@ -36,7 +36,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { WallLine } from '../model/types';
-import { AIR, type Profile } from '../model/types';
+import { AIR, type Profile, type Underlay } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
 import { ceilingMultiRows, ceilingPlaceProps, ceilingProps, ceilingSketchRows, ceilingTypes, currentCeilingType, type CeilingActions } from './ceilingPanel';
@@ -82,7 +82,9 @@ import { faceOffsets } from '../geometry/faceSnap';
 import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { UnderlayFiles } from './underlay/files';
-import { pickUnderlayFile, underlayFormat } from './underlay/formats';
+import { droppedFile, pickUnderlayFile, underlayFormat, type PickedFile } from './underlay/formats';
+import { LinkNotice } from './underlay/linkNotice';
+import { LinkSources } from './underlay/linkSources';
 import { underlayProps, type UnderlayActions } from './underlay/underlayProps';
 import { UnderlayView, type UnderlayStatus } from './underlay/underlayView';
 import { defaultBase } from '../underlay/place';
@@ -263,6 +265,9 @@ export class App {
   /** 스케치 새로 만들기 기본값 (편집 때는 요소 값을 불러오고, 이 값은 바꾸지 않음) */
   private sketchDefaults = { height: 3000, baseOffset: 0, tool: 'rect' as SketchTool };
   private readonly sketchOptions: SketchOptions = { sides: 6, offset: 100, offsetCopy: true, fillet: 300, pickHeight: false, splitInner: false };
+  /** 링크의 원본 지켜보기 */
+  private sources!: LinkSources;
+  private notice!: LinkNotice;
   private readonly files = new FileAccess();
   /** 열린 파일 이름 (저장한 적 없으면 null) */
   private fileName: string | null = null;
@@ -292,7 +297,7 @@ export class App {
 
     this.ribbon = new Ribbon(t('app.title'), (id) => this.onRibbon(id));
     this.props = h('div', { class: 'props', 'data-testid': 'props' });
-    this.browser = new ProjectBrowser((id) => this.openView(id), (id) => this.selectUnderlay(id));
+    this.browser = new ProjectBrowser((id) => this.openView(id), (id) => this.selectUnderlay(id), { state: (u) => this.sources.info(u).state, folder: () => this.sources.folderName, chooseFolder: () => void this.chooseFolder() });
     this.dock = new Dock(this.props, this.browser.el);
     const vpHost = h('main', { class: 'viewport', 'data-testid': 'viewport' });
     this.vpHost = vpHost;
@@ -368,6 +373,9 @@ export class App {
     this.cube = new ViewCube(this.viewport, vpHost);
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
+    this.sources = new LinkSources({ links: () => this.store.query().underlays(), changed: () => this.sourcesChanged() });
+    this.notice = new LinkNotice({ sources: this.sources, links: () => this.store.query().underlays(), reload: (list) => void this.reloadLinks(list), chooseFolder: () => void this.chooseFolder(), unlock: () => void this.sources.unlock() });
+    vpHost.append(this.notice.el);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
     this.under.onChange = (id) => {
       if (this.under.status(id) === 'failed') this.toast(tf('underlay.msg.failed', { name: this.store.query().get(id, 'underlay')?.name ?? '' }));
@@ -648,10 +656,11 @@ export class App {
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       const f = e.dataTransfer?.files[0];
-      if (f && underlayFormat(f.name)) return void this.linkFile(async () => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) }));
+      if (f && underlayFormat(f.name)) return void this.linkFile(droppedFile(e.dataTransfer)!);
       if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
     });
     this.refresh();
+    void this.sources.open(this.store.doc.projectId);
     void this.offerRecovery();
   }
 
@@ -937,6 +946,8 @@ export class App {
     this.refresh();
     // 불리언·회전·스윕은 커널 계산이 끝나야 크기를 안다
     this.fitWhenReady = this.modelView.busy;
+    this.notice.reset();
+    void this.sources.open(doc.projectId);
   }
   private fitWhenReady = false;
 
@@ -1027,7 +1038,8 @@ export class App {
     document.title = `${title} — ${t('app.title')}`;
     this.viewport.canvas.parentElement!.classList.toggle('sketch', !!sk);
     this.refreshLevels();
-    this.browser.render(this.store.query(), this.underSel ?? this.activeView()?.id ?? null, (id) => this.under.status(id));
+    this.renderBrowser();
+    this.notice?.render();
     this.renderProps();
     this.updateGuide();
     this.updateGrips();
@@ -1167,7 +1179,7 @@ export class App {
       : this.inPlace
         ? inPlaceEditorProps(this.inPlace, q, act)
         : this.underSel
-        ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.underlayActions(this.underSel))
+        ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.sources.info(q.get(this.underSel, 'underlay')!), this.underlayActions(this.underSel))
         : this.dimSel
         ? dimensionProps(q.get(this.dimSel, 'dimension')!, q, this.registry, this.dimActions)
         : this.refSel
@@ -2552,7 +2564,7 @@ export class App {
   }
 
   /** 파일을 골라 링크로 건다. replace면 그 링크의 파일을 바꾼다(자리·설정은 그대로) */
-  async linkFile(pick: () => Promise<{ name: string; bytes: Uint8Array } | null> = pickUnderlayFile, replace: GlobalId | null = null): Promise<void> {
+  async linkFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn), replace: GlobalId | null = null): Promise<void> {
     if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
     this.endOp();
     const f = await pick();
@@ -2569,12 +2581,21 @@ export class App {
       const code = e instanceof UnderlayError ? e.code : 'damaged';
       return this.toast(tf(code === 'empty' ? 'underlay.msg.empty' : 'underlay.msg.failed', { name: f.name }));
     }
+    // 원본에서 다시 읽은 것이면(손잡이를 따로 주지 않음) 자리는 그대로
+    const path = f.handle === undefined ? undefined : await this.sources.pathOf(f.handle);
     const file = { format, fileName: f.name, fileId };
     if (replace) {
       const u = this.store.query().get(replace, 'underlay');
       if (!u) return;
-      if (u.fileId === fileId) return this.toast(t('underlay.msg.same'));
-      if (this.run({ command: 'underlay.edit', args: { underlayId: replace, ...file, page: 1 } }).ok) this.toast(tf('underlay.msg.reloaded', { name: f.name }));
+      if (u.fileId === fileId && (path === undefined || path === (u.path ?? null))) {
+        if (f.handle) await this.sources.setFile(replace, f.handle);
+        return this.toast(t('underlay.msg.same'));
+      }
+      // 같은 파일이 바뀐 것이면 보던 쪽을 그대로 (쪽이 줄었으면 첫 쪽)
+      const page = path === undefined && (u.page ?? 1) <= (g.pages ?? 1) ? {} : { page: 1 };
+      if (!this.run({ command: 'underlay.edit', args: { underlayId: replace, ...file, ...page, ...(path === undefined ? {} : { path }) } }).ok) return;
+      if (f.handle !== undefined) await this.sources.setFile(replace, f.handle);
+      this.toast(tf('underlay.msg.reloaded', { name: f.name }));
       return;
     }
     const level = this.activeLevel();
@@ -2583,13 +2604,48 @@ export class App {
     const unit = format === 'pdf' ? (g.unitMm ?? 1) * 100 : g.image ? 10_000 / g.image.w : (g.unitMm ?? 1);
     const base = defaultBase(g, unit);
     const hiddenLayers = g.layers.filter((l) => l.off).map((l) => l.name);
-    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(g.yUp ? { upright: true } : {}), ...(g.image ? { colored: true } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
+    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, ...(path ? { path } : {}), levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(g.yUp ? { upright: true } : {}), ...(g.image ? { colored: true } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
     if (!r.ok) return;
+    if (f.handle) void this.sources.setFile(r.result.underlayId, f.handle);
     this.selectUnderlay(r.result.underlayId);
     this.fitUnder = r.result.underlayId;
     if (this.under.status(this.fitUnder) === 'ready') this.fitUnderlay(this.fitUnder), (this.fitUnder = null);
     const far = base.some((v) => v);
     this.toast(tf(format === 'pdf' ? 'underlay.msg.linkedPdf' : g.image ? 'underlay.msg.linkedImage' : far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name }));
+  }
+
+  // ── 링크의 원본 (결정사항 2026-12-30 (3)) ──
+  private renderBrowser(): void {
+    this.browser.render(this.store.query(), this.underSel ?? this.activeView()?.id ?? null, (id) => this.under.status(id));
+  }
+  private sourcesChanged(): void {
+    this.notice?.render();
+    this.renderBrowser();
+    if (this.underSel) this.renderProps();
+  }
+
+  /** 원본의 지금 내용으로 바꾼다. 자리와 설정은 그대로 */
+  private async reloadLinks(list: readonly Underlay[]): Promise<void> {
+    for (const u of list) {
+      const f = await this.sources.read(u);
+      if (!f) return this.toast(tf('underlay.msg.noSource', { name: u.name }));
+      await this.linkFile(async () => f, u.id);
+      if (this.sketch || this.inPlace) return;
+    }
+    if (list.length > 1) this.toast(tf('underlay.msg.reloadedMany', { n: list.length }));
+  }
+
+  /** 프로젝트 폴더를 정하고, 그 안에서 링크들의 원본을 찾는다 */
+  private async chooseFolder(): Promise<void> {
+    if (!LinkSources.supported) return this.toast(t('underlay.folder.unsupported'));
+    if (!(await this.sources.chooseFolder())) return;
+    const paths = await this.sources.findPaths();
+    if (paths.length) this.run({ command: 'underlay.setPaths', args: { paths } });
+    await this.sources.check();
+    this.sourcesChanged();
+    const links = this.store.query().underlays();
+    const found = links.filter((u) => u.path && !['missing', 'noFolder'].includes(this.sources.info(u).state)).length;
+    this.toast(links.length ? tf('underlay.folder.found', { folder: this.sources.folderName ?? '', n: found, all: links.length }) : tf('underlay.folder.set', { folder: this.sources.folderName ?? '' }));
   }
 
   underlayStatus(id: GlobalId): UnderlayStatus {
@@ -2620,7 +2676,14 @@ export class App {
       op: (op) => this.startOp(op),
       calibrate: () => this.startCalibrate(id),
       pin: (on) => this.pinUnderlay(on, id),
-      reload: () => void this.linkFile(pickUnderlayFile, id),
+      reload: () => {
+        const u = this.store.query().get(id, 'underlay')!;
+        if (['same', 'changed'].includes(this.sources.info(u).state)) return void this.reloadLinks([u]);
+        void this.linkFile(undefined, id);
+      },
+      replace: () => void this.linkFile(undefined, id),
+      unlock: () => void this.sources.unlock(),
+      chooseFolder: () => void this.chooseFolder(),
       fit: () => this.fitUnderlay(id),
       remove: () => this.deleteUnderlay(),
       toast: (m) => this.toast(m),

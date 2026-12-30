@@ -1,4 +1,12 @@
 {
+  "2026-12-30-03": {
+    "title": "Notices when linked files change",
+    "items": [
+      "When the source of a linked file changes, a notice appears at the top of the view. Nothing changes until you press [Reload].",
+      "Set a project folder and links are saved as relative paths, so they work on other computers once the folder is chosen there.",
+      "Works in Chrome and Edge only."
+    ]
+  },
   "2026-12-30-02": {
     "title": "Export to DWG and SKP",
     "items": [

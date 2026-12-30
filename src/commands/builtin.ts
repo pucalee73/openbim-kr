@@ -1318,9 +1318,13 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
 // ── 링크 파일 (밑그림, 결정사항 2026-12-24 (2)) ──
 export const UNDERLAY_FORMATS: readonly UnderlayFormat[] = ['dxf', 'dwg', '3dm', 'ifc', 'step', 'pdf', 'image', 'mesh', 'skp'];
 const fileProps = { format: { enum: UNDERLAY_FORMATS }, fileName: nonBlank, fileId: { type: 'string', pattern: '^[0-9a-f]{64}$' } };
-const placeProps = { unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { ...part, type: ['string', 'null'] }, layerParts: { type: 'object', additionalProperties: { ...part, type: ['string', 'null'] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
+/** 프로젝트 폴더에서의 상대 경로. 폴더 밖으로 나가는 것(..)은 받지 않는다 */
+const sourcePath = { type: 'string', maxLength: 1000, pattern: '^(?!\\.{1,2}(/|$))[^/\\\\]+(/(?!\\.{1,2}(/|$))[^/\\\\]+)*$' } as const;
+const placeProps = { path: { ...sourcePath, type: ['string', 'null'] }, unit: { type: 'number', exclusiveMinimum: 0 }, base: xyz, origin: xyz, angle: { type: 'number' }, levelId: globalId, upright: { type: 'boolean' }, page: { type: 'integer', minimum: 1 }, part: { ...part, type: ['string', 'null'] }, layerParts: { type: 'object', additionalProperties: { ...part, type: ['string', 'null'] } }, hiddenLayers: { type: 'array', items: { type: 'string' } }, hidden: { type: 'boolean' }, colored: { type: 'boolean' }, pinned: { type: 'boolean' } };
 
 export interface UnderlayPlace {
+  /** 원본의 자리. null = 모름 */
+  path?: string | null;
   unit?: number;
   base?: Point3;
   origin?: Point3;
@@ -1349,14 +1353,16 @@ const underlayName = (tx: Transaction, want: string, id: GlobalId, given: boolea
   return taken ? `${want} · ${id.slice(0, 4)}` : want;
 };
 const placed = (u: Underlay, a: UnderlayPlace): Underlay => {
-  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, part: oldPart, layerParts: oldParts, ...rest } = u;
+  const { upright, hidden, colored, pinned, hiddenLayers, page: oldPage, path: oldPath, part: oldPart, layerParts: oldParts, ...rest } = u;
   const part = a.part === undefined ? oldPart : a.part;
+  const path = a.path === undefined ? oldPath : a.path;
   const parts = Object.entries({ ...oldParts, ...a.layerParts }).filter((e): e is [string, PartRole] => e[1] !== null).sort(([x], [y]) => (x < y ? -1 : 1));
   const page = a.page ?? oldPage ?? 1;
   const flag = (k: 'upright' | 'hidden' | 'colored' | 'pinned', old: true | undefined) => ((a[k] ?? old) ? { [k]: true as const } : {});
   const layers = a.hiddenLayers ? [...new Set(a.hiddenLayers)].sort() : hiddenLayers;
   return {
     ...rest,
+    ...(path ? { path } : {}),
     unit: a.unit ?? u.unit,
     base: a.base ?? u.base,
     origin: a.origin ? (a.origin.map((v) => roundInput(v)) as unknown as Point3) : u.origin,
@@ -1393,7 +1399,7 @@ export const underlayCreate = defineCommand<UnderlayFile & UnderlayPlace & { lev
 export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace & { underlayId: GlobalId; name?: string }, null>({
   name: 'underlay.edit',
   termKey: 'command.underlay.edit',
-  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 고정(pinned)을 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
+  description: '링크 파일의 이름, 자리(origin mm, z는 레벨에서), 회전(angle 도), 단위(unit), 기준점(base), 레벨, 세우기(upright), 끈 도면층(hiddenLayers), 요소 구분(part: 뷰의 표시 필터로 켜고 끄게. null = 늘 보임), 도면층마다의 구분(layerParts: {도면층: 구분}, 넣은 것만 바뀌고 null = 파일을 따름), 숨기기(hidden), 원래 색(colored), 고정(pinned), 원본의 자리(path: 프로젝트 폴더에서의 상대 경로, null = 모름)를 바꾼다. 고정한 링크는 자리·회전·단위·레벨·세우기를 바꿀 수 없고 지울 수도 없다(pinned: false로 먼저 푼다). 넣지 않은 값은 그대로.',
   argsSchema: { type: 'object', properties: { underlayId: globalId, name: nonBlank, ...fileProps, ...placeProps }, required: ['underlayId'], additionalProperties: false },
   run(args, { tx }) {
     const u = tx.get(args.underlayId, 'underlay');
@@ -1403,6 +1409,21 @@ export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace 
     const next = placed({ ...u, ...file, name }, args);
     if (u.pinned && next.pinned && PINNED_KEYS.some((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]))) throw pinnedError(u);
     tx.put(next);
+    return null;
+  },
+});
+
+export const underlaySetPaths = defineCommand<{ paths: { underlayId: GlobalId; path: string | null }[] }, null>({
+  name: 'underlay.setPaths',
+  termKey: 'command.underlay.setPaths',
+  description: '링크 여러 개의 원본 자리(프로젝트 폴더에서의 상대 경로)를 한 번에 정한다. 파일 내용은 바꾸지 않는다. 화면에서 폴더를 고를 때 쓰므로 보통은 직접 부르지 않는다.',
+  argsSchema: { type: 'object', properties: { paths: { type: 'array', minItems: 1, items: { type: 'object', properties: { underlayId: globalId, path: { ...sourcePath, type: ['string', 'null'] } }, required: ['underlayId', 'path'], additionalProperties: false } } }, required: ['paths'], additionalProperties: false },
+  run({ paths }, { tx }) {
+    for (const { underlayId, path } of paths) {
+      const u = tx.get(underlayId, 'underlay');
+      if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${underlayId}`);
+      tx.put(placed(u, { path }));
+    }
     return null;
   },
 });
@@ -2064,6 +2085,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   ...dimensionCommands,
   underlayCreate,
   underlayEdit,
+  underlaySetPaths,
   underlayDelete,
   wallCreate,
   wallEdit,
