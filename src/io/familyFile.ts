@@ -75,8 +75,11 @@ export function unpackFamily(text: string, q: ModelQuery, freeName: (name: strin
   };
 }
 
-/** 고치거나 새로 만든 패밀리를 다른 문서에 넣는 family.save 인자. 그 문서에 없는 패밀리·유형은 id를 빼서 새로 만들게 한다 */
-export function familySaveArgs(from: ModelQuery, familyId: GlobalId, to: ModelQuery): FamilySaveArgs {
+/**
+ * 고치거나 새로 만든 패밀리를 다른 문서에 넣는 family.save 인자. 그 문서에 없는 패밀리·유형은 id를 빼서 새로 만들게 한다.
+ * filed = 편집기에서 파일로도 저장했다: 나중에 그 파일을 불러오면 같은 패밀리로 알아보게 파일에 적힌 id를 남긴다
+ */
+export function familySaveArgs(from: ModelQuery, familyId: GlobalId, to: ModelQuery, filed = false): FamilySaveArgs {
   const f = from.get(familyId, 'family')!;
   const types = from.familyTypes(f.id);
   const { id, ...rest } = bare(f);
@@ -93,7 +96,7 @@ export function familySaveArgs(from: ModelQuery, familyId: GlobalId, to: ModelQu
     return was && (was.name !== x.name || was.color !== x.color) && !colors.some((c) => c.id === x.id);
   });
   return {
-    family: { ...rest, ...(known ? { id } : {}) },
+    family: { ...rest, ...(known ? { id } : filed && !rest.sourceId ? { sourceId: id } : {}) },
     types: types.map((x) => ({ name: x.name, values: x.values ?? {}, ...(known && to.get(x.id, 'type')?.ifcClass === `${CLASS_OF[f.category]}Type` ? { id: x.id } : {}) })),
     materials: [...used, ...edited.map(plain)],
     finishes: [...colors, ...recolored.map(plainFinish)],

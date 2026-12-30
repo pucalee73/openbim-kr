@@ -24,13 +24,24 @@ export interface OpenedFile {
   readonly handle: Handle | null;
 }
 
-const TYPES = [{ description: 'BIMBLY', accept: { 'application/zip': [OBM_EXT] } }];
+/** 다루는 파일의 종류 */
+export interface FileKind {
+  readonly ext: string;
+  readonly mime: string;
+  readonly testId: string;
+}
+const OBM: FileKind = { ext: OBM_EXT, mime: 'application/zip', testId: 'open-file' };
 const win = () => window as unknown as PickerWindow;
 const aborted = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
 
 export class FileAccess {
   /** 지금 열린 파일 (저장하면 여기에 덮어씀) */
   private handle: Handle | null = null;
+  private readonly types: readonly object[];
+
+  constructor(private readonly kind: FileKind = OBM) {
+    this.types = [{ description: 'BIMBLY', accept: { [kind.mime]: [kind.ext] } }];
+  }
 
   adopt(handle: Handle | null): void {
     this.handle = handle;
@@ -47,7 +58,7 @@ export class FileAccess {
   async save(suggested: string, as: boolean, make: () => Promise<Uint8Array>): Promise<string | null> {
     const pick = win().showSaveFilePicker;
     if (!pick) {
-      const url = URL.createObjectURL(new Blob([await make()], { type: 'application/zip' }));
+      const url = URL.createObjectURL(new Blob([await make()], { type: this.kind.mime }));
       const a = document.createElement('a');
       a.href = url;
       a.download = suggested;
@@ -60,7 +71,7 @@ export class FileAccess {
     let h = as ? null : this.handle;
     if (!h) {
       try {
-        h = await pick.call(window, { suggestedName: suggested, types: TYPES });
+        h = await pick.call(window, { suggestedName: suggested, types: this.types });
       } catch (e) {
         if (aborted(e)) return null;
         throw e;
@@ -79,14 +90,14 @@ export class FileAccess {
     const pick = win().showOpenFilePicker;
     if (pick) {
       try {
-        const [h] = await pick.call(window, { types: TYPES });
+        const [h] = await pick.call(window, { types: this.types });
         return h ? { name: h.name, bytes: await (await h.getFile()).arrayBuffer(), handle: h } : null;
       } catch (e) {
         if (aborted(e)) return null;
         throw e;
       }
     }
-    const file = await pickFile(OBM_EXT, 'open-file');
+    const file = await pickFile(this.kind.ext, this.kind.testId);
     return file ? { name: file.name, bytes: await file.arrayBuffer(), handle: null } : null;
   }
 }

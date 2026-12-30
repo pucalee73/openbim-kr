@@ -11,7 +11,7 @@ import type { CommandResult } from '../../commands/types';
 import { planeFrame, toLocal } from '../../geometry/workPlane';
 import type { GeometryKernel } from '../../geometry/kernel';
 import { t, tf, type TermKey, errorText, shown as nm, storedf } from '../../i18n';
-import { familySaveArgs } from '../../io/familyFile';
+import { familySaveArgs, OBF_EXT, ObfError, packFamily, unpackFamily } from '../../io/familyFile';
 import { NAME, RESERVED } from '../../model/expr';
 import { DEFAULT_LEVEL_H, floorFrame, onFloor, SOFT_KEYS, MAX_NEST, nestCopy, nestDepth, nestsFamily, nestValues, VOID_PARTS, defaultPart, withVoids, withReveal, canWrap, buildFamily, Families, FamilyError, HOST_KEYS, isFamily, sampleFrame, SIZE_KEYS, type FamilyShape } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
@@ -22,15 +22,20 @@ import type { ModelQuery } from '../../model/query';
 import { ModelStore } from '../../model/store';
 import { FAMILY_DATA_TYPES, PART_ROLES, type ElementType, type Expr, type Family, type FamilyDataType, type FamilyForm, type FamilyLine, type FamilyNested, type FamilyParam, type FamilyPoint, type FamilyRepeat, type FamilyRing, type FloorCategory, type ModelDoc, type ParamValue, type PartRole } from '../../model/types';
 import { h, icon, rich, nameValue } from '../dom';
+import { FileAccess } from '../fileAccess';
 import { fmtS } from '../format';
+import { safeName } from '../ifcDialog';
+import { allParts, partName } from '../../model/parts';
+import type { RegionFamily } from '../region/regionAsk';
 import { openMaterialDialog } from '../materialDialog';
 import { ICONS } from '../icons';
 import { ModelView } from '../modelView';
 import { NumberInput, Overlays } from '../overlays';
 import { finishSelect, materialSelect } from '../propsPanel';
 import { ViewCube } from '../viewCube';
-import { Viewport } from '../viewport';
-import { draftArgs, familyDoc, newFamilyDoc, previewDoc } from './familyDoc';
+import { Viewport, type ScreenRect } from '../viewport';
+import { FamilyEditorTools } from './editorTools';
+import { draftArgs, familyDoc, fileDoc, newFamilyDoc, previewDoc } from './familyDoc';
 import { solidSegments, symbolSegments } from './shapeLines';
 
 export interface FamilyEditorHost {
@@ -42,6 +47,10 @@ export interface FamilyEditorHost {
   /** [완료]. 되면 true */
   finish(args: FamilySaveArgs): boolean;
   closed(): void;
+  /** 클로드가 연결되어 있는가 */
+  linked(): boolean;
+  /** 편집기가 닫혀 있을 때의 알림 */
+  toast(msg: string): void;
 }
 
 type Draft = { family: Family; types: ElementType[] };
@@ -66,6 +75,10 @@ export class FamilyEditor {
   private readonly undoBtn: HTMLButtonElement;
   private readonly redoBtn: HTMLButtonElement;
   private readonly cancelBtn: HTMLButtonElement;
+  private readonly openBtn: HTMLButtonElement;
+  private readonly main: HTMLElement;
+  /** 보기 도구 (처음 열 때 만든다) */
+  tools!: FamilyEditorTools;
   private readonly viewport: Viewport;
   private readonly overlays: Overlays;
   private readonly numInput: NumberInput;
@@ -84,6 +97,17 @@ export class FamilyEditor {
   /** 재료 창이 위에 열려 있다 */
   private covered = false;
   private armed = false;
+  /** 고친 것을 버리고 다른 파일을 열지 한 번 물었다 */
+  private armedOpen = false;
+  private readonly files = new FileAccess({ ext: OBF_EXT, mime: 'application/json', testId: 'fe-file' });
+  /** 파일로 저장한 상태 */
+  private savedDoc: ModelDoc | null = null;
+  /** 이 패밀리의 파일이 있다 */
+  private filed = false;
+  private fileName: string | null = null;
+  private fileBusy = false;
+  private elementId: GlobalId | null = null;
+  private wallId: GlobalId | null = null;
   private isNew = false;
   isOpen = false;
 
@@ -98,9 +122,16 @@ export class FamilyEditor {
     this.redoBtn = h('button', { class: 'pane-btn', title: t('ribbon.redo.title'), 'data-testid': 'fe-redo' }, icon(ICONS.redo));
     this.redoBtn.addEventListener('click', () => this.undo(true));
     this.cancelBtn = btn(t('ribbon.cancel'), 'fe-cancel', () => this.cancel());
+    this.openBtn = btn(t('family.file.open'), 'fe-file-open', () => void this.openFile());
+    this.openBtn.title = t('family.file.open.title');
+    const save = btn(t('family.file.save'), 'fe-file-save', () => void this.saveFile());
+    save.title = t('family.file.save.title');
+    const saveAs = btn(t('file.saveAs'), 'fe-file-save-as', () => void this.saveFile(true));
+    saveAs.title = t('file.saveAs.title');
+    this.main = h('div', { class: 'fe-main' }, this.vpHost);
     this.el = h('div', { class: 'fe', 'data-testid': 'family-editor', hidden: true },
-      h('header', { class: 'fe-head' }, this.title, this.undoBtn, this.redoBtn, this.note, btn(t('ribbon.finish'), 'fe-finish', () => this.finish(), 'pbtn primary'), this.cancelBtn),
-      h('div', { class: 'fe-body' }, this.left, this.vpHost, this.right));
+      h('header', { class: 'fe-head' }, this.title, this.undoBtn, this.redoBtn, h('span', { class: 'fe-files' }, this.openBtn, save, saveAs), this.note, btn(t('ribbon.finish'), 'fe-finish', () => this.finish(), 'pbtn primary'), this.cancelBtn),
+      h('div', { class: 'fe-body' }, this.left, this.main, this.right));
     host.root.append(this.el);
     this.el.hidden = false; // 크기를 재려면 보여야 한다
     this.viewport = new Viewport(this.vpHost);
@@ -116,6 +147,7 @@ export class FamilyEditor {
       down = null;
     });
     window.addEventListener('keydown', (e) => this.onKey(e), true);
+    this.el.hidden = true;
   }
 
   /** 처음과 달라졌는가 */
@@ -137,6 +169,75 @@ export class FamilyEditor {
     this.start(familyDoc(this.host.query(), familyId, copyName), typeId, !!copyName);
   }
 
+  // ───────── 파일 (.obf) ─────────
+  /** 저장하거나 [완료]하지 않으면 잃는 것이 있는가 */
+  private get unsaved(): boolean {
+    return this.store.canUndo && this.store.doc !== this.savedDoc;
+  }
+
+  /** 지금 고치고 있는 것을 파일로. 프로젝트에는 넣지 않는다 */
+  async saveFile(as = false): Promise<void> {
+    this.blur();
+    if (this.fileBusy) return;
+    if (this.el.querySelector('.fe-side .bad')) return this.say(t('family.err.fix'), true);
+    this.fileBusy = true;
+    const { doc } = this.store;
+    const q = this.store.query();
+    const id = this.familyId;
+    try {
+      const name = await this.files.save(this.fileName ?? `${safeName(nm(this.draft.family.name))}${OBF_EXT}`, as, async () => new TextEncoder().encode(packFamily(q, id)));
+      if (name === null || id !== this.familyId) return;
+      this.savedDoc = doc;
+      this.filed = true;
+      this.fileName = name;
+      this.disarm();
+      this.say(tf('msg.fileSaved', { name }));
+    } catch (e) {
+      console.warn('패밀리 저장 실패', e);
+      this.say(t('msg.fileSaveFailed'), true);
+    } finally {
+      this.fileBusy = false;
+    }
+  }
+
+  /** 패밀리 파일을 편집기에서 연다. [완료]를 누르기 전에는 프로젝트가 바뀌지 않는다 */
+  async openFile(): Promise<void> {
+    this.blur();
+    if (this.fileBusy) return;
+    if (this.isOpen && this.unsaved && !this.armedOpen) {
+      this.armedOpen = true;
+      this.openBtn.textContent = t('family.discard');
+      return this.say(t('family.file.discard'), true);
+    }
+    const tell = (msg: string) => (this.isOpen ? this.say(msg, true) : this.host.toast(msg));
+    this.fileBusy = true;
+    try {
+      const f = await this.files.open();
+      if (!f) return;
+      const q = this.host.query();
+      const { args, replaced } = unpackFamily(new TextDecoder().decode(f.bytes), q, (name) => storedf('wallType.copyName', { name }));
+      const made = fileDoc(q, args, this.host.registry);
+      if (!('doc' in made)) return tell(failText(made));
+      this.start(made, null, true);
+      this.files.adopt(f.handle);
+      this.savedDoc = this.store.doc;
+      this.filed = true;
+      this.fileName = f.name;
+      this.say(tf(replaced ? 'family.file.openedOld' : 'family.file.opened', { name: f.name }));
+    } catch (e) {
+      if (!(e instanceof ObfError)) console.warn('패밀리 열기 실패', e);
+      tell(t(`msg.family.${e instanceof ObfError ? e.code : 'notObf'}`));
+    } finally {
+      this.fileBusy = false;
+    }
+  }
+
+  private disarm(): void {
+    this.armed = this.armedOpen = false;
+    this.cancelBtn.textContent = t('ribbon.cancel');
+    this.openBtn.textContent = t('family.file.open');
+  }
+
   private start(d: { doc: ModelDoc; familyId: GlobalId }, typeId: GlobalId | null, isNew: boolean): void {
     this.store = new ModelStore(d.doc, this.host.registry);
     this.executor = new CommandExecutor(this.store, createDefaultCommands());
@@ -147,7 +248,11 @@ export class FamilyEditor {
     this.formId = null;
     this.span = 0;
     this.held = [];
-    this.armed = false;
+    this.disarm();
+    this.savedDoc = this.fileName = null;
+    this.filed = false;
+    this.files.adopt(null);
+    this.tools?.reset();
     const walls = this.wallTypes();
     this.wallTypeId = walls.find((x) => x.id === this.wallTypeId)?.id ?? walls[0]!.id;
     this.isOpen = true;
@@ -161,18 +266,19 @@ export class FamilyEditor {
     this.isOpen = false;
     this.el.hidden = true;
     this.numInput.close();
+    this.tools.reset();
     this.host.closed();
   }
 
   private finish(): void {
     this.blur();
-    if (this.el.querySelector('.bad')) return this.say(t('family.err.fix'), true);
-    if (!this.changed || this.host.finish(familySaveArgs(this.store.query(), this.familyId, this.host.query()))) this.close();
+    if (this.el.querySelector('.fe-side .bad')) return this.say(t('family.err.fix'), true);
+    if (!this.changed || this.host.finish(familySaveArgs(this.store.query(), this.familyId, this.host.query(), this.filed))) this.close();
   }
 
   private cancel(): void {
     // 고친 것이 있으면 한 번 더 눌러야 버린다
-    if (this.store.canUndo && !this.armed) {
+    if (this.unsaved && !this.armed) {
       this.armed = true;
       this.cancelBtn.textContent = t('family.discard');
       return this.say(t('family.discard.note'), true);
@@ -182,6 +288,7 @@ export class FamilyEditor {
 
   /** 프로젝트가 거부한 까닭 등 */
   say(msg: string, bad = false): void {
+    if (!msg && this.tools?.measure.on) msg = this.tools.measure.hint(); // 줄자를 쓰는 동안의 안내는 남긴다
     this.note.textContent = msg;
     this.note.classList.toggle('bad', bad);
   }
@@ -210,12 +317,16 @@ export class FamilyEditor {
       return;
     }
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && ['s', 'o'].includes(e.key.toLowerCase())) return e.preventDefault();
-    if (typing) return;
+    if (mod && ['s', 'o'].includes(e.key.toLowerCase())) {
+      e.preventDefault();
+      return void (e.key.toLowerCase() === 's' ? this.saveFile(e.shiftKey) : this.openFile());
+    }
+    if (typing || (a instanceof HTMLElement && this.tools.region.panel.contains(a))) return;
     if (mod && ['z', 'y'].includes(e.key.toLowerCase())) {
       e.preventDefault();
       return this.undo(e.shiftKey || e.key.toLowerCase() === 'y');
     }
+    if (this.tools.key(e)) return e.preventDefault();
     if (e.key === 'Escape' && this.formId) {
       this.formId = null;
       this.refresh();
@@ -246,7 +357,7 @@ export class FamilyEditor {
     // 앞서 거부된 칸과 함께라면 맞는 값일 수 있다 (사각형의 왼쪽을 오른쪽보다 먼저 옮길 때)
     if (held.length && this.executor.execute(make([...held.map((x) => x.change), change])).ok) {
       this.held = [];
-      this.armed = false;
+      this.disarm();
       this.say('');
       this.refresh();
       return true;
@@ -279,7 +390,7 @@ export class FamilyEditor {
       this.say(why, true);
       return r;
     }
-    this.armed = false;
+    this.disarm();
     this.say('');
     this.refresh();
     return r;
@@ -311,7 +422,10 @@ export class FamilyEditor {
   // ───────── 화면 ─────────
   /** 화면의 언어가 바뀜 */
   relabel(): void {
-    if (this.isOpen) this.refresh();
+    if (!this.isOpen) return;
+    this.refresh();
+    this.tools.region.relabel();
+    this.tools.measure.relabel();
   }
 
   private refresh(): void {
@@ -324,7 +438,7 @@ export class FamilyEditor {
     this.title.textContent = tf('family.editor.title', { category: t(`element.${family.category}`), name: family.name });
     this.undoBtn.disabled = !this.store.canUndo;
     this.redoBtn.disabled = !this.store.canRedo;
-    if (!this.armed) this.cancelBtn.textContent = t('ribbon.cancel');
+    if (!this.unsaved) this.disarm();
     const keep = [this.left.scrollTop, this.right.scrollTop];
     this.left.replaceChildren(...this.leftPanel());
     this.right.replaceChildren(...this.rightPanel());
@@ -336,13 +450,22 @@ export class FamilyEditor {
     const q = this.store.query();
     const { family } = this.draft;
     const size = buildFamily(family, this.type.values ?? {}, {}, onFloor(family.category) ? floorFrame([0, 0], 0, this.levelH) : sampleFrame());
-    const { doc, elementId } = previewDoc(q, this.typeId, this.wallTypeId!, size, this.levelH);
+    const made = previewDoc(q, this.typeId, this.wallTypeId!, size, this.levelH);
+    const { elementId } = made;
+    this.elementId = elementId;
+    this.wallId = Object.values(made.doc.entities).find((e) => e.kind === 'element' && e.id !== elementId)?.id ?? null;
+    // 숨긴 형상은 미리보기에서만 뺀다
+    const off = this.tools?.hidden;
+    const kept = <T extends { readonly id: GlobalId }>(l: readonly T[]) => l.filter((x) => !off!.has(x.id));
+    const doc: ModelDoc = off?.size ? { ...made.doc, entities: { ...made.doc.entities, [family.id]: { ...family, forms: kept(family.forms), ...(family.nested ? { nested: kept(family.nested) } : {}) } } } : made.doc;
     if (this.preview) this.preview.reset(doc);
     else {
       this.preview = new ModelStore(doc, this.host.registry);
       this.view = new ModelView(this.viewport, this.preview, this.host.kernel);
-      this.view.setColored(true);
+      this.tools = this.makeTools(this.view);
+      this.main.append(this.tools.bar.el);
     }
+    this.tools.sync();
     const pq = this.preview.query();
     const el = pq.get(elementId, 'element');
     this.shape = null;
@@ -356,7 +479,7 @@ export class FamilyEditor {
     const z = isFamily(el) ? pq.baseZ(el, this.preview.registry) : 0;
     this.baseZ = z;
     // 바닥 위에 놓는 것은 크기가 많이 달라지면(층 높이, 되풀이) 다시 맞춰 보여 준다
-    if (this.shape && onFloor(family.category)) {
+    if (this.shape && onFloor(family.category) && !off?.size) {
       const v = this.shape.solids.flatMap((x) => solidSegments(x.solid));
       const span = Math.hypot(...[0, 1, 2].map((k) => { let [lo, hi] = [Infinity, -Infinity]; for (let j = k; j < v.length; j += 3) (lo = Math.min(lo, v[j]!)), (hi = Math.max(hi, v[j]!)); return hi > lo ? hi - lo : 0; }));
       if (this.span && Math.abs(Math.log(span / this.span)) > 0.25) this.viewport.fit();
@@ -376,18 +499,79 @@ export class FamilyEditor {
   private span = 0;
 
   private commitNumber: ((v: string) => void) | null = null;
-  private askNumber(at: { x: number; y: number }, v: number, run: (n: number, input?: HTMLElement) => void): void {
+  /** 값 하나를 글자 그대로 */
+  private askText(at: { x: number; y: number }, first: string, run: (s: string) => void): void {
     this.commitNumber = (s) => {
       this.numInput.close();
-      if (s.trim()) run(Number(s));
+      if (s.trim()) run(s);
     };
-    this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, fmtS(v), 'mm', () => {});
+    this.numInput.edit(at, { width: this.viewport.width, height: this.viewport.height }, first, 'mm', () => {});
+  }
+  private askNumber(at: { x: number; y: number }, v: number, run: (n: number, input?: HTMLElement) => void): void {
+    this.askText(at, fmtS(v), (s) => run(Number(s)));
+  }
+
+  private makeTools(view: ModelView): FamilyEditorTools {
+    return new FamilyEditorTools({
+      vp: this.viewport,
+      vpHost: this.vpHost,
+      view,
+      query: () => this.preview!.query(),
+      // 이 패밀리와 견본 벽에 있는 구분만
+      parts: () => {
+        const q = this.host.query();
+        const { family } = this.draft;
+        const used = new Set<PartRole>([...(onFloor(family.category) ? [] : (['structure', 'interior', 'exterior'] as const)), defaultPart(family.category), ...family.forms.map((f) => f.part ?? defaultPart(family.category))]);
+        return allParts(q).filter((p) => used.has(p)).map((p) => [p, partName(q, p)] as const);
+      },
+      title: () => this.title.textContent ?? '',
+      linked: () => this.host.linked(),
+      say: (m, bad) => this.say(m, bad),
+      picked: () => this.formId,
+      formIds: () => { const { family } = this.draft; return [...family.forms, ...(family.nested ?? [])].map((x) => x.id); },
+      wallId: () => this.wallId,
+      describe: (rect) => this.describe(rect),
+      ask: (at, run) => this.askText(at, '', run),
+      redraw: () => this.refresh(),
+    });
+  }
+
+  /** 영역 묻기에 넘기는 패밀리. 보이는 형상은 사각형 안을 바둑판처럼 찍어 센다 */
+  private describe(rect: ScreenRect): RegionFamily {
+    const { family } = this.draft;
+    const N = 28;
+    const r = this.viewport.canvas.getBoundingClientRect();
+    const hits = new Map<GlobalId, number>();
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      const id = this.formAt({ clientX: r.left + rect.x0 + ((i + 0.5) / N) * (rect.x1 - rect.x0), clientY: r.top + rect.y0 + ((j + 0.5) / N) * (rect.y1 - rect.y0) }, true);
+      if (id) hits.set(id, (hits.get(id) ?? 0) + 1);
+    }
+    const all = [...family.forms, ...(family.nested ?? [])];
+    return {
+      name: family.name,
+      category: family.category,
+      type: { name: this.type.name, values: this.type.values ?? {} },
+      visibleForms: [...hits].sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, name: all.find((x) => x.id === id)?.name ?? '', sharePct: Math.max(0.1, Math.round((n / (N * N)) * 1000) / 10) })),
+      params: family.params,
+      forms: family.forms,
+      ...(family.voids ? { voids: family.voids } : {}),
+      ...(family.nested ? { nested: family.nested.map(({ family: f, ...x }) => ({ ...x, family: f.name })) } : {}),
+    };
   }
 
   /** 3D에서 형상 고르기: 누른 점이 든 것 가운데 가장 작은 솔리드 */
   private pick(ev: PointerEvent): void {
+    const id = this.formAt(ev);
+    this.blur();
+    this.formId = id;
+    this.refresh();
+  }
+
+  /** own: 견본 벽에 가려진 자리는 뺀다 */
+  private formAt(ev: { clientX: number; clientY: number }, own = false): GlobalId | null {
     const hit = this.viewport.intersect(ev, this.view!.visibleMeshes() as THREE.Object3D[]);
     let best: { id: GlobalId; size: number } | null = null;
+    if (own && hit?.object.userData.id !== this.elementId) return null;
     if (hit && this.shape) {
       for (const s of this.shape.solids) {
         const f = s.solid;
@@ -418,9 +602,7 @@ export class FamilyEditor {
         if (!inHole && (!best || size < best.size)) best = { id: s.nest ?? s.id, size };
       }
     }
-    this.blur();
-    this.formId = best?.id ?? null;
-    this.refresh();
+    return best?.id ?? null;
   }
 
   // ───────── 입력칸 ─────────
@@ -631,7 +813,7 @@ export class FamilyEditor {
       h('div', { class: 'sec', text: t('family.forms') }),
       h('div', { class: 'fe-forms' }, ...family.forms.map((f, i) => {
         const on = !!this.shape?.own.some((s) => s.id === f.id);
-        const b = h('button', { class: `tree-item${f.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: f.name, 'data-testid': `fe-form-${i}`, title: on ? '' : t('family.form.off') });
+        const b = h('button', { class: `tree-item${f.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: f.name, 'data-testid': `fe-form-${i}`, title: on ? '' : t(this.tools.hidden.has(f.id) ? 'family.form.hidden' : 'family.form.off') });
         b.addEventListener('click', () => ((this.formId = f.id), this.refresh()));
         return b;
       })),
@@ -693,7 +875,7 @@ export class FamilyEditor {
       h('div', { class: 'sec', text: t('family.nested') }),
       h('div', { class: 'fe-forms' }, ...list.map((n, i) => {
         const on = !!this.shape?.nested.some((s) => s.item.id === n.id);
-        const b = h('button', { class: `tree-item${n.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: n.family.shared ? tf('family.nested.counted', { name: n.name }) : n.name, 'data-testid': `fe-nested-${i}`, title: on ? '' : t('family.form.off') });
+        const b = h('button', { class: `tree-item${n.id === this.formId ? ' on' : ''}${on ? '' : ' dim'}`, text: n.family.shared ? tf('family.nested.counted', { name: n.name }) : n.name, 'data-testid': `fe-nested-${i}`, title: on ? '' : t(this.tools.hidden.has(n.id) ? 'family.form.hidden' : 'family.form.off') });
         b.addEventListener('click', () => ((this.formId = n.id), this.refresh()));
         return b;
       })),

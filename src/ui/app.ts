@@ -68,6 +68,7 @@ import { EdgePicker } from './edgePicker';
 import { commonPlane, edgeOnPlane, edgesToCurves, edgesToPath3d, type ModelEdge } from '../geometry/modelEdges';
 import { Path3DTool } from './path3dTool';
 import { path3dStartFrame } from '../geometry/path3d';
+import { CAPTURE_ANGLES } from './captureAngles';
 import { FileAccess, type Handle } from './fileAccess';
 import { askUnsaved } from './unsavedDialog';
 import { OBM_EXT, ObmError, linkedFiles, packObm, unpackObmAll, readModel } from '../io/obm';
@@ -1755,6 +1756,8 @@ export class App {
         return r.ok;
       },
       closed: () => this.refresh(),
+      linked: () => this.link.state === 'on',
+      toast: (m) => this.toast(m),
     }));
   }
 
@@ -1786,6 +1789,7 @@ export class App {
         const f = await pickFile(OBF_EXT, 'family-file');
         return !!f && this.loadFamily(await f.text());
       },
+      openFile: () => void this.openEditor().openFile(),
       remove: (familyId) => this.run({ command: 'family.delete', args: { familyId } }).ok,
     });
   }
@@ -4740,16 +4744,6 @@ const flatEdges = (edges: readonly ModelEdge[]): PickEdge[] =>
     const seg = e.pts.every((p) => Math.abs(p[2] - z) < 0.02) ? edgeOnPlane(e, LEVEL_FRAME) : null;
     return seg ? [{ seg, zs: [z] }] : [];
   });
-
-/** 화면 캡처 방향 [방위각, 올려본각]. front = −Y에서 본 정면 (뷰큐브의 앞) */
-const CAPTURE_ANGLES: Readonly<Record<Exclude<CaptureView, 'current'>, readonly [number, number]>> = {
-  iso: [HOME_VIEW.theta, HOME_VIEW.phi],
-  front: [-Math.PI / 2, 0],
-  back: [Math.PI / 2, 0],
-  right: [0, 0],
-  left: [Math.PI, 0],
-  top: [-Math.PI / 2, Math.PI / 2 - 1e-4],
-};
 
 const kernelInfo = (rs: readonly PartResult[]): KernelInfo => ({
   volume: rs.reduce((n, r) => n + r.result.volume, 0),

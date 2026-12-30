@@ -1,4 +1,12 @@
 {
+  "2026-12-30-04": {
+    "title": "Measure, area questions, section box and files in the family editor",
+    "items": [
+      "The family editor has a bar with [Tape Measure], [Ask], [Section Box], the grid, thin lines and part filters.",
+      "[Hide Wall] removes the sample wall, and you can hide or keep only the selected form.",
+      "Open and save family files directly in the editor. You can edit a file without putting it in the project."
+    ]
+  },
   "2026-12-30-03": {
     "title": "Notices when linked files change",
     "items": [

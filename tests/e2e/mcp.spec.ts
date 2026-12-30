@@ -152,6 +152,40 @@ test('사용자가 그린 영역을 읽는다', async ({ page }) => {
   expect(again.elements[0].bbox.min[2]).toBe(500);
 });
 
+test('패밀리 편집기가 열려 있으면 거기에 그린 영역과 화면을 받고, 고치지는 못한다', async ({ page }) => {
+  test.setTimeout(90_000);
+  const c = await connect();
+  await link(page);
+  const project = await call(c, 'view_capture', { view: 'front' });
+  await page.getByTestId('rb-family').click();
+  await page.getByTestId('fam-edit-고정창').click();
+  const none = await call(c, 'region_get');
+  expect(none.isError).toBe(true);
+  const w = page.getByTestId('fe-v-W');
+  await w.fill('900');
+  await w.press('Enter');
+  const front = await call(c, 'view_capture', { view: 'front' });
+  expect(front.content[1]!.text).toContain('패밀리 편집기');
+  expect(front.content[0]!.data).not.toBe(project.content[0]!.data);
+  const b = (await page.locator('.fe-view canvas').first().boundingBox())!;
+  await page.getByTestId('fe-view-region').click();
+  await page.mouse.move(b.x + 60, b.y + 60);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width - 60, b.y + b.height - 60, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.type('유리가 너무 두꺼워?');
+  expect((await json(c, 'model_overview')).hasRegion).toBe(true);
+  const r = await call(c, 'region_get');
+  expect(r.content.map((x) => x.type)).toEqual(['text', 'image', 'image']);
+  const data = JSON.parse(r.content[0]!.text!);
+  expect(data.memo).toBe('유리가 너무 두꺼워?');
+  expect(data.editing).toContain('임시 문서');
+  expect(data.family.type.values.W).toBe(900);
+  expect(data.family.visibleForms.map((f: any) => f.name)).toContain('유리');
+  const familyId = (await json(c, 'model_overview')).families.find((f: any) => f.name === '고정창').id;
+  expect((await call(c, 'familyType_create', { familyId, name: 'x' })).isError).toBe(true);
+});
+
 test('평면도에서도 다른 방향 화면을 받고, 서버 둘이 같은 탭을 쓴다', async ({ page }) => {
   test.setTimeout(90_000);
   await page.getByTestId('link-button').click();

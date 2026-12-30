@@ -475,13 +475,19 @@
     "steps": [
       "Double-click a placed window or door, or press [Family].",
       "Add parameters and write positions and sizes as formulas, for example `W/2 - 50`.",
-      "Save it to a file to use it in other projects."
+      "Press [Finish] to put it in the project. [Save to File] saves it separately as a family file (.obf)."
     ],
     "notes": [
-      "A family can contain other windows and doors."
+      "A family can contain other windows and doors.",
+      "[Open File] opens a file directly in the editor. The project does not change until you press [Finish], so you can edit a file, save it and close.",
+      "In the [Family] window, [Load File] puts a file straight into the project and [Edit File] opens it in the editor.",
+      "The bar below the view has [Tape Measure] `ME`, [Ask] `AQ`, [Section Box] `BX`, the grid and thin lines `TL`.",
+      "[Hide Wall] removes the sample wall. With a form selected, `HH` hides it and `HI` hides everything else. `HR` shows all again. Only the display changes, not the family."
     ],
     "limits": [
-      "Shapes in the editor are set with numbers and formulas, not drawn with the mouse."
+      "Shapes in the editor are set with numbers and formulas, not drawn with the mouse.",
+      "Linked drawings and models are not shown in the editor.",
+      "While the editor is open Claude can look and answer but cannot edit the family itself."
     ]
   },
   "notes": {
