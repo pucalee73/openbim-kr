@@ -3,7 +3,16 @@ import { t } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import type { ModelQuery } from '../model/query';
 import { h } from './dom';
+import type { Underlay } from '../model/types';
+import type { SourceState } from './underlay/linkSources';
 import type { UnderlayStatus } from './underlay/underlayView';
+
+export interface LinkFolder {
+  state(u: Underlay): SourceState;
+  /** 프로젝트 폴더의 이름. 정하지 않았으면 null */
+  folder(): string | null;
+  chooseFolder(): void;
+}
 
 export class ProjectBrowser {
   readonly el = h('div', { class: 'browser', 'data-testid': 'browser' });
@@ -12,6 +21,7 @@ export class ProjectBrowser {
   constructor(
     private readonly open: (viewId: GlobalId) => void,
     private readonly pickLink: (id: GlobalId) => void,
+    private readonly source: LinkFolder,
   ) {}
 
   render(q: ModelQuery, activeViewId: GlobalId | null, linkStatus: (id: GlobalId) => UnderlayStatus): void {
@@ -45,11 +55,16 @@ export class ProjectBrowser {
     const links = q.underlays();
     if (links.length) {
       root.append(h('div', { class: 'tree-root', text: t('browser.links') }));
+      const folder = this.source.folder();
+      const set = h('button', { class: 'tree-folder', 'data-testid': 'link-folder', title: t('underlay.folder.title') }, h('span', { text: `${t('underlay.folder')}: ` }), h('b', { text: folder ?? t('underlay.folder.none') }), h('i', { text: t(folder ? 'underlay.folder.change' : 'underlay.folder.choose') }));
+      set.addEventListener('click', () => this.source.chooseFolder());
+      root.append(set);
       for (const u of links) {
         const st = linkStatus(u.id);
-        const mark = st === 'missing' || st === 'failed' ? ' ⚠' : st === 'loading' ? ' …' : '';
+        const src = this.source.state(u);
+        const mark = st === 'missing' || st === 'failed' ? ' ⚠' : st === 'loading' ? ' …' : src === 'changed' ? ' ●' : src === 'missing' ? ' ⚠' : '';
         const pin = u.pinned ? '📌 ' : '';
-        const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t('browser.link'), text: pin + u.name + mark });
+        const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t(src === 'changed' ? 'underlay.source.changed' : src === 'missing' ? 'underlay.source.missing' : 'browser.link'), text: pin + u.name + mark });
         item.addEventListener('click', () => this.pickLink(u.id));
         root.append(item);
       }

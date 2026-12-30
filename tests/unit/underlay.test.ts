@@ -147,6 +147,14 @@ describe('명령과 저장', () => {
     expect(run('underlay.edit', { underlayId: id, part: null, layerParts: { 나무: null } }).ok).toBe(true);
     expect(parts()).toEqual([undefined, undefined]);
     expect(run('underlay.edit', { underlayId: id, part: '대지' }).ok).toBe(false);
+    // 원본의 자리: 폴더 안의 상대 경로만
+    expect(run('underlay.edit', { underlayId: id, path: '도면/1층 평면.dwg' }).ok).toBe(true);
+    expect(run('underlay.edit', { underlayId: id, angle: 270 }).ok).toBe(true);
+    expect(u()).toMatchObject({ path: '도면/1층 평면.dwg' });
+    for (const path of ['', '/a.dwg', 'a//b.dwg', '../a.dwg', 'a/../b.dwg', 'C:\\\\a.dwg', 'a/']) expect(run('underlay.edit', { underlayId: id, path }).ok).toBe(false);
+    expect(run('underlay.setPaths', { paths: [{ underlayId: id, path: '..b/.c/a.dwg' }] } as any).ok).toBe(true);
+    expect(run('underlay.setPaths', { paths: [{ underlayId: id, path: null }] } as any).ok).toBe(true);
+    expect(u()).not.toHaveProperty('path');
     run('level.create', { elevation: 3000 });
     expect(run('level.delete', { levelId }).ok).toBe(false); // 링크가 있는 레벨
     expect(run('underlay.delete', { underlayId: id }).ok).toBe(true);

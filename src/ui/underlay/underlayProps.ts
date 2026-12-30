@@ -1,5 +1,5 @@
 // 링크 파일을 골랐을 때의 속성창
-import { t, tf } from '../../i18n';
+import { lang, t, tf } from '../../i18n';
 import type { GlobalId } from '../../model/globalId';
 import type { ModelQuery } from '../../model/query';
 import { allParts, partName } from '../../model/parts';
@@ -8,6 +8,7 @@ import type { UnderlayGeometry } from '../../underlay/types';
 import { h } from '../dom';
 import { fmtS } from '../format';
 import { checkbox, help, levelSelect, numberInput, ro, row, sec, textInput } from '../propsPanel';
+import type { SourceInfo } from './linkSources';
 import { onWhite, type UnderlayStatus } from './underlayView';
 
 export interface UnderlayActions {
@@ -15,7 +16,12 @@ export interface UnderlayActions {
   op(op: 'move' | 'rotate'): void;
   calibrate(): void;
   pin(on: boolean): void;
+  /** 원본에서 다시 읽는다. 원본을 모르면 파일을 고른다 */
   reload(): void;
+  /** 다른 파일로 바꾼다 */
+  replace(): void;
+  unlock(): void;
+  chooseFolder(): void;
   fit(): void;
   remove(): void;
   toast(msg: string): void;
@@ -33,7 +39,7 @@ function partSelect(q: ModelQuery, value: PartRole | undefined, first: string, s
   return el;
 }
 
-export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus, g: UnderlayGeometry | null, act: UnderlayActions): HTMLElement[] {
+export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus, g: UnderlayGeometry | null, source: SourceInfo, act: UnderlayActions): HTMLElement[] {
   const num = (v: number, set: (v: number) => void, id: string, ok = (x: number) => Number.isFinite(x)) => numberInput(v, (x) => (ok(x) ? set(x) : (act.toast(t('msg.needNumber')), act.edit({}))), id);
   const at = (i: number) => (v: number) => act.edit({ origin: u.origin.map((o, k) => (k === i ? v : o)) as unknown as Point3 });
   /** 고정한 링크에서는 못 바꾸는 칸 */
@@ -60,6 +66,11 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   const out: HTMLElement[] = [h('h3', { text: `${t('props.title')} — ${t('underlay.title')}` })];
   out.push(row(t('props.name'), textInput(u.name, (v) => v.trim() && act.edit({ name: v }), 'link-name')));
   out.push(row(t('underlay.file'), ro(u.fileName)));
+  if (u.path) out.push(row(t('underlay.path'), ro(u.path), 'link-path'));
+  const when = source.at ? ` · ${new Date(source.at).toLocaleString(lang() === 'ko' ? 'ko-KR' : 'en-US', { dateStyle: 'short', timeStyle: 'short' })}` : '';
+  out.push(row(t('underlay.source'), ro(t(`underlay.source.${source.state}`) + when), 'link-source'));
+  const more = source.state === 'locked' ? btn(t('underlay.notice.allow'), act.unlock, 'link-allow') : source.state === 'noFolder' ? btn(t('underlay.folder.choose'), act.chooseFolder, 'link-choose-folder') : null;
+  out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), ...(['same', 'changed'].includes(source.state) ? [btn(t('underlay.replace'), act.replace, 'link-replace')] : []), ...(more ? [more] : [])));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
   out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
   if (u.pinned) out.push(h('div', { class: 'help', 'data-testid': 'link-pinned', text: t('underlay.pinned') }));
@@ -102,7 +113,7 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     out.push(row(t('props.model'), ro(tf('underlay.edges', { n: g.arc.length.toLocaleString() })), 'link-edges'));
     if (skipped.length) out.push(h('div', { class: 'help', 'data-testid': 'link-skipped', text: tf('underlay.skipped', { list: skipped.map(([k, n]) => `${k} ${n}`).join(', ') }) }));
   }
-  out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), lock(btn(t('underlay.delete'), act.remove, 'link-delete'))));
+  out.push(h('div', { class: 'lvadd' }, lock(btn(t('underlay.delete'), act.remove, 'link-delete'))));
   out.push(help(t('help.underlay')));
   return out;
 }

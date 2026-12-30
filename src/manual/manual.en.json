@@ -395,10 +395,13 @@
     ],
     "notes": [
       "Sketches snap to the ends in the drawing, and [Pick Lines] (`PL`) copies its lines.",
-      "Turn layers on and off. Press [Reload] when the file changes."
+      "Turn layers on and off.",
+      "When the source file changes, a notice appears at the top of the view. [Reload] replaces the content and keeps the position and settings.",
+      "For a shared folder, choose the project folder under Links in the Project Browser. Links inside it work on other computers once the folder is chosen there."
     ],
     "limits": [
-      "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited or exported to IFC."
+      "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited or exported to IFC.",
+      "Change notices only work in Chrome and Edge. After reopening the browser you may need to press [Allow Access] once."
     ]
   },
   "dimension": {

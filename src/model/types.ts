@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 34;
+export const MODEL_VERSION = 35;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -628,6 +628,8 @@ export interface Underlay {
   readonly fileName: string;
   /** 파일 내용의 SHA-256 (16진수) */
   readonly fileId: string;
+  /** 원본의 자리: 프로젝트 폴더에서의 상대 경로 (`/`로 나눔). 폴더가 어디인지는 컴퓨터마다 달라 저장하지 않는다 */
+  readonly path?: string;
   /** 파일의 1 단위가 몇 mm인가 */
   readonly unit: number;
   /** 파일 좌표의 기준점 (파일 단위) */

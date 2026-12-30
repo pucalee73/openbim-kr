@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 34 },
+    "version": { "const": 35 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -599,6 +599,7 @@
         "format": { "type": "string" },
         "fileName": { "type": "string" },
         "fileId": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "path": { "type": "string", "maxLength": 1000, "pattern": "^(?!\\.{1,2}(/|$))[^/\\\\]+(/(?!\\.{1,2}(/|$))[^/\\\\]+)*$", "description": "원본의 자리: 프로젝트 폴더에서의 상대 경로" },
         "unit": { "type": "number", "exclusiveMinimum": 0 },
         "base": { "$ref": "#/$defs/point3" },
         "origin": { "$ref": "#/$defs/point3" },
