@@ -1,9 +1,14 @@
 // 패밀리 편집기의 임시 문서: 패밀리 하나와 유형들, 프로젝트의 재료와 벽 유형. 프로젝트와 같은 저장소·명령을 쓴다.
+import { createDefaultCommands } from '../../commands/builtin';
+import { CommandExecutor } from '../../commands/executor';
 import type { FamilySaveArgs } from '../../commands/families';
+import type { CommandResult } from '../../commands/types';
 import { addEntities, createEmptyModel, newLevel, newWall, relation } from '../../model/factory';
 import { CLASS_OF, DEFAULT_SILL, onFloor, seedFamily } from '../../model/family';
 import { newGlobalId, type GlobalId } from '../../model/globalId';
+import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
+import { ModelStore } from '../../model/store';
 import type { ElementType, Entity, Family, FloorCategory, ModelDoc } from '../../model/types';
 import { stored } from '../../i18n';
 
@@ -23,6 +28,13 @@ export function familyDoc(q: ModelQuery, familyId: GlobalId, copyName?: string):
   const { sourceId: _s, ...rest } = f;
   const id = newGlobalId();
   return { doc: addEntities(blank(q), [{ ...rest, id, name: copyName, forms: f.forms.map((x) => ({ ...x, id: newGlobalId() })), ...(f.nested ? { nested: f.nested.map((x) => ({ ...x, id: newGlobalId() })) } : {}) }, ...types.map((x): ElementType => ({ ...x, id: newGlobalId(), family: id }))]), familyId: id };
+}
+
+/** 패밀리 파일의 내용(unpackFamily의 결과)으로. 프로젝트에 같은 파일에서 온 패밀리가 있으면 그 id를 이어 쓴다. 쓸 수 없는 내용이면 명령의 결과를 그대로 */
+export function fileDoc(q: ModelQuery, args: FamilySaveArgs, registry: ParameterRegistry): { doc: ModelDoc; familyId: GlobalId } | Extract<CommandResult<unknown>, { ok: false }> {
+  const store = new ModelStore(args.family.id ? familyDoc(q, args.family.id).doc : blank(q), registry);
+  const r = new CommandExecutor(store, createDefaultCommands()).execute<{ familyId: GlobalId }>({ command: 'family.save', args });
+  return r.ok ? { doc: store.doc, familyId: r.result.familyId } : r;
 }
 
 /** 바닥 위에 놓는 패밀리를 새로: 상자 하나로 시작한다 */

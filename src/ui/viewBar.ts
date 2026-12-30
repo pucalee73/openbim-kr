@@ -88,7 +88,8 @@ export class ViewBar {
   private dimmed = false;
   readonly el: HTMLElement;
 
-  constructor(private readonly act: ViewBarActions) {
+  /** @param prefix data-testid 앞에 붙는 것 (패밀리 편집기의 막대) */
+  constructor(private readonly act: ViewBarActions, private readonly prefix = '') {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
     on(this.thin, () => act.thinLines());
@@ -140,6 +141,7 @@ export class ViewBar {
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView),
       group('vb-ask', this.measure, this.region));
+    if (prefix) for (const x of [this.el, ...this.el.querySelectorAll<HTMLElement>('[data-testid]')]) x.dataset.testid = prefix + x.dataset.testid;
   }
 
   /** 구분을 더하거나 이름을 바꾸면 단추를 다시 만든다 */
@@ -148,7 +150,7 @@ export class ViewBar {
     if (key === this.chipKey) return;
     this.chipKey = key;
     this.chips = parts.map(([p, text]) => {
-      const b = h('button', { class: `part-chip part-${p}`, text, title: `${text} — ${t('part.bar.title')}`, 'data-testid': `part-${p}` });
+      const b = h('button', { class: `part-chip part-${p}`, text, title: `${text} — ${t('part.bar.title')}`, 'data-testid': `${this.prefix}part-${p}` });
       b.addEventListener('click', () => {
         b.blur();
         const cur = this.show ?? [];

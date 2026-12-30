@@ -34,6 +34,8 @@ export interface RegionHost {
   toast(m: string): void;
   /** 그리는 중인지가 바뀜 (막대의 단추) */
   armed(on: boolean): void;
+  /** 패밀리 편집기: 사각형 안의 형상 */
+  family?(rect: ScreenRect): RegionFamily;
 }
 
 /** 넘기는 요소 하나 */
@@ -58,9 +60,22 @@ export interface RegionElement {
   readonly layers?: readonly { readonly part: string; readonly material: string | null; readonly finish?: string; readonly thickness: number }[];
 }
 
+/** 패밀리 편집기에서 물을 때: 고치는 중인 패밀리와 사각형 안에 보이는 형상 */
+export interface RegionFamily {
+  readonly name: string;
+  readonly category: string;
+  readonly type: { readonly name: string; readonly values: unknown };
+  readonly visibleForms: readonly { readonly id: GlobalId; readonly name: string; readonly sharePct: number }[];
+  readonly params: unknown;
+  readonly forms: unknown;
+  readonly voids?: unknown;
+  readonly nested?: unknown;
+}
+
 export interface RegionData {
   readonly view: { readonly id: GlobalId; readonly name: string; readonly viewType: string; readonly projection: 'parallel' | 'perspective'; readonly lookingTo: readonly number[]; readonly materialColors: boolean };
   readonly elements: readonly RegionElement[];
+  readonly family?: RegionFamily;
   /** 목록에서 뺀 작은 것의 수 */
   readonly omitted: number;
 }
@@ -199,10 +214,11 @@ export class RegionAsk {
     memo.value = this.memo;
     memo.addEventListener('input', () => (this.memo = memo.value));
     memo.addEventListener('keydown', (e) => (e.key === 'Escape' || e.key === 'Enter') && !e.isComposing && memo.blur());
-    const names = elements.map((e) => shown(q.get(e.id, 'element')?.name ?? e.name));
+    const { family } = r.data;
+    const names = family?.visibleForms.length ? family.visibleForms.map((f) => shown(f.name)) : elements.map((e) => shown(q.get(e.id, 'element')?.name ?? e.name));
     this.panel.replaceChildren(
       h('div', { class: 'region-head' },
-        h('b', { text: elements.length ? tf('region.found', { n: elements.length + r.data.omitted }) : t('region.none'), 'data-testid': 'region-count' }),
+        h('b', { text: family?.visibleForms.length ? tf('region.forms', { n: family.visibleForms.length }) : elements.length ? tf('region.found', { n: elements.length + r.data.omitted }) : t('region.none'), 'data-testid': 'region-count' }),
         h('span', { class: 'region-names', text: names.join(', '), title: names.join('\n') }),
         h('button', { class: 'ibtn', text: '×', title: t('region.close'), 'aria-label': t('region.close'), 'data-testid': 'region-close', onclick: () => this.clear() })),
       memo,
@@ -289,6 +305,7 @@ export class RegionAsk {
       view: { id: v.id, name: v.name, viewType: v.viewType, projection: vp.isPerspective ? 'perspective' : 'parallel', lookingTo: dir.toArray().map((x) => Math.round(x * 100) / 100 + 0), materialColors: isColored(v) },
       elements: seen.slice(0, MAX_ELEMENTS).map((s) => this.describe(s, q)),
       omitted: Math.max(0, seen.length - MAX_ELEMENTS),
+      ...(this.host.family ? { family: this.host.family(rect) } : {}),
     };
     return { viewId: v.id, cam: this.host.camera(), rect, size: [vp.width, vp.height], doc: q.doc, data, whole, zoom };
   }
@@ -353,7 +370,8 @@ export class RegionAsk {
       `${i + 1}. ${shown(e.name)}${e.type && e.type !== e.name ? ` · ${shown(e.type)}` : ''}${e.level ? ` · ${shown(e.level)}` : ''} · ${[...(e.sharePct ? [`${e.sharePct}%`] : []), ...(e.throughGlassPct ? [`${t('region.text.through')} ${e.throughGlassPct}%`] : [])].join(' + ')}`,
       `   ${t('region.text.seen')}: ${e.visibleMaterials.map((m) => with_(m.material, m.finish)).join(', ')} | ${t('region.text.size')}: ${size(e.bbox)}${e.host ? ` | ${t('region.text.host')}: ${shown(e.host.name)}` : ''}`,
       ...(first(e) ? [`   ${t('region.text.layers')}: ${e.layers!.map((l) => `${with_(l.material, l.finish) || shown(l.part)} ${fmtS(l.thickness)}`).join(' / ')}`] : []),
-      ...(e.point ? [`   ${t('region.text.point')}: ${xyz(e.point)} | ID ${e.id}`] : [`   ID ${e.id}`]),
+      // 편집기의 미리보기 요소는 임시라 ID가 뜻이 없다
+      ...(e.point ? [`   ${t('region.text.point')}: ${xyz(e.point)}${data.family ? '' : ` | ID ${e.id}`}`] : data.family ? [''] : [`   ID ${e.id}`]),
     ].join('\n'));
   }
 
@@ -362,6 +380,7 @@ export class RegionAsk {
     return [
       `BIMBLY · ${shown(q.project().name)} · ${shown(r.data.view.name)}`,
       ...(this.memo.trim() ? [`${t('region.text.memo')}: ${this.memo.trim()}`] : []),
+      ...(r.data.family?.visibleForms.length ? [`${t('region.text.forms')}: ${r.data.family.visibleForms.map((f) => `${shown(f.name)} ${f.sharePct}%`).join(', ')}`] : []),
       r.data.elements.length ? tf('region.text.count', { n: r.data.elements.length }) : t('region.none'),
     ];
   }

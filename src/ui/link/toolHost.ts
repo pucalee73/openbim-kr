@@ -176,7 +176,7 @@ export class ToolHost {
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
       selection: app.selection,
-      hasRegion: app.region.has,
+      hasRegion: (app.familyEditor?.isOpen ? app.familyEditor.tools : app).region.has,
       userIsEditing: !!(app.sketch || app.inPlace || app.op || app.familyEditor?.isOpen),
     };
   }
@@ -197,13 +197,15 @@ export class ToolHost {
   }
 
   private async regionGet(): Promise<ToolResult> {
-    const ready = await this.app.whenDrawn(20_000);
-    const r = this.app.region.current();
+    // 패밀리 편집기가 열려 있으면 거기에 그린 것
+    const tools = this.app.familyEditor?.isOpen ? this.app.familyEditor.tools : null;
+    const ready = await (tools ?? this.app).whenDrawn(20_000);
+    const r = (tools ?? this.app).region.current();
     if (!r) return fail('그려 둔 영역이 없음. 화면 아래 막대의 [영역 묻기]를 눌러 물어볼 곳에 사각형을 그려 달라고 할 것');
     const note = { same: null, redrawn: '그린 뒤 모델이 바뀌어 같은 자리를 지금 모델로 다시 그림', old: '그린 뒤 모델이 바뀌었는데 다른 뷰가 열려 있거나 창 크기가 달라져 옛 그림과 목록임' }[r.state];
     return {
       content: [
-        { type: 'text', text: JSON.stringify({ memo: r.memo || null, unit: 'mm', ...r.data, images: ['화면 전체 (빨간 사각형이 그 영역)', '영역 확대'], ...(note ? { note } : {}), ...(ready ? {} : { warning: '일부 형상이 아직 계산 중이라 빠졌을 수 있음' }) }) },
+        { type: 'text', text: JSON.stringify({ memo: r.memo || null, unit: 'mm', ...r.data, ...(tools ? { editing: '패밀리 편집기에서 고치는 중인 임시 문서. elements의 id는 미리보기용이라 다른 도구에 쓸 수 없고, 편집기가 열려 있는 동안에는 도구로 고칠 수 없음. 파라미터나 형상의 칸에 넣을 값을 알려 주거나, [완료]를 누른 뒤 family_save로 고칠 것' } : {}), images: ['화면 전체 (빨간 사각형이 그 영역)', '영역 확대'], ...(note ? { note } : {}), ...(ready ? {} : { warning: '일부 형상이 아직 계산 중이라 빠졌을 수 있음' }) }) },
         { type: 'image', data: r.whole, mimeType: 'image/png' },
         { type: 'image', data: r.zoom, mimeType: 'image/png' },
       ],
@@ -213,6 +215,11 @@ export class ToolHost {
   private async capture(args: Args): Promise<ToolResult> {
     const view = (args.view ?? 'iso') as CaptureView;
     if (!CAPTURE_VIEWS.includes(view)) return fail(`view는 ${CAPTURE_VIEWS.join(', ')} 중 하나`);
+    const tools = this.app.familyEditor?.isOpen && !args.ids ? this.app.familyEditor.tools : null;
+    if (tools) {
+      const ready = await tools.whenDrawn(20_000);
+      return { content: [{ type: 'image', data: tools.capture(view), mimeType: 'image/png' }, { type: 'text', text: `패밀리 편집기의 화면${ready ? '' : '. 일부 형상이 아직 계산 중이라 빠졌을 수 있음'}` }] };
+    }
     let box: THREE.Box3 | null = null;
     if (args.ids) {
       box = new THREE.Box3();

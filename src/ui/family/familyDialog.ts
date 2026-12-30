@@ -14,6 +14,8 @@ export interface FamilyDialogHost {
   create(category: FloorCategory): void;
   save(familyId: GlobalId): void;
   load(): Promise<boolean>;
+  /** 파일을 프로젝트에 넣지 않고 편집기에서 열기 */
+  openFile(): void;
   remove(familyId: GlobalId): boolean;
 }
 
@@ -51,11 +53,12 @@ export function openFamilyDialog(root: HTMLElement, host: FamilyDialogHost): voi
   const draw = () => body.replaceChildren(...FAMILY_CATEGORIES.flatMap(group), h('p', { class: 'mt-note', text: t('family.list.note') }));
   const load = h('button', { class: 'pbtn', text: t('family.list.load'), 'data-testid': 'fam-load' });
   load.addEventListener('click', () => void host.load().then((ok) => ok && el.isConnected && draw()));
+  const edit = btn(t('family.list.openFile'), 'fam-open', () => (close(), host.openFile()), { title: t('family.list.openFile.title') });
   const kind = h('select', { 'data-testid': 'fam-new-category' }, ...FLOOR_CATEGORIES.map((c) => h('option', { value: c, text: t(`element.${c}`) })));
   const make = btn(t('family.list.new'), 'fam-new', () => (close(), host.create(kind.value as FloorCategory)), { title: t('family.list.new.title') });
   const ok = h('button', { class: 'pbtn primary', text: t('material.close'), 'data-testid': 'fam-close' });
   ok.addEventListener('click', close);
-  const el = h('div', { class: 'dlg show', 'data-testid': 'family-dialog' }, h('div', { class: 'box fam' }, h('header', { text: t('family.list.title') }), body, h('footer', {}, load, kind, make, h('span', { class: 'info' }), ok)));
+  const el = h('div', { class: 'dlg show', 'data-testid': 'family-dialog' }, h('div', { class: 'box fam' }, h('header', { text: t('family.list.title') }), body, h('footer', {}, load, edit, kind, make, h('span', { class: 'info' }), ok)));
   draw();
   window.addEventListener('keydown', key, true);
   root.append(el);
