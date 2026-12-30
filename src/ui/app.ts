@@ -15,7 +15,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { MeshForm, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
@@ -35,7 +35,7 @@ import { InPlaceEditor, type DraftForm, type FormChange, type NewForm } from './
 import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
-import type { WallLine } from '../model/types';
+import type { Entity, WallLine } from '../model/types';
 import { AIR, type Profile, type Underlay } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
@@ -84,12 +84,16 @@ import { faceOffsets } from '../geometry/faceSnap';
 import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { UnderlayFiles } from './underlay/files';
+import { readIfcModel } from '../io/readIfcModel';
+import type { IfcImport } from '../io/importIfc';
 import { droppedFile, pickUnderlayFile, underlayFormat, type PickedFile } from './underlay/formats';
 import { LinkNotice } from './underlay/linkNotice';
 import { LinkSources } from './underlay/linkSources';
 import { underlayProps, type UnderlayActions } from './underlay/underlayProps';
 import { UnderlayView, type UnderlayStatus } from './underlay/underlayView';
 import { defaultBase } from '../underlay/place';
+import { askDrop } from './dropDialog';
+import { forLink, linkedModels, linkLoop, mergeEntities, placedModel, placeOf } from '../io/otherModel';
 import { UnderlayError, type UnderlayGeometry } from '../underlay/types';
 import { FacePicker } from './facePicker';
 import { ObfError, OBF_EXT, packFamily, unpackFamily } from '../io/familyFile';
@@ -147,7 +151,7 @@ interface FormJob {
   readonly kind: FormSketchKind;
   readonly void: boolean;
   /** 고치는 형상 (새 형상이면 null) */
-  readonly edit: DraftForm | null;
+  readonly edit: Exclude<DraftForm, MeshForm> | null;
   plane: WorkPlane;
   /** 스윕 단면 단계: 그려 둔 경로 */
   readonly path?: SweepPath;
@@ -200,7 +204,6 @@ export class App {
   private dims!: DimLayer;
   private readonly dimSettings: DimSettings = { typeId: null, pick: 'all' };
   /** 링크 파일: 내용, 그림, 고른 것 (프로젝트 탐색기에서 고른다) */
-  readonly underFiles = new UnderlayFiles();
   private under!: UnderlayView;
   private underSel: GlobalId | null = null;
   /** 마우스의 화면 자리 (링크 파일의 선은 근처만 찾는다) */
@@ -240,6 +243,7 @@ export class App {
   inPlace: InPlaceEditor | null = null;
   /** 형상 커널 (OCCT, Worker) — 처음 불리언이 필요할 때 띄운다 */
   readonly kernel = new OcctKernelClient();
+  readonly underFiles = new UnderlayFiles(this.kernel);
   /** 인플레이스 새 형상의 시작·끝 기본값 */
   private formDefaults = { start: 0, end: 3000 };
   /** 지금 그리는 인플레이스 형상 (작업면 지정 → 스케치 → 스윕이면 단면) */
@@ -332,7 +336,7 @@ export class App {
       h('span', {}, `${t('status.refSnap')} `, this.refSnapBtn),
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
     );
-    this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
+    this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel, (id) => this.underFiles.bytes.get(id));
     this.exportDialog = new ExportDialog({ toast: (m) => this.toast(m), refuse: (f) => (f === 'skp' || isDrawing(this.activeView()) ? null : t('export.dwg.viewOnly')), make: (f) => this.exportFile(f) });
     this.viewBar = new ViewBar({
       change: (c) => {
@@ -658,6 +662,7 @@ export class App {
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       const f = e.dataTransfer?.files[0];
+      if (f && ['obm', 'ifc'].includes(underlayFormat(f.name) ?? '')) return void this.dropModel(droppedFile(e.dataTransfer)!, f.name);
       if (f && underlayFormat(f.name)) return void this.linkFile(droppedFile(e.dataTransfer)!);
       if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
     });
@@ -2393,6 +2398,7 @@ export class App {
   /** 고른 형상의 스케치 고치기. 스윕은 단면(path면 경로, end면 끝 단면) */
   editForm(f: DraftForm, path = false, end = false): void {
     if (!this.inPlace || this.sketch) return;
+    if (f.kind === 'mesh') return this.toast(t('msg.meshNoSketch'));
     this.endOp();
     const base = { void: !!f.void, edit: f, ...(end ? { endOf: f.profile } : {}) };
     if (f.kind === 'revolve') this.openFormSketch({ ...base, kind: 'revolve', plane: f.plane });
@@ -2568,6 +2574,87 @@ export class App {
     this.viewport.boundsProvider = before;
   }
 
+  /** 끌어다 놓은 .obm이나 IFC */
+  private async dropModel(pick: () => Promise<PickedFile>, name: string): Promise<void> {
+    if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
+    const a = await askDrop(this.vpHost.parentElement!, name, underlayFormat(name) === 'obm');
+    if (a === 'open') await this.openFile(async () => ({ name, bytes: (await pick()).bytes.slice().buffer, handle: null }));
+    else if (a === 'link') await this.linkFile(pick);
+    else if (a === 'import') await this.importFile(pick);
+  }
+
+  // ───────── 가져오기: 다른 .obm과 IFC의 요소를 우리 것으로 (결정사항 2026-12-30 (8), (9)) ─────────
+  async importFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn, ['obm', 'ifc'])): Promise<void> {
+    if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
+    this.endOp();
+    const f = await pick();
+    if (!f) return;
+    const format = underlayFormat(f.name);
+    if (format === 'ifc') return this.importIfc(f.bytes, f.name, null);
+    if (format !== 'obm') return this.toast(t('import.msg.only'));
+    await this.importModel(f.bytes, f.name, null);
+  }
+
+  /** 링크한 .obm이나 IFC를 우리 요소로 바꾼다. 링크는 없어지고 원본과 끊어진다 */
+  private async bindLink(id: GlobalId): Promise<void> {
+    const u = this.store.query().get(id, 'underlay');
+    const bytes = u && this.underFiles.bytes.get(u.fileId);
+    if (!u || !bytes) return;
+    this.endOp();
+    if (u.format === 'ifc') await this.importIfc(bytes, u.fileName, u);
+    else await this.importModel(bytes, u.fileName, u);
+  }
+
+  private async importIfc(bytes: Uint8Array, fileName: string, link: Underlay | null): Promise<void> {
+    // 크기를 바꾸거나 세운 링크는 벽과 바닥이 될 수 없다
+    if (link && (link.unit !== 1 || link.upright)) return this.toast(t('import.msg.ifcScaled'));
+    this.toast(tf('underlay.msg.reading', { name: fileName }));
+    const from = this.store.doc;
+    let entities: Entity[];
+    let got: IfcImport;
+    try {
+      got = await readIfcModel(bytes, link ? [-link.base[0], -link.base[1]] : undefined);
+      const place = link && placeOf(link, from);
+      entities = mergeEntities(from, place ? placedModel(got.doc, { ...place, at: [place.at[0], place.at[1], place.at[2] - link.base[2]] }) : got.doc, fileName.replace(/\.ifc$/i, ''), this.registry);
+    } catch (e) {
+      console.warn('IFC를 가져오지 못함', e);
+      return this.toast(tf('underlay.msg.failed', { name: fileName }));
+    }
+    if (this.store.doc !== from) return this.toast(t('import.msg.changed'));
+    if (!entities.some((e) => e.kind === 'element')) return this.toast(tf('underlay.msg.empty', { name: fileName }));
+    const r = this.run<{ elementIds: GlobalId[] }>({ command: 'model.import', args: { entities, ...(link ? { removeUnderlayId: link.id } : {}) } });
+    if (!r.ok) return;
+    this.setSelection([]);
+    if (!link) this.viewport.fit();
+    this.toast([tf('import.msg.ifcDone', { name: fileName, w: got.walls, f: got.floors, o: got.openings, s: got.sketched, m: got.meshes }), ...(got.dropped ? [tf('import.msg.ifcDropped', { n: got.dropped })] : []), ...(got.moved ? [tf('import.msg.ifcMoved', { x: fmt(-got.moved[0] / 1000), y: fmt(-got.moved[1] / 1000) })] : [])].join(' '));
+  }
+
+  private async importModel(bytes: Uint8Array, fileName: string, link: Underlay | null): Promise<void> {
+    this.toast(tf('underlay.msg.reading', { name: fileName }));
+    const label = fileName.replace(/\.obm$/i, '');
+    const from = this.store.doc;
+    let host = from;
+    const entities: Entity[] = [];
+    let dropped = 0;
+    try {
+      ({ dropped } = await forLink(bytes));
+      for (const d of await linkedModels(bytes)) {
+        const more = mergeEntities(host, link ? placedModel(d, placeOf(link, from)) : d, label, this.registry);
+        entities.push(...more);
+        host = { ...host, entities: { ...host.entities, ...Object.fromEntries(more.map((e) => [e.id, e])) } };
+      }
+    } catch (e) {
+      console.warn('가져오지 못함', e);
+      return this.toast(tf(e instanceof ObmError && e.code === 'tooNew' ? 'underlay.msg.tooNew' : 'underlay.msg.failed', { name: fileName }));
+    }
+    if (this.store.doc !== from) return this.toast(t('import.msg.changed'));
+    if (!entities.some((e) => e.kind === 'element')) return this.toast(tf('underlay.msg.empty', { name: fileName }));
+    const r = this.run<{ elementIds: GlobalId[] }>({ command: 'model.import', args: { entities, ...(link ? { removeUnderlayId: link.id } : {}) } });
+    if (!r.ok) return;
+    this.setSelection(r.result.elementIds);
+    this.toast(tf(dropped ? 'import.msg.doneDropped' : 'import.msg.done', { name: fileName, n: r.result.elementIds.length, k: dropped }));
+  }
+
   /** 파일을 골라 링크로 건다. replace면 그 링크의 파일을 바꾼다(자리·설정은 그대로) */
   async linkFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn), replace: GlobalId | null = null): Promise<void> {
     if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
@@ -2579,12 +2666,19 @@ export class App {
     this.toast(tf('underlay.msg.reading', { name: f.name }));
     let g: UnderlayGeometry;
     const fileId = await this.underFiles.add(f.bytes);
+    let dropped = 0;
     try {
+      if (format === 'obm') {
+        const slim = await forLink(f.bytes);
+        if (await linkLoop(slim.bytes, f.name, { projectId: this.store.doc.projectId, fileName: this.fileName })) return this.toast(tf('underlay.msg.loop', { name: f.name }));
+        dropped = slim.dropped;
+        this.underFiles.bytes.set(fileId, slim.bytes);
+      }
       g = await this.underFiles.read(fileId, format, 1, f.name)!;
     } catch (e) {
       console.warn('링크 파일을 읽지 못함', e);
-      const code = e instanceof UnderlayError ? e.code : 'damaged';
-      return this.toast(tf(code === 'empty' ? 'underlay.msg.empty' : 'underlay.msg.failed', { name: f.name }));
+      const code = e instanceof UnderlayError || e instanceof ObmError ? e.code : 'damaged';
+      return this.toast(tf(code === 'empty' ? 'underlay.msg.empty' : code === 'tooNew' ? 'underlay.msg.tooNew' : 'underlay.msg.failed', { name: f.name }));
     }
     // 원본에서 다시 읽은 것이면(손잡이를 따로 주지 않음) 자리는 그대로
     const path = f.handle === undefined ? undefined : await this.sources.pathOf(f.handle);
@@ -2607,16 +2701,16 @@ export class App {
     if (!level) return;
     // PDF는 종이 크기라 1:100으로, 이미지는 축척을 알 수 없어 가로 10 m로 놓는다
     const unit = format === 'pdf' ? (g.unitMm ?? 1) * 100 : g.image ? 10_000 / g.image.w : (g.unitMm ?? 1);
-    const base = defaultBase(g, unit);
+    const base = g.model ? ([0, 0, 0] as const) : defaultBase(g, unit); // 우리 모델은 늘 원점끼리
     const hiddenLayers = g.layers.filter((l) => l.off).map((l) => l.name);
-    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, ...(path ? { path } : {}), levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(g.yUp ? { upright: true } : {}), ...(g.image ? { colored: true } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
+    const r = this.run<{ underlayId: GlobalId }>({ command: 'underlay.create', args: { ...file, ...(path ? { path } : {}), levelId: level.id, unit, base: [...base], ...(g.solid ? { origin: [0, 0, -level.elevation] } : {}), ...(g.yUp ? { upright: true } : {}), ...(g.image || g.model ? { colored: true } : {}), ...(hiddenLayers.length ? { hiddenLayers } : {}) } });
     if (!r.ok) return;
     if (f.handle) void this.sources.setFile(r.result.underlayId, f.handle);
     this.selectUnderlay(r.result.underlayId);
     this.fitUnder = r.result.underlayId;
     if (this.under.status(this.fitUnder) === 'ready') this.fitUnderlay(this.fitUnder), (this.fitUnder = null);
     const far = base.some((v) => v);
-    this.toast(tf(format === 'pdf' ? 'underlay.msg.linkedPdf' : g.image ? 'underlay.msg.linkedImage' : far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name }));
+    this.toast(tf(g.model ? (dropped ? 'underlay.msg.linkedModelDropped' : 'underlay.msg.linked') : format === 'pdf' ? 'underlay.msg.linkedPdf' : g.image ? 'underlay.msg.linkedImage' : far ? 'underlay.msg.linkedFar' : g.unitMm ? 'underlay.msg.linked' : 'underlay.msg.linkedNoUnit', { name: f.name, k: dropped }));
   }
 
   // ── 링크의 원본 (결정사항 2026-12-30 (3)) ──
@@ -2738,6 +2832,7 @@ export class App {
       unlock: () => void this.sources.unlock(),
       chooseFolder: () => void this.chooseFolder(),
       fit: () => this.fitUnderlay(id),
+      bind: () => void this.bindLink(id),
       remove: () => this.deleteUnderlay(),
       toast: (m) => this.toast(m),
     };
@@ -3934,6 +4029,8 @@ export class App {
         return this.pickPlane(null);
       case 'link':
         return void this.linkFile();
+      case 'import':
+        return void this.importFile();
       case 'dimension':
         return this.startDimension();
       case 'refPlane':
@@ -4119,9 +4216,18 @@ export class App {
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
     this.under.selected = this.underSel;
+    this.under.tinted = isColored(v);
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, ...this.hiddenNow(v));
+    const cut = this.under.cutMeshes().map((m) => m.uuid).join();
+    if (cut !== this.cutLinks) {
+      this.cutLinks = cut;
+      this.updateSectionCaps();
+    }
     this.syncLock();
   }
+
+  /** 잘린 면을 채워 둔 .obm 링크들 */
+  private cutLinks = '';
 
   // ───────── 임시 숨기기와 분리 (레빗 HH · HI · HR) ─────────
   /** 뷰마다 숨긴 요소와 링크. 파일에는 저장하지 않고 실행 취소와도 따로다 */
@@ -4304,6 +4410,7 @@ export class App {
     const box = this.modelView.bounds();
     const ip = this.inPlace?.resultMesh();
     if (ip) box.expandByObject(ip);
+    for (const m of this.under.cutMeshes()) box.expandByObject(m); // 링크한 .obm도 건물이다
     return box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000)) : box;
   }
 
@@ -4440,7 +4547,7 @@ export class App {
   private openExport(): void {
     if (this.sketch || this.inPlace) return this.toast(t('export.finishFirst'));
     if (this.modelView.busy) return this.toast(t('export.waiting'));
-    if (!this.modelView.shownItems().length) return this.toast(t('export.nothing'));
+    if (!this.modelView.shownItems().length && !this.under.cutMeshes().length) return this.toast(t('export.nothing'));
     const v = this.activeView();
     const project = shown(this.store.query().project().name);
     this.exportDialog.open(isDrawing(v) ? 'dwg2010' : 'skp', { dwg: v ? `${project} ${shown(v.name)}` : project, skp: project });
@@ -4449,16 +4556,18 @@ export class App {
   /** 열린 뷰에 보이는 것만 파일로 */
   private async exportFile(format: ExportFormat): Promise<{ bytes: Uint8Array; count: number }> {
     const q = this.store.query();
-    const items = this.modelView.shownItems();
+    const items = [...this.modelView.shownItems(), ...this.under.shownItems()];
     const v = this.activeView();
     if (format !== 'skp') {
       if (!isDrawing(v)) throw new Error('도면 뷰가 아님');
       const plane = (p: THREE.Plane) => ({ n: [p.normal.x, p.normal.y, p.normal.z] as const, c: p.constant });
       const sb = this.sectionBox;
-      const d = viewDrawing({ view: v, q, registry: this.registry, items, cutLines: sb.enabled ? sb.cutLines : [], planes: sb.enabled ? sb.planes.map(plane) : [], cut: sb.cutPlane && plane(sb.cutPlane), paintOf: this.modelView.paintOf });
+      const d = viewDrawing({ view: v, q, registry: this.registry, items, cutLines: sb.enabled ? sb.cutLines : [], planes: sb.enabled ? sb.planes.map(plane) : [], cut: sb.cutPlane && plane(sb.cutPlane), paintOf: (m, f) => { const l = this.under.material(m); return l ? { transparency: l.transparency } : this.modelView.paintOf(m, f); }, linked: { material: (k) => this.under.material(k), name: (id) => (q.get(id, 'underlay') ? `${t('drawing.layer.link')}-${q.get(id, 'underlay')!.name.replace(/\.obm$/i, '')}` : null) } });
       return { bytes: await writeDwg(d, format), count: d.entities.length };
     }
     const materialOf = (id: GlobalId | null, finish?: GlobalId): SkpMaterial | null => {
+      const l = this.under.material(id);
+      if (l) return { key: id!, name: l.name || t('drawing.layer.link'), color: `#${l.color.toString(16).padStart(6, '0')}`, opacity: 1 - l.transparency / 100 };
       const m = id ? q.get(id, 'material') : undefined;
       const color = surfaceColor(q, id, finish);
       if (!m || !color) return null;
@@ -4467,6 +4576,8 @@ export class App {
     };
     const r = await writeSkp(
       items.map((it) => {
+        const u = q.get(it.id, 'underlay');
+        if (u) return { name: u.name, tag: t('drawing.layer.link'), z: 0, parts: it.cuts.map((c) => ({ pos: it.pos, index: null, start: c.start, count: c.count, material: materialOf(c.material), tag: u.name })) };
         const el = q.get(it.id, 'element')!;
         // 공기로 채운 자리는 자재가 아니다
         const roles = elementParts(el, this.registry, q);
@@ -4485,7 +4596,7 @@ export class App {
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
     const q = this.store.query();
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...extra], () => [...this.modelView.drawnMeshes(), ...extra], (id) => (id && q.get(id, 'material')?.cutWeight) || NO_MATERIAL_WEIGHT);
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...extra], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT);
   }
 
   private deleteForm(): void {

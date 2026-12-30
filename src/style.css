@@ -56,38 +56,43 @@ body {
 .btn:disabled svg { opacity: .32; filter: grayscale(1); }
 /* 넓은 화면에서는 더 크게 */
 /* 스케치 리본은 버튼이 많다: 노트북 폭에서는 촘촘하게 */
-@media (max-width: 2280px) {
+@media (max-width: 2340px) {
   .grp { padding: 0 4px; }
   .grp .btns { gap: 0; }
   .btn { min-width: 46px; padding: 5px 2px 3px; }
 }
 /* 작은 노트북: 글꼴이 넓은 컴퓨터에서도 넘치지 않게 여유를 둔다 */
-@media (max-width: 1940px) {
+@media (max-width: 2000px) {
   .grp { padding: 0 3px; }
   .btn { min-width: 40px; padding: 5px 0 3px; }
 }
-@media (max-width: 1720px) {
+@media (max-width: 1780px) {
   .grp { padding: 0 2px; }
   .btn { min-width: 32px; }
   .btn .txt { font-size: 11px; }
 }
 /* 가장 좁은 노트북: 아이콘도 조금 작게 */
-@media (max-width: 1520px) {
+@media (max-width: 1580px) {
   .grp { padding: 0 1px; }
   .btn { min-width: 29px; padding: 5px 0 3px; }
   .btn svg { width: 28px; height: 28px; }
 }
+@media (max-width: 1360px) {
+  .btn { min-width: 26px; padding: 5px 0 3px; }
+  .btn svg { width: 25px; height: 28px; }
+  .btn .txt { letter-spacing: -.3px; }
+}
 /* 영어는 한 낱말이 길어 줄을 바꾸지 못한다: 글자를 조금 좁힌다 */
-@media (max-width: 2000px) {
+@media (max-width: 2060px) {
   html[lang=en] .btn .txt { font-size: 11px; letter-spacing: -.2px; }
 }
-@media (max-width: 1720px) {
+@media (max-width: 1780px) {
   html[lang=en] .btn .txt { font-size: 10px; letter-spacing: -.3px; }
 }
-@media (max-width: 1520px) {
+@media (max-width: 1580px) {
   html[lang=en] .btn .txt { font-size: 9.8px; letter-spacing: -.4px; }
 }
-@media (min-width: 2700px) {
+@media (min-width: 2780px) {
   .grp { padding: 0 8px; }
   .grp .btns { gap: 3px; }
   .btn { width: auto; min-width: 60px; max-width: 86px; }
@@ -539,6 +544,11 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .dlg .row select { flex: 1; font: inherit; padding: 4px 6px; }
 
 /* 링크 원본의 알림 띠 */
+.dlg.drop .row { align-items: center; }
+.dlg.drop .row .pbtn { flex: none; min-width: 84px; }
+.dlg .row.links { cursor: pointer; justify-content: flex-start; gap: 6px; }
+.dlg .row.links input { flex: none; }
+.dlg .row.links[hidden] { display: none; }
 .link-lock { position: absolute; left: 0; top: 0; width: 26px; height: 26px; padding: 4px; border: 1px solid #e0b25a; border-radius: 6px; background: #fff8e6; color: #9a6a00; cursor: pointer; pointer-events: auto; box-shadow: 0 2px 6px rgba(0, 0, 0, .15); }
 .link-lock:hover { background: #ffedc2; }
 .link-lock svg { display: block; width: 16px; height: 16px; }

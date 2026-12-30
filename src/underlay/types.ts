@@ -9,6 +9,18 @@ export interface UnderlayLayer {
   readonly color: number;
   /** 파일에서 꺼 두거나 동결한 도면층 */
   readonly off: boolean;
+  /** `.obm`: 이 도면층의 요소 구분. 사용자가 만든 구분이면 없고 이름으로 찾는다 */
+  readonly part?: string;
+}
+
+/** 링크한 `.obm`의 재료와 마감색 한 벌 */
+export interface UnderlayMaterial {
+  readonly name: string;
+  /** 잘린 선 굵기 (출력 mm) */
+  readonly weight: number;
+  readonly color: number;
+  /** 투명도 (%) */
+  readonly transparency: number;
 }
 
 export interface UnderlayText {
@@ -57,6 +69,18 @@ export interface UnderlayGeometry {
   readonly image?: { readonly bitmap: ImageBitmap; readonly w: number; readonly h: number };
   /** Y축이 위인 형식이라 처음에 세워 놓는다 (FBX, glTF) */
   readonly yUp?: boolean;
+  /** 우리 모델(`.obm`)이면: 잘린 선과 도면 내보내기에 쓰는 것 */
+  readonly model?: {
+    readonly materials: readonly UnderlayMaterial[];
+    readonly triMaterial: Uint16Array;
+    /** 곡면 윤곽선 후보: 두 점과 양쪽 면의 법선 (열두 수씩) */
+    readonly outline: Float64Array;
+    readonly outlineLayer: Uint16Array;
+    /** 문·창·가구처럼 이웃과 이어 그리지 않는 물체 (triOwner의 번호) */
+    readonly apart: ReadonlySet<number>;
+    /** 파일의 모델과 그 안에 부착한 모델의 수 */
+    readonly count: number;
+  };
   /** PDF의 쪽수 */
   readonly pages?: number;
 }
@@ -187,7 +211,7 @@ export class GeometryBuilder {
 /** 파일을 읽지 못했을 때 */
 export class UnderlayError extends Error {
   constructor(
-    readonly code: 'unsupported' | 'damaged' | 'empty',
+    readonly code: 'unsupported' | 'damaged' | 'empty' | 'tooNew',
     message: string,
   ) {
     super(message);

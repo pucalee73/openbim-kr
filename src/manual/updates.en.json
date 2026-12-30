@@ -1,4 +1,20 @@
 {
+  "2026-12-30-08": {
+    "title": "Importing Revit and SketchUp models through IFC",
+    "items": [
+      "Choose an IFC file with [Import] and its walls, floors and openings come in as editable elements, with their layers and colors.",
+      "Extruded shapes such as columns and beams can be edited by sketch. Everything else comes in as a mesh.",
+      "A linked IFC can be changed with [Convert to Import]."
+    ]
+  },
+  "2026-12-30-07": {
+    "title": "Linking and importing other BIMBLY files",
+    "items": [
+      "Link another `.obm` with [Link File]. It is cut in plans, follows the display filters, and you are told when the original changes.",
+      "[Import] adds the elements of another `.obm` to this model. An existing link can be changed with [Convert to Import].",
+      "Choose whether a link inside a link comes along (Attachment) or not (Overlay), and whether IFC includes linked models."
+    ]
+  },
   "2026-12-30-06": {
     "title": "Scale, and copying links",
     "items": [

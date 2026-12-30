@@ -61,8 +61,16 @@ export interface PrismSolid extends SolidBase {
   readonly hi: readonly [number, number, number];
 }
 
+/** 면 덩어리 (meshSolid.ts). 커널 없이 그대로 쓴다 */
+export interface MeshSolid extends Omit<SolidBase, 'profile'> {
+  readonly kind: 'mesh';
+  readonly profile?: undefined;
+  readonly points: readonly number[];
+  readonly triangles: readonly number[];
+}
+
 /** 형상 하나 */
-export type SolidForm = PrismSolid | ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid;
+export type SolidForm = PrismSolid | ExtrusionSolid | PlaneExtrusionSolid | RevolveSolid | SweepSolid | Sweep3DSolid | MeshSolid;
 
 /** 같은 보이드들이 자르는 솔리드끼리 묶는다 (forms에서의 번호). 저마다 합치고 뺀 뒤 서로 합친다 */
 export function cutGroups(forms: readonly SolidForm[]): { solids: number[]; voids: number[] }[] {

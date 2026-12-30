@@ -332,12 +332,22 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       return k;
     };
     const faces: string[] = [];
+    // 두께 없는 면은 화면에서 양쪽으로 보이게 앞뒤로 두 번 들어 있다: 한 번만 쓰고 닫히지 않은 것으로 적는다
+    const seen = new Set<string>();
+    let closed = true;
     for (let i = 0; i < m.indices.length; i += 3) {
       const t = [at(m.indices[i]!), at(m.indices[i + 1]!), at(m.indices[i + 2]!)];
-      if (new Set(t).size === 3) faces.push(`(${t.join(',')})`);
+      if (new Set(t).size !== 3) continue;
+      const k = [...t].sort((a, b) => a - b).join();
+      if (seen.has(k)) closed = false;
+      else faces.push(`(${t.join(',')})`);
+      seen.add(k);
     }
-    return E(`IFCTRIANGULATEDFACESET(${E(`IFCCARTESIANPOINTLIST3D((${coords.join(',')}))`)},$,.T.,(${faces.join(',')}),$)`);
+    return E(`IFCTRIANGULATEDFACESET(${E(`IFCCARTESIANPOINTLIST3D((${coords.join(',')}))`)},$,${closed ? '.T.' : '.F.'},(${faces.join(',')}),$)`);
   };
+
+  /** 커널이 만든 삼각형으로 쓰는 것 */
+  const isSwept = (f: SolidForm) => f.kind === 'sweep' || f.kind === 'sweep3d' || f.kind === 'mesh';
 
   /** 형상 한 벌 → IfcProductDefinitionShape */
   const bodyShape = (el: BodyInput & { readonly style?: SurfaceStyle; readonly formStyles?: readonly (SurfaceStyle | undefined)[] }, name: string, reps: readonly string[] = []): string => {
@@ -347,7 +357,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       if (f.kind === 'revolve') return revolved(f);
       if (f.kind === 'extrude') return planeExtruded(f);
       if (f.kind === 'prism') return prismSolid(f);
-      if (f.kind !== 'sweep' && f.kind !== 'sweep3d') return extruded(f.profile, f.z0, f.z1);
+      if (f.kind === undefined) return extruded(f.profile, f.z0, f.z1);
       const mesh = el.sweepMeshes?.[i];
       if (!mesh?.indices.length) throw new Error(`스윕 형상의 메시가 없음: ${name}`);
       return faceSet(mesh);
@@ -357,7 +367,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     if (el.separate) {
       if (!solids.length) return reps.length ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${reps.join(',')}))`) : '$';
       items.forEach((x, i) => !forms[i]!.void && E(`IFCSTYLEDITEM(${x},(${styleOf(el.formStyles ? el.formStyles[i] : el.style)}),$)`));
-      const sweeps = forms.filter((f) => f.kind === 'sweep' || f.kind === 'sweep3d').length;
+      const sweeps = forms.filter((f) => isSwept(f)).length;
       const breps = forms.filter((f) => f.kind === 'prism' && (Math.abs(f.lo[0] - f.hi[0]) >= 1e-12 || Math.abs(f.lo[1] - f.hi[1]) >= 1e-12)).length;
       return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${[...reps, E(`IFCSHAPEREPRESENTATION(${body},'Body',${sweeps === forms.length ? "'Tessellation'" : sweeps ? "'SurfaceOrSolidModel'" : !breps ? "'SweptSolid'" : breps === forms.length ? "'Brep'" : "'SolidModel'"},(${solids.join(',')}))`)].join(',')}))`);
     }
@@ -369,7 +379,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const csg = item !== (whole ?? solids[0]);
     usesCsg ||= csg;
     E(`IFCSTYLEDITEM(${item},(${styleOf(el.style)}),$)`);
-    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : forms.find((f) => !f.void)!.kind?.startsWith('sweep') ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
+    const rep = E(`IFCSHAPEREPRESENTATION(${body},'Body',${whole ? "'Tessellation'" : csg ? "'CSG'" : isSwept(forms.find((f) => !f.void)!) ? "'Tessellation'" : "'SweptSolid'"},(${item}))`);
     return E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
   };
   const quantitySet = (product: string, qs: readonly string[]) => {
@@ -383,7 +393,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const range = el.zRange ?? (spans.length === el.forms.length ? [Math.min(...spans.map((f) => f.z0)), Math.max(...spans.map((f) => f.z1))] : null);
     return [
       ...(range ? [E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(range[1]! - range[0]!)},$)`)] : []),
-      ...(el.volume !== undefined ? [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)] : []),
+      ...(el.volume ? [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)] : []),
     ];
   };
   /** 구성과 마감색마다 속성 묶음 하나를 여러 부재가 함께 쓴다 */
@@ -523,7 +533,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
         return ref;
       });
       E(`IFCRELAGGREGATES(${G()},$,$,$,${proxy},(${parts.join(',')}))`);
-      if (el.volume !== undefined && !w && !el.floor) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
+      if (el.volume && !w && !el.floor) quantitySet(proxy, [E(`IFCQUANTITYVOLUME('Volume',$,$,${stepReal(el.volume / 1e9)},$)`)]);
       st.products.push(proxy);
       continue;
     }

@@ -3,7 +3,7 @@
 import { isDrawing, refAlive, refTarget } from './dimension';
 import { LENS_RANGE } from '../geometry/camera';
 import { cross3 } from '../geometry/workPlane';
-import { checkEndProfile, checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
+import { checkEndProfile, checkMesh, checkPath, checkPath3d, checkPlane, checkRevolve } from './forms';
 import { CLASS_OF, familyFinishes, familyMaterials, familyProblem, nestsFamily, isFloorFamily, FamilyError, Families, buildFamily, sampleFrame, valuesProblem, type FamilyElement } from './family';
 import { isGlobalId } from './globalId';
 import { COLOR_PATTERN } from './materials';
@@ -413,6 +413,11 @@ function checkInPlace(recipe: InPlaceRecipe, id: string, err: (code: string, mes
     else if (seen.has(f.id)) err('inPlace.formId', `${p}id가 겹침`, id);
     seen.add(f.id);
     const before = errCount;
+    if (f.kind === 'mesh') {
+      const bad = checkMesh(f) ?? (f.void ? (['mesh.void', '면 덩어리는 보이드가 될 수 없음'] as const) : null);
+      if (bad) err(bad[0], p + bad[1], id);
+      return;
+    }
     checkOneProfile(f.profile, id, (...a) => (errCount++, err(...a)), p);
     if ((f.kind === 'sweep' || f.kind === 'sweep3d') && f.endProfile) {
       checkOneProfile(f.endProfile, id, err, `${p}끝 단면: `);

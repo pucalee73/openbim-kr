@@ -1,4 +1,5 @@
 // 링크 파일의 내용(첨부)과 읽은 형상. 내용은 SHA-256으로 가리키고, 형상은 Worker에서 읽어 한 번만 만든다.
+import type { GeometryKernel } from '../../geometry/kernel';
 import type { UnderlayFormat } from '../../model/types';
 import { UnderlayError, type UnderlayGeometry } from '../../underlay/types';
 import type { ReadRequest, ReadResponse } from '../../underlay/underlay.worker';
@@ -16,6 +17,9 @@ export class UnderlayFiles {
   private nextId = 1;
   private readonly waiting = new Map<number, { ok: (g: UnderlayGeometry) => void; no: (e: Error) => void }>();
 
+  /** kernel: 링크한 .obm의 형상 계산 */
+  constructor(private readonly kernel: GeometryKernel) {}
+
   async add(bytes: Uint8Array): Promise<string> {
     const id = await fileIdOf(bytes);
     this.bytes.set(id, bytes);
@@ -29,7 +33,7 @@ export class UnderlayFiles {
     if (hit) return hit;
     const bytes = this.bytes.get(fileId);
     if (!bytes) return null;
-    const p = this.send(format, bytes, page, name);
+    const p = format === 'obm' ? import('./obmGeometry').then((m) => m.obmGeometry(bytes, this.kernel)) : this.send(format, bytes, page, name);
     this.geometry.set(key, p);
     p.catch(() => this.geometry.delete(key));
     return p;

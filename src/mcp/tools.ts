@@ -89,7 +89,7 @@ const READ: readonly ToolDef[] = [
 export function toolList(commands: readonly CommandInfo[]): ToolDef[] {
   return [
     ...READ,
-    ...commands.map((c) => ({
+    ...commands.filter((c) => !c.internal).map((c) => ({
       name: toolName(c.name),
       description: c.description,
       inputSchema: c.argsSchema,

@@ -11,6 +11,9 @@ const BESIDE = 0.3;
 /** 이보다 짧은 토막은 버린다 */
 const TINY = 0.5;
 
+/** 면이 이보다 많은 것은 곡면을 잘게 나눈 것(가져온 물탱크, 의자 …)이라 이웃과 이어질 평면이 없고, 견주는 데만 오래 걸린다 */
+const MAX_PLANES = 600;
+
 type V3 = readonly [number, number, number];
 type Span = [number, number];
 
@@ -44,6 +47,7 @@ export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | nul
   const planes = new Map<string, Plane[]>();
   const min = [Infinity, Infinity, Infinity];
   const max = [-Infinity, -Infinity, -Infinity];
+  let many = false;
   for (const c of cuts) {
     if (!c.material) continue;
     let mine = planes.get(c.material);
@@ -61,10 +65,14 @@ export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | nul
       const [ux, uy, uz, vx, vy, vz] = [p[3]! - p[0]!, p[4]! - p[1]!, p[5]! - p[2]!, p[6]! - p[0]!, p[7]! - p[1]!, p[8]! - p[2]!];
       const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
       const L = Math.hypot(n[0]!, n[1]!, n[2]!);
-      if (L < 1e-3) continue;
+      if (L < 1e-3 || many) continue;
       const u: V3 = [n[0]! / L, n[1]! / L, n[2]! / L];
       const d = u[0] * p[0]! + u[1] * p[1]! + u[2] * p[2]!;
       let at = mine.find((q) => dot(q.n, u) > PARALLEL && Math.abs(q.n[0] * p[0]! + q.n[1] * p[1]! + q.n[2] * p[2]! - q.d) < FLAT);
+      if (!at && mine.length >= MAX_PLANES) {
+        many = true;
+        continue;
+      }
       if (!at) mine.push((at = { material: c.material, n: u, d, tris: [], min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }));
       at.tris.push(...p);
       for (let k = 0; k < 9; k++) {
@@ -73,7 +81,7 @@ export function flatFaces(pos: ArrayLike<number>, index: ArrayLike<number> | nul
       }
     }
   }
-  return { planes: [...planes.values()].flat(), box: { min: min as unknown as V3, max: max as unknown as V3 } };
+  return { planes: many ? [] : [...planes.values()].flat(), box: { min: min as unknown as V3, max: max as unknown as V3 } };
 }
 
 /** 선분이 그 면의 범위에 닿을 수 있는가. 선 양옆 BESIDE까지 보므로 그만큼 넉넉히 */

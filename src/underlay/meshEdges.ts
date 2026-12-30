@@ -18,8 +18,8 @@ const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a: Vec3) => Math.hypot(a[0], a[1], a[2]);
 
-/** pos: 좌표, idx: 삼각형의 정점 번호. weld: 같은 점으로 볼 거리 */
-export function meshEdges(pos: ArrayLike<number>, idx: ArrayLike<number>, weld: number): FoundEdge[] {
+/** pos: 좌표, idx: 삼각형의 정점 번호. weld: 같은 점으로 볼 거리. raw를 주면 되살리기 전의 선분들도 담는다 (면과 꼭 맞게 그릴 때) */
+export function meshEdges(pos: ArrayLike<number>, idx: ArrayLike<number>, weld: number, raw?: number[]): FoundEdge[] {
   // 1. 같은 자리의 정점을 하나로
   const ids = new Map<string, number>();
   const P: Vec3[] = [];
@@ -64,6 +64,7 @@ export function meshEdges(pos: ArrayLike<number>, idx: ArrayLike<number>, weld: 
     const a = (k - b) / n;
     link(a, b);
     link(b, a);
+    raw?.push(...P[a]!, ...P[b]!);
   }
   // 4. 갈림길 사이의 이어진 선 → 직선·원호로 나누기
   const out: FoundEdge[] = [];
@@ -97,7 +98,7 @@ export function pathEdges(path: readonly Vec3[], weld: number, groups: { n: numb
     // 원 하나인가, 아니면 꺾인 자리를 시작으로
     const m = pts.length - 1;
     const h = m >> 1;
-    if (m >= 8 && onCircle(pts, 0, m, weld)) {
+    if (m >= 8 && onCircle(pts, 0, m, weld) && isArc(pts[0]!, pts[h >> 1]!, pts[h]!) && isArc(pts[h]!, pts[h + ((m - h) >> 1)]!, pts[0]!)) {
       const g = groups.n++;
       out.push({ pts: [pts[0]!, pts[h >> 1]!, pts[h]!], group: g }, { pts: [pts[h]!, pts[h + ((m - h) >> 1)]!, pts[0]!], group: g });
       return;
@@ -117,7 +118,8 @@ export function pathEdges(path: readonly Vec3[], weld: number, groups: { n: numb
     if (k < pts.length && onCircle(pts, i, k, weld)) {
       while (k + 1 < pts.length && onCircle(pts, i, k + 1, weld)) k++;
       if (len(sub(pts[k]!, pts[i]!)) < weld * 4) k = i + ((k - i) >> 1); // 한 바퀴 돈 것은 둘로
-      if (k > j) {
+      // 아주 작은 원은 반으로 나눠도 양 끝이나 가운데가 겹칠 수 있다: 그러면 호를 정할 수 없어 곧은 선으로
+      if (k > j && isArc(pts[i]!, pts[(i + k) >> 1]!, pts[k]!)) {
         out.push({ pts: [pts[i]!, pts[(i + k) >> 1]!, pts[k]!], group: -1 });
         i = k;
         continue;
@@ -126,6 +128,12 @@ export function pathEdges(path: readonly Vec3[], weld: number, groups: { n: numb
     out.push({ pts: [pts[i]!, pts[j]!], group: -1 });
     i = j;
   }
+}
+
+/** 세 점이 호를 정하는가 (겹치거나 한 줄이 아닌가) */
+function isArc(a: Vec3, m: Vec3, b: Vec3): boolean {
+  const [u, v] = [sub(m, a), sub(b, a)];
+  return len(cross(u, v)) > 5e-3 * len(u) * len(v) && len(u) * len(v) > 0;
 }
 
 function straight(p: readonly Vec3[], i: number, j: number, tol: number): boolean {

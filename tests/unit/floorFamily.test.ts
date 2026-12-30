@@ -125,7 +125,7 @@ describe('층 높이', () => {
     const { stair, run, l1, shape, q } = setup();
     const { typeIds } = stair();
     const id = run('component.place', { typeId: typeIds[0], levelId: l1, at: [0, 0] }).elementId;
-    const top = () => { const s = shape(id).solids; return [s.length, Math.max(...s.map((x) => Math.max(...profileToLoop(x.solid.profile).map((p) => p[1]), (x.solid as any).z1 ?? 0)))]; };
+    const top = () => { const s = shape(id).solids; return [s.length, Math.max(...s.map((x) => Math.max(...profileToLoop(x.solid.profile!).map((p) => p[1]), (x.solid as any).z1 ?? 0)))]; };
     const n0 = top()[0];
     expect(n0).toBe(Math.ceil(3000 / 175) - 1); // 위 레벨이 없거나 3,000
     const up = q().levels().find((l) => l.elevation > 0) ?? { id: run('level.create', { name: '2층', elevation: 3000 }).levelId };

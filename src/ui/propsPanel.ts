@@ -148,7 +148,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
       act.formParam({ void: kind.value === 'void' });
       kind.blur();
     });
-    out.push(row(t('props.formKind'), kind));
+    if (f.kind !== 'mesh') out.push(row(t('props.formKind'), kind)); // 면 덩어리는 보이드가 될 수 없다
     const all = f.void ? t('part.voidAll') : tf('part.follow', { name: partName(q, ip.part) });
     out.push(row(t('param.part'), partSelect(q, f.part ?? null, (part) => act.formParam({ part }), 'prop-form-part', { text: all }, f.void ? (p) => tf('part.voidOnly', { name: partName(q, p) }) : undefined)));
     if (f.void) {
@@ -163,7 +163,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
       out.push(row(t('props.cuts'), h('div', { class: 'planerow' }, ...line), 'prop-form-cuts'));
     }
     if (!f.void) out.push(row(t('param.material'), materialSelect(q, f.material ?? null, formMaterial({ ...f, material: undefined } as typeof f, ip.base), (material) => act.formParam({ material }), 'prop-form-material')), row(t('param.finish'), finishSelect(q, f.finish ?? null, (finish) => act.formParam({ finish }), 'prop-form-finish')));
-    out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : 'form.extrusion')), 'prop-form-method'));
+    out.push(row(t('props.formMethod'), ro(t(f.kind === 'revolve' ? 'form.revolve' : f.kind === 'sweep' ? 'form.sweep' : f.kind === 'sweep3d' ? 'form.sweep3d' : f.kind === 'mesh' ? 'form.mesh' : 'form.extrusion')), 'prop-form-method'));
     if (f.kind === undefined || f.kind === 'extrude') {
       out.push(row(`${t('props.formStart')} (mm)`, numberInput(f.start, (v) => act.formParam({ start: v }), 'prop-form-start')));
       out.push(row(`${t('props.formEnd')} (mm)`, numberInput(f.end, (v) => act.formParam({ end: v }), 'prop-form-end')));
@@ -185,6 +185,7 @@ export function inPlaceEditorProps(ip: InPlaceEditor, q: ModelQuery, act: PropsA
         out.push(row(`${t('props.angleEnd')} (°)`, numberInput(f.endAngle, (v) => act.formParam({ endAngle: v }), 'prop-form-angle1')));
       }
       if (f.kind === 'sweep3d') out.push(row(t('path3d.length'), ro(`${fmtS(pathLength(f.path))} mm`), 'prop-form-pathlen'));
+      else if (f.kind === 'mesh') out.push(help(t('help.mesh')));
       else if ('z' in f.plane) out.push(row(`${t('props.planeZ')} (mm)`, numberInput(f.plane.z, (v) => act.formParam({ planeZ: v }), 'prop-form-planeZ')));
       else out.push(row(t('props.workPlane'), ro(planeText(f.plane)), 'prop-form-plane'));
       if (ip.badForm()?.id === f.id) out.push(h('div', { class: 'help warn', 'data-testid': 'prop-form-bad', text: t('msg.formInvalid') }));

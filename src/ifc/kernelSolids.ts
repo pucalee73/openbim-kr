@@ -19,7 +19,7 @@ export interface ElementSolids {
   readonly mesh?: SolidMesh;
 }
 
-const isSweep = (f: SolidForm) => f.kind === 'sweep' || f.kind === 'sweep3d';
+const isSweep = (f: SolidForm) => f.kind === 'sweep' || f.kind === 'sweep3d' || f.kind === 'mesh';
 
 /** 스윕이 있어 커널 결과 없이는 내보낼 수 없는가 */
 export const needsMesh = (forms: readonly SolidForm[]): boolean => forms.some((f) => isSweep(f) || !!f.carve?.some(isSweep));

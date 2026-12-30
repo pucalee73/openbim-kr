@@ -190,6 +190,11 @@ export class ModelView {
     this.vp.requestRender();
   }
 
+  /** 요소에 든 구분들 */
+  usedParts(): Set<PartRole> {
+    return new Set([...this.roles.values()].flat());
+  }
+
   shows(part: PartRole): boolean {
     return !this.show || this.show.has(part);
   }

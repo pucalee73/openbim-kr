@@ -17,7 +17,7 @@ import { jobKey, type GeometryKernel, type SolidResult } from '../../geometry/ke
 import type { InPlaceFormInput } from '../../model/factory';
 import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
-import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, Sweep3DForm, SweepForm } from '../../model/types';
+import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, MeshForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
 import { EDGE_COLOR, outlineOf, type PaintOf } from '../batchDraw';
 import type { GripTarget } from '../grips';
@@ -65,7 +65,8 @@ const profileInput = (p: Profile) => {
 };
 const endInput = (f: SweepForm | Sweep3DForm) => (f.endProfile ? { endProfile: profileInput(f.endProfile) } : {});
 
-export const formToInput = (f: DraftForm): InPlaceFormInput => ({
+const meshInput = (f: MeshForm): InPlaceFormInput => ({ id: f.id, kind: 'mesh', points: f.points, triangles: f.triangles, ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}) });
+export const formToInput = (f: DraftForm): InPlaceFormInput => f.kind === 'mesh' ? meshInput(f) : ({
   id: f.id,
   ...(f.void ? { void: true } : {}),
   ...(f.uncut ? { uncut: [...f.uncut] } : {}),
@@ -272,7 +273,7 @@ export class InPlaceEditor {
   /** 스케치를 고친 형상으로 바꾸기 (id 유지) */
   replaceForm(form: DraftForm): void {
     // 스케치는 모양만 바꾼다: 구분, 재료, 마감색, 절단 관계는 그대로
-    const keep = (f: DraftForm): DraftForm => ({ ...form, ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), ...(f.uncut ? { uncut: f.uncut } : {}) });
+    const keep = (f: DraftForm): DraftForm => ({ ...form, ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), ...(f.uncut ? { uncut: f.uncut } : {}) } as DraftForm);
     this.session.apply(t('inPlace.step.sketch'), this.forms.map((f) => (f.id === form.id ? keep(f) : f)));
     this.redraw();
   }
@@ -348,7 +349,8 @@ export class InPlaceEditor {
     const finish = change.finish !== undefined ? change.finish : material === wasMaterial ? wasFinish : null;
     const kind = { ...((change.void ?? !!wasVoid) ? { void: true as const } : {}), ...(part ? { part } : {}), ...(material ? { material } : {}), ...(finish ? { finish } : {}) };
     let next: DraftForm;
-    if (isExtrusionForm(f)) {
+    if (f.kind === 'mesh') next = { ...rest, ...kind, void: undefined } as MeshForm;
+    else if (isExtrusionForm(f)) {
       const start = change.start ?? f.start;
       const end = change.end ?? f.end;
       if (end === start) return null; // 끝이 시작보다 아래면 아래로 압출
@@ -563,7 +565,7 @@ export class InPlaceEditor {
         edges = new THREE.EdgesGeometry(geo, 15);
         z = s.baseZ;
       } else {
-        if (sel && f.kind !== 'extrude') this.drawGuide(f);
+        if (sel && f.kind !== 'extrude' && f.kind !== 'mesh') this.drawGuide(f);
         const r = this.formSolid(f);
         const drag = gp?.id === f.id ? gp.shape : null;
         if (f.kind === 'extrude' && (drag || !r)) {
