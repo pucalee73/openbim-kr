@@ -132,3 +132,18 @@ test('다시 열면 접근을 한 번 허락받는다', async ({ page }) => {
   await page.getByTestId('link-notice-allow').click();
   await expect(notice(page)).toContainText('원본이 바뀌었습니다', { timeout: 15_000 });
 });
+
+test('응답이 없는 원본이 있어도 다른 링크는 지켜본다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await write(page, '서버.dxf', dxf(1));
+  await write(page, '평면.dxf', dxf(2));
+  await link(page, '서버.dxf');
+  await link(page, '평면.dxf');
+  await expect(page.getByTestId('link-source')).toContainText('최신');
+  await page.evaluate(() => {
+    const get = FileSystemFileHandle.prototype.getFile;
+    FileSystemFileHandle.prototype.getFile = function () { return this.name === '서버.dxf' ? new Promise(() => {}) : get.call(this); };
+  });
+  await write(page, '평면.dxf', dxf(3));
+  await expect(notice(page)).toContainText('평면.dxf의 원본이 바뀌었습니다', { timeout: 45_000 });
+});

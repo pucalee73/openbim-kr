@@ -66,6 +66,13 @@ class SourceBox {
   }
 }
 
+class TooSlow extends Error {}
+/** 기다리다 말면 TooSlow */
+function within<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([p, new Promise<never>((_, no) => (timer = setTimeout(() => no(new TooSlow()), ms)))]).finally(() => clearTimeout(timer));
+}
+
 const isName = (e: unknown, ...names: string[]) => e instanceof DOMException && names.includes(e.name);
 const allowed = async (h: Permits) => !h.queryPermission || (await h.queryPermission({ mode: 'read' })) === 'granted';
 const ask = async (h: Permits) => (await allowed(h)) || (!!h.requestPermission && (await h.requestPermission({ mode: 'read' })) === 'granted');
@@ -92,6 +99,8 @@ export interface LinkSourcesHost {
 
 /** 확인하는 간격 */
 const EVERY_MS = 3000;
+/** 응답이 없는 원본(끊긴 서버)을 기다리는 한도. 하나 때문에 다른 링크까지 멈추지 않게 */
+const WAIT_MS = 8000;
 /** 폴더에서 이름으로 찾을 때 훑는 한도 */
 const SCAN = { depth: 5, entries: 5000 };
 
@@ -275,7 +284,12 @@ export class LinkSources {
     for (const id of this.watched.keys()) if (!ids.has(id)) this.watched.delete(id);
     const { project } = this;
     for (const u of links) {
-      const h = await this.handleOf(u);
+      let h: Awaited<ReturnType<LinkSources['handleOf']>>;
+      try {
+        h = await within(this.handleOf(u), WAIT_MS);
+      } catch {
+        continue; // 다음에 다시
+      }
       if (this.project !== project) return;
       if (!h) continue;
       let w = this.watched.get(u.id);
@@ -288,7 +302,7 @@ export class LinkSources {
       }
       if (w.from !== h.from) Object.assign(w, { from: h.from, stamp: undefined, hashed: undefined, fileId: undefined });
       try {
-        const f = await h.handle.getFile();
+        const f = await within(h.handle.getFile(), WAIT_MS);
         const stamp = `${f.lastModified}:${f.size}`;
         const first = w.stamp === undefined;
         // 다른 프로그램이 쓰는 중일 수 있다: 두 번 내리 같을 때만 내용을 본다
@@ -296,7 +310,7 @@ export class LinkSources {
         w.stamp = stamp;
         w.misses = 0;
         if (!settled || w.hashed === stamp) continue;
-        const fileId = await fileIdOf(new Uint8Array(await f.arrayBuffer()));
+        const fileId = await fileIdOf(new Uint8Array(await within(f.arrayBuffer(), 10 * WAIT_MS)));
         Object.assign(w, { fileId, hashed: stamp, at: f.lastModified });
       } catch (e) {
         if (isName(e, 'NotAllowedError')) w.locked = true;
