@@ -11,7 +11,9 @@ const GAP = 1; // 재는 자리와 치수보조선 사이
 const OVER = 1.5; // 치수보조선이 치수선을 넘는 길이
 const TICK = 2; // 끝 표시의 크기
 const LIFT = 0.7; // 글자와 치수선 사이
-const LINE = 0.13;
+export const LINE = 0.13;
+/** 점 끝 표시의 반지름 */
+export const DOT = 0.45;
 
 type P = readonly [number, number];
 const n2 = (v: number) => v.toFixed(2);
@@ -29,38 +31,48 @@ export interface DimDrawing {
   readonly line: readonly [P, P];
 }
 
-/** to = 뷰의 2D 좌표 → 픽셀, mm = 출력 1 mm의 픽셀 */
-export function drawDimension(l: DimensionLayout, type: DimensionType, to: (p: Point2) => P, mm: number, color: string): DimDrawing {
+/** 치수의 도형들 (y가 아래로 가는 좌표). 화면과 도면 파일이 함께 쓴다 */
+export interface DimensionShapes {
+  readonly line: readonly [P, P];
+  readonly lines: readonly (readonly [P, P])[];
+  /** 굵은 사선 */
+  readonly slashes: readonly (readonly [P, P])[];
+  readonly dots: readonly P[];
+  readonly arrows: readonly (readonly [P, P, P])[];
+  /** at에서 angle(도)만큼 돌린 뒤 up만큼 위가 글자의 아랫줄 가운데 */
+  readonly texts: readonly { readonly at: P; readonly up: number; readonly angle: number; readonly size: number; readonly text: string }[];
+}
+
+/** to = 뷰의 2D 좌표 → 그릴 좌표(y가 아래), mm = 출력 1 mm의 길이 */
+export function dimensionShapes(l: DimensionLayout, type: DimensionType, to: (p: Point2) => P, mm: number): DimensionShapes {
   const feet = l.marks.map((m) => to(m.foot));
   const [a, b] = [feet[0]!, feet.at(-1)!];
   const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
   const u: P = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
   const px = (p: P, x: number, d: P = u): P => [p[0] + d[0] * x, p[1] + d[1] * x];
-  const w = Math.max(0.8, LINE * mm);
-  const path = (p: P, q: P) => `M${n2(p[0])} ${n2(p[1])}L${n2(q[0])} ${n2(q[1])}`;
-  let lines = '';
+  const lines: [P, P][] = [];
   l.marks.forEach((m, i) => {
     const [f, s] = [feet[i]!, to(m.from)];
     const d = Math.hypot(f[0] - s[0], f[1] - s[1]);
     // 치수선이 재는 자리를 지나가면 보조선 없이 끝 표시만
     if (d < GAP * mm) return;
     const v: P = [(f[0] - s[0]) / d, (f[1] - s[1]) / d];
-    lines += path(px(s, GAP * mm, v), px(f, OVER * mm, v));
+    lines.push([px(s, GAP * mm, v), px(f, OVER * mm, v)]);
   });
-  let out = '';
+  const [slashes, dots, arrows]: [[P, P][], P[], [P, P, P][]] = [[], [], []];
   const t = (TICK / 2) * mm;
   feet.forEach((f, i) => {
-    if (type.tick === 'dot') out += `<circle cx="${n2(f[0])}" cy="${n2(f[1])}" r="${n2(Math.max(1.4, 0.45 * mm))}" fill="${color}"/>`;
+    if (type.tick === 'dot') dots.push(f);
     else if (type.tick === 'slash') {
       // 치수선에서 45° 기운 굵은 선
       const d: P = [(u[0] + u[1]) * Math.SQRT1_2, (u[1] - u[0]) * Math.SQRT1_2];
-      out += `<path d="${path(px(f, -t, d), px(f, t, d))}" stroke="${color}" stroke-width="${n2(w * 2)}"/>`;
+      slashes.push([px(f, -t, d), px(f, t, d)]);
     } else {
       for (const dir of [i < feet.length - 1 ? 1 : 0, i > 0 ? -1 : 0]) {
         if (!dir) continue;
         const c = px(f, dir * TICK * mm);
         const k: P = [-u[1] * 0.35 * mm, u[0] * 0.35 * mm];
-        out += `<path d="M${n2(f[0])} ${n2(f[1])}L${n2(c[0] + k[0])} ${n2(c[1] + k[1])}L${n2(c[0] - k[0])} ${n2(c[1] - k[1])}z" fill="${color}"/>`;
+        arrows.push([f, [c[0] + k[0], c[1] + k[1]], [c[0] - k[0], c[1] - k[1]]]);
       }
     }
   });
@@ -71,6 +83,7 @@ export function drawDimension(l: DimensionLayout, type: DimensionType, to: (p: P
   const size = type.textSize * mm;
   let [ext0, ext1] = [type.tick === 'slash' ? t : 0, type.tick === 'slash' ? t : 0];
   let raised = false;
+  const texts: { at: P; up: number; angle: number; size: number; text: string }[] = [];
   if (size >= 2) {
     l.values.forEach((v, i) => {
       const text = dimensionText(v, type);
@@ -87,10 +100,23 @@ export function drawDimension(l: DimensionLayout, type: DimensionType, to: (p: P
         else if (!raised) (up += size * 1.15), (raised = true);
         else raised = false;
       } else raised = false;
-      const scale = type.widthFactor === 1 ? '' : ` scale(${type.widthFactor} 1)`;
-      out += `<text transform="translate(${n2(at[0])} ${n2(at[1])}) rotate(${n2(angle)})${scale}" y="${n2(-up)}" text-anchor="middle" fill="${color}" style="font:${type.bold ? 700 : 400} ${n2(size)}px ${fontFamily(type).replace(/"/g, '&quot;')}">${text}</text>`;
+      texts.push({ at, up, angle, size, text });
     });
   }
-  lines += path(px(a, -ext0), px(b, ext1));
-  return { svg: `<path d="${lines}" stroke="${color}" stroke-width="${n2(w)}" fill="none"/>${out}`, line: [a, b] };
+  lines.push([px(a, -ext0), px(b, ext1)]);
+  return { line: [a, b], lines, slashes, dots, arrows, texts };
+}
+
+/** to = 뷰의 2D 좌표 → 픽셀, mm = 출력 1 mm의 픽셀 */
+export function drawDimension(l: DimensionLayout, type: DimensionType, to: (p: Point2) => P, mm: number, color: string): DimDrawing {
+  const s = dimensionShapes(l, type, to, mm);
+  const w = Math.max(0.8, LINE * mm);
+  const path = ([p, q]: readonly [P, P]) => `M${n2(p[0])} ${n2(p[1])}L${n2(q[0])} ${n2(q[1])}`;
+  let out = '';
+  for (const f of s.dots) out += `<circle cx="${n2(f[0])}" cy="${n2(f[1])}" r="${n2(Math.max(1.4, DOT * mm))}" fill="${color}"/>`;
+  for (const x of s.slashes) out += `<path d="${path(x)}" stroke="${color}" stroke-width="${n2(w * 2)}"/>`;
+  for (const [p, q, r] of s.arrows) out += `<path d="${path([p, q])}L${n2(r[0])} ${n2(r[1])}z" fill="${color}"/>`;
+  const scale = type.widthFactor === 1 ? '' : ` scale(${type.widthFactor} 1)`;
+  for (const x of s.texts) out += `<text transform="translate(${n2(x.at[0])} ${n2(x.at[1])}) rotate(${n2(x.angle)})${scale}" y="${n2(-x.up)}" text-anchor="middle" fill="${color}" style="font:${type.bold ? 700 : 400} ${n2(x.size)}px ${fontFamily(type).replace(/"/g, '&quot;')}">${x.text}</text>`;
+  return { svg: `<path d="${s.lines.map(path).join('')}" stroke="${color}" stroke-width="${n2(w)}" fill="none"/>${out}`, line: s.line };
 }

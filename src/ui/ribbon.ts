@@ -80,7 +80,7 @@ export const RIBBON: readonly RibbonGroup[] = [
       { id: 'sectionBox', label: 'ribbon.sectionBox', title: 'ribbon.sectionBox.title', icon: I.sectionBox },
     ],
   },
-  { mode: 'idle', caption: 'ribbon.group.export', buttons: [{ id: 'ifc', label: 'ribbon.ifc', title: 'ribbon.ifc.title', icon: I.ifc }] },
+  { mode: 'idle', caption: 'ribbon.group.export', buttons: [{ id: 'ifc', label: 'ribbon.ifc', title: 'ribbon.ifc.title', icon: I.ifc }, { id: 'export', label: 'ribbon.export', title: 'ribbon.export.title', icon: I.exportFile }] },
   {
     mode: 'sketch',
     caption: 'ribbon.group.draw',

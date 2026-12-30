@@ -23,6 +23,10 @@ import { fmt, fmtS, roundTo } from './format';
 import { boxMatches, BoxSelect } from './boxSelect';
 import { applyGrip, gripReach, Grips, type FaceKey, type GripEdit } from './grips';
 import { IfcDialog, safeName } from './ifcDialog';
+import { ExportDialog, type ExportFormat } from './export/exportDialog';
+import { kindName, viewDrawing } from './export/viewDrawing';
+import { writeDwg } from '../io/dwg';
+import { writeSkp, type SkpMaterial } from '../io/skp';
 import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
 import { NO_MATERIAL_WEIGHT, SectionBox, type ClipState } from './sectionBox';
 import { Dock } from './dock';
@@ -46,7 +50,7 @@ import { movedWalls } from '../model/wallJoin';
 import { currentWallType, wallDrawProps, wallMultiRows, wallProps, wallSettings, wallTop, wallTypes, type WallActions, type WallSettings } from './wallPanel';
 import { WallGrips } from './wallGrips';
 import { DEFAULT_LENS, EYE_HEIGHT } from '../geometry/camera';
-import { isColored } from '../model/materials';
+import { isColored, surfaceColor } from '../model/materials';
 import { openMaterialDialog } from './materialDialog';
 import { openKnowledgeDialog } from './knowledgeDialog';
 import { openPartDialog } from './partDialog';
@@ -223,6 +227,7 @@ export class App {
   private readonly refSnapBtn: HTMLButtonElement;
   private readonly toaster: Toast;
   private readonly ifcDialog: IfcDialog;
+  private readonly exportDialog: ExportDialog;
 
   /** 선택한 요소들 (클릭, Ctrl+클릭, 박스) */
   selection: GlobalId[] = [];
@@ -321,6 +326,7 @@ export class App {
       h('span', { class: 'muted', 'data-testid': 'status-units', text: t('status.units') }),
     );
     this.ifcDialog = new IfcDialog(this.store, (m) => this.toast(m), this.kernel);
+    this.exportDialog = new ExportDialog({ toast: (m) => this.toast(m), refuse: (f) => (f === 'skp' || isDrawing(this.activeView()) ? null : t('export.dwg.viewOnly')), make: (f) => this.exportFile(f) });
     this.viewBar = new ViewBar({
       change: (c) => {
         const v = this.activeView();
@@ -342,7 +348,7 @@ export class App {
       reveal: () => this.toggleReveal(),
       unhideInView: () => this.unhideInView(),
     });
-    root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, this.viewBar.el, status, this.ifcDialog.el);
+    root.replaceChildren(this.ribbon.el, this.dock.el, vpHost, this.viewBar.el, status, this.ifcDialog.el, this.exportDialog.el);
     const tools = new ToolHost(this);
     this.link = new ClaudeLink({ tools: tools.tools, call: (name, args) => tools.call(name, args), title: () => document.title, changed: (s, end) => this.linkChanged(s, end) });
     this.linkDialog = new LinkDialog(() => (this.link.state === 'off' ? this.link.start() : this.link.stop()));
@@ -3798,6 +3804,8 @@ export class App {
         return this.startViewTool(id === 'view-section' ? 'section' : id === 'view-camera' ? 'camera' : 'elevation');
       case 'ifc':
         return this.ifcDialog.open();
+      case 'export':
+        return this.openExport();
       case 'sk-undo':
         return sk?.undo();
       case 'sk-redo':
@@ -4281,6 +4289,47 @@ export class App {
   }
 
   /** 단면 상자 클리핑을 요소·인플레이스에 걸고 잘린 면 채움을 다시 만든다 */
+  // ───────── DWG·SKP 내보내기 (결정사항 2026-12-30 (2)) ─────────
+  private openExport(): void {
+    if (this.sketch || this.inPlace) return this.toast(t('export.finishFirst'));
+    if (this.modelView.busy) return this.toast(t('export.waiting'));
+    if (!this.modelView.shownItems().length) return this.toast(t('export.nothing'));
+    const v = this.activeView();
+    const project = shown(this.store.query().project().name);
+    this.exportDialog.open(isDrawing(v) ? 'dwg2010' : 'skp', { dwg: v ? `${project} ${shown(v.name)}` : project, skp: project });
+  }
+
+  /** 열린 뷰에 보이는 것만 파일로 */
+  private async exportFile(format: ExportFormat): Promise<{ bytes: Uint8Array; count: number }> {
+    const q = this.store.query();
+    const items = this.modelView.shownItems();
+    const v = this.activeView();
+    if (format !== 'skp') {
+      if (!isDrawing(v)) throw new Error('도면 뷰가 아님');
+      const plane = (p: THREE.Plane) => ({ n: [p.normal.x, p.normal.y, p.normal.z] as const, c: p.constant });
+      const sb = this.sectionBox;
+      const d = viewDrawing({ view: v, q, registry: this.registry, items, cutLines: sb.enabled ? sb.cutLines : [], planes: sb.enabled ? sb.planes.map(plane) : [], cut: sb.cutPlane && plane(sb.cutPlane), paintOf: this.modelView.paintOf });
+      return { bytes: await writeDwg(d, format), count: d.entities.length };
+    }
+    const materialOf = (id: GlobalId | null, finish?: GlobalId): SkpMaterial | null => {
+      const m = id ? q.get(id, 'material') : undefined;
+      const color = surfaceColor(q, id, finish);
+      if (!m || !color) return null;
+      const f = finish ? q.get(finish, 'finish') : undefined;
+      return { key: `${id}|${f ? finish : ''}`, name: [m.name, f?.name].filter((x) => !!x).map((x) => shown(x!)).join(' - '), color, opacity: 1 - (m.transparency ?? 0) / 100 };
+    };
+    const r = await writeSkp(
+      items.map((it) => {
+        const el = q.get(it.id, 'element')!;
+        // 공기로 채운 자리는 자재가 아니다
+        const roles = elementParts(el, this.registry, q);
+        const role = (c: { material: GlobalId | null; finish?: GlobalId }) => shown(partName(q, (roles.find((p) => p.material === c.material && p.finish === c.finish) ?? roles[0])?.part ?? 'none'));
+        return { name: shown(el.name), tag: kindName(el), z: it.z, parts: it.cuts.filter((c) => c.finish !== AIR && c.count).map((c) => ({ pos: it.pos, index: it.index, start: c.start, count: c.count, material: materialOf(c.material, c.finish), tag: role(c) })) };
+      }),
+    );
+    return { bytes: r.bytes, count: r.faces };
+  }
+
   private updateSectionCaps(): void {
     const sb = this.sectionBox;
     const planes = sb.enabled ? sb.planes : null;
@@ -4473,12 +4522,12 @@ export class App {
     // 저장·열기는 입력창 안에서도 (브라우저의 페이지 저장·열기를 막음)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && ['s', 'o'].includes(e.key.toLowerCase())) {
       e.preventDefault();
-      if (this.ifcDialog.isOpen || e.repeat) return;
+      if (this.ifcDialog.isOpen || this.exportDialog.isOpen || e.repeat) return;
       if (e.key.toLowerCase() === 'o') return void this.openFile();
       return void this.saveFile(e.shiftKey);
     }
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.linkDialog.isOpen) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.exportDialog.isOpen || this.linkDialog.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'F8') {
       e.preventDefault();

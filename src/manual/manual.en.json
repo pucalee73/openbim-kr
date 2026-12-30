@@ -430,6 +430,42 @@
       "Dimensions, linked files and camera views are not exported."
     ]
   },
+  "dwg": {
+    "title": "Exporting to DWG",
+    "lead": "Saves the open plan, section or elevation as an AutoCAD drawing.",
+    "steps": [
+      "Open a plan, section or elevation.",
+      "Press [DWG SKP] on the ribbon.",
+      "Choose a file format and press [Download]."
+    ],
+    "notes": [
+      "Only what you see is exported. Hiding and Part Role filters apply.",
+      "Units are millimeters at full size. Hidden lines are removed and overlapping lines are merged.",
+      "Cut lines get a layer per material; visible lines get a layer per kind of element, such as wall, window or door. Lineweights are included.",
+      "If the file does not open, try DWG 2000 or DXF."
+    ],
+    "limits": [
+      "Hatches, linked files and section marks are not exported. Dimensions are exported as lines and text.",
+      "3D and camera views cannot be saved as DWG."
+    ]
+  },
+  "skp": {
+    "title": "Exporting to SKP",
+    "lead": "Saves the visible elements as a SketchUp file. Opens in SketchUp 2017 or later.",
+    "steps": [
+      "Show only the elements you want, or leave everything visible.",
+      "Press [DWG SKP] on the ribbon, keep the format on SKP and press [Download]."
+    ],
+    "notes": [
+      "Each element becomes a group, with a group inside for each material.",
+      "There are two sets of tags: the kind of element, such as wall or floor, and the Part Role, such as structure or interior finish. In SketchUp you can turn off everything but the structure.",
+      "Material colors and transparency are included."
+    ],
+    "limits": [
+      "The section box is ignored; whole elements are exported.",
+      "Texture images, dimensions and linked files are not exported. Identical windows are not grouped as components."
+    ]
+  },
   "family": {
     "title": "Family editor",
     "lead": "Edit the shape and sizes of windows, doors and furniture. Sizes can use formulas.",
