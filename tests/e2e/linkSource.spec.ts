@@ -25,7 +25,8 @@ const link = async (page: Page, path: string) => {
   await expect(page.getByTestId('link-edges')).toBeVisible({ timeout: 30_000 });
 };
 
-test.beforeEach(async ({ page }) => {
+/** 폴더 창과 파일 창, 접근 허락을 흉내 낸다 */
+const fake = async (page: Page) => {
   await page.addInitScript(() => {
     const w = window as any;
     const at = async (path: string) => {
@@ -45,7 +46,9 @@ test.beforeEach(async ({ page }) => {
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   (page as any).__errors = errors;
   await page.goto('/');
-});
+};
+
+test.beforeEach(({ page }) => fake(page));
 test.afterEach(async ({ page }) => expect((page as any).__errors).toEqual([]));
 
 test('폴더 없이도 고른 파일이 바뀌면 알리고, 다시 로드하면 자리는 그대로', async ({ page }) => {
@@ -117,8 +120,12 @@ test('프로젝트 폴더: 상대 경로로 저장하고, 다른 컴퓨터에서
   await expect(page.getByTestId('browser-link-구조.dxf')).not.toContainText('⚠');
 });
 
-test('다시 열면 접근을 한 번 허락받는다', async ({ page }) => {
+test('다시 열면 접근을 한 번 허락받는다', async ({ playwright, baseURL, launchOptions }, info) => {
   test.setTimeout(90_000);
+  // 시크릿 창(시험의 기본)에서는 크롬 153이 보관해 둔 손잡이를 꺼내다 죽는다. 실제 사용자처럼 보통 창으로 연다
+  const context = await playwright.chromium.launchPersistentContext(info.outputPath('profile'), { ...launchOptions, baseURL: baseURL!, viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  await fake(page);
   await write(page, '평면.dxf', dxf(1));
   await link(page, '평면.dxf');
   await page.getByTestId('link-folder').click();
@@ -131,6 +138,8 @@ test('다시 열면 접근을 한 번 허락받는다', async ({ page }) => {
   await expect(notice(page)).toContainText('접근을 허락하세요', { timeout: 15_000 });
   await page.getByTestId('link-notice-allow').click();
   await expect(notice(page)).toContainText('원본이 바뀌었습니다', { timeout: 15_000 });
+  expect((page as any).__errors).toEqual([]);
+  await context.close();
 });
 
 test('응답이 없는 원본이 있어도 다른 링크는 지켜본다', async ({ page }) => {

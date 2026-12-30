@@ -401,7 +401,7 @@
     ],
     "limits": [
       "Revit files (RVT) cannot be read directly. Export IFC from Revit. Linked content cannot be edited or exported to IFC.",
-      "Change notices only work in Chrome and Edge. After reopening the browser you may need to press [Allow Access] once."
+      "Change notices only work in Chrome and Edge. After reopening the browser you may need to press [Allow Access] once. Do not use it in an incognito window."
     ]
   },
   "dimension": {
