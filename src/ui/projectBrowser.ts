@@ -63,7 +63,7 @@ export class ProjectBrowser {
         const st = linkStatus(u.id);
         const src = this.source.state(u);
         const mark = st === 'missing' || st === 'failed' ? ' ⚠' : st === 'loading' ? ' …' : src === 'changed' ? ' ●' : src === 'missing' ? ' ⚠' : '';
-        const pin = u.pinned ? '📌 ' : '';
+        const pin = u.pinned ? '🔒 ' : '';
         const item = h('button', { class: `tree-item${u.id === activeViewId ? ' on' : ''}${u.hidden ? ' dim' : ''}`, 'data-testid': `browser-link-${u.name}`, title: t(src === 'changed' ? 'underlay.source.changed' : src === 'missing' ? 'underlay.source.missing' : 'browser.link'), text: pin + u.name + mark });
         item.addEventListener('click', () => this.pickLink(u.id));
         root.append(item);

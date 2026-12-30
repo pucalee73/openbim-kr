@@ -192,6 +192,13 @@ export class LinkSources {
     }
   }
 
+  /** 복사한 링크도 같은 원본을 지켜본다 */
+  async copyFile(from: GlobalId, to: GlobalId): Promise<void> {
+    const f = this.files[from];
+    if (f) await this.setFile(to, f);
+    else void this.check();
+  }
+
   /** 링크의 원본을 이 손잡이로 (null = 모름) */
   async setFile(id: GlobalId, file: SourceFile | null): Promise<void> {
     if (file) this.files = { ...this.files, [id]: file };

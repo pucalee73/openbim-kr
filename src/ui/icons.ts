@@ -168,6 +168,7 @@ export const ICONS = {
   move: svg(p('M16 4v24M4 16h24', BLUE, sw(BOLD)) + head(16, 3.500, -90, BLUE) + head(16, 28.500, 90, BLUE) + head(3.500, 16, 180, BLUE) + head(28.500, 16, 0, BLUE)),
   copy: svg(p('M4 12h14v15H4z', '', fill(SHADE)) + p('M12.500 5H27v15.500H12.500z', BLUE, fill('#fff')) + p('M16.300 12.750h7M19.800 9.250v7', BLUE, sw(BOLD))),
   rotate: svg(p('M11 14.500l9-3.500 3.500 9-9 3.500z', '', fill(SHADE)) + p('M26.500 21.500A12 12 0 1 1 27.600 12.500', BLUE, sw(BOLD)) + head(27.900, 13.400, 75, BLUE, 4) + `<circle cx="17.200" cy="17.200" r="1.300" fill="${GREEN}" stroke="none"/>`),
+  scale: svg(p('M5 18h9v9H5z', '', fill(SHADE)) + p('M5 14V5h22v22h-9', BLUE, sw(BOLD)) + p('M15.500 16.500l6-6', GREEN, sw(BOLD)) + head(22.600, 9.400, -45, GREEN, 4)),
   mirrorPick: svg(mirror + p('M16 3v26', GREEN, sw(1.6))),
   mirrorDraw: svg(mirror + p('M16 3v26', GREEN, `${sw(BOLD)} ${dash('3 2.600')}`) + pencil(17, 30)),
   // 완료 · 취소

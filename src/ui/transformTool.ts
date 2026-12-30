@@ -17,7 +17,7 @@ import { parseNumbers, type LabelSpec, type NumberInput, type Overlays, type Sna
 import type { OsnapKind } from '../geometry/osnap';
 import type { Viewport } from './viewport';
 
-export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint' | 'ceiling';
+export type TransformOp = 'move' | 'copy' | 'mirrorPick' | 'mirrorDraw' | 'rotate' | 'scale' | 'workPlane' | 'section' | 'elevation' | 'camera' | 'refPlane' | 'calibrate' | 'floorSlope' | 'floorFold' | 'floorPoint' | 'ceiling';
 /** 두 점으로 선 하나를 정하는 도구 (선 양쪽으로 a→b) */
 const LINE_OPS: readonly TransformOp[] = ['mirrorDraw', 'workPlane', 'section', 'elevation', 'camera', 'refPlane', 'calibrate', 'floorSlope', 'floorFold'];
 
@@ -75,6 +75,7 @@ const OP_TERM: Record<TransformOp, TermKey> = {
   mirrorPick: 'op.mirrorPick',
   mirrorDraw: 'op.mirrorDraw',
   rotate: 'op.rotate',
+  scale: 'op.scale',
   workPlane: 'op.workPlane',
   section: 'op.section',
   elevation: 'op.elevation', camera: 'op.camera',
@@ -141,6 +142,8 @@ export class TransformTool {
         return t(this.anchor ? 'hint.op.mirrorDraw2' : 'hint.op.mirrorDraw1');
       case 'rotate':
         return ''; // RotateTool
+      case 'scale':
+        return ''; // ScaleTool
       case 'workPlane':
         return t(this.anchor ? 'hint.op.workPlane2' : 'hint.op.workPlane1');
       case 'section':
@@ -166,7 +169,7 @@ export class TransformTool {
 
   protected copies(): number {
     if (this.op === 'copy') return 1;
-    if (this.op === 'move' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'camera' || this.op === 'refPlane' || this.op === 'calibrate' || this.op === 'ceiling' || this.op.startsWith('floor')) return 0;
+    if (this.op === 'move' || this.op === 'scale' || this.op === 'workPlane' || this.op === 'section' || this.op === 'elevation' || this.op === 'camera' || this.op === 'refPlane' || this.op === 'calibrate' || this.op === 'ceiling' || this.op.startsWith('floor')) return 0;
     if (this.op === 'rotate') return this.options.rotateCopy ? 1 : 0;
     return this.options.mirrorCopy ? 1 : 0;
   }

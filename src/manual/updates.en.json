@@ -1,4 +1,12 @@
 {
+  "2026-12-30-06": {
+    "title": "Scale, and copying links",
+    "items": [
+      "[Scale] (`RE`) resizes masses, in-place models, sketch lines and links. Type a factor or a new length.",
+      "Linked files can be copied with [Copy], or copied while rotating. Copies are watched for source changes too.",
+      "Click a link in the view to select it. A pinned link shows a lock that unpins it when clicked."
+    ]
+  },
   "2026-12-30-05": {
     "title": "Fixed missed changes in linked files",
     "items": [

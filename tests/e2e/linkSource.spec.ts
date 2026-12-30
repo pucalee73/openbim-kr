@@ -84,6 +84,29 @@ test('폴더 없이도 고른 파일이 바뀌면 알리고, 다시 로드하면
   await expect(notice(page)).toBeVisible();
 });
 
+test('복사한 링크도 같은 원본을 지켜보고 함께 다시 로드한다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await write(page, '평면.dxf', dxf(1));
+  await link(page, '평면.dxf');
+  await page.getByTestId('link-copy').click();
+  await page.keyboard.type('0,0');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('@9000,0');
+  await page.keyboard.press('Enter');
+  const before = await links(page);
+  expect(before).toHaveLength(2);
+  expect(before[0]!.file).toBe(before[1]!.file);
+  await expect(page.getByTestId('link-source')).toContainText('최신'); // 새로 고른 복사본
+  await write(page, '평면.dxf', dxf(2));
+  await expect(notice(page)).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId('link-notice-reload').click();
+  await expect(notice(page)).toBeHidden();
+  const after = await links(page);
+  expect(after[0]!.file).not.toBe(before[0]!.file);
+  expect(after.map((u: any) => u.file)).toEqual([after[0]!.file, after[0]!.file]);
+  expect(after.map((u: any) => u.origin)).toEqual(before.map((u: any) => u.origin));
+});
+
 test('프로젝트 폴더: 상대 경로로 저장하고, 다른 컴퓨터에서는 폴더만 고르면 이어진다', async ({ page }) => {
   test.setTimeout(120_000);
   await write(page, '도면/평면.dxf', dxf(1));
