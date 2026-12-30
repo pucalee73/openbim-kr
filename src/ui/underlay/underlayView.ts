@@ -9,7 +9,7 @@ import { placeMatrix } from '../../underlay/place';
 import type { UnderlayGeometry, UnderlayLayer, UnderlayMaterial } from '../../underlay/types';
 import type { ShownItem } from '../modelView';
 import type { Viewport } from '../viewport';
-import { COLOR, EDGE_HIDDEN } from '../batchDraw';
+import { capParts, COLOR, EDGE_HIDDEN } from '../batchDraw';
 import type { UnderlayFiles } from './files';
 
 export type UnderlayStatus = 'loading' | 'ready' | 'missing' | 'failed';
@@ -26,7 +26,7 @@ interface Item {
   /** 링크한 .obm의 투명한 재료 */
   glass: THREE.Mesh | null;
   /** 링크한 .obm: 절대 좌표로 옮긴 솔리드 (잘린 면과 내보내기용) */
-  solid: { readonly key: string; readonly mesh: THREE.Mesh; readonly each: readonly THREE.Mesh[] } | null;
+  solid: { readonly key: string; readonly mesh: THREE.Mesh; readonly caps: readonly THREE.Mesh[]; readonly each: readonly THREE.Mesh[] } | null;
   image: THREE.Mesh | null;
   /** 선 조각마다 모서리 번호 */
   segEdge: Uint32Array;
@@ -79,6 +79,8 @@ export class UnderlayView {
   selected: GlobalId | null = null;
   /** 뷰가 재료의 색으로 그리는가 (링크한 .obm이 따른다) */
   tinted = false;
+  /** 뷰가 모서리 선을 숨기는가. 3D 링크만 따른다: 도면은 선이 곧 내용이다 */
+  edgesOff = false;
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
 
@@ -273,6 +275,7 @@ export class UnderlayView {
     group.visible = s.on;
     const lm = it.lines.material as THREE.LineBasicMaterial;
     const picked = u.id === this.selected;
+    it.lines!.visible = !this.edgesOff || !g.solid || picked || this.marked.has(u.id);
     if (lm.vertexColors === picked) {
       lm.vertexColors = !picked;
       lm.color.set(picked ? PICKED : 0xffffff);
@@ -527,7 +530,7 @@ export class UnderlayView {
   }
   /** 켜진 도면층의 솔리드를 절대 좌표의 메시로: 통째로 하나(면 채우기)와 물체마다 하나(잘린 선. 이웃한 벽끼리 이어진 선을 빼려면 따로여야 한다) */
   private solidOf(it: Item, g: UnderlayGeometry): NonNullable<Item['solid']> {
-    const key = `${it.key}|${it.on.join('')}|${it.matrix.elements.join()}`;
+    const key = `${it.key}|${this.tinted ? 1 : 0}|${it.on.join('')}|${it.matrix.elements.join()}`;
     if (it.solid?.key === key) return it.solid;
     const { triMaterial, apart } = g.model!;
     const list = [...triMaterial.keys()].filter((i) => it.on[g.triLayer[i]!]).sort((a, b) => g.triOwner[a]! - g.triOwner[b]! || triMaterial[a]! - triMaterial[b]! || a - b);
@@ -554,11 +557,13 @@ export class UnderlayView {
     for (const c of cuts) (byOwner.get(c.owner) ?? byOwner.set(c.owner, []).get(c.owner)!).push(c);
     const whole = meshOf(cuts);
     delete whole.geometry.userData.apart;
-    return (it.solid = { key, mesh: whole, each: [...byOwner.values()].map(meshOf) });
+    const colorOf = new Map(cuts.map((c) => [c.material as string, g.triColor[list[c.start / 3]!]!]));
+    const caps = capParts(whole.geometry, (m) => ({ transparency: this.material(m)?.transparency ?? 0, color: this.tinted ? `#${(colorOf.get(m!) ?? COLOR).toString(16).padStart(6, '0')}` : null }));
+    return (it.solid = { key, mesh: whole, caps, each: [...byOwner.values()].map(meshOf) });
   }
   /** 보이는 .obm 링크마다의 솔리드 (잘린 면 채우기, 범위) */
   cutMeshes(): THREE.Mesh[] {
-    return this.models().map(({ it, g }) => this.solidOf(it, g).mesh);
+    return this.models().flatMap(({ it, g }) => this.solidOf(it, g).caps);
   }
   /** 물체마다의 솔리드 (잘린 선) */
   cutBodies(): THREE.Mesh[] {

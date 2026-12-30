@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 36;
+export const MODEL_VERSION = 37;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -555,6 +555,8 @@ interface ViewBase {
   readonly dimOthers?: true;
   /** 재료의 색으로 그리기. 없으면 3D 뷰는 색, 도면 뷰는 회색 */
   readonly colored?: boolean;
+  /** 모서리 선을 그리지 않는다. 도면 뷰의 잘린 선은 그대로 (결정사항 2026-12-31) */
+  readonly hideEdges?: true;
   /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
   readonly hidden?: readonly GlobalId[];
   /** 축척의 분모 (1:100이면 100). 없으면 100. 치수처럼 출력 mm로 정한 것의 크기를 정한다. 3D 뷰에는 없다 */

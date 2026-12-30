@@ -188,6 +188,14 @@ export class ModelView {
     this.vp.setColorLight(on);
     this.draw.refresh();
     this.vp.requestRender();
+    this.onMeshesChanged?.(); // 비치는 재료의 잘린 면도 색을 따른다
+  }
+
+  /** 모서리 선을 그릴지. 꺼도 고른 요소의 선은 보인다 */
+  setEdges(on: boolean): void {
+    this.draw.setEdges(on);
+    this.dimDraw.setEdges(on);
+    this.vp.requestRender();
   }
 
   /** 요소에 든 구분들 */

@@ -19,7 +19,7 @@ import type { GlobalId } from '../../model/globalId';
 import { newGlobalId } from '../../model/globalId';
 import type { ExtrusionForm, InPlaceForm, PartRole, PlaneExtrusionForm, Point2, Profile, RevolveForm, MeshForm, Sweep3DForm, SweepForm } from '../../model/types';
 import { SketchSession } from '../tools/sketchSession';
-import { EDGE_COLOR, outlineOf, type PaintOf } from '../batchDraw';
+import { capParts, EDGE_COLOR, outlineOf, type PaintOf } from '../batchDraw';
 import type { GripTarget } from '../grips';
 import { formShape, kernelGeometry, paintMesh, resultMesh, type CutRange, type ExtrusionShape } from '../modelView';
 import type { Viewport } from '../viewport';
@@ -664,7 +664,18 @@ export class InPlaceEditor {
     this.host.vp.requestRender();
   }
 
-  /** 단면 상자 캡에 쓸 결과 메시 */
+  /** 잘린 면을 채울 조각들 (비치는 재료는 따로) */
+  capMeshes(): THREE.Mesh[] {
+    const m = this.result;
+    if (!m) return [];
+    const key = JSON.stringify(((m.geometry.userData.cuts ?? []) as readonly CutRange[]).map((c) => this.host.paintOf(c.material, c.finish)));
+    if (this.capsOf?.mesh !== m || this.capsOf.key !== key) this.capsOf = { mesh: m, key, parts: capParts(m.geometry, this.host.paintOf) };
+    for (const p of this.capsOf.parts) p.position.copy(m.position);
+    return this.capsOf.parts;
+  }
+  private capsOf: { readonly mesh: THREE.Mesh; readonly key: string; readonly parts: THREE.Mesh[] } | null = null;
+
+  /** 잘린 선을 계산할 결과 메시 */
   resultMesh(): THREE.Mesh | null {
     return this.result;
   }
