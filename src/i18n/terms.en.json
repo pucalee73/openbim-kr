@@ -1644,5 +1644,10 @@
   "underlay.notice.noFolder": "Choose the project folder on this computer to check the sources of {n} link(s)",
   "underlay.notice.later": "Later",
   "underlay.msg.noSource": "Could not read the source: {name}",
-  "underlay.msg.reloadedMany": "Reloaded {n} link(s)"
+  "underlay.msg.reloadedMany": "Reloaded {n} link(s)",
+  "underlay.source.busy": "In use by another program; not checked yet",
+  "underlay.source.held": "Changed — reload when the other program releases it",
+  "underlay.notice.held": "another program is using it; close it there, then reload",
+  "underlay.notice.none": "The source location of {n} link(s) is unknown, so changes cannot be detected. Choose the folder that holds them",
+  "underlay.msg.held": "{name}: another program is using the file. Close it there and try again"
 }

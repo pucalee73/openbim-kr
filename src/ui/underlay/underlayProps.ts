@@ -68,8 +68,8 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   out.push(row(t('underlay.file'), ro(u.fileName)));
   if (u.path) out.push(row(t('underlay.path'), ro(u.path), 'link-path'));
   const when = source.at ? ` · ${new Date(source.at).toLocaleString(lang() === 'ko' ? 'ko-KR' : 'en-US', { dateStyle: 'short', timeStyle: 'short' })}` : '';
-  out.push(row(t('underlay.source'), ro(t(`underlay.source.${source.state}`) + when), 'link-source'));
-  const more = source.state === 'locked' ? btn(t('underlay.notice.allow'), act.unlock, 'link-allow') : source.state === 'noFolder' ? btn(t('underlay.folder.choose'), act.chooseFolder, 'link-choose-folder') : null;
+  out.push(row(t('underlay.source'), ro(t(source.held ? 'underlay.source.held' : `underlay.source.${source.state}`) + when), 'link-source'));
+  const more = source.state === 'locked' ? btn(t('underlay.notice.allow'), act.unlock, 'link-allow') : source.state === 'noFolder' || source.state === 'none' ? btn(t('underlay.folder.choose'), act.chooseFolder, 'link-choose-folder') : null;
   out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), ...(['same', 'changed'].includes(source.state) ? [btn(t('underlay.replace'), act.replace, 'link-replace')] : []), ...(more ? [more] : [])));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
   out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));

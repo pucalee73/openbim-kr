@@ -396,7 +396,7 @@
     "notes": [
       "Sketches snap to the ends in the drawing, and [Pick Lines] (`PL`) copies its lines.",
       "Turn layers on and off.",
-      "When the source file changes, a notice appears at the top of the view. [Reload] replaces the content and keeps the position and settings.",
+      "When the source file changes, a notice appears at the top of the view. [Reload] replaces the content and keeps the position and settings. If another program is using the file, close it there first.",
       "For a shared folder, choose the project folder under Links in the Project Browser. Links inside it work on other computers once the folder is chosen there."
     ],
     "limits": [

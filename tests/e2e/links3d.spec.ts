@@ -32,7 +32,7 @@ test.beforeEach(async ({ page }) => {
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
   (page as any).__errors = errors;
-  await page.addInitScript(() => { delete (window as any).showOpenFilePicker; }); // 파일 창을 시험이 받을 수 있는 방식으로
+  await page.addInitScript(() => { delete (window as any).showOpenFilePicker; delete (window as any).showDirectoryPicker; }); // 파일 창을 시험이 받을 수 있는 방식으로
   await page.goto('/');
 });
 test.afterEach(async ({ page }) => {
