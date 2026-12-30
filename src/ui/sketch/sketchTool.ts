@@ -324,6 +324,7 @@ type StepKey =
   | 'sketch.step.copy'
   | 'sketch.step.mirror'
   | 'sketch.step.rotate'
+  | 'sketch.step.scale'
   | 'sketch.step.push'
   | 'sketch.step.axis';
 
@@ -2607,7 +2608,7 @@ export class SketchController {
   }
 
   /** 고른 곡선에 변환 적용. copies = 0이면 제자리 변환, n이면 원본을 두고 n개 복사(이동은 1·d, 2·d …) */
-  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror' | 'sketch.step.rotate', again = false): void {
+  applyTransform(T: PlaneTransform, copies: number, label: 'sketch.step.move' | 'sketch.step.copy' | 'sketch.step.mirror' | 'sketch.step.rotate' | 'sketch.step.scale', again = false): void {
     const s = this.session.state;
     const targets = this.transformTargets();
     if (!targets.length) return;

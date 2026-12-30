@@ -342,19 +342,23 @@
     "limits": []
   },
   "move": {
-    "title": "Move, copy, rotate and mirror",
+    "title": "Move, copy, rotate, scale and mirror",
     "lead": "Select first, then press the tool. It works the same for elements and sketch lines.",
     "steps": [
       "For [Move] (`MV`) and [Copy] (`CO`), click a base point and a target. A number is a distance toward the cursor.",
       "For [Rotate] (`RO`), click the center, the start line and the end line. `Enter` at the center uses the middle of the selection, and you can type an angle instead of the start line.",
+      "For [Scale] (`RE`), click the base point that stays put and type a factor. If you do not know the factor, click the end of a reference length and type the new length.",
       "[Mirror Pick] (`MM`) uses an existing line as the axis, and [Mirror Draw] (`DM`) uses two points."
     ],
     "notes": [
       "In front and side views you can also move up and down. Type `@horizontal,height`.",
-      "Turn on [Multiple] in Properties to copy repeatedly."
+      "Turn on [Multiple] in Properties to copy repeatedly.",
+      "Scale changes width, depth and height by the same factor and keeps the bottom in place. In a 3D view, pick a vertex as the base point to keep its height instead."
     ],
     "limits": [
-      "3D elements turn only about the vertical axis. They cannot be tilted."
+      "3D elements turn only about the vertical axis. They cannot be tilted.",
+      "Walls, floors, ceilings, doors, windows and furniture cannot be scaled. Change thickness and size in the type, and length and height by dimension.",
+      "You cannot scale in one direction only."
     ]
   },
   "snap": {
@@ -391,7 +395,8 @@
     "steps": [
       "Press [Link File] (`LK`) or drop a file onto the window.",
       "For PDFs and images, press [Set Scale], pick two points and type the real distance.",
-      "Once it is in place, [Pin] (`PN`) it so it does not move. [Unpin] is `UP`."
+      "Once it is in place, [Pin] (`PN`) it so it does not move. [Unpin] is `UP`.",
+      "Select a link and use [Move], [Copy], [Rotate] or [Scale]. A pinned link can only be copied."
     ],
     "notes": [
       "Sketches snap to the ends in the drawing, and [Pick Lines] (`PL`) copies its lines.",
@@ -615,6 +620,10 @@
       [
         "RO",
         "Rotate"
+      ],
+      [
+        "RE",
+        "Scale"
       ],
       [
         "MM",

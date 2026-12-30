@@ -13,7 +13,7 @@ import { onWhite, type UnderlayStatus } from './underlayView';
 
 export interface UnderlayActions {
   edit(change: { name?: string; origin?: Point3; angle?: number; unit?: number; levelId?: GlobalId; upright?: boolean; page?: number; hidden?: boolean; colored?: boolean; pinned?: boolean; hiddenLayers?: string[]; part?: PartRole | null; layerParts?: Record<string, PartRole | null> }): void;
-  op(op: 'move' | 'rotate'): void;
+  op(op: 'move' | 'copy' | 'rotate' | 'scale'): void;
   calibrate(): void;
   pin(on: boolean): void;
   /** 원본에서 다시 읽는다. 원본을 모르면 파일을 고른다 */
@@ -72,7 +72,7 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
   const more = source.state === 'locked' ? btn(t('underlay.notice.allow'), act.unlock, 'link-allow') : source.state === 'noFolder' || source.state === 'none' ? btn(t('underlay.folder.choose'), act.chooseFolder, 'link-choose-folder') : null;
   out.push(h('div', { class: 'lvadd' }, btn(t('underlay.reload'), act.reload, 'link-reload'), ...(['same', 'changed'].includes(source.state) ? [btn(t('underlay.replace'), act.replace, 'link-replace')] : []), ...(more ? [more] : [])));
   if (status !== 'ready') out.push(h('div', { class: 'help warn', 'data-testid': 'link-status', text: t(`underlay.${status}`) }));
-  out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
+  out.push(h('div', { class: 'lvadd' }, lock(btn(t('op.move'), () => act.op('move'), 'link-move')), btn(t('op.copy'), () => act.op('copy'), 'link-copy'), lock(btn(t('op.rotate'), () => act.op('rotate'), 'link-rotate')), lock(btn(t('op.scale'), () => act.op('scale'), 'link-scale')), lock(btn(t('op.calibrate'), act.calibrate, 'link-calibrate')), btn(t(u.pinned ? 'underlay.unpin' : 'underlay.pin'), () => act.pin(!u.pinned), 'link-pin'), btn(t('underlay.fit'), act.fit, 'link-fit')));
   if (u.pinned) out.push(h('div', { class: 'help', 'data-testid': 'link-pinned', text: t('underlay.pinned') }));
   if ((g?.pages ?? 1) > 1) {
     const page = h('select', { class: 'lsel', 'data-testid': 'link-page' });

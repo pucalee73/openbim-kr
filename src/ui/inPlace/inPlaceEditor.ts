@@ -393,7 +393,7 @@ export class InPlaceEditor {
     // 복사한 솔리드도 원본을 자르지 않던 보이드가 자르지 않는다
     const widen = (f: DraftForm): DraftForm => (copy && f.uncut?.some((x) => idOf.has(x)) ? { ...f, uncut: [...f.uncut, ...f.uncut.flatMap((x) => idOf.get(x) ?? [])] } : f);
     const moved = new Map(own.map((f) => [f.id, { ...widen(raiseForm(transformForm(f, T), dz)), id: idOf.get(f.id)! } as DraftForm] as const));
-    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : 'inPlace.step.move'), copy ? [...this.forms.map(widen), ...moved.values()] : this.forms.map((x) => moved.get(x.id) ?? x));
+    this.session.apply(t(copy ? 'inPlace.step.copy' : T.kind === 'rotate' ? 'inPlace.step.rotate' : T.kind === 'scale' ? 'inPlace.step.scale' : 'inPlace.step.move'), copy ? [...this.forms.map(widen), ...moved.values()] : this.forms.map((x) => moved.get(x.id) ?? x));
     this.redraw();
     return [...idOf.values()];
   }

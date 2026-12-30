@@ -613,6 +613,7 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
   if (op.op === 'mirrorPick' || op.op === 'mirrorDraw') out.push(checkbox(t('op.opt.copy'), opt.mirrorCopy, (v) => ((opt.mirrorCopy = v), changed()), 'opt-mirror-copy'));
   if (op.op === 'rotate') out.push(checkbox(t('op.opt.copy'), opt.rotateCopy, (v) => ((opt.rotateCopy = v), changed()), 'opt-rotate-copy'), help(t('help.rotate')));
+  if (op.op === 'scale') return [...out, help(t('help.scale'))];
   if (op.op === 'workPlane' || op.op === 'pickFace') return [...out, ...planeChooser(op.op, planes, confirm)];
   if (op.op === 'calibrate') return [...out, help(t('help.calibrate'))];
   if (op.op === 'floorSlope') return [...out, help(t('help.floor.slope'))];

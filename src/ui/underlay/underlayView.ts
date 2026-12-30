@@ -33,6 +33,8 @@ interface Item {
   matrix: THREE.Matrix4;
   /** 옮기는 중의 임시 자리 */
   preview: THREE.Matrix4 | null;
+  /** 복사할 자리에 보여 주는 것 (원본은 제자리) */
+  ghost?: THREE.Object3D | null;
 }
 
 /** 근처 모서리 하나와 그 묶음(원·스플라인이면 전체) */
@@ -154,6 +156,8 @@ export class UnderlayView {
 
   private unload(it: Item): void {
     if (it.group) this.vp.scene.remove(it.group);
+    it.ghost?.removeFromParent();
+    it.ghost = null;
     for (const o of [it.lines, it.faces, it.image]) {
       o?.geometry.dispose();
       const m = o?.material as THREE.MeshBasicMaterial | undefined;
@@ -311,10 +315,23 @@ export class UnderlayView {
   }
 
   /** 옮기는 중: 모델 좌표에서의 변환을 얹어 보여 준다. null이면 원래 자리 */
-  preview(id: GlobalId, T: THREE.Matrix4 | null): void {
+  preview(id: GlobalId, T: THREE.Matrix4 | null, copy = false): void {
     const it = this.items.get(id);
     if (!it) return;
     const z = this.store.query().get(it.u.levelId, 'level')?.elevation ?? 0;
+    if (it.ghost && !(T && copy)) {
+      it.ghost.removeFromParent();
+      it.ghost = null;
+      this.vp.requestRender();
+    }
+    if (T && copy) {
+      if (!it.group) return;
+      if (!it.ghost) it.group.parent?.add((it.ghost = it.group.clone())); // 형상과 재질은 함께 쓴다
+      it.ghost!.matrix.copy(T).multiply(placeMatrix(it.u, z, true));
+      it.ghost!.matrixWorldNeedsUpdate = true;
+      this.vp.requestRender();
+      T = null;
+    }
     it.preview = T && T.clone().multiply(placeMatrix(it.u, z, true));
     this.update(it);
   }

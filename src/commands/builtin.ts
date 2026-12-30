@@ -1,6 +1,6 @@
 // 기본 명령 (STEP 02 작업 5까지 필요한 것만). 목록과 인자는 docs/명령.md 참조.
 import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
-import { transformForm } from '../model/forms';
+import { scaleForm, transformForm } from '../model/forms';
 import { stored, storedf as tf } from '../i18n';
 import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { MAX_SPLINE_POINTS, profileToLoop, tessellateLoop, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
@@ -577,7 +577,7 @@ function transformed(el: Element, T: PlaneTransform): Element {
 
 /** 방향(도)을 변환한 것 */
 function turned(angle: number, at: Point2, T: PlaneTransform): number {
-  if (T.kind === 'move') return angle;
+  if (T.kind === 'move' || T.kind === 'scale') return angle;
   const a = (angle * Math.PI) / 180;
   const [p, q] = [transformPoint(at, T), transformPoint([at[0] + Math.cos(a) * 1000, at[1] + Math.sin(a) * 1000], T)];
   const d = (Math.atan2(q[1] - p[1], q[0] - p[0]) * 180) / Math.PI;
@@ -589,7 +589,7 @@ function transformedIn(tx: Transaction, el: Element, T: PlaneTransform, all: rea
   const next = transformed(el, T);
   const q = tx.query();
   const wallId = isFamily(el) ? q.relatingOf('hosts', el.id)[0] : undefined;
-  if (!isFamily(next) || !isFamily(el) || !wallId || all.includes(wallId) || T.kind === 'move') return next;
+  if (!isFamily(next) || !isFamily(el) || !wallId || all.includes(wallId) || T.kind === 'move' || T.kind === 'scale') return next;
   const wall = q.get(wallId, 'element') as WallElement;
   let turn: boolean;
   if (T.kind === 'rotate') {
@@ -790,6 +790,46 @@ export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: Gl
     const place = (el: Element) => transformedIn(tx, el, T, all);
     if (args.copy) return { elementIds: copyAll(tx, args.ids, place, newId) };
     for (const el of elementsOf(tx, all).map(place)) tx.put(el);
+    return { elementIds: args.ids };
+  },
+});
+
+export interface ElementsScaleArgs {
+  ids: GlobalId[];
+  /** 제자리에 남는 점: 레벨 평면의 점 */
+  center: Point2;
+  factor: number;
+  /** 제자리에 남는 높이 (절대 높이 mm). 없으면 요소마다 자기 기준면 */
+  z?: number;
+}
+
+/** 배율로 크기를 바꿀 수 있는 요소: 모델 인플레이스와 익스트루전. 나머지는 유형과 레이어의 두께가 크기를 정한다 */
+export const canScale = (el: Element | undefined): boolean => el?.recipe.kind === 'inPlace' || el?.recipe.kind === 'extrusion';
+
+export const elementsScale = defineCommand<ElementsScaleArgs, { elementIds: GlobalId[] }>({
+  name: 'elements.scale',
+  termKey: 'command.elements.scale',
+  description:
+    '모델 인플레이스와 익스트루전을 가로·세로·높이 모두 factor배로 바꾼다. center와 높이 z(절대 높이, 없으면 요소의 기준면)는 제자리에 남는다. 치수를 다시 계산해 저장하므로 나중에도 그대로 고칠 수 있다. 벽·바닥·천장·문·창·가구는 두께와 크기가 유형에 있어 거부한다(scale.kind): 길이·높이·유형의 값을 바꾼다.',
+  argsSchema: {
+    type: 'object',
+    properties: { ids, center: point2, factor: { type: 'number', minimum: 0.001, maximum: 1000 }, z: { type: 'number' } },
+    required: ['ids', 'center', 'factor'],
+    additionalProperties: false,
+  },
+  run(args, { tx, registry }) {
+    const { center: c, factor: k } = args;
+    if (Math.abs(k - 1) < 1e-9) throw new CommandError('scale.one', '배율이 1');
+    const q = tx.query();
+    for (const el of elementsOf(tx, args.ids)) {
+      if (!canScale(el)) throw new CommandError('scale.kind', '벽·바닥·천장·문·창·가구는 배율로 바꿀 수 없음: 두께와 크기는 유형에서, 길이와 높이는 치수로 바꿈');
+      const r = el.recipe;
+      const base = q.baseZ(el, registry);
+      const z = (args.z ?? base) - base; // 요소 기준면에서
+      if (r.kind === 'inPlace') tx.put({ ...el, recipe: { ...r, forms: r.forms.map((f) => scaleForm(f, c, k, z)) } });
+      else if (r.kind === 'extrusion')
+        tx.put({ ...el, recipe: { ...r, profile: transformProfile(r.profile, { kind: 'scale', c, k }) }, params: { ...el.params, height: roundInput(Number(el.params.height) * k), ...(z ? { baseOffset: roundInput(Number(el.params.baseOffset ?? 0) + z * (1 - k)) } : {}) } });
+    }
     return { elementIds: args.ids };
   },
 });
@@ -1410,6 +1450,23 @@ export const underlayEdit = defineCommand<Partial<UnderlayFile> & UnderlayPlace 
     if (u.pinned && next.pinned && PINNED_KEYS.some((k) => JSON.stringify(next[k]) !== JSON.stringify(u[k]))) throw pinnedError(u);
     tx.put(next);
     return null;
+  },
+});
+
+export const underlayCopy = defineCommand<{ underlayId: GlobalId; delta?: MoveDelta; center?: Point2; angle?: number }, { underlayId: GlobalId }>({
+  name: 'underlay.copy',
+  termKey: 'command.underlay.copy',
+  description: '링크 하나를 복사한다: delta(mm, [dx, dy] 또는 [dx, dy, dz])만큼 떨어진 곳에, 또는 center를 지나는 수직축 둘레로 angle(도, 반시계 +)만큼 돌린 곳에. 도면층·구분·원본의 자리를 그대로 이어받고 고정은 푼다. 파일 내용은 함께 써서 작업 파일이 커지지 않는다.',
+  argsSchema: { type: 'object', properties: { underlayId: globalId, delta: moveDelta, center: point2, angle: { type: 'number' } }, required: ['underlayId'], additionalProperties: false },
+  run(args, { tx, newId }) {
+    const u = tx.get(args.underlayId, 'underlay');
+    if (!u) throw new CommandError('underlay.notFound', `없는 링크: ${args.underlayId}`);
+    const { delta = [0, 0], center, angle = 0 } = args;
+    const id = newId();
+    const [x, y] = center ? transformPoint([u.origin[0], u.origin[1]], { kind: 'rotate', c: center, angle }) : [u.origin[0], u.origin[1]];
+    const copy = { ...u, id, name: underlayName(tx, u.name, id, false) };
+    tx.add(placed(copy, { origin: [x + delta[0], y + delta[1], u.origin[2] + (delta[2] ?? 0)], angle: u.angle + angle, pinned: false }));
+    return { underlayId: id };
   },
 });
 
@@ -2065,6 +2122,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   elementsCopy,
   elementsMirror,
   elementsRotate,
+  elementsScale,
   elementsExplode,
   paramsSet,
   elementsSetPart,
@@ -2085,6 +2143,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   ...dimensionCommands,
   underlayCreate,
   underlayEdit,
+  underlayCopy,
   underlaySetPaths,
   underlayDelete,
   wallCreate,

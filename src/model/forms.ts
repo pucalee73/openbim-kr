@@ -204,6 +204,7 @@ export function sweepEndFrame(f: Pick<SweepSolid, 'kind' | 'plane' | 'path'> | P
 // ───────── 이동 · 대칭 ─────────
 /** 형상 하나를 평면 변환 (id 유지). 수직·경사 작업면은 면만 옮기면 안의 좌표는 그대로다 */
 export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
+  if (T.kind === 'scale') return scaleForm(f, T.c, T.k, T.z ?? 0);
   if (isExtrusionForm(f)) return { ...f, profile: transformProfile(f.profile, T) };
   const flip = T.kind === 'mirror';
   const rp = (p: Point2): Point2 => {
@@ -225,6 +226,46 @@ export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
     : f.path;
   // 단면의 x는 "진행 방향의 오른쪽"이라 대칭이면 좌우가 바뀐다
   return { ...f, plane, path, ...(flip ? turnSections(f, { kind: 'mirror', a: [0, 0], b: [0, 1] }) : {}) };
+}
+
+/**
+ * 형상을 가로·세로·높이 모두 k배로 (id 유지). c와 높이 z(요소 기준면에서)는 제자리에 남는다.
+ * 배율을 따로 저장하지 않고 치수를 다시 계산한다: 스케일한 뒤에도 치수와 프로파일을 그대로 고칠 수 있고 IFC와 물량이 맞는다
+ */
+export function scaleForm(f: InPlaceForm, c: Point2, k: number, z: number): InPlaceForm {
+  const T: PlaneTransform = { kind: 'scale', c, k };
+  const up = (h: number) => z + (h - z) * k;
+  const len = (v: number) => roundInput(v * k);
+  if (isExtrusionForm(f)) return { ...f, profile: transformProfile(f.profile, T), start: roundInput(up(f.start)), end: roundInput(up(f.end)) };
+  // 단면은 경로의 시작점이 원점
+  const O: PlaneTransform = { kind: 'scale', c: [0, 0], k };
+  if (f.kind === 'sweep3d') {
+    const at = (p: Point3): Point3 => [...transformPoint([p[0], p[1]], T), up(p[2])] as unknown as Point3;
+    const round = (p: Point3): Point3 => [roundInput(p[0]), roundInput(p[1]), roundInput(p[2])];
+    return { ...f, path: { ...f.path, points: f.path.points.map((p) => round(at(p))), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: at(a.mid) })) } : {}) }, ...turnSections(f, O) };
+  }
+  // 면 안의 좌표에서 제자리에 남는 점: 수평면은 모델 좌표, 수직면은 선의 첫 점과 높이, 경사면은 원점
+  const rp = (p: Point2, by = T): Point2 => {
+    const q = transformPoint(p, by);
+    return [roundInput(q[0]), roundInput(q[1])];
+  };
+  let plane: WorkPlane;
+  let S: PlaneTransform;
+  if ('z' in f.plane) [plane, S] = [{ z: roundInput(up(f.plane.z)) }, T];
+  else if ('origin' in f.plane) {
+    const { origin } = f.plane;
+    plane = { ...f.plane, origin: [...transformPoint([origin[0], origin[1]], T), up(origin[2])] as unknown as Point3 };
+    S = O;
+  } else {
+    // 둘째 점은 방향만 뜻한다: 첫 점과 함께 평행하게 옮겨, 줄여도 각도가 틀어지지 않게
+    const [a, b] = f.plane.line;
+    const a2 = rp(a);
+    plane = { line: [a2, [roundInput(b[0] + a2[0] - a[0]), roundInput(b[1] + a2[1] - a[1])]] };
+    S = { kind: 'scale', c: [0, z], k };
+  }
+  if (f.kind === 'extrude') return { ...f, plane, profile: transformProfile(f.profile, S), start: len(f.start), end: len(f.end) };
+  if (f.kind === 'revolve') return { ...f, plane, axis: [rp(f.axis[0], S), rp(f.axis[1], S)] as const, profile: transformProfile(f.profile, S) };
+  return { ...f, plane, path: { ...f.path, points: f.path.points.map((p) => rp(p, S)), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: transformPoint(a.mid, S) })) } : {}) }, ...turnSections(f, O) };
 }
 
 /** 경사 작업면을 평면 변환. 대칭이면 면 안의 좌표가 그대로이도록 법선을 뒤집는다(수직면과 같은 규칙) */

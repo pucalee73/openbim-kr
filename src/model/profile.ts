@@ -353,7 +353,9 @@ export type PlaneTransform =
   | { readonly kind: 'move'; readonly d: Point2 }
   | { readonly kind: 'mirror'; readonly a: Point2; readonly b: Point2 }
   /** angle은 도 */
-  | { readonly kind: 'rotate'; readonly c: Point2; readonly angle: number };
+  | { readonly kind: 'rotate'; readonly c: Point2; readonly angle: number }
+  /** 스케일: c는 제자리, k배. z = 제자리에 남는 높이 (입체에만) */
+  | { readonly kind: 'scale'; readonly c: Point2; readonly k: number; readonly z?: number };
 
 /** 각도(도)의 cos·sin. 90° 배수는 딱 떨어지게 */
 function cosSin(deg: number): Point2 {
@@ -365,6 +367,7 @@ function cosSin(deg: number): Point2 {
 /** 점 하나에 변환 적용 (반올림 없음) */
 export function transformPoint(p: Point2 | LoopVertex, T: PlaneTransform): Point2 {
   if (T.kind === 'move') return [p[0] + T.d[0], p[1] + T.d[1]];
+  if (T.kind === 'scale') return [T.c[0] + (p[0] - T.c[0]) * T.k, T.c[1] + (p[1] - T.c[1]) * T.k];
   if (T.kind === 'rotate') {
     const [c, s] = cosSin(T.angle);
     const [x, y] = [p[0] - T.c[0], p[1] - T.c[1]];

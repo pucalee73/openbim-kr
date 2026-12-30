@@ -92,6 +92,8 @@
   "material.nameTaken": "A material with this name already exists",
   "material.notFound": "The material does not exist",
   "material.transparency": "Transparency must be above 0 and at most 100",
+  "scale.one": "The factor is 1",
+  "scale.kind": "Walls, floors, ceilings, doors, windows and furniture cannot be scaled: change thickness and size in the type, and length and height by dimension",
   "mirror.axis": "The two points of the mirror axis are the same",
   "move.held": "Both ends of the wall are attached to other walls, so it cannot move along its length. Turn on [Disjoin from connected walls] to detach and move it",
   "name.empty": "The name is empty",
