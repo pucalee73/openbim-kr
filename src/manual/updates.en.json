@@ -1,4 +1,10 @@
 {
+  "2026-12-31-01": {
+    "title": "Corrected the file picker list",
+    "items": [
+      "The file windows of [Import] and [Link File] no longer list types that can't be used, such as `.exe` and `.com`."
+    ]
+  },
   "2026-12-30-08": {
     "title": "Importing Revit and SketchUp models through IFC",
     "items": [

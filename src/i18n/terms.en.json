@@ -937,6 +937,8 @@
   "ribbon.link": "Link File",
   "ribbon.link.title": "Link File (LK) — place a drawing (DWG, DXF, PDF, image) or model (3DM, IFC, SKP, STEP, OBJ, STL, FBX, glTF) as an underlay. You can also drop it on the window",
   "browser.links": "Links",
+  "picker.link": "Files to link",
+  "picker.import": "Files to import",
   "browser.link": "Select link — position, unit and layers in Properties",
   "underlay.msg.reading": "Reading: {name}",
   "underlay.msg.failed": "Cannot read the file: {name}",
