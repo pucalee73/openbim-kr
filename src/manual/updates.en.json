@@ -1,4 +1,10 @@
 {
+  "2026-12-31-02": {
+    "title": "Corrected the open and save windows",
+    "items": [
+      "The open and save windows for projects and families list only `.obm` and `.obf`. They could also list `.zip` or `.json` before."
+    ]
+  },
   "2026-12-31-01": {
     "title": "Corrected the file picker list",
     "items": [

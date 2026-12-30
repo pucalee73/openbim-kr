@@ -27,6 +27,7 @@ export interface OpenedFile {
 /** 다루는 파일의 종류 */
 export interface FileKind {
   readonly ext: string;
+  /** 내려받을 때 적는 종류 (파일 창에는 쓰지 않음) */
   readonly mime: string;
   readonly testId: string;
 }
@@ -40,7 +41,8 @@ export class FileAccess {
   private readonly types: readonly object[];
 
   constructor(private readonly kind: FileKind = OBM) {
-    this.types = [{ description: 'BIMBLY', accept: { [kind.mime]: [kind.ext] } }];
+    // 창에는 우리만의 종류 이름을 쓴다: zip이나 JSON이라고 적으면 크롬이 .zip, .json도 목록에 덧붙인다
+    this.types = [{ description: 'BIMBLY', accept: { [`application/x-bimbly-${kind.ext.slice(1)}`]: [kind.ext] } }];
   }
 
   adopt(handle: Handle | null): void {
