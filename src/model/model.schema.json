@@ -234,8 +234,10 @@
           "minItems": 1,
           "items": {
             "type": "object",
-            "description": "kind 없음 = 익스트루전, extrude = 작업면 익스트루전, revolve = 회전, sweep = 스윕, sweep3d = 3D 경로 스윕 (결정사항 2026-12-22)",
-            "required": ["id", "profile"],
+            "description": "kind 없음 = 익스트루전, extrude = 작업면 익스트루전, revolve = 회전, sweep = 스윕, sweep3d = 3D 경로 스윕 (결정사항 2026-12-22), mesh = 가져온 면 덩어리 (2026-12-30 (9))",
+            "required": ["id"],
+            "if": { "properties": { "kind": { "const": "mesh" } }, "required": ["kind"] },
+            "else": { "required": ["profile"] },
             "properties": {
               "id": { "$ref": "#/$defs/globalId" },
               "void": { "const": true },
@@ -246,6 +248,10 @@
               "profile": { "$ref": "#/$defs/curvedProfile" }
             },
             "oneOf": [
+              {
+                "required": ["kind", "points", "triangles"],
+                "properties": { "kind": { "const": "mesh" }, "void": false, "uncut": false, "profile": false, "points": { "type": "array", "minItems": 9, "items": { "type": "number" } }, "triangles": { "type": "array", "minItems": 3, "items": { "type": "integer", "minimum": 0 } } }
+              },
               {
                 "required": ["start", "end"],
                 "properties": { "kind": false, "start": { "type": "number" }, "end": { "type": "number" } }

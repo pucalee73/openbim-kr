@@ -2,7 +2,8 @@
 import { SweepMode, TransitionMode, type OcctKernel, type ShapeHandle } from 'occt-wasm';
 import { arcMid, bulgeOf, plainProfile, profileToLoop, reverseRing, tessellateLoop, xy, type LoopVertex } from '../../model/profile';
 import type { Point2, Profile, ProfileRing } from '../../model/types';
-import { cutGroups, MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
+import { isMeshSolid, meshResult } from '../meshSolid';
+import { cutGroups, mergeResults, type MeshSolid, MESH_DEFLECTION, type RevolveSolid, type SolidForm, type SolidJob, type SolidResult, type Sweep3DSolid, type SweepSolid } from '../kernel';
 import { blendRuns, type BlendRun, type SectionEdge } from '../blend';
 import { classifyCurve } from '../modelEdges';
 import { sweepRuns, type MiterCut } from '../path3d';
@@ -136,12 +137,25 @@ function formShape(k: OcctKernel, f: SolidForm): ShapeHandle {
     const h = f.z1 - f.z0;
     return k.extrude(profileFace(k, f.profile, { ...pf, o: toWorld(pf, [0, 0], f.z0) }), pf.w[0] * h, pf.w[1] * h, pf.w[2] * h);
   }
+  if (f.kind === 'mesh') throw new Error('면 덩어리는 meshSolid.ts가 만든다');
   if (f.kind === 'prism') throw new Error('기운 기둥 조각은 prism.ts가 만든다');
   return k.extrude(profileFace(k, f.profile, planeFrame({ z: f.z0 })), 0, 0, f.z1 - f.z0);
 }
 
-export function buildSolid(k: OcctKernel, input: SolidJob): SolidResult {
-  const plain = (f: SolidForm): SolidForm => ({ ...f, profile: plainProfile(f.profile), ...('endProfile' in f && f.endProfile ? { endProfile: plainProfile(f.endProfile) } : {}), ...(f.carve ? { carve: f.carve.map(plain) } : {}) });
+/** 면 덩어리만이면 바로 만든 결과, 아니면 null (엔진을 내려받지 않아도 된다) */
+export const meshOnly = (job: SolidJob): SolidResult | null => (job.forms.some(isMeshSolid) && job.forms.every((f) => f.void || isMeshSolid(f)) ? mergeResults(job.forms.filter(isMeshSolid).map(meshResult)) : null);
+
+export function buildSolid(k: OcctKernel, all: SolidJob): SolidResult {
+  const meshes = meshOnly(all);
+  if (meshes) return meshes;
+  if (all.forms.some(isMeshSolid)) {
+    // 면 덩어리는 자르거나 합치지 않고 나란히 둔다. skip은 번호라서 뺀 만큼 당긴다
+    const at = new Map(all.forms.flatMap((f, i) => (isMeshSolid(f) ? [] : [i])).map((i, n) => [i, n]));
+    const rest = all.forms.filter((f) => !isMeshSolid(f)).map((f) => (f.skip ? { ...f, skip: f.skip.flatMap((i) => at.get(i) ?? []) } : f));
+    return mergeResults([buildSolid(k, { forms: rest }), ...all.forms.filter(isMeshSolid).map(meshResult)]);
+  }
+  const input = all as { readonly forms: readonly Exclude<SolidForm, MeshSolid>[] };
+  const plain = (f: Exclude<SolidForm, MeshSolid>): SolidForm => ({ ...f, profile: plainProfile(f.profile), ...('endProfile' in f && f.endProfile ? { endProfile: plainProfile(f.endProfile) } : {}), ...(f.carve ? { carve: f.carve.filter((c): c is Exclude<SolidForm, MeshSolid> => !isMeshSolid(c)).map(plain) } : {}) });
   const job: SolidJob = { forms: input.forms.map(plain) };
   try {
     const prisms = job.forms.map((f) => ({ void: f.void, shape: formShape(k, f) }));

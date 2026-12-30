@@ -211,7 +211,7 @@ export interface ExtrusionRecipe {
  * 프로파일을 요소 기준면(레벨 + 기준 간격띄우기)에서 start → end 높이로 압출한다.
  * id는 레시피 안에서 형상을 가리키는 식별자(스케치 편집·선택용, GlobalId 형식). IFC 객체는 아님.
  */
-export type InPlaceForm = ExtrusionForm | PlaneExtrusionForm | RevolveForm | SweepForm | Sweep3DForm;
+export type InPlaceForm = ExtrusionForm | PlaneExtrusionForm | RevolveForm | SweepForm | Sweep3DForm | MeshForm;
 
 interface FormBase {
   readonly id: GlobalId;
@@ -226,6 +226,20 @@ interface FormBase {
   /** 마감색 (솔리드). 없으면 재료의 기본색 (재료도 요소를 따르면 요소의 마감색) */
   readonly finish?: GlobalId;
   readonly profile: Profile;
+}
+
+/**
+ * 면 덩어리: 다른 프로그램에서 가져온 모양 가운데 밀거나 돌려서 만들 수 없는 것 (결정사항 2026-12-30 (9)). 옮기고 돌리고 키울 수는 있지만 치수로 고치지는 못한다.
+ * 이 모양은 다시 계산해 낼 레시피가 없으므로 삼각형이 곧 레시피다. 보이드가 자르지 않는다
+ */
+export interface MeshForm extends Omit<FormBase, 'profile' | 'void'> {
+  readonly kind: 'mesh';
+  readonly void?: undefined;
+  readonly profile?: undefined;
+  /** x, y, z를 이어 적은 것 (모델 좌표, z는 요소 기준면에서) */
+  readonly points: readonly number[];
+  /** 점 번호를 셋씩. 겉에서 보아 반시계 */
+  readonly triangles: readonly number[];
 }
 
 /** 익스트루전 (kind 없음) */

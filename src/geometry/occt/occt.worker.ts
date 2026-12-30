@@ -2,7 +2,7 @@
 import { OcctKernel } from 'occt-wasm';
 import wasmUrl from 'occt-wasm/dist/occt-wasm.wasm?url';
 import type { SolidJob } from '../kernel';
-import { buildSolid } from './buildSolid';
+import { buildSolid, meshOnly } from './buildSolid';
 
 export interface WorkerRequest {
   readonly id: number;
@@ -28,7 +28,7 @@ self.onmessage = async (ev: MessageEvent<WorkerRequest | WarmRequest>) => {
   if ('warm' in ev.data) return void load().catch(() => {}); // 못 받은 까닭은 진짜 일을 맡길 때 알린다
   const { id, job } = ev.data;
   try {
-    const r = buildSolid(await load(), job);
+    const r = meshOnly(job) ?? buildSolid(await load(), job);
     const msg: WorkerResponse = { id, ok: true, result: r };
     (self as unknown as Worker).postMessage(msg, [r.positions.buffer, r.normals.buffer, r.indices.buffer, r.edges.buffer]);
   } catch (e) {

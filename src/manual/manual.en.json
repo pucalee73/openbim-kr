@@ -442,10 +442,32 @@
       "On import, levels at the same height and materials with the same name use the ones in this model. A type with the same name but different content is added separately, with the file name after it."
     ],
     "limits": [
-      "Only `.obm` files can be imported. DWG and SKP cannot be turned into elements.",
+      "DWG and SKP can only be linked. To bring them in as elements, export IFC from that program and import it.",
       "Door swings and dimensions in linked models are not shown. Walls cannot join linked walls, and windows cannot be placed in them.",
       "When an attached model changes, open the file in between, reload it there and save before the change arrives here.",
       "Imported stairs follow the storey heights of this model, so their height can change if there is another level in between."
+    ]
+  },
+  "importIfc": {
+    "title": "Importing Revit and SketchUp models through IFC",
+    "lead": "Turn a model exported to IFC from another program into elements you can edit. If you only need to look at it, link it instead.",
+    "steps": [
+      "Export the model to IFC from Revit or SketchUp.",
+      "Press [Import] and choose the `.ifc` file. You can also drop it on the window.",
+      "When it is done, the bottom of the screen shows how many walls, floors, openings and other shapes came in. One undo removes everything."
+    ],
+    "notes": [
+      "Straight walls and flat floors become walls and floors with material layers. Rectangular holes in walls become openings.",
+      "Shapes extruded in one direction, such as columns and beams, become in-place models you edit by sketch.",
+      "Everything else comes in as a mesh. You can move, rotate and scale it and change its material, but not edit its dimensions.",
+      "A linked IFC can also be changed with [Convert to Import] in the properties panel.",
+      "If the model is more than 1 km from the origin, it is moved closer and its original position is shown."
+    ],
+    "limits": [
+      "Doors and windows come in as shapes only. They don't follow the wall when it moves, so it is better to place them again with [Window] or [Door].",
+      "Curved walls, walls of uneven thickness and sloped roofs come in as shapes, not as walls and floors.",
+      "If the file doesn't say which side of the layers faces out, the side away from the building's center is assumed. Flip the wall if that is wrong.",
+      "Spaces, dimensions and property data are not imported."
     ]
   },
   "ifc": {

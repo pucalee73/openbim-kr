@@ -1,4 +1,12 @@
 {
+  "2026-12-30-08": {
+    "title": "Importing Revit and SketchUp models through IFC",
+    "items": [
+      "Choose an IFC file with [Import] and its walls, floors and openings come in as editable elements, with their layers and colors.",
+      "Extruded shapes such as columns and beams can be edited by sketch. Everything else comes in as a mesh.",
+      "A linked IFC can be changed with [Convert to Import]."
+    ]
+  },
   "2026-12-30-07": {
     "title": "Linking and importing other BIMBLY files",
     "items": [

@@ -85,6 +85,8 @@ export function underlayProps(u: Underlay, q: ModelQuery, status: UnderlayStatus
     out.push(row(t('underlay.nesting'), nest));
     out.push(help(t(u.attach ? 'underlay.attach.help' : 'underlay.overlay.help')));
     if ((g?.model?.count ?? 1) > 1) out.push(row(t('underlay.inside'), ro(tf('underlay.inside.n', { n: g!.model!.count - 1 })), 'link-inside'));
+  }
+  if (own || u.format === 'ifc') {
     const bind = lock(btn(t('underlay.bind'), act.bind, 'link-bind'));
     if (status !== 'ready') bind.disabled = true;
     out.push(h('div', { class: 'lvadd' }, bind));

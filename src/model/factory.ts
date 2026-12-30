@@ -303,7 +303,7 @@ export function newExtrusion(input: NewExtrusionInput, newId: IdSource = newGlob
 }
 
 /** 모델 인플레이스 형상 입력 (명령 인자와 같은 모양) */
-export type InPlaceFormInput = ExtrusionFormInput | PlaneExtrusionFormInput | RevolveFormInput | SweepFormInput | Sweep3DFormInput;
+export type InPlaceFormInput = ExtrusionFormInput | PlaneExtrusionFormInput | RevolveFormInput | SweepFormInput | Sweep3DFormInput | MeshFormInput;
 
 interface FormInputBase {
   /** 있으면 그대로(편집 때 형상을 이어 가리킴), 없으면 새로 */
@@ -320,6 +320,12 @@ interface FormInputBase {
   arcs?: readonly ProfileArc[];
   splines?: readonly ProfileSpline[];
   holes?: readonly HoleInput[];
+}
+/** 가져온 면 덩어리 (치수로 만들 수 없는 모양) */
+export interface MeshFormInput extends Omit<FormInputBase, 'profile' | 'arcs' | 'splines' | 'holes'> {
+  kind: 'mesh';
+  points: readonly number[];
+  triangles: readonly number[];
 }
 export interface ExtrusionFormInput extends FormInputBase {
   kind?: undefined;
@@ -388,6 +394,7 @@ const end = (p: SweepFormInput['endProfile']) => (p ? { endProfile: normalizePro
 /** 형상 입력 → 저장 형식 (프로파일 정리, 0.01 mm 반올림. 호 중간점은 작도점이라 그대로) */
 export function normalizeForms(forms: readonly InPlaceFormInput[], newId: IdSource = newGlobalId): InPlaceForm[] {
   return forms.map((f): InPlaceForm => {
+    if (f.kind === 'mesh') return { id: f.id ?? newId(), kind: 'mesh', ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), points: f.points.map(roundInput), triangles: [...f.triangles] };
     const base = { id: f.id ?? newId(), ...(f.void ? { void: true as const } : {}), ...(f.void && f.uncut?.length ? { uncut: [...f.uncut] } : {}), ...(f.part ? { part: f.part } : {}), ...(f.material ? { material: f.material } : {}), ...(f.finish ? { finish: f.finish } : {}), profile: normalizeProfile(f.profile, f.arcs, f.holes, f.splines) };
     if (f.kind === 'extrude') {
       const plane = normalizePlane(f.plane);

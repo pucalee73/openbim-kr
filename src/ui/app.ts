@@ -15,7 +15,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { MeshForm, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
@@ -84,6 +84,8 @@ import { faceOffsets } from '../geometry/faceSnap';
 import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
 import { cameraTheta, elevationFrame, lookAngle, sectionFrame, type SideFrame } from '../geometry/viewPlane';
 import { UnderlayFiles } from './underlay/files';
+import { readIfcModel } from '../io/readIfcModel';
+import type { IfcImport } from '../io/importIfc';
 import { droppedFile, pickUnderlayFile, underlayFormat, type PickedFile } from './underlay/formats';
 import { LinkNotice } from './underlay/linkNotice';
 import { LinkSources } from './underlay/linkSources';
@@ -149,7 +151,7 @@ interface FormJob {
   readonly kind: FormSketchKind;
   readonly void: boolean;
   /** 고치는 형상 (새 형상이면 null) */
-  readonly edit: DraftForm | null;
+  readonly edit: Exclude<DraftForm, MeshForm> | null;
   plane: WorkPlane;
   /** 스윕 단면 단계: 그려 둔 경로 */
   readonly path?: SweepPath;
@@ -660,7 +662,7 @@ export class App {
     window.addEventListener('drop', (e) => {
       e.preventDefault();
       const f = e.dataTransfer?.files[0];
-      if (f && underlayFormat(f.name) === 'obm') return void this.dropModel(droppedFile(e.dataTransfer)!, f.name);
+      if (f && ['obm', 'ifc'].includes(underlayFormat(f.name) ?? '')) return void this.dropModel(droppedFile(e.dataTransfer)!, f.name);
       if (f && underlayFormat(f.name)) return void this.linkFile(droppedFile(e.dataTransfer)!);
       if (f) void this.openFile(async () => ({ name: f.name, bytes: await f.arrayBuffer(), handle: null }));
     });
@@ -2396,6 +2398,7 @@ export class App {
   /** 고른 형상의 스케치 고치기. 스윕은 단면(path면 경로, end면 끝 단면) */
   editForm(f: DraftForm, path = false, end = false): void {
     if (!this.inPlace || this.sketch) return;
+    if (f.kind === 'mesh') return this.toast(t('msg.meshNoSketch'));
     this.endOp();
     const base = { void: !!f.void, edit: f, ...(end ? { endOf: f.profile } : {}) };
     if (f.kind === 'revolve') this.openFormSketch({ ...base, kind: 'revolve', plane: f.plane });
@@ -2571,32 +2574,59 @@ export class App {
     this.viewport.boundsProvider = before;
   }
 
-  /** 끌어다 놓은 .obm */
+  /** 끌어다 놓은 .obm이나 IFC */
   private async dropModel(pick: () => Promise<PickedFile>, name: string): Promise<void> {
     if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
-    const a = await askDrop(this.vpHost.parentElement!, name);
+    const a = await askDrop(this.vpHost.parentElement!, name, underlayFormat(name) === 'obm');
     if (a === 'open') await this.openFile(async () => ({ name, bytes: (await pick()).bytes.slice().buffer, handle: null }));
     else if (a === 'link') await this.linkFile(pick);
     else if (a === 'import') await this.importFile(pick);
   }
 
-  // ───────── 가져오기: 다른 .obm의 요소를 우리 것으로 (결정사항 2026-12-30 (8)) ─────────
-  async importFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn, ['obm'])): Promise<void> {
+  // ───────── 가져오기: 다른 .obm과 IFC의 요소를 우리 것으로 (결정사항 2026-12-30 (8), (9)) ─────────
+  async importFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn, ['obm', 'ifc'])): Promise<void> {
     if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
     this.endOp();
     const f = await pick();
     if (!f) return;
-    if (underlayFormat(f.name) !== 'obm') return this.toast(t('import.msg.onlyObm'));
+    const format = underlayFormat(f.name);
+    if (format === 'ifc') return this.importIfc(f.bytes, f.name, null);
+    if (format !== 'obm') return this.toast(t('import.msg.only'));
     await this.importModel(f.bytes, f.name, null);
   }
 
-  /** 링크한 .obm을 우리 요소로 바꾼다. 링크는 없어지고 원본과 끊어진다 */
+  /** 링크한 .obm이나 IFC를 우리 요소로 바꾼다. 링크는 없어지고 원본과 끊어진다 */
   private async bindLink(id: GlobalId): Promise<void> {
     const u = this.store.query().get(id, 'underlay');
     const bytes = u && this.underFiles.bytes.get(u.fileId);
     if (!u || !bytes) return;
     this.endOp();
-    await this.importModel(bytes, u.fileName, u);
+    if (u.format === 'ifc') await this.importIfc(bytes, u.fileName, u);
+    else await this.importModel(bytes, u.fileName, u);
+  }
+
+  private async importIfc(bytes: Uint8Array, fileName: string, link: Underlay | null): Promise<void> {
+    // 크기를 바꾸거나 세운 링크는 벽과 바닥이 될 수 없다
+    if (link && (link.unit !== 1 || link.upright)) return this.toast(t('import.msg.ifcScaled'));
+    this.toast(tf('underlay.msg.reading', { name: fileName }));
+    const from = this.store.doc;
+    let entities: Entity[];
+    let got: IfcImport;
+    try {
+      got = await readIfcModel(bytes, link ? [-link.base[0], -link.base[1]] : undefined);
+      const place = link && placeOf(link, from);
+      entities = mergeEntities(from, place ? placedModel(got.doc, { ...place, at: [place.at[0], place.at[1], place.at[2] - link.base[2]] }) : got.doc, fileName.replace(/\.ifc$/i, ''), this.registry);
+    } catch (e) {
+      console.warn('IFC를 가져오지 못함', e);
+      return this.toast(tf('underlay.msg.failed', { name: fileName }));
+    }
+    if (this.store.doc !== from) return this.toast(t('import.msg.changed'));
+    if (!entities.some((e) => e.kind === 'element')) return this.toast(tf('underlay.msg.empty', { name: fileName }));
+    const r = this.run<{ elementIds: GlobalId[] }>({ command: 'model.import', args: { entities, ...(link ? { removeUnderlayId: link.id } : {}) } });
+    if (!r.ok) return;
+    this.setSelection([]);
+    if (!link) this.viewport.fit();
+    this.toast([tf('import.msg.ifcDone', { name: fileName, w: got.walls, f: got.floors, o: got.openings, s: got.sketched, m: got.meshes }), ...(got.dropped ? [tf('import.msg.ifcDropped', { n: got.dropped })] : []), ...(got.moved ? [tf('import.msg.ifcMoved', { x: fmt(-got.moved[0] / 1000), y: fmt(-got.moved[1] / 1000) })] : [])].join(' '));
   }
 
   private async importModel(bytes: Uint8Array, fileName: string, link: Underlay | null): Promise<void> {

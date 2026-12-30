@@ -886,6 +886,7 @@ const inPlaceForms: JsonSchema = {
       },
       { type: 'object', properties: { ...formBase, kind: { const: 'sweep' }, plane: workPlane, path: sweepPath, endProfile }, required: ['kind', 'profile', 'plane', 'path'], additionalProperties: false },
       { type: 'object', properties: { ...formBase, kind: { const: 'sweep3d' }, path: path3d, endProfile }, required: ['kind', 'profile', 'path'], additionalProperties: false },
+      { type: 'object', properties: { id: globalId, part, material: globalId, finish: globalId, kind: { const: 'mesh' }, points: { type: 'array', items: num, minItems: 9 }, triangles: { type: 'array', items: { type: 'integer', minimum: 0 }, minItems: 3 } }, required: ['kind', 'points', 'triangles'], additionalProperties: false, description: '면 덩어리: 다른 프로그램에서 가져온 모양. 새로 만들 때는 익스트루전·회전·스윕을 쓴다' },
     ],
   },
 };
@@ -1476,7 +1477,7 @@ export const modelImport = defineCommand<ModelImportArgs, { elementIds: GlobalId
   name: 'model.import',
   termKey: 'command.model.import',
   internal: true,
-  description: '다른 .obm의 요소를 이 모델에 넣는다. 화면의 [가져오기]와 링크의 [가져오기로 바꾸기]가 파일을 읽어 만든 객체들로 부르고, 클로드의 도구 목록에는 없다. removeUnderlayId를 주면 그 링크를 함께 지운다.',
+  description: '다른 .obm이나 IFC의 요소를 이 모델에 넣는다. 화면의 [가져오기]와 링크의 [가져오기로 바꾸기]가 파일을 읽어 만든 객체들로 부르고, 클로드의 도구 목록에는 없다. removeUnderlayId를 주면 그 링크를 함께 지운다.',
   argsSchema: { type: 'object', properties: { entities: { type: 'array', minItems: 1, items: { type: 'object', properties: { kind: { enum: IMPORT_KINDS }, id: globalId }, required: ['kind', 'id'] } }, removeUnderlayId: globalId }, required: ['entities'], additionalProperties: false },
   run(args, { tx }) {
     if (args.removeUnderlayId) {

@@ -182,3 +182,49 @@ test('가져오기 단추와, 끌어다 놓았을 때의 물음', async ({ page 
   await page.getByTestId('drop-import').click();
   await expect.poll(async () => (await count(page)).elements, { timeout: 30_000 }).toBe(n);
 });
+
+test('IFC: 끌어다 놓으면 링크할지 가져올지 묻고, 가져오면 우리 요소, 링크는 나중에 바꿀 수 있다', async ({ page }) => {
+  const ifc = readFileSync('tests/fixtures/links3d/sample.ifc');
+  const drop = () => page.evaluate((b) => {
+    const d = new DataTransfer();
+    d.items.add(new File([new Uint8Array(b)], 'sample.ifc'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: d, bubbles: true, cancelable: true }));
+  }, [...ifc]);
+  await drop();
+  await expect(page.getByTestId('drop-dialog')).toBeVisible();
+  await expect(page.getByTestId('drop-open')).toHaveCount(0); // IFC는 열 수 없다
+  await page.getByTestId('drop-import').click();
+  await expect.poll(async () => (await count(page)).elements, { timeout: 40_000 }).toBeGreaterThan(3);
+  const n = (await count(page)).elements;
+  await expect(page.locator('.toast').first()).toContainText('sample.ifc');
+  await rb(page, 'undo');
+  expect((await count(page)).elements).toBe(0);
+  // 링크로 걸었다가 옮긴 자리에서 바꾼다
+  await choose(page, 'rb-link', { name: 'sample.ifc', mimeType: 'application/octet-stream', buffer: ifc });
+  await expect(page.getByTestId('link-edges')).toBeVisible({ timeout: 40_000 });
+  const at = () => app(page, (o) => { const e = o.store.query().all('element')[0]; return e?.recipe.profile?.outer?.[0] ?? e?.recipe.forms?.[0].profile?.outer?.[0] ?? null; });
+  await app(page, (o) => o.app.run({ command: 'underlay.edit', args: { underlayId: o.store.query().underlays()[0].id, origin: [5000, 0, 0] } }));
+  await page.getByTestId('link-bind').click();
+  await expect.poll(() => count(page), { timeout: 40_000 }).toEqual({ elements: n, links: 0 });
+  const moved = await at();
+  await rb(page, 'undo');
+  expect(await count(page)).toEqual({ elements: 0, links: 1 });
+  expect(moved![0]).toBeGreaterThan(3000);
+});
+
+test('면 덩어리: 화면에 나오고, 모델 편집에서 치수 대신 설명이 보이고, 재료를 바꿀 수 있다', async ({ page }) => {
+  await app(page, (o) => {
+    const levelId = o.store.query().levels()[0].id;
+    const r = o.app.run({ command: 'inPlace.create', args: { levelId, forms: [{ kind: 'mesh', points: [0, 0, 0, 2000, 0, 0, 0, 2000, 0, 0, 0, 2000], triangles: [0, 2, 1, 0, 1, 3, 1, 2, 3, 2, 0, 3] }] } });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    o.app.setSelection([r.result.elementId]);
+  });
+  await rb(page, 'editModel');
+  await app(page, (o) => { const ip = o.app.inPlace; ip.select(ip.forms[0].id); o.app.refresh(); });
+  await expect(page.getByTestId('prop-form-method')).toContainText('면 덩어리');
+  await expect(page.getByTestId('prop-form-kind')).toHaveCount(0);
+  await expect(page.getByTestId('prop-form-start')).toHaveCount(0);
+  await page.getByTestId('prop-form-material').selectOption({ label: '목재' });
+  await rb(page, 'ip-finish');
+  await expect.poll(() => app(page, (o) => { const q = o.store.query(); const f = q.all('element')[0].recipe.forms[0]; return [f.kind, q.get(f.material, 'material')?.name]; })).toEqual(['mesh', '목재']);
+});

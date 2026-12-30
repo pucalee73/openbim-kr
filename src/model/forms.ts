@@ -22,6 +22,8 @@ import {
 } from './profile';
 import { orderedParts } from './parts';
 import type { PartRole } from './types';
+import { meshKeyPoints } from '../geometry/meshSolid';
+import type { MeshForm } from './types';
 import type { Element, ExtrusionForm, InPlaceForm, Path3D, Point2, Point3, Profile, Sweep3DForm, SweepForm, SweepPath, TiltedPlane, WorkPlane } from './types';
 import type { ModelQuery } from './query';
 import type { GlobalId } from './globalId';
@@ -115,6 +117,8 @@ export function partJobs(forms: readonly InPlaceForm[], base: PartBase): PartJob
     });
     const cut = groups.slice(0, i).flatMap((w) =>
       w.items.flatMap((s): SolidForm[] => {
+        // 면 덩어리는 자르지도 잘리지도 않는다
+        if (s.kind === 'mesh' || items.every((o) => o.kind === 'mesh')) return [];
         const tool = solidForm(s);
         if (!mine.some((o) => !o.void && mayOverlap(o, tool))) return [];
         // 앞선 솔리드를 뚫은 보이드가 여기의 솔리드는 자르지 않으면, 그 뚫린 자리는 남긴다 (구멍을 메우는 솔리드)
@@ -156,6 +160,7 @@ const endOf = (f: { readonly endProfile?: Profile }) => (f.endProfile ? { endPro
 
 /** 저장한 형상 → 커널 형상 */
 export function solidForm(f: InPlaceForm): SolidForm {
+  if (f.kind === 'mesh') return { kind: 'mesh', void: false, points: f.points, triangles: f.triangles };
   const base = { void: !!f.void, profile: f.profile };
   if (f.kind === 'extrude') return { ...base, kind: 'extrude', plane: f.plane, ...formSpan(f) };
   if (f.kind === 'revolve') return { ...base, kind: 'revolve', plane: f.plane, axis: f.axis, angle0: Math.min(f.startAngle, f.endAngle), angle1: Math.max(f.startAngle, f.endAngle) };
@@ -175,6 +180,7 @@ export const needsKernel = (el: Element): boolean =>
 /** 회전·스윕의 스냅용 3D 점 (요소 기준면 좌표): 단면 꼭짓점, 회전축 양 끝, 경로 점 */
 export function formKeyPoints(f: SolidForm): Vec3[] {
   if (isExtrusionSolid(f)) return [];
+  if (f.kind === 'mesh') return meshKeyPoints(f);
   if (f.kind === 'prism') return [f.lo, f.hi].flatMap((h) => regionPoints(f.profile).map((p): Vec3 => [p[0], p[1], zAt(h, p[0], p[1])]));
   const profile = profileKeyPoints(f.profile);
   if (f.kind === 'sweep3d') {
@@ -201,11 +207,27 @@ export function sweepEndFrame(f: Pick<SweepSolid, 'kind' | 'plane' | 'path'> | P
   return endFrame(path, dirs);
 }
 
+/** 면 덩어리의 점을 옮긴다. 대칭이면 겉과 속이 바뀌지 않게 삼각형의 순서를 뒤집는다 */
+function mappedMesh(f: MeshForm, at: (x: number, y: number, z: number) => readonly number[], flip = false): MeshForm {
+  const points: number[] = [];
+  for (let i = 0; i + 2 < f.points.length; i += 3) for (const v of at(f.points[i]!, f.points[i + 1]!, f.points[i + 2]!)) points.push(roundInput(v));
+  return { ...f, points, ...(flip ? { triangles: f.triangles.map((v, i) => f.triangles[i % 3 === 1 ? i + 1 : i % 3 === 2 ? i - 1 : i]!) } : {}) };
+}
+
+/** 점은 셋씩, 삼각형은 있는 점 번호를 셋씩 */
+export function checkMesh(f: Pick<MeshForm, 'points' | 'triangles'>): ProfileProblem | null {
+  const n = f.points?.length / 3;
+  if (!Array.isArray(f.points) || !Number.isInteger(n) || n < 3 || !f.points.every(Number.isFinite)) return ['mesh.points', '면 덩어리의 점이 모자라거나 숫자가 아님'];
+  if (!Array.isArray(f.triangles) || !f.triangles.length || f.triangles.length % 3 || !f.triangles.every((i) => Number.isInteger(i) && i >= 0 && i < n)) return ['mesh.triangles', '면 덩어리의 삼각형이 없는 점을 가리킴'];
+  return null;
+}
+
 // ───────── 이동 · 대칭 ─────────
 /** 형상 하나를 평면 변환 (id 유지). 수직·경사 작업면은 면만 옮기면 안의 좌표는 그대로다 */
 export function transformForm(f: InPlaceForm, T: PlaneTransform): InPlaceForm {
   if (T.kind === 'scale') return scaleForm(f, T.c, T.k, T.z ?? 0);
   if (isExtrusionForm(f)) return { ...f, profile: transformProfile(f.profile, T) };
+  if (f.kind === 'mesh') return mappedMesh(f, (x, y, z) => [...transformPoint([x, y], T), z], T.kind === 'mirror');
   const flip = T.kind === 'mirror';
   const rp = (p: Point2): Point2 => {
     const q = transformPoint(p, T);
@@ -237,6 +259,7 @@ export function scaleForm(f: InPlaceForm, c: Point2, k: number, z: number): InPl
   const up = (h: number) => z + (h - z) * k;
   const len = (v: number) => roundInput(v * k);
   if (isExtrusionForm(f)) return { ...f, profile: transformProfile(f.profile, T), start: roundInput(up(f.start)), end: roundInput(up(f.end)) };
+  if (f.kind === 'mesh') return mappedMesh(f, (x, y, h) => [...transformPoint([x, y], T), up(h)]);
   // 단면은 경로의 시작점이 원점
   const O: PlaneTransform = { kind: 'scale', c: [0, 0], k };
   if (f.kind === 'sweep3d') {
@@ -291,6 +314,7 @@ function turnedLine(line: readonly [Point2, Point2], T: PlaneTransform, rp: (p: 
 export function raiseForm(f: InPlaceForm, dz: number): InPlaceForm {
   if (!dz) return f;
   if (isExtrusionForm(f)) return { ...f, start: roundInput(f.start + dz), end: roundInput(f.end + dz) };
+  if (f.kind === 'mesh') return mappedMesh(f, (x, y, z) => [x, y, z + dz]);
   if (f.kind === 'sweep3d') {
     const up = (p: Point3): Point3 => [p[0], p[1], roundInput(p[2] + dz)];
     return { ...f, path: { ...f.path, points: f.path.points.map(up), ...(f.path.arcs ? { arcs: f.path.arcs.map((a) => ({ edge: a.edge, mid: [a.mid[0], a.mid[1], a.mid[2] + dz] as const })) } : {}) } };
