@@ -2,9 +2,20 @@
 import { t, tf, shown } from '../../i18n';
 import type { Underlay } from '../../model/types';
 import { h } from '../dom';
-import type { LinkSources } from './linkSources';
+import { LinkSources } from './linkSources';
+
+/** 원본을 모른다는 알림을 다시 띄우지 않을 프로젝트들 */
+const MUTED = 'openbim-kr.link-none';
+const muted = (): string[] => {
+  try {
+    return JSON.parse(localStorage.getItem(MUTED) ?? '[]') as string[];
+  } catch {
+    return [];
+  }
+};
 
 export interface LinkNoticeHost {
+  project(): string;
   readonly sources: LinkSources;
   links(): readonly Underlay[];
   reload(list: readonly Underlay[]): void;
@@ -32,7 +43,10 @@ export class LinkNotice {
     const changed = by('changed').filter((u) => this.later.get(u.id) !== sources.sourceId(u.id));
     const wait = (!this.later.has('locked') && by('locked')) || [];
     const lost = (!this.later.has('noFolder') && by('noFolder')) || [];
-    const key = JSON.stringify([t('underlay.notice.later'), changed.map((u) => [u.id, sources.sourceId(u.id), u.name]), wait.length, lost.length]);
+    // 예전에 만든 링크나 원본 없이 넣은 링크: 조용하면 지켜보는 줄 안다
+    const blind = LinkSources.supported && !this.later.has('none') && !muted().includes(this.host.project()) ? by('none') : [];
+    const held = changed.some((u) => sources.info(u).held);
+    const key = JSON.stringify([t('underlay.notice.later'), changed.map((u) => [u.id, sources.sourceId(u.id), u.name]), held, wait.length, lost.length, blind.length]);
     if (key === this.key) return;
     this.key = key;
     const button = (text: string, id: string, run: () => void, main = false) => {
@@ -44,9 +58,17 @@ export class LinkNotice {
       this.el.replaceChildren(h('span', { text }), main, button(t('underlay.notice.later'), 'link-notice-later', () => (later(), this.render())));
     if (changed.length) {
       const text = changed.length === 1 ? tf('underlay.notice.changed', { name: shown(changed[0]!.name) }) : tf('underlay.notice.changedMany', { name: shown(changed[0]!.name), n: changed.length - 1 });
-      show(text, button(t('underlay.reload'), 'link-notice-reload', () => this.host.reload(changed), true), () => changed.forEach((u) => this.later.set(u.id, sources.sourceId(u.id))));
+      show(held ? `${text} — ${t('underlay.notice.held')}` : text, button(t('underlay.reload'), 'link-notice-reload', () => this.host.reload(changed), true), () => changed.forEach((u) => this.later.set(u.id, sources.sourceId(u.id))));
     } else if (wait.length) show(tf('underlay.notice.locked', { n: wait.length }), button(t('underlay.notice.allow'), 'link-notice-allow', () => this.host.unlock(), true), () => this.later.set('locked', ''));
     else if (lost.length) show(tf('underlay.notice.noFolder', { n: lost.length }), button(t('underlay.folder.choose'), 'link-notice-folder', () => this.host.chooseFolder(), true), () => this.later.set('noFolder', ''));
+    else if (blind.length)
+      show(tf('underlay.notice.none', { n: blind.length }), button(t('underlay.folder.choose'), 'link-notice-folder', () => this.host.chooseFolder(), true), () => {
+        try {
+          localStorage.setItem(MUTED, JSON.stringify([...muted(), this.host.project()].slice(-200)));
+        } catch {
+          this.later.set('none', '');
+        }
+      });
     else this.el.replaceChildren();
     this.el.classList.toggle('show', this.el.childElementCount > 0);
   }

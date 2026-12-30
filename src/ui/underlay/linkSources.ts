@@ -29,12 +29,14 @@ interface PickerWindow {
   showDirectoryPicker?(o: object): Promise<SourceFolder>;
 }
 
-/** none = 원본을 모름(내용만 있음), locked = 접근을 다시 허락해야 함, noFolder = 경로는 있는데 이 컴퓨터에서 폴더를 정하지 않음 */
-export type SourceState = 'none' | 'noFolder' | 'locked' | 'checking' | 'same' | 'changed' | 'missing';
+/** busy = 다른 프로그램이 잡고 있어 내용을 아직 보지 못함, none = 원본을 모름(내용만 있음), locked = 접근을 다시 허락해야 함, noFolder = 경로는 있는데 이 컴퓨터에서 폴더를 정하지 않음 */
+export type SourceState = 'none' | 'noFolder' | 'locked' | 'checking' | 'busy' | 'same' | 'changed' | 'missing';
 export interface SourceInfo {
   readonly state: SourceState;
   /** 원본을 마지막으로 저장한 때 */
   readonly at?: number;
+  /** 저장 시각은 바뀌었는데 다른 프로그램이 잡고 있어 내용을 읽지 못한다 */
+  readonly held?: boolean;
 }
 
 const DB = 'openbim-kr-links';
@@ -87,6 +89,9 @@ interface Watched {
   fileId?: string;
   at?: number;
   misses: number;
+  /** 내용을 읽지 못한 stamp와, 읽지 못한 채 처음 본 stamp */
+  held?: string;
+  heldFirst?: string;
   /** 확인하는 원본이 바뀌었는지 (경로나 손잡이) */
   from?: string;
   locked?: boolean;
@@ -99,6 +104,8 @@ export interface LinkSourcesHost {
 
 /** 확인하는 간격 */
 const EVERY_MS = 3000;
+/** 저장 시각이 바뀐 것을 본 뒤, 다 썼는지 다시 볼 때까지 */
+const SETTLE_MS = 800;
 /** 응답이 없는 원본(끊긴 서버)을 기다리는 한도. 하나 때문에 다른 링크까지 멈추지 않게 */
 const WAIT_MS = 8000;
 /** 폴더에서 이름으로 찾을 때 훑는 한도 */
@@ -114,7 +121,8 @@ export class LinkSources {
   private seen = '';
 
   constructor(private readonly host: LinkSourcesHost) {
-    setInterval(() => document.visibilityState === 'visible' && void this.check(), EVERY_MS);
+    // 화면이 가려져 있어도 본다: 윈도에서는 캐드 창에 덮이기만 해도 '안 보임'이 된다
+    setInterval(() => void this.check(), EVERY_MS);
     // 다른 프로그램에서 고치고 돌아온 때
     window.addEventListener('focus', () => void this.check());
     document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && void this.check());
@@ -236,14 +244,19 @@ export class LinkSources {
     const w = this.watched.get(u.id);
     if (u.path ? !this.folder && !this.files[u.id] : !this.files[u.id]) return { state: u.path ? 'noFolder' : 'none' };
     const at = w?.at ? { at: w.at } : {};
+    const held = !!w?.held && w.held === w.stamp;
     if (w?.locked) return { state: 'locked' };
     if (w && w.misses > 1) return { state: 'missing' };
+    // 내용은 못 읽어도 저장된 것은 안다
+    if (held && w!.held !== (w!.hashed ?? w!.heldFirst)) return { state: 'changed', held, ...at };
+    if (held && !w!.fileId) return { state: 'busy' };
     if (!w?.fileId) return { state: 'checking' };
     return { state: w.fileId === u.fileId ? 'same' : 'changed', ...at };
   }
   /** 원본의 지금 내용 (알림을 미룬 뒤 또 바뀌었는지 알려고) */
   sourceId(id: GlobalId): string | undefined {
-    return this.watched.get(id)?.fileId;
+    const w = this.watched.get(id);
+    return w?.held && w.held === w.stamp ? w.held : w?.fileId;
   }
 
   private async handleOf(u: Underlay): Promise<{ handle: SourceFile; from: string } | 'locked' | 'missing' | null> {
@@ -283,6 +296,7 @@ export class LinkSources {
     const ids = new Set(links.map((u) => u.id));
     for (const id of this.watched.keys()) if (!ids.has(id)) this.watched.delete(id);
     const { project } = this;
+    let again = false;
     for (const u of links) {
       let h: Awaited<ReturnType<LinkSources['handleOf']>>;
       try {
@@ -300,25 +314,33 @@ export class LinkSources {
         w.misses++;
         continue;
       }
-      if (w.from !== h.from) Object.assign(w, { from: h.from, stamp: undefined, hashed: undefined, fileId: undefined });
+      if (w.from !== h.from) Object.assign(w, { from: h.from, stamp: undefined, hashed: undefined, fileId: undefined, held: undefined, heldFirst: undefined });
+      let stamp: string | undefined;
       try {
         const f = await within(h.handle.getFile(), WAIT_MS);
-        const stamp = `${f.lastModified}:${f.size}`;
+        stamp = `${f.lastModified}:${f.size}`;
         const first = w.stamp === undefined;
         // 다른 프로그램이 쓰는 중일 수 있다: 두 번 내리 같을 때만 내용을 본다
         const settled = first || w.stamp === stamp;
         w.stamp = stamp;
         w.misses = 0;
+        again ||= !settled;
         if (!settled || w.hashed === stamp) continue;
+        w.at = f.lastModified;
         const fileId = await fileIdOf(new Uint8Array(await within(f.arrayBuffer(), 10 * WAIT_MS)));
-        Object.assign(w, { fileId, hashed: stamp, at: f.lastModified });
+        Object.assign(w, { fileId, hashed: stamp, held: undefined });
       } catch (e) {
         if (isName(e, 'NotAllowedError')) w.locked = true;
         else if (isName(e, 'NotFoundError')) w.misses++; // 저장하며 잠깐 없어지는 프로그램이 있어 두 번 내리 없을 때만 알린다
-        // 그 밖(쓰는 중이라 잠긴 파일)은 다음에 다시
+        // 그 밖은 다른 프로그램이 잡고 있는 파일(캐드에서 연 도면). 놓으면 내용을 본다
+        else if (stamp) {
+          w.held = stamp;
+          w.heldFirst ??= stamp;
+        }
       }
     }
     this.tell();
+    if (again) setTimeout(() => void this.check(), SETTLE_MS);
   }
 
   /** 상태가 달라졌을 때만 화면을 새로 */

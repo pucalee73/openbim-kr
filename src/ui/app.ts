@@ -374,7 +374,7 @@ export class App {
     this.modelView = new ModelView(this.viewport, this.store, this.kernel);
     this.symbols = new OpeningSymbols(this.viewport);
     this.sources = new LinkSources({ links: () => this.store.query().underlays(), changed: () => this.sourcesChanged() });
-    this.notice = new LinkNotice({ sources: this.sources, links: () => this.store.query().underlays(), reload: (list) => void this.reloadLinks(list), chooseFolder: () => void this.chooseFolder(), unlock: () => void this.sources.unlock() });
+    this.notice = new LinkNotice({ project: () => this.store.doc.projectId, sources: this.sources, links: () => this.store.query().underlays(), reload: (list) => void this.reloadLinks(list), chooseFolder: () => void this.chooseFolder(), unlock: () => void this.sources.unlock() });
     vpHost.append(this.notice.el);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
     this.under.onChange = (id) => {
@@ -2628,7 +2628,7 @@ export class App {
   private async reloadLinks(list: readonly Underlay[]): Promise<void> {
     for (const u of list) {
       const f = await this.sources.read(u);
-      if (!f) return this.toast(tf('underlay.msg.noSource', { name: u.name }));
+      if (!f) return this.toast(tf(['busy', 'changed'].includes(this.sources.info(u).state) ? 'underlay.msg.held' : 'underlay.msg.noSource', { name: u.name }));
       await this.linkFile(async () => f, u.id);
       if (this.sketch || this.inPlace) return;
     }

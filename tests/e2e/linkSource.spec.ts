@@ -1,3 +1,4 @@
+import { copyFileSync, renameSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { planDxf } from '../fixtures/planDxf';
 
@@ -155,4 +156,52 @@ test('응답이 없는 원본이 있어도 다른 링크는 지켜본다', async
   });
   await write(page, '평면.dxf', dxf(3));
   await expect(notice(page)).toContainText('평면.dxf의 원본이 바뀌었습니다', { timeout: 45_000 });
+});
+
+// 손잡이를 흉내 내지 않고 디스크의 진짜 DWG를 끌어다 놓는다
+test('캐드가 저장하는 방식으로 DWG를 고쳐도, 캐드가 잡고 있어도 알린다', async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const file = info.outputPath('도면.dwg');
+  const [a, b] = ['2000', '2018'].map((v) => `tests/fixtures/libredwg/example_${v}.dwg`) as [string, string];
+  copyFileSync(a, file);
+  const cdp = await page.context().newCDPSession(page);
+  for (const type of ['dragEnter', 'dragOver', 'drop'] as const) await cdp.send('Input.dispatchDragEvent', { type, x: 640, y: 450, data: { items: [], files: [file], dragOperationsMask: 1 } });
+  await expect(page.getByTestId('link-source')).toContainText('최신', { timeout: 30_000 });
+  // 새 파일을 만들어 바꿔치기한다
+  copyFileSync(b, info.outputPath('a.tmp'));
+  renameSync(file, info.outputPath('도면.bak'));
+  renameSync(info.outputPath('a.tmp'), file);
+  await expect(notice(page)).toContainText('도면.dwg의 원본이 바뀌었습니다', { timeout: 15_000 });
+  await page.getByTestId('link-notice-reload').click();
+  await expect(notice(page)).toBeHidden();
+  // 캐드가 열고 있어 읽을 수 없는 동안에도 저장한 것은 알린다
+  await page.evaluate(() => {
+    const read = Blob.prototype.arrayBuffer;
+    (window as any).__release = () => (Blob.prototype.arrayBuffer = read);
+    Blob.prototype.arrayBuffer = () => Promise.reject(new DOMException('', 'NotReadableError'));
+  });
+  copyFileSync(a, file);
+  await expect(notice(page)).toContainText('캐드가 파일을 잡고 있어', { timeout: 15_000 });
+  await expect(page.getByTestId('link-source')).toContainText('바뀜');
+  await page.getByTestId('link-notice-reload').click();
+  await expect(page.getByTestId('toast')).toContainText('다른 프로그램이 파일을 잡고 있습니다');
+  await page.evaluate(() => (window as any).__release());
+  await expect(notice(page)).not.toContainText('잡고', { timeout: 15_000 });
+  await page.getByTestId('link-notice-reload').click();
+  await expect(notice(page)).toBeHidden();
+  await expect(page.getByTestId('link-source')).toContainText('최신');
+});
+
+test('원본의 자리를 모르는 링크는 그렇다고 알리고, 폴더를 고르면 지켜본다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await write(page, '도면/평면.dxf', dxf(1));
+  await page.evaluate(() => ((window as any).__open = (window as any).showOpenFilePicker, delete (window as any).showOpenFilePicker));
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('rb-link').click()]);
+  await chooser.setFiles({ name: '평면.dxf', mimeType: 'application/dxf', buffer: Buffer.from(dxf(1)) });
+  await expect(notice(page)).toContainText('원본의 자리를 몰라', { timeout: 20_000 });
+  await page.getByTestId('link-notice-folder').click();
+  await expect(page.getByTestId('link-source')).toContainText('최신', { timeout: 15_000 });
+  await expect(notice(page)).toBeHidden();
+  await write(page, '도면/평면.dxf', dxf(2));
+  await expect(notice(page)).toContainText('원본이 바뀌었습니다', { timeout: 15_000 });
 });

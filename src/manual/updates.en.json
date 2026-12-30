@@ -1,4 +1,11 @@
 {
+  "2026-12-30-05": {
+    "title": "Fixed missed changes in linked files",
+    "items": [
+      "You are now told about a change even while another program keeps the drawing open.",
+      "Older links with an unknown source location say so, and are watched once you choose the folder."
+    ]
+  },
   "2026-12-30-03": {
     "title": "Notices when linked files change",
     "items": [
