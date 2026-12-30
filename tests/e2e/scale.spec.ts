@@ -164,3 +164,47 @@ test('링크: 복사, 여러 번 복사, 회전 복사, 스케일. 고정한 것
   await type(page, '0,0', '2');
   expect(await picked()).toEqual({ angle: 90, unit: 2, origin: [turned.origin[0] * 2, turned.origin[1] * 2, 0] });
 });
+
+test('화면에서 링크의 선을 클릭해 고르고, 고정한 것이면 자물쇠로 알린다', async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.getByTestId('browser-view-레벨 1').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), rb(page, 'link')]);
+  await chooser.setFiles({ name: '평면도.dxf', mimeType: 'application/dxf', buffer: Buffer.from(planDxf()) });
+  await expect(page.getByTestId('link-edges')).toBeVisible({ timeout: 30_000 });
+  await look(page, TOP, 6000);
+  const sel = () => app(page, (o) => !!o.app.underSel);
+  const lock = page.getByTestId('link-lock');
+  const pinned = () => app(page, (o) => !!o.store.query().underlays()[0].pinned);
+  await click(page, 1000, -3000); // 빈 곳
+  expect(await sel()).toBe(false);
+  await click(page, 3500, 200);
+  expect(await sel()).toBe(true);
+  await expect(lock).toHaveCount(0);
+  await page.keyboard.type('PN');
+  await expect(lock).toBeVisible();
+  await click(page, 1000, -3000);
+  await expect(lock).toHaveCount(0);
+  // 고정한 것을 클릭: 알림과 자물쇠. 같은 자리를 또 눌러도 풀리지 않는다
+  await click(page, 3500, 200);
+  await expect(page.getByTestId('toast')).toContainText('고정된 링크');
+  await expect(lock).toBeVisible();
+  await page.screenshot({ path: 'test-results/link-lock.png' });
+  await click(page, 3500, 200);
+  expect(await pinned()).toBe(true);
+  await lock.click();
+  expect(await pinned()).toBe(false);
+  await expect(lock).toHaveCount(0);
+  expect(await sel()).toBe(true);
+  // 선 위에서 끌면 박스 선택이지 링크 고르기가 아니다
+  await click(page, 1000, -3000);
+  await move(page, 3500, 200);
+  await page.mouse.down();
+  await move(page, 5000, 1500);
+  await page.mouse.up();
+  expect(await sel()).toBe(false);
+  // 요소가 있는 자리에서는 요소가 먼저
+  await app(page, (o) => void o.app.run({ command: 'extrusion.create', args: { levelId: o.store.query().levels()[0].id, profile: [[3000, -200], [4000, -200], [4000, 600], [3000, 600]], height: 1000 } }));
+  await click(page, 3500, 200);
+  expect(await sel()).toBe(false);
+  expect(await app(page, (o) => o.app.selection.length)).toBe(1);
+});

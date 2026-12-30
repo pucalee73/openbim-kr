@@ -1281,7 +1281,7 @@ export class App {
   private boxFrom: readonly GlobalId[] = [];
   private boxSelectElements(ev: PointerEvent): void {
     const b = this.box.end(ev);
-    if (!b) return;
+    if (!b) return this.clickLink(ev);
     const found: GlobalId[] = [];
     const ip = this.inPlace;
     if (ip) {
@@ -2666,6 +2666,54 @@ export class App {
     this.underSel = id;
     this.dock.show('props');
     this.refresh();
+  }
+
+  /** 요소가 없는 자리를 클릭하면 그 자리의 링크를 고른다. 고정한 것이면 그렇다고 알리고 자물쇠를 보인다 (결정사항 2026-12-30 (7)) */
+  private clickLink(ev: PointerEvent): void {
+    if (this.sketch || this.inPlace || this.op || this.selection.length || ev.ctrlKey || ev.metaKey) return;
+    const hit = this.under.pick(this.viewport.local(ev), 8);
+    if (!hit) return;
+    this.lockAt = hit;
+    this.selectUnderlay(hit.id);
+    const u = this.store.query().get(hit.id, 'underlay');
+    if (u?.pinned) this.toast(tf('underlay.msg.lockedPick', { name: u.name }));
+  }
+
+  /** 고른 링크가 고정돼 있으면 그 위에 보이는 자물쇠. 누르면 푼다 */
+  private lockAt: { id: GlobalId; at: Vec3 } | null = null;
+  private lockEl: HTMLButtonElement | null = null;
+  private syncLock(): void {
+    const id = this.underSel;
+    const u = id && !this.sketch && !this.inPlace && !this.op ? this.store.query().get(id, 'underlay') : undefined;
+    if (!u?.pinned) {
+      this.lockEl?.remove();
+      return;
+    }
+    if (this.lockAt?.id !== u.id) {
+      // 탐색기에서 골랐으면 링크의 가운데에
+      const b = this.under.bounds(u.id);
+      this.lockAt = b.isEmpty() ? null : { id: u.id, at: b.getCenter(new THREE.Vector3()).toArray() as Vec3 };
+    }
+    if (!this.lockEl) {
+      this.lockEl = h('button', { class: 'link-lock', 'data-testid': 'link-lock' });
+      this.lockEl.innerHTML = '<svg viewBox="0 0 16 16"><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/></svg>';
+      this.lockEl.addEventListener('click', () => this.pinUnderlay(false));
+      this.viewport.onRender(() => this.placeLock());
+    }
+    this.lockEl.title = t('underlay.lock.title');
+    this.lockEl.setAttribute('aria-label', this.lockEl.title);
+    if (!this.lockEl.isConnected) this.viewport.overlay.append(this.lockEl);
+    this.placeLock();
+  }
+  private placeLock(): void {
+    const el = this.lockEl;
+    if (!el?.isConnected) return;
+    const at = this.lockAt?.at;
+    el.hidden = !at || this.viewport.isPerspective;
+    if (!at) return;
+    // 클릭한 점에서 조금 비켜서: 두 번 눌러도 풀리지 않게
+    const s = this.viewport.toScreen(...at);
+    el.style.transform = `translate(${Math.round(s.x + 12)}px, ${Math.round(s.y - 36)}px)`;
   }
 
   private deleteUnderlay(): void {
@@ -4070,7 +4118,9 @@ export class App {
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
+    this.under.selected = this.underSel;
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, ...this.hiddenNow(v));
+    this.syncLock();
   }
 
   // ───────── 임시 숨기기와 분리 (레빗 HH · HI · HR) ─────────

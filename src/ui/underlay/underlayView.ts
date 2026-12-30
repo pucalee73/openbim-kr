@@ -45,6 +45,7 @@ export interface NearEdge {
 }
 
 const GRAY = 0x8b95a1;
+const PICKED = 0x1f6fd1;
 const FAINT = 0xdde1e6;
 const GRAY_FACE = 0xb9c1c9;
 const GRAY_SOLID = 0xe3e7ec;
@@ -69,6 +70,8 @@ export class UnderlayView {
   private marked: ReadonlySet<GlobalId> = new Set();
   /** 이 뷰에서 숨긴 링크 */
   private temp: ReadonlySet<GlobalId> = new Set();
+  /** 고른 링크: 선을 파랗게 그린다 */
+  selected: GlobalId | null = null;
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
 
@@ -251,6 +254,13 @@ export class UnderlayView {
     group.matrixWorldNeedsUpdate = true;
     const s = this.shown(it);
     group.visible = s.on;
+    const lm = it.lines.material as THREE.LineBasicMaterial;
+    const picked = u.id === this.selected;
+    if (lm.vertexColors === picked) {
+      lm.vertexColors = !picked;
+      lm.color.set(picked ? PICKED : 0xffffff);
+      lm.needsUpdate = true;
+    }
     for (const o of [it.lines, it.faces, it.image]) {
       const m = o?.material as THREE.Material | undefined;
       const planes = s.clip ? this.clip : null;
@@ -348,6 +358,35 @@ export class UnderlayView {
       out.push({ edge, d, whole: grp < 0 ? null : this.groupOf(it, grp) });
     }
     return out;
+  }
+
+  /** 클릭한 자리(px 안)의 링크와 그 선 위의 점. 그림은 선이 없어 테두리로 고른다 */
+  pick(m: { x: number; y: number }, px: number): { id: GlobalId; at: Vec3 } | null {
+    if (this.vp.isPerspective) return null;
+    let best: { id: GlobalId; at: Vec3; d: number } | null = null;
+    const along = (id: GlobalId, pts: readonly Vec3[]) => {
+      for (let k = 1; k < pts.length; k++) {
+        const [a, b] = [pts[k - 1]!, pts[k]!];
+        const [p, q] = [this.vp.toScreen(...a), this.vp.toScreen(...b)];
+        const [dx, dy] = [q.x - p.x, q.y - p.y];
+        const r = Math.max(0, Math.min(1, ((m.x - p.x) * dx + (m.y - p.y) * dy) / (dx * dx + dy * dy || 1)));
+        const d = Math.hypot(p.x + dx * r - m.x, p.y + dy * r - m.y);
+        if (d < px && (!best || d < best.d)) best = { id, d, at: [a[0] + (b[0] - a[0]) * r, a[1] + (b[1] - a[1]) * r, a[2] + (b[2] - a[2]) * r] };
+      }
+    };
+    for (const { it, i, d } of this.scan(m)) {
+      if (d >= px) break;
+      const edge = this.placed(it, i);
+      if (this.shown(it).clip && !edge.pts.some((p) => this.vp.unclipped(new THREE.Vector3(...p), 1))) continue;
+      along(it.u.id, edgePolyline(edge));
+      break; // 가까운 것부터 온다
+    }
+    for (const it of this.items.values()) {
+      const im = it.g?.image;
+      if (!im || !it.image?.visible || !this.shown(it).on) continue;
+      along(it.u.id, [[0, 0], [im.w, 0], [im.w, im.h], [0, im.h], [0, 0]].map(([x, y]) => new THREE.Vector3(x, y, 0).applyMatrix4(it.matrix).toArray() as Vec3));
+    }
+    return best;
   }
 
   private scanned: { key: string; found: { it: Item; i: number; d: number }[] } | null = null;

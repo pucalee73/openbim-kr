@@ -178,7 +178,7 @@ test('이미지를 고정하면 옮기기·축척·지우기가 막히고, 저�
   await expect(page.getByTestId('toast')).toContainText('고정');
   await page.getByTestId('link-pin').click();
   await expect(page.getByTestId('link-pinned')).toBeVisible();
-  await expect(page.getByTestId('browser-link-배경.png')).toContainText('📌');
+  await expect(page.getByTestId('browser-link-배경.png')).toContainText('🔒');
   const pinned = await under(page);
   expect(pinned.pinned).toBe(true);
   for (const id of ['link-move', 'link-rotate', 'link-calibrate', 'link-x', 'link-level', 'link-unit', 'link-scale', 'link-upright', 'link-delete', 'rb-op-move', 'rb-op-rotate']) await expect(page.getByTestId(id)).toBeDisabled();
