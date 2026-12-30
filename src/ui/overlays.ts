@@ -57,6 +57,8 @@ export class Overlays {
       L.edit.run({ x: s.x + (L.dx ?? 0), y: s.y + (L.dy ?? 0) });
     });
     this.labelsEl.addEventListener('mousedown', (e) => e.preventDefault());
+    // 치수 위를 지나는 커서도 도구가 알게: 모르면 "커서 쪽으로" 미는 숫자가 반대쪽으로 갈 수 있다
+    this.labelsEl.addEventListener('pointermove', (e) => void (!e.buttons && vp.canvas.dispatchEvent(new PointerEvent('pointermove', e))));
     vp.onRender(() => this.place());
   }
 
