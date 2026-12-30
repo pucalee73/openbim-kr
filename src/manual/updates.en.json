@@ -1,4 +1,12 @@
 {
+  "2026-12-30-02": {
+    "title": "Export to DWG and SKP",
+    "items": [
+      "[DWG SKP] on the ribbon saves the open plan, section or elevation as DWG 2010, 2018, 2000 or DXF, with hidden lines removed and layers and lineweights set.",
+      "In a 3D view it saves the visible elements as a SketchUp file. Each element is a group, and tags turn structure and finishes on and off.",
+      "Fixed a sketch line moving away from the cursor when you typed a number with the cursor over a blue dimension."
+    ]
+  },
   "2026-12-30-01": {
     "title": "Closed sides for openings and floors",
     "items": [

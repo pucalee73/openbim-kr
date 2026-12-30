@@ -57,6 +57,19 @@ const AIR_COLOR = '#cfe4ee';
 const pickMat = new THREE.MeshBasicMaterial();
 const edgeMat = new THREE.LineBasicMaterial({ color: EDGE_COLOR });
 
+/** 화면에 보이는 요소 하나 */
+export interface ShownItem {
+  readonly id: GlobalId;
+  readonly pos: ArrayLike<number>;
+  readonly index: ArrayLike<number> | null;
+  readonly z: number;
+  readonly cuts: readonly CutRange[];
+  /** 모서리 (여섯 수씩) */
+  readonly edges: ArrayLike<number>;
+  /** 곡면 윤곽선 후보: 두 점과 양쪽 면의 법선 (열두 수씩) */
+  readonly outline: ArrayLike<number>;
+}
+
 export class ModelView {
   private readonly draw: BatchDraw;
   private readonly meshes = new Map<GlobalId, THREE.Mesh>();
@@ -495,6 +508,18 @@ export class ModelView {
       m.userData.hiddenSeams = hidden.segs.length ? hidden : undefined;
       this.draw.touch(id);
     }
+  }
+
+  /** 화면에 보이는 요소들의 메시와, 이어진 면의 선을 뺀 모서리 (파일로 내보내기용). z = 메시의 높이 */
+  shownItems(): ShownItem[] {
+    this.settleEdges();
+    return [...this.meshes].flatMap(([id, m]): ShownItem[] => {
+      const pos = m.geometry.getAttribute('position');
+      if (!m.visible || m.userData.empty || !pos) return [];
+      const index = m.geometry.getIndex()?.array ?? null;
+      const edges = (m.userData.shownEdges as THREE.BufferAttribute | undefined) ?? (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
+      return [{ id, pos: pos.array, index, z: m.position.z, cuts: (m.geometry.userData.cuts as readonly CutRange[] | undefined) ?? [{ material: null, start: 0, count: index?.length ?? pos.count }], edges: edges?.array ?? [], outline: (m.userData.silCands as Float32Array | undefined) ?? [] }];
+    });
   }
 
   /** 커널 계산을 기다리는 요소가 있는가 */

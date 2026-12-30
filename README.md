@@ -86,7 +86,7 @@ PC(Windows) 브라우저 + 휠 마우스 기준입니다.
 - 그리드: 화면 아래 [작업 기준면 표시]로 켜고 끔. 옆 화살표에서 간격과 선 진하기. 작업면이 경사면이면 그 면에 놓임
 - 치수: 평면도·단면도·입면도에서 `DI` → 벽의 면이나 중심, 창·문의 끝, 레벨, 참조 평면을 차례로 클릭하고 빈 곳을 클릭해 놓음. 겹친 자리는 `Tab`으로 바꾸고, 속성창에서 구조면·마감면·중심선만 찾게 할 수 있음. 모델을 고치면 숫자가 따라 바뀜. 글꼴과 크기는 [유형 편집], 축척은 아무것도 고르지 않았을 때의 속성창에서
 - 뷰: 리본 [3D 뷰]로 기본 3D 뷰에 바로 감. 프로젝트 탐색기에서 3D 뷰·평면도·입면도·단면도 열기. 단면도는 평면도에서 리본 [단면도] → 두 점, 단면선 더블클릭으로 열기. 단면도·입면도의 레벨 높이는 숫자를 클릭해 고침
-- 내보내기: 리본 [IFC 저장] → IFC4 파일 (레벨마다 IfcBuildingStorey)
+- 내보내기: 리본 [IFC 저장] → IFC4 파일 (레벨마다 IfcBuildingStorey). [DWG SKP] → 열린 평면도·단면도·입면도를 DWG 2010·2018·2000이나 DXF로, 보이는 요소를 스케치업 SKP(2017 형식)로
 
 ## 클로드로 모델링하기 (MCP)
 
@@ -115,8 +115,9 @@ PC(Windows) 브라우저 + 휠 마우스 기준입니다.
 ### 함께 배포하는 라이브러리
 
 - [LibreDWG](https://www.gnu.org/software/libredwg/) — DWG 읽기(GPL-3.0-or-later). WebAssembly 빌드는 [libredwg-web](https://github.com/mlightcad/libredwg-web)(GPL-3.0). 별도 파일(`assets/libredwg-web-*.wasm`)로, DWG를 처음 열 때만 내려받습니다.
+- [acad-ts](https://github.com/node-projects/acad-ts) — DWG·DXF 쓰기(MIT). 처음 저장할 때만 내려받습니다.
 - [rhino3dm](https://github.com/mcneel/rhino3dm) — 라이노 3DM 읽기(MIT). [web-ifc](https://github.com/ThatOpen/engine_web-ifc) — IFC 읽기(MPL-2.0). 둘 다 그 형식을 처음 열 때만 내려받습니다.
 - [Clipper](https://www.npmjs.com/package/clipper-lib)(`clipper-lib`) — 바닥과 벽의 평면 도형 자르기(Boost Software License 1.0). [cdt2d](https://www.npmjs.com/package/cdt2d) — 높이 점 사이의 삼각분할(MIT)
-- [PDF.js](https://github.com/mozilla/pdf.js) — PDF 읽기(Apache-2.0). 함께 들어가는 OpenJPEG(BSD-2-Clause)·JBIG2(BSD-3-Clause)·qcms(MIT)는 스캔 그림을 풀 때 씁니다. [openskp](https://www.npmjs.com/package/openskp) — 스케치업 SKP 읽기(MIT)
+- [PDF.js](https://github.com/mozilla/pdf.js) — PDF 읽기(Apache-2.0). 함께 들어가는 OpenJPEG(BSD-2-Clause)·JBIG2(BSD-3-Clause)·qcms(MIT)는 스캔 그림을 풀 때 씁니다. [openskp](https://www.npmjs.com/package/openskp) — 스케치업 SKP 읽기와 쓰기(MIT)
 - [Pretendard](https://github.com/orioncactus/pretendard) 1.3.9 — 치수의 기본 글꼴. SIL Open Font License 1.1. 배포본의 부분 글꼴을 고치지 않고 넣었습니다(`src/assets/fonts`, 라이선스 전문은 `public/licenses`).
 - [occt-wasm](https://github.com/andymai/occt-wasm) — Open CASCADE Technology(OCCT)를 WebAssembly로 빌드한 형상 커널. wasm 바이너리는 LGPL-2.1-only(+ OCCT 예외 1.0), JS 래퍼는 MIT 또는 Apache-2.0. 웹 버전에서는 `assets/occt-wasm-*.wasm` 별도 파일로 내려받으므로 다른 빌드로 바꿔 끼울 수 있습니다.

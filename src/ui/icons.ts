@@ -142,6 +142,7 @@ export const ICONS = {
   // 단면 상자: 상자의 윗면이 모델을 자른 면(주황)
   sectionBox: svg(box(16, 4.750, 7.500, 14.500, SOLID) + p(lying(16, 8.500, 7.500), ORANGE, fill('#fcd9b8')) + p('M16 2.500L28 8.500v14.500L16 29.500 4 23V8.500zM4 8.500l12 6 12-6', ORANGE, `${sw(1)} ${dash('2.8 2')}`)),
   ifc: svg(page + `<rect x="3.500" y="13" width="17" height="8.500" rx="1.500" fill="${GREEN}" stroke="none"/><text x="12" y="19.700" text-anchor="middle" font-family="Arial, sans-serif" font-size="7.200" font-weight="700" fill="#fff" stroke="none">IFC</text>` + p('M24.500 18.500v9.500', BLUE, sw(BOLD)) + head(24.500, 28.500, 90, BLUE)),
+  exportFile: svg(page + `<rect x="3.500" y="13" width="17" height="8.500" rx="1.500" fill="${BLUE}" stroke="none"/><text x="12" y="19.700" text-anchor="middle" font-family="Arial, sans-serif" font-size="6.200" font-weight="700" fill="#fff" stroke="none">CAD</text>` + p('M24.500 18.500v9.500', BLUE, sw(BOLD)) + head(24.500, 28.500, 90, BLUE)),
   // 스케치 — 그리기
   modify: svg(p('M8.500 3.500l16.500 13-7.600 1.200 4.300 8.300-3.900 2-4.200-8.300-5.100 5.300z', '', fill('#fff'))),
   line: svg(p('M6 26L26 6', SK, sw(BOLD)) + pt(6, 26) + pt(26, 6)),

@@ -254,6 +254,7 @@ export class SectionBox {
     this.clearOutline();
     clearTimeout(this.settle);
     this.last = this.enabled ? { meshes, weightOf } : null;
+    this.cutLines = [];
     if (!this.enabled) return;
     if (this.planMode) this.drawPlane(this.cutIndex);
     else for (let i = 0; i < 6; i++) this.drawPlane(i);
@@ -282,8 +283,16 @@ export class SectionBox {
     this.settle = setTimeout(redraw, SETTLE_MS);
   }
 
+  /** 도면 뷰의 잘린 선: 재료마다 선분들(절대 좌표, 여섯 수씩). 도면 파일로 내보낼 때 쓴다 */
+  cutLines: readonly { readonly material: GlobalId | null; readonly weight: number; readonly segs: readonly number[] }[] = [];
+  /** 도면 뷰의 절단면 (보는 사람 쪽) */
+  get cutPlane(): THREE.Plane | null {
+    return this.enabled && this.planMode ? this.planes[this.cutIndex]! : null;
+  }
+
   private drawPlane(index: number): void {
     const { meshes, weightOf } = this.last!;
+    const lines = new Map<GlobalId | null, number[]>();
     const { normal: n, constant } = this.planes[index]!;
     this.drawnAt[index] = constant;
     /** 굵기 → 선분들 */
@@ -293,6 +302,10 @@ export class SectionBox {
       let list = segs.get(w);
       if (!list) segs.set(w, (list = []));
       for (const v of more) list.push(v);
+      if (!this.planMode) return;
+      let own = lines.get(material);
+      if (!own) lines.set(material, (own = []));
+      for (const v of more) own.push(v);
     };
     const all: { mesh: THREE.Mesh; parts: readonly CutPart[] }[] = [];
     const byOwner = new Map<GlobalId, readonly CutPart[]>();
@@ -328,6 +341,7 @@ export class SectionBox {
       }
     }
     for (const [material, list] of joined) draw(material, outlineOf(list, [n.x, n.y, n.z]));
+    this.cutLines = [...lines].map(([material, segs]) => ({ material, weight: weightOf(material), segs }));
     // 가는 것부터: 두 재료가 맞닿은 선은 굵은 쪽이 덮는다
     const planes = this.planes.filter((_, i) => i !== index);
     [...segs].sort((a, b) => a[0] - b[0]).forEach(([w, list], i) => {
