@@ -26,12 +26,17 @@ export function droppedFile(d: DataTransfer | null): (() => Promise<PickedFile>)
   return async () => read(f, await handle.then((h) => (h?.kind === 'file' ? h : null)));
 }
 
-/** @param startIn 창을 처음 열 폴더 */
-export async function pickUnderlayFile(startIn?: unknown, exts: readonly string[] = Object.keys(EXT)): Promise<PickedFile | null> {
+/**
+ * 파일 창에 적는 종류. 널리 쓰는 이름(application/octet-stream 등)을 쓰면 크롬이 그 종류에 속한다고 아는 확장자(.exe, .com, .bin)를 목록에 덧붙이므로 우리만의 이름으로
+ */
+const PICK_TYPE = 'application/x-bimbly-source';
+
+/** @param startIn 창을 처음 열 폴더 @param label 창의 파일 종류에 보일 말 */
+export async function pickUnderlayFile(startIn?: unknown, exts: readonly string[] = Object.keys(EXT), label = t('picker.link')): Promise<PickedFile | null> {
   const pick = (window as unknown as { showOpenFilePicker?(o: object): Promise<SourceFile[]> }).showOpenFilePicker;
   if (pick) {
     try {
-      const [h] = await pick.call(window, { types: [{ description: t('browser.links'), accept: { 'application/octet-stream': exts.map((e) => `.${e}`) } }], ...(startIn ? { startIn } : { id: 'bimbly-link' }) });
+      const [h] = await pick.call(window, { types: [{ description: label, accept: { [PICK_TYPE]: exts.map((e) => `.${e}`) } }], ...(startIn ? { startIn } : { id: 'bimbly-link' }) });
       return h ? read(await h.getFile(), h) : null;
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return null;

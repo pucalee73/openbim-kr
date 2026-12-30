@@ -2584,7 +2584,7 @@ export class App {
   }
 
   // ───────── 가져오기: 다른 .obm과 IFC의 요소를 우리 것으로 (결정사항 2026-12-30 (8), (9)) ─────────
-  async importFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn, ['obm', 'ifc'])): Promise<void> {
+  async importFile(pick: () => Promise<PickedFile | null> = () => pickUnderlayFile(this.sources.startIn, ['obm', 'ifc'], t('picker.import'))): Promise<void> {
     if (this.sketch || this.inPlace) return this.toast(t('msg.fileInEdit'));
     this.endOp();
     const f = await pick();

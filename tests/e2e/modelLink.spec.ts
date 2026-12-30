@@ -228,3 +228,22 @@ test('면 덩어리: 화면에 나오고, 모델 편집에서 치수 대신 설�
   await rb(page, 'ip-finish');
   await expect.poll(() => app(page, (o) => { const q = o.store.query(); const f = q.all('element')[0].recipe.forms[0]; return [f.kind, q.get(f.material, 'material')?.name]; })).toEqual(['mesh', '목재']);
 });
+
+test('파일 창: 쓸 수 있는 확장자만 넘기고, 크롬이 .exe를 덧붙이는 종류 이름을 쓰지 않는다', async ({ page }) => {
+  await page.evaluate(() => {
+    (window as any).asked = [];
+    (window as any).showOpenFilePicker = async (o: any) => {
+      (window as any).asked.push(o.types[0]);
+      throw new DOMException('취소', 'AbortError');
+    };
+  });
+  await rb(page, 'import');
+  await rb(page, 'link');
+  const asked = () => page.evaluate(() => (window as any).asked as { description: string; accept: Record<string, string[]> }[]);
+  await expect.poll(async () => (await asked()).length).toBe(2);
+  const [imp, link] = await asked();
+  expect(imp).toEqual({ description: '가져올 파일', accept: { 'application/x-bimbly-source': ['.obm', '.ifc'] } });
+  expect(link!.description).toBe('링크할 파일');
+  expect(Object.keys(link!.accept)).toEqual(['application/x-bimbly-source']);
+  expect(link!.accept['application/x-bimbly-source']).toContain('.dwg');
+});
