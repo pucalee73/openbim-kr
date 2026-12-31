@@ -123,6 +123,7 @@ import { ToolHost } from './link/toolHost';
 import type { CaptureView } from '../mcp/tools';
 import { calc } from './calc';
 import { KEY_COMMANDS } from './keyCommands';
+import { openFeedbackDialog } from './feedback';
 import { openManualDialog } from './manualDialog';
 import { viewDirection, HOME_VIEW, Viewport } from './viewport';
 
@@ -388,6 +389,10 @@ export class App {
     this.ribbon.onLang = (next) => this.switchLang(next);
     this.ribbon.manualButton.addEventListener('click', () => void openManualDialog(this.vpHost.parentElement!, () => this.ribbon.markManual()));
     this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
+    this.ribbon.feedbackButton.addEventListener('click', () => void openFeedbackDialog(this.vpHost.parentElement!, {
+      snapshot: () => (this.familyEditor?.isOpen ? this.familyEditor.tools.capture('current') : this.viewport.snapshot()),
+      toast: (m) => this.toast(m),
+    }));
 
     this.viewport = new Viewport(vpHost);
     this.sunPath = new SunPath(this.viewport.scene);
