@@ -1,5 +1,6 @@
 // 열린 평면도·단면도·입면도 → 도면(선, 글자). 화면에 보이는 것만, 모형 크기 그대로.
 import { HiddenLine, type CutPlane, type ViewAxes, type V3 } from '../../geometry/hiddenLine';
+import { jointLines, surfaceAxes, surfaceOrigin } from '../../geometry/surface';
 import { shown, t } from '../../i18n';
 import { LineSet, type DrawEntity, type DrawLayer, type Drawing } from '../../io/drawing';
 import { dimensionLayout, sideOf, viewScale, type DrawingView } from '../../model/dimension';
@@ -31,6 +32,8 @@ export interface ViewScene {
 
 /** 보이는 선의 굵기 (mm) */
 const SEEN = 0.09;
+/** 겉면의 줄눈 (mm) */
+const JOINT = 0.05;
 /** 화면의 글자 크기(글꼴의 높이)에 대한 CAD 글자 높이(대문자 높이)의 비율 */
 const CAP = 0.72;
 
@@ -85,6 +88,34 @@ export function viewDrawing(s: ViewScene): Drawing {
     for (let i = 0; i + 11 < it.outline.length; i += 12) {
       const [a, b] = [6, 9].map((k) => back[0] * it.outline[i + k]! + back[1] * it.outline[i + k + 1]! + back[2] * it.outline[i + k + 2]!) as [number, number];
       if (a < 0 !== b < 0 && Math.max(Math.abs(a), Math.abs(b)) > 1e-3) put(it.outline, i);
+    }
+  }
+
+  // 2-1. 겉면의 줄눈: 보는 쪽을 향한 평평한 면마다. 가는 줄눈은 가운데 선 하나로, 1/30보다 자세하면 두 줄로
+  const double = viewScale(view) <= 30;
+  for (const it of s.items) {
+    for (const c of it.cuts) {
+      const p = s.paintOf(c.material, c.finish);
+      if (!p.surface || p.transparency || !it.nor) continue;
+      const name = layer(t('drawing.layer.surface'), JOINT);
+      const faces = new Map<string, { n: V3; at: V3; tris: number[] }>();
+      for (let i = c.start; i + 2 < c.start + c.count; i += 3) {
+        const k = [0, 1, 2].map((e) => (it.index ? it.index[i + e]! : i + e) * 3) as [number, number, number];
+        const n: V3 = [it.nor[k[0]]!, it.nor[k[0] + 1]!, it.nor[k[0] + 2]!];
+        if (back[0] * n[0] + back[1] * n[1] + back[2] * n[2] < 0.02 || (it.dress?.wall && Math.abs(n[2]) > 0.9) || it.dress?.arc) continue;
+        const pt = k.map((j): V3 => [it.pos[j]!, it.pos[j + 1]!, it.pos[j + 2]! + it.z]);
+        const d = n[0] * pt[0]![0] + n[1] * pt[0]![1] + n[2] * pt[0]![2];
+        const key = `${n.map((x) => Math.round(x * 1e4)).join()},${Math.round(d * 10)}`;
+        let f = faces.get(key);
+        if (!f) faces.set(key, (f = { n, at: [n[0] * d, n[1] * d, n[2] * d], tris: [] }));
+        const { u, v } = surfaceAxes(n);
+        for (const q of pt) f.tris.push(u[0] * q[0] + u[1] * q[1] + u[2] * q[2], v[0] * q[0] + v[1] * q[1] + v[2] * q[2]);
+      }
+      for (const { n, at, tris } of faces.values()) {
+        const { u, v } = surfaceAxes(n);
+        const pt = (a: number, b: number): V3 => [at[0] + u[0] * a + v[0] * b, at[1] + u[1] * a + v[1] * b, at[2] + u[2] * a + v[2] * b];
+        for (const [a, b, x, y] of jointLines(p.surface, surfaceOrigin(p.surface, n, it.dress?.anchors), tris, double)) for (const seg of hl.visible(pt(a, b), pt(x, y))) lines.add(name, seg);
+      }
     }
   }
 

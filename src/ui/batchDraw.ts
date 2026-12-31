@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { silhouetteCandidates } from './edgeLines';
 import type { HiddenSeams } from '../geometry/flush';
+import { pitch, surfaceAxes, surfaceOrigin } from '../geometry/surface';
+import type { SurfaceAnchor, SurfacePattern } from '../model/types';
 
 export const COLOR = 0xd6d6d6;
 const COLOR_SELECTED = 0xa9c8f5;
@@ -22,6 +24,8 @@ export interface Paint {
   readonly color?: string | null;
   /** 공기로 채운 자리: 잘린 면을 채우지 않는다 */
   readonly hollow?: boolean;
+  /** 겉면의 줄눈 */
+  readonly surface?: SurfacePattern;
 }
 export type PaintOf = (material: string | null, finish?: string) => Paint;
 
@@ -52,6 +56,14 @@ export function capParts(geo: THREE.BufferGeometry, paintOf: PaintOf): THREE.Mes
   });
 }
 
+/** 요소마다 다른 무늬의 조건 (userData.dress): 맞춘 자리, 수평면을 뺄지(벽), 휜 벽의 중심 */
+export interface SurfaceDress {
+  readonly anchors?: readonly SurfaceAnchor[];
+  readonly wall?: boolean;
+  /** 휜 벽: 둥근 면을 펴서 잰다. from = 각도를 재기 시작하는 방향 (라디안) */
+  readonly arc?: { readonly c: readonly [number, number]; readonly from: number };
+}
+
 /** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.inkEdges = 거기서 골라 숨긴 선까지 뺀 것(있을 때만), userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
 interface Item {
   mesh: THREE.Mesh;
@@ -79,7 +91,7 @@ export class BatchDraw {
   readonly group = new THREE.Group();
   private readonly items = new Map<string, Item>();
   private readonly batches: Batch[] = [];
-  private readonly faceMat = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  private readonly faceMat = faceMaterial();
   /** 투명한 면: 뒤를 가리지 않고, 정점 색의 넷째 값이 불투명도 */
   private readonly glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
   private readonly screenH = { value: 1000 };
@@ -226,6 +238,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
   const n2 = new Float32Array(ns * 3);
   /** 투명한 면의 색인과 정점마다의 불투명도 */
   const gidx: number[] = [];
+  const joints = faded ? null : new Joints(nv);
   const caps = new Map<string, { glass: CapGlass; index: number[] }>();
   const alpha: { at: number; opacity: number }[] = [];
   let [v, i, e, s] = [0, 0, 0, 0];
@@ -250,6 +263,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
         else for (let k = c.start; k < c.start + c.count; k++) fill(col, v + gi[k]!, 1, hex);
       }
     }
+    for (const c of cuts) if (c.paint.surface && !c.t) joints!.add(it.mesh, c, c.paint.surface, v, it.selected ? undefined : c.color);
     const clear = cuts.filter((c) => c.t > 0).map((c) => {
       if (c.hollow) return { ...c, cap: null };
       const key = glassKey(c.paint);
@@ -296,6 +310,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
   const f = b.faces.geometry;
   f.setAttribute('position', attr(pos)).setAttribute('normal', attr(nor)).setAttribute('color', attr(col));
   f.setIndex(new THREE.BufferAttribute(i < idx.length ? idx.slice(0, i) : idx, 1));
+  joints?.apply(f);
   const gl = b.glass.geometry;
   if (gidx.length) {
     const rgba = new Uint16Array(nv * 4);
@@ -321,6 +336,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
   b.outline.geometry.setAttribute('position', attr(spos)).setAttribute('color', attr(scol)).setAttribute('n1', attr(n1)).setAttribute('n2', attr(n2));
   const bands = seamBands(faded ? [] : list, paintOf);
   b.seams.geometry.setAttribute('position', attr(bands.pos)).setAttribute('normal', attr(bands.nor)).setAttribute('side', attr(bands.side)).setAttribute('color', attr(bands.col));
+  bands.joints.apply(b.seams.geometry);
   b.seams.geometry.setIndex(new THREE.BufferAttribute(bands.idx, 1));
   b.seams.visible = bands.idx.length > 0;
   for (const o of [b.faces, b.seams, b.edges, b.outline]) o.geometry.computeBoundingSphere();
@@ -330,7 +346,8 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
 }
 
 /** 숨긴 선의 자리마다 면 위의 얇은 띠 (네 점). 투명한 재료와 고른 요소(윤곽을 다 그린다)는 뺀다 */
-function seamBands(list: readonly Item[], paintOf: PaintOf): { pos: Float32Array; nor: Float32Array; side: Float32Array; col: Uint16Array; idx: Uint32Array } {
+function seamBands(list: readonly Item[], paintOf: PaintOf): { pos: Float32Array; nor: Float32Array; side: Float32Array; col: Uint16Array; idx: Uint32Array; joints: Joints } {
+  const joints = new Joints(list.reduce((n, it) => n + (((it.mesh.userData.hiddenSeams as HiddenSeams | undefined)?.materials.length ?? 0) * 4), 0));
   const [pos, nor, side, hex]: [number[], number[], number[], number[]] = [[], [], [], []];
   for (const it of list) {
     const s = it.mesh.userData.hiddenSeams as HiddenSeams | undefined;
@@ -351,6 +368,7 @@ function seamBands(list: readonly Item[], paintOf: PaintOf): { pos: Float32Array
         nor.push(...n);
         side.push(w[0] * k + u[0] * d, w[1] * k + u[1] * d, w[2] * k + u[2] * d);
       }
+      if (p.surface) joints.put(hex.length * 4, 4, pos, nor, p.surface, it.mesh.userData.dress as SurfaceDress | undefined, p.color);
       hex.push(p.color ? parseInt(p.color.slice(1), 16) : COLOR);
     });
   }
@@ -360,7 +378,7 @@ function seamBands(list: readonly Item[], paintOf: PaintOf): { pos: Float32Array
     fill(col, i * 4, 4, h);
     idx.set([0, 1, 2, 0, 2, 3].map((k) => i * 4 + k), i * 6);
   });
-  return { pos: new Float32Array(pos), nor: new Float32Array(nor), side: new Float32Array(side), col, idx };
+  return { pos: new Float32Array(pos), nor: new Float32Array(nor), side: new Float32Array(side), col, idx, joints };
 }
 
 /** 띠의 폭은 화면에서 정한다: 양쪽으로 SEAM_PX 픽셀 (비스듬히 보는 면은 그만큼 넓게). 가까이 볼수록 실제 폭은 줄어 이웃한 모서리를 덮지 않는다 */
@@ -377,10 +395,124 @@ function seamMaterial(height: { value: number }): THREE.MeshLambertMaterial {
         vec4 seamAt = modelViewMatrix * vec4(position, 1.0);
         float seamPx = 2.0 * (projectionMatrix * seamAt).w / (projectionMatrix[1][1] * screenH);
         vec3 seamRay = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(seamAt.xyz);
-        transformed += side * seamPx * ${SEAM_PX.toFixed(1)} / max(abs(dot(normalMatrix * normal, seamRay)), 0.2);`,
+        transformed += side * seamPx * ${SEAM_PX.toFixed(1)} / max(abs(dot(normalMatrix * normal, seamRay)), 0.2);
+        vJoint.xy += vec2(dot(transformed - position, jointU), dot(transformed - position, jointV));`,
       );
+    jointShader(sh, true);
   };
   return m;
+}
+
+// ── 겉면의 줄눈 ──
+// 선을 하나하나 만들지 않고, 면의 점마다 (가로, 세로) 자리를 적어 두면 그래픽 칩이 줄눈을 칠한다. 벽돌이 수만 장이어도 그리는 양이 같다.
+
+/** 줄눈 색을 정하지 않았을 때: 재료의 색을 이만큼 어둡게 */
+const DARKER = 0.5;
+
+/** 점마다 적는 것: joint = (u, v, 단마다의 어긋남), jointSize = (가로 간격, 세로 간격, 줄눈 폭, 1), jointColor */
+class Joints {
+  private a: { uv: Float32Array; size: Float32Array; col: Uint16Array } | null = null;
+  constructor(private readonly n: number) {}
+
+  add(mesh: THREE.Mesh, c: { start: number; count: number }, s: SurfacePattern, at: number, color: string | null | undefined): void {
+    const g = mesh.geometry;
+    const [gi, pos, nor] = [g.getIndex()?.array, g.getAttribute('position').array, g.getAttribute('normal').array];
+    const dress = mesh.userData.dress as SurfaceDress | undefined;
+    if (!gi) return this.put(at + c.start, c.count, pos, nor, s, dress, color, c.start, mesh.position.z);
+    for (let k = c.start; k < c.start + c.count; k++) this.put(at + gi[k]!, 1, pos, nor, s, dress, color, gi[k]!, mesh.position.z);
+  }
+
+  /** 점 count개를 to부터. pos·nor에서는 from부터 읽는다 (없으면 to) */
+  put(to: number, count: number, pos: ArrayLike<number>, nor: ArrayLike<number>, s: SurfacePattern, dress?: SurfaceDress, color?: string | null, from = to, z = 0): void {
+    const a = (this.a ??= { uv: new Float32Array(this.n * 3), size: new Float32Array(this.n * 4), col: new Uint16Array(this.n * 3) });
+    const [pu, pv] = pitch(s);
+    const base = new THREE.Color(s.color && color !== undefined ? s.color : color ? color : COLOR); // 고른 것(color가 없음)은 파란 바탕에 어두운 줄눈
+    if (!(s.color && color)) base.multiplyScalar(DARKER);
+    const rgb = [base.r, base.g, base.b].map((x) => Math.round(x * 65535)) as [number, number, number];
+    let last: readonly [number, number, number] = [0, 0, 0];
+    let [axes, o] = [surfaceAxes([0, 0, 1]), [0, 0] as readonly [number, number]];
+    for (let k = 0; k < count; k++) {
+      const i = (from + k) * 3;
+      const n = [nor[i]!, nor[i + 1]!, nor[i + 2]!] as const;
+      if (dress?.wall && Math.abs(n[2]) > 0.9) continue; // 벽의 윗면과 밑면
+      if (n[0] !== last[0] || n[1] !== last[1] || n[2] !== last[2]) {
+        axes = surfaceAxes(n);
+        o = surfaceOrigin(s, n, dress?.anchors);
+        last = n;
+      }
+      const p = [pos[i]!, pos[i + 1]!, pos[i + 2]! + z] as const;
+      let u = axes.u[0] * p[0] + axes.u[1] * p[1] - o[0];
+      const v = axes.v[0] * p[0] + axes.v[1] * p[1] + axes.v[2] * p[2] - o[1];
+      if (dress?.arc && Math.abs(n[2]) < 0.1) {
+        const [x, y] = [p[0] - dress.arc.c[0], p[1] - dress.arc.c[1]];
+        const r = Math.hypot(x, y);
+        const radial = (n[0] * x + n[1] * y) / r;
+        // 둥근 면이면 원둘레를 따라 잰다. 안쪽 면은 밖에서 볼 때 반대로 돈다
+        if (Math.abs(radial) > 0.95) {
+          const d = Math.atan2(y, x) - dress.arc.from;
+          u = (d - Math.round(d / (2 * Math.PI)) * 2 * Math.PI) * r * Math.sign(radial) + s.joint / 2;
+        }
+      }
+      const at = to + k;
+      a.uv.set([u, v, s.shift], at * 3);
+      a.size.set([pu, pv, s.joint, 1], at * 4);
+      a.col.set(rgb, at * 3);
+    }
+  }
+
+  apply(g: THREE.BufferGeometry): void {
+    if (this.a) {
+      g.setAttribute('joint', new THREE.BufferAttribute(this.a.uv, 3)).setAttribute('jointSize', new THREE.BufferAttribute(this.a.size, 4)).setAttribute('jointColor', new THREE.BufferAttribute(this.a.col, 3, true));
+    } else for (const name of ['joint', 'jointSize', 'jointColor']) g.deleteAttribute(name);
+  }
+}
+
+function faceMaterial(): THREE.MeshLambertMaterial {
+  const m = new THREE.MeshLambertMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  m.onBeforeCompile = (sh) => jointShader(sh, false);
+  return m;
+}
+
+/**
+ * 줄눈 칠하기. 줄눈의 폭이 한 픽셀보다 가늘면 한 픽셀로 그리고, 멀어져 간격이 몇 픽셀 안 되면 제 비율만큼만 옅게 섞는다(물결무늬가 생기지 않는다).
+ * 무늬가 없는 묶음은 속성이 없어 jointSize가 (0, 0, 0, 1)로 읽히므로 아무것도 하지 않는다.
+ */
+function jointShader(sh: { vertexShader: string; fragmentShader: string }, axes: boolean): void {
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute vec3 joint;\nattribute vec4 jointSize;\nattribute vec3 jointColor;\nvarying vec3 vJoint;\nvarying vec3 vJointSize;\nvarying vec3 vJointColor;')
+    .replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      vJoint = joint; vJointSize = jointSize.xyz; vJointColor = jointColor;
+      ${axes ? 'float jointL = length(normal.xy); vec3 jointU = jointL < 1e-3 ? vec3(1.0, 0.0, 0.0) : vec3(-normal.y, normal.x, 0.0) / jointL; vec3 jointV = jointL < 1e-3 ? vec3(0.0, sign(normal.z), 0.0) : cross(normal, jointU);' : ''}`,
+    );
+  sh.fragmentShader = sh.fragmentShader
+    .replace(
+      '#include <common>',
+      `#include <common>
+      varying vec3 vJoint; varying vec3 vJointSize; varying vec3 vJointColor;
+      float jointSum(float t, float gap, float w) { return floor(t / gap) * w + min(mod(t, gap), w); }
+      // 이 픽셀(폭 px)에서 줄눈이 덮는 비율. 줄눈의 가운데는 x = 0, step, 2·step …
+      float jointCover(float x, float gap, float w, float px) {
+        w = mix(max(w, min(px, gap * 0.3)), w, smoothstep(0.2, 0.5, px / gap));
+        float t = x + w * 0.5;
+        return clamp((jointSum(t + px * 0.5, gap, w) - jointSum(t - px * 0.5, gap, w)) / px, 0.0, 1.0);
+      }`,
+    )
+    .replace(
+      '#include <color_fragment>',
+      `#include <color_fragment>
+      {
+        vec2 jointPx = max(fwidth(vJoint.xy), vec2(1e-5));
+        float cover = 0.0;
+        if (vJointSize.y > 0.5) cover = jointCover(vJoint.y, vJointSize.y, vJointSize.z, jointPx.y);
+        if (vJointSize.x > 0.5) {
+          float row = vJointSize.y > 0.5 ? floor(vJoint.y / vJointSize.y) : 0.0;
+          cover = max(cover, jointCover(vJoint.x - row * vJoint.z * vJointSize.x, vJointSize.x, vJointSize.z, jointPx.x));
+        }
+        diffuseColor.rgb = mix(diffuseColor.rgb, vJointColor, cover);
+      }`,
+    );
 }
 
 function copyUp(to: Float32Array, at: number, from: ArrayLike<number>, count: number, z: number): void {

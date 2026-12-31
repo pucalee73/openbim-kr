@@ -305,6 +305,27 @@
     ],
     "limits": []
   },
+  "surface": {
+    "title": "Surface patterns and aligning joints",
+    "lead": "Give a material a pattern that repeats at real size, such as brick joints. It shows in 3D, elevations and DWG.",
+    "steps": [
+      "Press [Materials] and choose a [Surface Pattern] on the material's row. Below it, change the width and height of one unit, the joint, the offset per course and the joint color.",
+      "To move the pattern, select a wall and press [Align Joints] in Properties. It is also in the right-click menu.",
+      "Click the joint to move, then where it should line up (a wall end, the side of a window). `Tab` switches between horizontal joints, vertical joints and both."
+    ],
+    "notes": [
+      "At a wall end or beside a window, the end of a brick meets the edge, not the joint.",
+      "Walls of the same material that continue in the same plane move together. Turn off [Include connected faces] to move only one wall.",
+      "Before you align anything, the whole building shares one origin: a course starts at height 0 and courses continue between floors. [Reset Position] goes back to this.",
+      "The position follows the wall when you move or rotate it.",
+      "Brick in new projects has standard bricks (190 × 57, joint 10) in running bond. In older files, choose it in [Materials]."
+    ],
+    "limits": [
+      "Joints on curved walls show on screen only. They cannot be aligned or exported to DWG.",
+      "Patterns do not show while you edit an in-place model or in linked files, and are not exported to IFC.",
+      "In DWG they are lines, not a hatch object."
+    ]
+  },
   "inplace": {
     "title": "Model In-Place",
     "lead": "A workspace for free shapes: add solids and carve them with voids.",

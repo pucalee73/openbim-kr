@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 41;
+export const MODEL_VERSION = 42;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -46,6 +46,28 @@ export interface Material extends EntityBase {
   readonly transparency?: number;
   /** 기본색 (#rrggbb). 없으면 회색 */
   readonly color?: string;
+  /** 겉면의 무늬 (벽돌 줄눈, 타일, 판의 이음) */
+  readonly surface?: SurfacePattern;
+}
+
+/** 되풀이하는 줄눈 (mm, 실제 크기). 결정사항 2027-01-01 (2) */
+export interface SurfacePattern {
+  /** 한 장의 가로. 0 = 세로 줄눈 없음 */
+  readonly width: number;
+  /** 한 장의 세로. 0 = 가로 줄눈 없음 */
+  readonly height: number;
+  /** 줄눈의 폭 */
+  readonly joint: number;
+  /** 한 단 올라갈 때마다 옆으로 어긋나는 비율 (0 = 통줄눈, 0.5 = 반 장씩) */
+  readonly shift: number;
+  /** 줄눈 색 (#rrggbb). 없으면 재료의 색보다 어둡게 */
+  readonly color?: string;
+}
+
+/** 표면 무늬를 맞춘 자리: 이 방향을 보는 면에서는 줄눈의 교차점이 at을 지난다 (절대 좌표) */
+export interface SurfaceAnchor {
+  readonly normal: Point3;
+  readonly at: Point3;
 }
 
 /** 마감색: 재료와 따로 정하는 이름 있는 색. 색만 다르고 자재가 같은 곳에 쓴다 (결정사항 2026-12-26 (9)) */
@@ -542,6 +564,8 @@ export interface Element extends EntityBase {
   /** 파라미터 레지스트리에 등록된 인스턴스 파라미터 값 */
   readonly params: ParamValues;
   readonly psets?: UserPsets;
+  /** 표면 무늬를 맞춘 자리, 면의 방향마다 하나 */
+  readonly surfaceAnchors?: readonly SurfaceAnchor[];
 }
 
 export interface ElementType extends EntityBase {

@@ -35,7 +35,9 @@ import { InPlaceEditor, type DraftForm, type FormChange, type NewForm } from './
 import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
-import type { Entity, WallLine } from '../model/types';
+import type { Entity, SurfacePattern, WallLine } from '../model/types';
+import type { SurfaceDress } from './batchDraw';
+import { jointProps } from './propsPanel';
 import { AIR, type Profile, type Underlay } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { CEILING_HEIGHT, ceilingThickness } from '../model/ceiling';
@@ -65,6 +67,7 @@ import { RIBBON, Ribbon } from './ribbon';
 import { DRAW_TOOLS, SketchController, type CollectedProfile, type FormSketchKind, type PickEdge, type SketchHost, type SketchOptions, type SketchTool, type SketchDraft } from './sketch/sketchTool';
 import { TransformTool, type TransformHost, type TransformOp, type TransformOptions } from './transformTool';
 import { EdgePicker } from './edgePicker';
+import { JointTool } from './jointTool';
 import { commonPlane, edgeOnPlane, edgesToCurves, edgesToPath3d, type ModelEdge } from '../geometry/modelEdges';
 import { Path3DTool } from './path3dTool';
 import { path3dStartFrame } from '../geometry/path3d';
@@ -265,7 +268,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | JointTool | null = null;
   /** 패밀리 편집기 (처음 열 때 만든다) */
   familyEditor: FamilyEditor | null = null;
   private symbols!: OpeningSymbols;
@@ -1276,7 +1279,9 @@ export class App {
         : this.selection.length > 1
           ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : ceilings.length ? ceilingMultiRows(ceilings, q, this.ceilingActions) : picked.every(isFamily) ? openingMultiRows(picked as FamilyElement[], q, this.openingActions) : [])
           : projectProps(q, act);
-    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices(), { count: this.activeView()?.hiddenLines?.length ?? 0, clear: () => this.unhideLines() }));
+    nodes.push(...this.surfaceRows());
+    if (this.op instanceof JointTool) nodes.unshift(...jointProps(this.op, () => this.refresh(), () => (this.endOp(), this.refresh())));
+    else if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices(), { count: this.activeView()?.hiddenLines?.length ?? 0, clear: () => this.unhideLines() }));
     this.props.replaceChildren(...nodes);
   }
 
@@ -3984,6 +3989,7 @@ export class App {
     this.menu.open(e, [
       last && this.ribbon.enabled(last) ? [item('repeat', tf('menu.repeat', { name: t(button(last).label) }), () => this.onRibbon(last), last)] : [],
       n ? [rb('editModel'), rb('op-move'), rb('op-copy'), rb('op-rotate'), rb('op-scale'), { ...rb('delete'), key: 'Del' }].filter((m) => m.id !== 'editModel' || !m.disabled) : this.refSel ? [rb('op-move'), rb('op-copy'), rb('op-rotate'), rb('op-mirrorPick'), { ...rb('delete'), key: 'Del' }] : [],
+      this.patterned(this.selection).length ? [item('joints', t('op.joints'), () => this.startJoints())] : [],
       same.length > n ? [item('same-type', tf('menu.sameType', { n: same.length }), () => this.setSelection(same))] : [],
       [...zoom(n > 0), ...(n && this.activeView()?.viewType === '3d' ? [item('box-picked', t('menu.boxPicked'), () => this.boxPicked())] : [])],
       [
@@ -4214,7 +4220,7 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension' || this.op?.op === 'hideLines') this.endOp();
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension' || this.op?.op === 'hideLines' || this.op?.op === 'joints') this.endOp();
     this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
@@ -4639,6 +4645,62 @@ export class App {
     if (v?.hiddenLines) this.run({ command: 'view.hideLines', args: { viewId: v.id, unhide: 'all' } });
   }
 
+  // ───────── 표면 무늬(줄눈) 맞추기 (결정사항 2027-01-01 (2)) ─────────
+  private patternOf(mesh: THREE.Mesh, tri: number): { material: string; surface: SurfacePattern } | null {
+    const cut = (mesh.geometry.userData.cuts as readonly CutRange[] | undefined)?.find((c) => tri * 3 >= c.start && tri * 3 < c.start + c.count);
+    const m = cut?.material ? this.store.query().get(cut.material, 'material') : undefined;
+    if (!m?.surface || cut?.finish === AIR) return null;
+    // 벽의 윗면과 밑면에는 무늬를 그리지 않는다
+    const g = mesh.geometry;
+    const i = g.getIndex()?.getX(tri * 3) ?? tri * 3;
+    if ((mesh.userData.dress as SurfaceDress | undefined)?.wall && Math.abs(g.getAttribute('normal').getZ(i)) > 0.9) return null;
+    return { material: m.id, surface: m.surface };
+  }
+  /** 표면 무늬가 있는 재료를 쓰는 요소들 */
+  private patterned(ids: readonly GlobalId[]): GlobalId[] {
+    const q = this.store.query();
+    return ids.filter((id) => {
+      const el = q.get(id, 'element');
+      return !!el && elementParts(el, this.registry, q).some((p) => p.material && q.get(p.material, 'material')?.surface);
+    });
+  }
+  private startJoints(): void {
+    if (this.sketch || this.inPlace) return;
+    this.endOp();
+    this.setSelection([]);
+    const mv = this.modelView;
+    this.jointsAt = this.store.doc;
+    this.op = new JointTool({
+      vp: this.viewport,
+      toast: (m) => this.toast(m),
+      meshes: () => mv.visibleMeshes(),
+      blockers: () => this.under.solidMeshes(),
+      pattern: (m, i) => this.patternOf(m, i),
+      anchors: (id) => this.store.query().get(id, 'element')?.surfaceAnchors,
+      exactPoints: (m) => mv.edgesOf(m.userData.id as GlobalId).flatMap((e) => [...e.pts]),
+      onArc: (m, p, n) => this.onArcSide(m.userData.id as GlobalId, p, n) || !!(m.userData.dress as SurfaceDress | undefined)?.arc,
+      preview: (ids, a) => mv.previewSurface(ids, a && ((id) => [a, ...(this.store.query().get(id, 'element')?.surfaceAnchors ?? [])])),
+      apply: (ids, normal, at) => void this.run({ command: 'surface.align', args: { ids, normal, at } }),
+      cancel: () => (this.endOp(), this.refresh()),
+      changed: () => this.refresh(),
+    });
+    this.refresh();
+    for (let e: HTMLElement | null = this.props; e; e = e.parentElement) e.scrollTop = 0; // 단추가 속성창 아래에 있어, 도구의 옵션이 보이게 위로
+  }
+  private jointsAt: ModelDoc | null = null;
+  /** 속성창의 줄: 표면 무늬가 있는 요소를 골랐을 때 */
+  private surfaceRows(): HTMLElement[] {
+    if (this.op || this.sketch || this.inPlace || !this.selection.length) return [];
+    const ids = this.patterned(this.selection);
+    if (!ids.length) return [];
+    const align = h('button', { class: 'pbtn', text: t('op.joints'), title: t('op.joints.title'), 'data-testid': 'prop-joints' });
+    align.addEventListener('click', () => this.startJoints());
+    const reset = h('button', { class: 'pbtn', text: t('op.joints.reset'), 'data-testid': 'prop-joints-reset' });
+    reset.disabled = !ids.some((id) => this.store.query().get(id, 'element')?.surfaceAnchors);
+    reset.addEventListener('click', () => this.run({ command: 'surface.align', args: { ids, at: null } }));
+    return [h('h3', { text: t('props.surface') }), h('div', { class: 'joint-row' }, align, ' ', reset)];
+  }
+
   /** 와이어프레임 켜고 끄기: 뷰마다 저장 */
   private toggleWire(): void {
     const v = this.activeView();
@@ -4719,6 +4781,10 @@ export class App {
     this.modelView.setHiddenLines(v?.hiddenLines ?? NO_LINES);
     if (this.op instanceof EdgePicker && this.op.op === 'hideLines' && this.linesAt !== this.store.doc) {
       this.linesAt = this.store.doc;
+      this.op.sync();
+    }
+    if (this.op instanceof JointTool && this.jointsAt !== this.store.doc) {
+      this.jointsAt = this.store.doc;
       this.op.sync();
     }
     this.sectionBox?.setOutlineShown(!(v?.viewType === '3d' && v.hideEdges && !v.wireframe)); // 도면의 잘린 선은 모서리 선과 따로다

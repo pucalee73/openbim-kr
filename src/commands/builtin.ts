@@ -2,7 +2,7 @@
 import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { scaleForm, transformForm } from '../model/forms';
 import { stored, storedf as tf } from '../i18n';
-import { defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
+import { cleanSurface, defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { MAX_SPLINE_POINTS, profileToLoop, tessellateLoop, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isPlain, withLine } from '../model/wallProfile';
 import { isWall, lineLength, relocated, roundLine as roundLine2, WALL_LOCATIONS, wallBaseHeight, wallPlan, type WallElement, type WallLocation } from '../model/wall';
@@ -23,7 +23,7 @@ import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '..
 import setbackRules from '../knowledge/setbackRules.json';
 import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
-import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, SurfacePattern, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -302,33 +302,48 @@ const materialNameFree = (tx: Transaction, name: string, except?: GlobalId) => {
 const cutWeight: JsonSchema = { type: 'number', minimum: 0.01, maximum: 5 };
 const transparency: JsonSchema = { type: 'number', minimum: 0, maximum: 100 };
 const color: JsonSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
+const surface: JsonSchema = {
+  type: 'object',
+  properties: { width: { type: 'number', minimum: 0, maximum: 100000 }, height: { type: 'number', minimum: 0, maximum: 100000 }, joint: { type: 'number', minimum: 0, maximum: 1000 }, shift: { type: 'number', minimum: 0, exclusiveMaximum: 1 }, color },
+  required: ['width', 'height', 'joint', 'shift'],
+  additionalProperties: false,
+};
+/** 촘촘해서 그릴 수 없는 무늬는 받지 않는다 */
+const checkSurface = (s: SurfacePattern | null | undefined) => {
+  if (!s) return;
+  if (!s.width && !s.height) throw new CommandError('surface.empty', '가로와 세로가 모두 0');
+  if ((s.width && s.width < 5) || (s.height && s.height < 5)) throw new CommandError('surface.small', '한 장은 5 mm 이상');
+};
 
-export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string }, { materialId: GlobalId }>({
+export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern }, { materialId: GlobalId }>({
   name: 'material.create',
   termKey: 'command.material.create',
-  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색).',
-  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color }, required: ['name', 'cutWeight'], additionalProperties: false },
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색). surface = 겉면의 줄눈 무늬(mm, 실제 크기): width·height = 한 장의 가로·세로(0 = 그 방향의 줄눈 없음), joint = 줄눈 폭, shift = 한 단마다 어긋나는 비율(0 통줄눈, 0.5 반 장씩), color = 줄눈 색. 표준 벽돌 길이쌓기 = {width:190,height:57,joint:10,shift:0.5}.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color, surface }, required: ['name', 'cutWeight'], additionalProperties: false },
   run(args, { tx, newId }) {
     materialNameFree(tx, args.name.trim());
+    checkSurface(args.surface);
     const m = newMaterial(args, newId);
     tx.add(m);
     return { materialId: m.id };
   },
 });
 
-export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number; color?: string | null }, null>({
+export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number; color?: string | null; surface?: SurfacePattern | null }, null>({
   name: 'material.edit',
   termKey: 'command.material.edit',
-  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명), 기본색(color, #rrggbb, null = 회색)을 바꾼다. 색만 다른 같은 자재는 재료를 새로 만들지 말고 마감색(finish.create)을 쓴다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
-  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency, color: { oneOf: [{ type: 'null' }, color] } }, required: ['materialId'], minProperties: 2, additionalProperties: false },
+  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명), 기본색(color, #rrggbb, null = 회색), 겉면의 줄눈 무늬(surface, material.create와 같음, null = 없앰)를 바꾼다. 색만 다른 같은 자재는 재료를 새로 만들지 말고 마감색(finish.create)을 쓴다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency, color: { oneOf: [{ type: 'null' }, color] }, surface: { oneOf: [{ type: 'null' }, surface] } }, required: ['materialId'], minProperties: 2, additionalProperties: false },
   run(args, { tx }) {
     const m = materialOf(tx, args.materialId);
     const name = args.name?.trim() ?? m.name;
     materialNameFree(tx, name, m.id);
-    const { transparency: was, color: oldColor, ...rest } = m;
+    checkSurface(args.surface);
+    const { transparency: was, color: oldColor, surface: oldSurface, ...rest } = m;
+    const s = args.surface === undefined ? oldSurface : args.surface && cleanSurface(args.surface);
     const c = args.color === undefined ? oldColor : args.color?.toLowerCase();
     const clear = args.transparency === undefined ? was : roundInput(args.transparency);
-    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}), ...(c ? { color: c } : {}) });
+    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}), ...(c ? { color: c } : {}), ...(s ? { surface: s } : {}) });
     return null;
   },
 });
@@ -666,6 +681,21 @@ const ids: JsonSchema = { type: 'array', items: globalId, minItems: 1, uniqueIte
 
 /** 요소의 프로파일(인플레이스는 형상마다)을 변환한 새 요소 값 (ID·이름·파라미터 유지) */
 export function transformed(el: Element, T: PlaneTransform): Element {
+  const next = reshaped(el, T);
+  if (!el.surfaceAnchors || T.kind === 'scale') return next;
+  // 맞춰 둔 표면 무늬도 함께 간다
+  const O = transformPoint([0, 0], T);
+  return {
+    ...next,
+    surfaceAnchors: el.surfaceAnchors.map(({ normal: n, at }) => {
+      const to = transformPoint([n[0], n[1]], T);
+      return { normal: [unit(to[0] - O[0]), unit(to[1] - O[1]), n[2]], at: [...(transformPoint([at[0], at[1]], T).map(fine) as [number, number]), at[2]] };
+    }),
+  };
+}
+const unit = (v: number) => Math.round(v * 1e9) / 1e9 || 0;
+
+function reshaped(el: Element, T: PlaneTransform): Element {
   const r = el.recipe;
   if (r.kind === 'inPlace') return { ...el, recipe: { ...r, forms: r.forms.map((f) => transformForm(f, T)) } };
   if (r.kind === 'floor') return { ...el, recipe: transformShape(r, transformProfile(r.profile, T), T) };
@@ -772,9 +802,10 @@ const moveDelta: JsonSchema = { type: 'array', items: { type: 'number' }, minIte
 
 /** delta의 k배만큼 옮긴 요소 값. 높이는 레벨을 그대로 두고 기준 간격띄우기로 */
 function movedBy(el: Element, delta: MoveDelta, k = 1): Element {
-  const next = transformed(el, { kind: 'move', d: [delta[0] * k, delta[1] * k] });
+  const flat = transformed(el, { kind: 'move', d: [delta[0] * k, delta[1] * k] });
   const dz = (delta[2] ?? 0) * k;
-  if (!dz) return next;
+  if (!dz) return flat;
+  const next = flat.surfaceAnchors ? { ...flat, surfaceAnchors: flat.surfaceAnchors.map((a) => ({ ...a, at: [a.at[0], a.at[1], fine(a.at[2] + dz)] as Point3 })) } : flat;
   // 위가 레벨에 묶인 벽은 위도 같은 만큼
   const top: Record<string, ParamValue> = next.params.topLevel ? { topOffset: roundInput(Number(next.params.topOffset ?? 0) + dz) } : {};
   return { ...next, params: { ...next.params, ...top, baseOffset: roundInput(Number(next.params.baseOffset ?? 0) + dz) } };
@@ -924,6 +955,28 @@ export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: Gl
     if (args.copy) return { elementIds: copyAll(tx, args.ids, place, newId) };
     for (const el of elementsOf(tx, all).map(place)) tx.put(el);
     carryLines(tx, new Map(all.map((id) => [id, T])));
+    return { elementIds: args.ids };
+  },
+});
+
+const xyzPoint: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 3, maxItems: 3 };
+export const surfaceAlign = defineCommand<{ ids: GlobalId[]; normal?: Point3; at: Point3 | null }, { elementIds: GlobalId[] }>({
+  name: 'surface.align',
+  termKey: 'command.surface.align',
+  description:
+    '재료의 표면 무늬(줄눈)를 요소의 면에 맞춘다. normal = 면의 바깥 방향(단위 벡터), at = 줄눈 둘이 만나는 자리의 가운데가 지날 점(절대 좌표 mm, 면에서 벗어나도 됨). 이어진 벽들은 ids에 함께 넣어야 줄눈이 이어진다. at이 null이면 처음 자리(건물 전체가 같은 기준, 높이 0에 한 단의 밑)로 되돌리고, 그때 normal을 빼면 모든 면을 되돌린다. 요소를 옮기거나 돌리면 따라간다.',
+  argsSchema: { type: 'object', properties: { ids, normal: xyzPoint, at: { oneOf: [{ type: 'null' }, xyzPoint] } }, required: ['ids', 'at'], additionalProperties: false },
+  run(args, { tx }) {
+    const { at } = args;
+    const L = args.normal ? Math.hypot(...args.normal) : 0;
+    if (args.normal ? L < 1e-6 : at) throw new CommandError('surface.normal', '면의 방향(normal)이 필요함');
+    const n = args.normal?.map((v) => unit(v / L)) as unknown as Point3 | undefined;
+    for (const el of elementsOf(tx, args.ids)) {
+      const { surfaceAnchors: old, ...rest } = el;
+      const kept = n ? (old ?? []).filter((a) => a.normal[0] * n[0] + a.normal[1] * n[1] + a.normal[2] * n[2] < 0.999) : [];
+      const list = at ? [...kept, { normal: n!, at: at.map(fine) as unknown as Point3 }] : kept;
+      tx.put({ ...rest, ...(list.length ? { surfaceAnchors: list } : {}) } as Element);
+    }
     return { elementIds: args.ids };
   },
 });
@@ -2374,6 +2427,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   viewCreate,
   viewEdit,
   viewHideLines,
+  surfaceAlign,
   viewDelete,
   refPlaneCreate,
   refPlaneEdit,
