@@ -13,7 +13,7 @@ export interface SunActions {
   change(c: { shade?: 'none' | 'sun' | 'shadow'; sun?: SunChoice }): void;
   /** 끄는 동안의 해. null이면 저장된 것으로 */
   preview(sun: SunTime | null): void;
-  site(c: { latitude?: number; longitude?: number; utcOffset?: number; trueNorth?: number; ground?: number }): void;
+  site(c: { latitude?: number; longitude?: number; utcOffset?: number; trueNorth?: number; ground?: number | null }): void;
   opened(on: boolean): void;
 }
 
@@ -122,7 +122,11 @@ export class SunPanel {
       });
     num(this.utc, -12, 14, (utcOffset) => act.site({ utcOffset }));
     num(this.north, -360, 360, (trueNorth) => act.site({ trueNorth }));
-    num(this.ground, -1e6, 1e6, (ground) => act.site({ ground }));
+    this.ground.addEventListener('change', () => {
+      if (!this.ground.value.trim()) return act.site({ ground: null });
+      const v = calc(this.ground.value);
+      v >= -1e6 && v <= 1e6 ? act.site({ ground: v }) : this.writeSite();
+    });
     this.el.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') (document.activeElement as HTMLElement | null)?.blur();
       if (e.key === 'Escape') this.open(false), (document.activeElement as HTMLElement | null)?.blur();
@@ -185,6 +189,7 @@ export class SunPanel {
     const s = solarSite(this.site);
     this.place.value = PLACES.find((p) => p.latitude === s.latitude && p.longitude === s.longitude)?.key ?? '';
     for (const [el, v] of [[this.lat, s.latitude], [this.lon, s.longitude], [this.utc, s.utcOffset], [this.north, s.trueNorth]] as const) el.value = String(v);
-    this.ground.value = fmtS(this.site?.ground ?? 0);
+    this.ground.placeholder = t('sun.ground.auto');
+    this.ground.value = this.site?.ground === undefined ? '' : fmtS(this.site.ground);
   }
 }

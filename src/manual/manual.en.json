@@ -72,9 +72,11 @@
       "Click a level height in a section or elevation to change it.",
       "The thin lines button at the bottom (`TL`) shows every line thin, cut lines included.",
       "Turn off the edges button (`EL`) at the bottom of the screen to see faces without lines. It is saved per view. Cut lines in plans and sections stay, and so do the lines of selected elements.",
+      "Press the wireframe button (`WF`) at the bottom of the screen to see lines only, including those behind. It is saved per view. Shadows pause while it is on and come back when you turn it off.",
       "To hide a single line, press the hide lines button (`HL`) at the bottom of the screen and click the line. `Tab` takes all connected lines. While the tool is on, hidden lines show in magenta, and clicking one brings it back. It is saved per view, and hidden lines are left out of DWG too."
     ],
     "limits": [
+      "Hidden lines are not exported to DWG even when wireframe is on.",
       "Hide lines cannot hide cut lines in plans and sections, outlines of curved faces, or lines of linked files. Hidden lines do not carry over to copies.",
       "Jogged section lines, hatches, sheets and PDF output do not exist yet."
     ]
@@ -118,7 +120,7 @@
       "Elevations and sections start with light from the [Top left 45°]. Shadows are as long as the depth of the projection. You can switch to [Real sun].",
       "[Shading only] changes the brightness of faces without shadows.",
       "True north is the angle measured clockwise from the top of the plan. Use a negative number for counterclockwise.",
-      "Shadows in 3D fall on the [Ground height]. It starts at 0.",
+      "Shadows in 3D fall on the ground. If [Ground height] is empty, the ground is the lowest point of the visible model. If a basement or piles make it too low, enter a height.",
       "Location and true north are written to IFC once you set them. Until then Seoul is used and nothing is written to IFC."
     ],
     "limits": [
@@ -854,6 +856,10 @@
       [
         "EL",
         "Show or hide edges"
+      ],
+      [
+        "WF",
+        "Turn wireframe on or off"
       ],
       [
         "HL",

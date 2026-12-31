@@ -125,7 +125,7 @@ export class SectionBox {
     this.vp.clipBox = on ? this.box : null;
     this.vp.clipPlanes = on ? this.planes : null;
     this.frame.visible = on;
-    this.caps.visible = on;
+    this.caps.visible = on && this.filled;
     if (!on) this.selected = this.hovered = false;
     this.updateLook();
   }
@@ -170,7 +170,7 @@ export class SectionBox {
       this.vp.clipBox = null;
       this.vp.clipPlanes = this.planes;
       this.frame.visible = false;
-      this.caps.visible = true;
+      this.caps.visible = this.filled;
       this.selected = this.hovered = false;
       this.updateLook();
       return true;
@@ -191,7 +191,7 @@ export class SectionBox {
       this.vp.clipPlanes = this.planes;
       this.setBox(box);
       this.frame.visible = !this.planMode;
-      this.caps.visible = true;
+      this.caps.visible = this.filled;
       if (this.planMode) this.selected = this.hovered = false;
       this.updateLook();
     }
@@ -232,6 +232,13 @@ export class SectionBox {
       mesh.quaternion.copy(p.quaternion);
       mesh.scale.copy(p.scale);
     }
+  }
+
+  /** 잘린 면을 채우는가 (와이어프레임에서는 채우지 않는다) */
+  private filled = true;
+  setFilled(on: boolean): void {
+    this.filled = on;
+    this.caps.visible = this.enabled && on;
   }
 
   /** 잘린 선을 그리는가 (3D 뷰에서 모서리 선을 숨기면 함께 숨는다) */

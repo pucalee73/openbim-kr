@@ -6,8 +6,8 @@ export interface SunSetting {
   /** 해가 있는 쪽 (단위 벡터) */
   readonly dir: readonly [number, number, number];
   readonly shadow: boolean;
-  /** 그림자가 떨어지는 땅의 높이. null이면 땅을 그리지 않는다 */
-  readonly ground: number | null;
+  /** 그림자가 떨어지는 땅의 높이. 'auto' = 보이는 것 가운데 가장 낮은 자리, null이면 땅을 그리지 않는다 */
+  readonly ground: number | 'auto' | null;
 }
 
 const MAP = 4096;
@@ -93,7 +93,7 @@ export class SunLight {
 
   /** 시험용 */
   get state() {
-    return { sun: this.sun, range: this.range, shadow: this.key.castShadow, ground: this.ground.visible };
+    return { sun: this.sun, range: this.range, shadow: this.key.castShadow, ground: this.ground.visible, groundZ: this.ground.position.z };
   }
 
   private apply(): void {
@@ -119,18 +119,25 @@ export class SunLight {
     this.stale = true;
   }
 
+  /** 그림자를 만들 것이 화면에 없다. 바뀐 것이 있으면 옛 그림자가 남지 않게 제자리에서 다시 만든다 */
+  private empty(): void {
+    if (!this.stale) return;
+    this.stale = false;
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
   /** 그리기 직전: 그림자 지도를 보이는 자리에 맞춘다. 조금 움직인 것으로는 다시 만들지 않는다 */
   private fit(camera: THREE.Camera): void {
     const { sun, key } = this;
     if (!key.castShadow || !sun) return;
     if (this.stale || !this.box) this.box = this.bounds().clone();
     const box = this.box;
-    if (box.isEmpty()) return;
+    if (box.isEmpty()) return this.empty();
     const dir = new THREE.Vector3(...sun.dir);
     // 땅에 떨어진 그림자까지 넣은 범위
     const all = box.clone();
     if (sun.ground !== null) {
-      const g = sun.ground;
+      const g = sun.ground === 'auto' ? box.min.z : sun.ground;
       for (const c of corners(box)) if (c.z > g) all.expandByPoint(c.clone().addScaledVector(dir, -Math.min((c.z - g) / dir.z, 20 * (c.z - g))).setZ(g));
       const size = all.getSize(new THREE.Vector3());
       const mid = all.getCenter(new THREE.Vector3());
@@ -146,10 +153,10 @@ export class SunLight {
       return [Math.min(...u), Math.max(...u), Math.min(...v), Math.max(...v)];
     };
     const seen = visiblePart(all, camera);
-    if (!seen.length) return;
+    if (!seen.length) return this.empty();
     const [a, b] = [flat(seen), flat(corners(box))];
     const need: Range = [Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.min(a[3], b[3])];
-    if (need[0] >= need[1] || need[2] >= need[3]) return;
+    if (need[0] >= need[1] || need[2] >= need[3]) return this.empty();
     const r = this.range;
     const area = (q: Range) => (q[1] - q[0]) * (q[3] - q[2]);
     const keep = !this.stale && r && need[0] >= r[0] - 1 && need[1] <= r[1] + 1 && need[2] >= r[2] - 1 && need[3] <= r[3] + 1 && area(r) < area(need) * 4;

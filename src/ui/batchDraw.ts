@@ -151,6 +151,11 @@ export class BatchDraw {
     this.refresh();
   }
 
+  /** 와이어프레임: 면을 그리지 않아 뒤의 선까지 다 보인다 */
+  setWire(on: boolean): void {
+    for (const m of [this.faceMat, this.glassMat, this.seamMat]) m.visible = !on;
+  }
+
   setClipping(planes: THREE.Plane[] | null): void {
     for (const m of [this.faceMat, this.glassMat, this.seamMat, this.edgeMat, this.outlineMat]) {
       if (m.clippingPlanes === planes) continue;

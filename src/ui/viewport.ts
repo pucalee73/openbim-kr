@@ -70,6 +70,8 @@ export class Viewport {
   private readonly cameraHooks = new Set<() => void>();
   /** 전체 보기 범위를 알려 주는 함수 (모델·스케치) */
   boundsProvider: () => THREE.Box3 = () => new THREE.Box3();
+  /** 그림자를 만드는 것들의 범위. 없으면 boundsProvider */
+  shadowBounds: (() => THREE.Box3) | null = null;
   private dirty = true;
   private pivot: THREE.Vector3 | null = null;
   private drag: { mode: 'pan' | 'orbit' | 'look'; x: number; y: number } | null = null;
@@ -87,7 +89,10 @@ export class Viewport {
     this.overlay.className = 'overlay';
     host.appendChild(this.overlay);
     this.scene.background = new THREE.Color(0xffffff);
-    this.light = new SunLight(this.renderer, this.scene, () => this.boundsProvider());
+    // three.js는 한 프레임 번호에서 형상을 한 번만 올린다. 그림자를 만들며 올린 번호가 다음 화면을 그리기 시작할 때까지 그대로라,
+    // 그사이 바뀐 면은 올리지 않고 지나쳐 면 없이 선만 남는다. 그릴 때마다 새 번호로 시작한다
+    this.scene.onBeforeRender = () => void this.renderer.info.render.frame++;
+    this.light = new SunLight(this.renderer, this.scene, () => (this.shadowBounds ?? this.boundsProvider)());
     this.setupScene();
     this.bindInput();
     new ResizeObserver(() => this.resize()).observe(host);

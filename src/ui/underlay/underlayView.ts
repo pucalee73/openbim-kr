@@ -81,6 +81,8 @@ export class UnderlayView {
   tinted = false;
   /** 뷰가 모서리 선을 숨기는가. 3D 링크만 따른다: 도면은 선이 곧 내용이다 */
   edgesOff = false;
+  /** 와이어프레임: 3D 링크의 면을 그리지 않는다 */
+  wire = false;
   /** 읽기가 끝나거나 실패하면 */
   onChange: ((id: GlobalId) => void) | null = null;
 
@@ -276,6 +278,7 @@ export class UnderlayView {
     group.visible = s.on;
     const lm = it.lines.material as THREE.LineBasicMaterial;
     const picked = u.id === this.selected;
+    for (const m of [it.faces, it.glass]) if (m && g.solid) (m.material as THREE.Material).visible = !this.wire;
     it.lines!.visible = !this.edgesOff || !g.solid || picked || this.marked.has(u.id);
     if (lm.vertexColors === picked) {
       lm.vertexColors = !picked;

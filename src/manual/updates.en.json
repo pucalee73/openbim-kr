@@ -1,4 +1,12 @@
 {
+  "2027-01-01-01": {
+    "title": "Wireframe, and shadow fixes when hiding",
+    "items": [
+      "Press the wireframe button (`WF`) at the bottom of the screen to see lines only.",
+      "Fixed shadows that stayed after hiding an element, and elements that lost their faces and showed only lines.",
+      "Shadows now fall on the lowest point of the visible model by default, so models with terrain no longer show doubled shadows."
+    ]
+  },
   "2026-12-31-09": {
     "title": "Latitude and longitude in the Site panel",
     "items": [

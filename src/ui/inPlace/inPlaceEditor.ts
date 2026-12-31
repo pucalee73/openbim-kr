@@ -621,6 +621,7 @@ export class InPlaceEditor {
       m.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, 15), new THREE.LineBasicMaterial({ color: EDGE_COLOR })));
       m.position.z = isExtrusionForm(f) ? this.extrusionShape(f).baseZ : this.setup.baseZ;
       paintMesh(m, this.host.paintOf);
+      this.wireMesh(m);
       const o = outlineOf(geo);
       if (o) m.add(o);
       this.drafts.push(m);
@@ -751,8 +752,21 @@ export class InPlaceEditor {
     if (key === this.paintKey) return;
     this.paintKey = key;
     paintMesh(m, this.host.paintOf);
+    this.wireMesh(m);
     this.applyClip();
     this.host.vp.requestRender();
+  }
+
+  private wire = false;
+  /** 와이어프레임: 결과의 면을 그리지 않는다 */
+  setWire(on: boolean): void {
+    if (this.wire === on) return;
+    this.wire = on;
+    this.redraw();
+    if (this.result) this.wireMesh(this.result);
+  }
+  private wireMesh(m: THREE.Mesh): void {
+    for (const x of Array.isArray(m.material) ? m.material : [m.material]) x.visible = !this.wire;
   }
 
   dispose(): void {

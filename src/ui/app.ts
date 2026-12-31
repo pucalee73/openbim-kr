@@ -428,6 +428,7 @@ export class App {
         this.viewport.fit();
       }
     };
+    this.viewport.shadowBounds = () => this.shadowBox();
     this.viewport.boundsProvider = () => {
       const side = this.sideBounds();
       if (side) return side.union(this.under.bounds());
@@ -4293,7 +4294,8 @@ export class App {
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
     this.under.selected = this.underSel;
     this.under.tinted = isColored(v);
-    this.under.edgesOff = !!v?.hideEdges;
+    this.under.edgesOff = !!v?.hideEdges && !v.wireframe;
+    this.under.wire = !!v?.wireframe;
     this.under.sync(v, this.sectionBox.enabled ? this.sectionBox.planes : null, ...this.hiddenNow(v));
     const cut = this.under.cutMeshes().map((m) => m.uuid).join();
     if (cut !== this.cutLinks) {
@@ -4315,8 +4317,8 @@ export class App {
     if (!this.sunDrag) this.viewBar.setSun(v, site);
     const at = solarSite(site);
     const sun = v ? (this.sunDrag ?? sunOf(v)) : DEFAULT_SUN;
-    const ground = site?.ground ?? 0;
-    if (!v?.shade) this.viewport.setSun(null);
+    const ground = site?.ground;
+    if (!v?.shade || v.wireframe) this.viewport.setSun(null);
     else {
       const side = this.sideFrame();
       let dir: Vec3;
@@ -4327,10 +4329,12 @@ export class App {
       } else dir = drawingLight(sun, { right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1] });
       // 평면도는 땅이 뷰 깊이 안에 있을 때만, 입면도와 단면도에서는 땅이 선이라 그리지 않는다
       const low = v.viewType === 'plan' ? (q.get(v.levelId, 'level')?.elevation ?? 0) + Math.min(v.viewDepth, 0) : -Infinity;
-      this.viewport.setSun({ dir, shadow: v.shade === 'shadow', ground: side || ground < low - 1 ? null : ground });
+      // 정하지 않았으면 가장 낮은 자리. 평면도에서 그 자리가 뷰 깊이보다 낮으면 뷰 깊이로 올린다
+      const auto = low === -Infinity || this.shadowBox().min.z >= low ? 'auto' : low;
+      this.viewport.setSun({ dir, shadow: v.shade === 'shadow', ground: side || (ground ?? 0) < low - 1 ? null : ground ?? auto });
     }
     const shown = !!this.viewBar.sunPanel?.isOpen && v?.viewType === '3d' && !!v.shade && typeof sun === 'object';
-    if (shown) this.sunPath.show(at, sun, this.modelBounds(), ground, [t('sun.n'), t('sun.e'), t('sun.s'), t('sun.w')]);
+    if (shown) this.sunPath.show(at, sun, this.modelBounds(), ground ?? this.modelBounds().min.z, [t('sun.n'), t('sun.e'), t('sun.s'), t('sun.w')]);
     if (shown || this.sunPath.visible) this.viewport.requestRender();
     if (!shown) this.sunPath.hide();
   }
@@ -4571,6 +4575,7 @@ export class App {
 
   private toggleShade(): void {
     const v = this.activeView();
+    if (v?.wireframe) return this.toast(t('msg.wire.on'));
     if (v) this.run({ command: 'view.edit', args: { viewId: v.id, shade: v.shade ? 'none' : 'shadow' } });
   }
 
@@ -4634,9 +4639,16 @@ export class App {
     if (v?.hiddenLines) this.run({ command: 'view.hideLines', args: { viewId: v.id, unhide: 'all' } });
   }
 
+  /** 와이어프레임 켜고 끄기: 뷰마다 저장 */
+  private toggleWire(): void {
+    const v = this.activeView();
+    if (v) this.run({ command: 'view.edit', args: { viewId: v.id, wireframe: !v.wireframe } });
+  }
+
   /** 모서리 선 켜고 끄기: 뷰마다 저장 */
   private toggleEdges(): void {
     const v = this.activeView();
+    if (v?.wireframe) return this.toast(t('msg.wire.on'));
     if (v) this.run({ command: 'view.edit', args: { viewId: v.id, hideEdges: !v.hideEdges } });
   }
 
@@ -4700,13 +4712,16 @@ export class App {
     this.modelView.setHidden(hide);
     this.modelView.setMarked(marked);
     this.modelView.setColored(isColored(v));
-    this.modelView.setEdges(!v?.hideEdges);
+    this.modelView.setEdges(!v?.hideEdges || !!v.wireframe);
+    this.modelView.setWire(!!v?.wireframe);
+    this.inPlace?.setWire(!!v?.wireframe);
+    this.sectionBox?.setFilled(!v?.wireframe);
     this.modelView.setHiddenLines(v?.hiddenLines ?? NO_LINES);
     if (this.op instanceof EdgePicker && this.op.op === 'hideLines' && this.linesAt !== this.store.doc) {
       this.linesAt = this.store.doc;
       this.op.sync();
     }
-    this.sectionBox?.setOutlineShown(!(v?.viewType === '3d' && v.hideEdges)); // 도면의 잘린 선은 모서리 선과 따로다
+    this.sectionBox?.setOutlineShown(!(v?.viewType === '3d' && v.hideEdges && !v.wireframe)); // 도면의 잘린 선은 모서리 선과 따로다
     if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
     const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
     if (!hidden.length) return;
@@ -4746,6 +4761,15 @@ export class App {
     if (ip) box.expandByObject(ip);
     for (const m of this.under.cutMeshes()) box.expandByObject(m); // 링크한 .obm도 건물이다
     return box.isEmpty() ? new THREE.Box3(new THREE.Vector3(-5000, -5000, 0), new THREE.Vector3(5000, 5000, 3000)) : box;
+  }
+
+  /** 그림자를 만드는 것들의 범위 */
+  private shadowBox(): THREE.Box3 {
+    const box = this.modelView.bounds();
+    const ip = this.inPlace?.resultMesh();
+    if (ip) box.expandByObject(ip);
+    for (const m of this.under.solidMeshes()) box.expandByObject(m);
+    return box;
   }
 
   /** 단면도·입면도의 전체 보기 범위: 보이는 폭 × (모델 + 레벨) 높이 */
@@ -5232,6 +5256,7 @@ export class App {
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'shadows') this.toggleShade();
       else if (cmd === 'edges') this.toggleEdges();
+      else if (cmd === 'wireframe') this.toggleWire();
       else if (cmd === 'hideLines') this.toggleHideLines();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
