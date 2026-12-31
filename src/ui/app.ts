@@ -79,6 +79,8 @@ import { middle, RotateTool } from './rotateTool';
 import { ScaleTool } from './scaleTool';
 import { ViewNotes } from './viewNotes';
 import { MeasureTool } from './measureTool';
+import { SiteView, type SiteLook, type SiteOver } from './siteView';
+import { SitePanel } from './sitePanel';
 import { SunHours, type SunHit } from './sunHours';
 import { planarFace } from '../geometry/planarFace';
 import { DEFAULT_SUN, drawingLight, solarSite, sunOf, sunPosition, sunVector } from '../geometry/sun';
@@ -230,6 +232,8 @@ export class App {
   /** 줄자 */
   measure!: MeasureTool;
   sunHours!: SunHours;
+  siteView!: SiteView;
+  sitePanel!: SitePanel;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -422,7 +426,7 @@ export class App {
     this.viewport.boundsProvider = () => {
       const side = this.sideBounds();
       if (side) return side.union(this.under.bounds());
-      const box = this.modelView.bounds().union(this.under.bounds());
+      const box = this.modelView.bounds().union(this.under.bounds()).union(this.siteView?.bounds(this.store.query().all('site')[0]) ?? new THREE.Box3());
       const ipMesh = this.inPlace?.resultMesh(); // 편집 중인 인플레이스도
       if (ipMesh) box.expandByObject(ipMesh);
       if (this.op instanceof Path3DTool) for (const p of this.op.bounds()) box.expandByPoint(p);
@@ -631,6 +635,21 @@ export class App {
       },
       this.vpHost,
     );
+    this.siteView = new SiteView(this.viewport);
+    this.sitePanel = new SitePanel(
+      {
+        vp: this.viewport,
+        site: () => this.store.query().all('site')[0],
+        draw: () => this.enterLot(),
+        removeBoundary: () => void this.run({ command: 'site.setBoundary', args: { remove: true } }),
+        setback: (c) => void this.run({ command: 'site.setSetback', args: c ? (c as object) : { off: true } }),
+        sides: (sides) => void this.run({ command: 'site.setSides', args: { sides } }),
+        nameOf: (id) => this.store.query().get(id, 'element')?.name ?? '',
+        select: (id) => this.select(id),
+        changed: () => this.refresh(),
+      },
+      this.vpHost,
+    );
     this.region = new RegionAsk({
       vp: this.viewport,
       model: this.modelView,
@@ -710,7 +729,7 @@ export class App {
   /** 저장 안 한 것이 없으면 null */
   private draftContent(): DraftContent<EditDraft> | null {
     const { inPlace: ip } = this;
-    const sk = this.drawingWall ? null : this.sketch; // 그리던 벽은 끝나는 대로 모델에 들어간다
+    const sk = this.drawingWall || this.sketch?.setup.form?.kind === 'lot' ? null : this.sketch; // 그리던 벽은 끝나는 대로 모델에 들어간다
     const path = this.op instanceof Path3DTool ? this.op.draft : null;
     const editing = !!(ip?.session.canUndo || sk?.session.canUndo || path?.path.points.length);
     if (!this.dirty && !editing) return null;
@@ -837,6 +856,7 @@ export class App {
     this.region.relabel();
     this.measure.relabel();
     this.sunHours.relabel();
+    this.sitePanel.render();
     this.refresh();
     this.renderPropsForce();
     this.op?.redraw?.();
@@ -991,6 +1011,7 @@ export class App {
     this.fitWhenReady = this.modelView.busy;
     this.notice.reset();
     this.sunHours.clear();
+    this.siteSig = '';
     void this.sources.open(doc.projectId);
   }
   private fitWhenReady = false;
@@ -1001,6 +1022,7 @@ export class App {
     this.notes?.sync();
     this.applyView();
     this.sunHours?.sync();
+    this.syncSite();
     this.inPlace?.repaint(); // 뷰의 [재료 색]이나 재료의 색이 바뀌었을 때
     const sk = this.sketch;
     const ip = this.inPlace;
@@ -1010,6 +1032,7 @@ export class App {
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
     if (this.cutMode) on.push(`ip-${this.cutMode}`);
     if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension') on.push(this.op.op);
+    if (this.sitePanel?.on) on.push('site');
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
     if (!this.op && !sk && !this.cutMode) on.push('select', 'ip-select');
@@ -1457,6 +1480,7 @@ export class App {
       text = this.op.guide();
       extra.length = 0;
     } else if (this.wallJob && !this.op) text = t('guide.wallProfile');
+    else if (this.sketch?.setup.form?.kind === 'lot' && !this.op) text = t('guide.lot');
     this.guideEl.hidden = !text;
     if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);
   }
@@ -2305,6 +2329,7 @@ export class App {
     const sk = this.sketch;
     if (!sk) return;
     if (this.wallJob) return this.finishWallProfile(sk, this.wallJob);
+    if (sk.setup.form?.kind === 'lot') return this.finishLot(sk);
     if (sk.setup.form) return this.finishFormSketch(sk);
     if (sk.isWall) {
       sk.rightClick(); // 그리던 선까지 벽으로
@@ -2324,8 +2349,10 @@ export class App {
   cancelSketch(): void {
     if (!this.sketch) return;
     if (this.sketch.isWall) this.modelView.ghost(null);
+    const lot = this.sketch.setup.form?.kind === 'lot';
     this.sketch.session.cancel();
     this.exitSketch();
+    if (lot) return this.sitePanel.toggle(true);
     const job = this.formJob;
     if (job?.kind === 'profile' && !job.edit && job.path3d) {
       this.restoreView();
@@ -4073,6 +4100,8 @@ export class App {
         return void this.importFile();
       case 'dimension':
         return this.startDimension();
+      case 'site':
+        return this.toggleSite();
       case 'refPlane':
       case 'ip-refPlane':
         return this.startRefPlane();
@@ -4382,6 +4411,7 @@ export class App {
   }
   private toggleSunHours(): void {
     this.measure.toggle(false);
+    this.sitePanel.toggle(false);
     this.sunHours.toggle();
   }
 
@@ -4439,6 +4469,98 @@ export class App {
       return planarFace({ pos: g.getAttribute('position').array, index: g.getIndex()?.array ?? null, normals: g.getAttribute('normal')?.array ?? null, offset: [o.x, o.y, o.z] }, tri, []);
     };
     return { p: x.point.toArray() as Vec3, n: n.toArray() as Vec3, clear: !!cut?.material && this.seeThrough(cut.material, cut.finish), face };
+  }
+
+  // ───────── 대지경계선과 정북 방향 높이 제한 (결정사항 2026-12-31 (5)) ─────────
+  siteOver: readonly SiteOver[] = [];
+  private siteSig = '';
+  private siteTimer = 0;
+  private toggleSite(): void {
+    this.sunHours.toggle(false);
+    this.sitePanel.toggle();
+  }
+
+  /** 경계선과 제한을 다시 그리고, 모델이나 보이는 것이 바뀌었으면 넘은 부분을 다시 찾는다 */
+  private syncSite(): void {
+    if (!this.siteView) return;
+    const q = this.store.query();
+    const site = q.all('site')[0];
+    const v = this.activeView();
+    const side = this.sideFrame();
+    let look: SiteLook = v?.viewType === 'plan' ? 'plan' : 'full';
+    if (v?.viewType === 'section' && side) {
+      const n = viewDirection(cameraTheta(side), 0);
+      look = { normal: [n.x, n.y, n.z], at: [v.line[0][0], v.line[0][1], 0] };
+    }
+    this.siteView.draw(site, look, this.sketch?.setup.form?.kind === 'lot');
+    this.siteView.showOver(look === 'full' && !site?.setback?.hidden);
+    const sig = !site?.setback || !site.boundary ? '' : `${JSON.stringify([site.boundary, site.boundarySides, site.setback, site.trueNorth, site.ground])}|${this.modelView.visibleMeshes().map((m) => `${m.geometry.uuid}@${m.position.z}`).join('|')}`;
+    if (sig !== this.siteSig) {
+      this.siteSig = sig;
+      clearTimeout(this.siteTimer);
+      if (sig) this.siteTimer = window.setTimeout(() => this.checkSite(), 120);
+      else {
+        this.siteOver = [];
+        this.siteView.clearOver();
+      }
+    }
+    this.sitePanel.setOver(this.siteOver);
+  }
+  private checkSite(): void {
+    const q = this.store.query();
+    const parts = this.modelView.visibleMeshes().flatMap((m): (readonly [GlobalId, Float64Array])[] => {
+      const el = q.get(m.userData.id as GlobalId, 'element');
+      if (!el || m.userData.empty || NOT_BUILDING.includes(elementPart(el, this.registry))) return [];
+      return [[el.id, trianglesOf(m)]];
+    });
+    this.siteOver = this.siteView.check(q.all('site')[0], parts);
+    this.sitePanel.setOver(this.siteOver);
+  }
+
+  /** 대지경계선을 그리거나 고친다. 링크한 DWG의 선은 [선 선택]으로 따온다 */
+  private enterLot(): void {
+    if (this.sketch || this.inPlace) return;
+    if (this.sideFrame()) return this.toast(t('msg.lotPlanOnly'));
+    this.endOp();
+    const level = this.activeLevel();
+    if (!level) return;
+    const site = this.store.query().all('site')[0];
+    this.sitePanel.toggle(false); // 그리는 자리를 가리지 않게. 끝나면 다시 연다
+    this.grips.show(null);
+    this.sketch = new SketchController(
+      {
+        vp: this.viewport,
+        overlays: this.overlays,
+        numInput: this.numInput,
+        toast: (m) => this.toast(m),
+        ortho: () => this.ortho,
+        snapIncrement: () => this.snapInc,
+        elementSnapPoints: () => [...this.elementSnapPoints(null), ...refCrossings(this.refLines())],
+        levelLines: () => this.refLines(),
+        elementEdges: () => this.elementEdges(null),
+        nearEdges: (px) => this.underlayEdges(px, null),
+        opActive: () => !!this.op,
+        changed: () => this.refresh(),
+      },
+      this.executor,
+      { levelId: level.id, levelName: level.name, elevation: level.elevation, form: { void: false, kind: 'lot' }, tool: 'line', height: 1, baseOffset: 0, ...(site?.boundary ? { initial: { loops: [profileToLoop(site.boundary)] } } : {}) },
+      this.sketchOptions,
+    );
+    this.selection = [];
+    this.modelView.setSelected([]);
+    this.refresh();
+  }
+  private finishLot(sk: SketchController): void {
+    const got = sk.collectProfiles();
+    if (!got) return;
+    if (got.length !== 1 || got[0]!.holes?.length) return this.toast(t('msg.lotOne'));
+    const { profile, arcs } = got[0]!;
+    if (!this.run({ command: 'site.setBoundary', args: { profile, ...(arcs?.length ? { arcs } : {}) } }).ok) return;
+    sk.session.cancel();
+    this.exitSketch();
+    if (!this.store.query().all('site')[0]?.setback) this.toast(t('msg.lotDone'));
+    this.sitePanel.toggle(true);
+    this.refresh();
   }
 
   private toggleShade(): void {
@@ -5100,6 +5222,7 @@ export class App {
       else if (cmd === 'askRegion') this.region.toggle();
       else if (cmd === 'measure') this.toggleMeasure();
       else if (cmd === 'sunHours') this.toggleSunHours();
+      else if (cmd === 'site') this.toggleSite();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'shadows') this.toggleShade();
       else if (cmd === 'edges') this.toggleEdges();
@@ -5132,6 +5255,21 @@ const WALL_ERRORS: Record<string, TermKey> = { 'wall.radius': 'msg.wallRadius', 
 /** 스윕 경로에서 안 쓰는 스케치 버튼: 경로는 이어진 선 하나라 닫힌 도형과 변형 도구가 필요 없다 (단축키도 막는다) */
 const PATH_HIDDEN = ['tool-rect', 'tool-arcCenter', 'tool-arcTangent', 'tool-circle', 'tool-polygon', 'tool-offset', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-scale', 'sk-op-mirrorPick', 'sk-op-mirrorDraw'];
 /** 벽 그리기에서 안 쓰는 스케치 버튼 */
+/** 높이 제한에서 빼는 구분: 건물이 아닌 것 */
+const NOT_BUILDING: readonly PartRole[] = ['site', 'entourage', 'furniture'];
+function trianglesOf(m: THREE.Mesh): Float64Array {
+  const pos = m.geometry.getAttribute('position');
+  const index = m.geometry.getIndex();
+  const n = index?.count ?? pos.count;
+  const out = new Float64Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const k = index ? index.getX(i) : i;
+    out[i * 3] = pos.getX(k) + m.position.x;
+    out[i * 3 + 1] = pos.getY(k) + m.position.y;
+    out[i * 3 + 2] = pos.getZ(k) + m.position.z;
+  }
+  return out;
+}
 const WALL_HIDDEN = ['tool-modify', 'tool-axis', 'sk-plane', 'sk-pickEdges', 'sk-path3d', 'tool-offset', 'tool-fillet', 'tool-trim', 'tool-split', 'sk-op-move', 'sk-op-copy', 'sk-op-rotate', 'sk-op-scale', 'sk-op-mirrorPick', 'sk-op-mirrorDraw', 'sk-clear', 'cancel'];
 
 /** 벽의 레이어마다 화면 형상 */

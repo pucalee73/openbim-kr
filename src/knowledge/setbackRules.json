@@ -1,0 +1,20 @@
+[
+  {
+    "id": "2026-11",
+    "from": "2026-11-12",
+    "steps": [[10000, 1500], [17000, 5000]],
+    "ratio": 0.5,
+    "basis": "건축법 제61조제1항 (법률 제21880호)",
+    "url": "https://casenote.kr/%EB%B2%95%EB%A0%B9/%EA%B1%B4%EC%B6%95%EB%B2%95/%EC%A0%9C61%EC%A1%B0",
+    "checked": "2026-12-31"
+  },
+  {
+    "id": "2023-09",
+    "from": "2023-09-12",
+    "steps": [[10000, 1500]],
+    "ratio": 0.5,
+    "basis": "종전 건축법 시행령 제86조제1항 (2026-11-10 삭제)",
+    "url": "https://www.easylaw.go.kr/CSA/template/hwp/csm/1409/1-2-2-6/parsed/content.view.html",
+    "checked": "2026-12-31"
+  }
+]

@@ -134,6 +134,14 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     } else err('view.type', `알 수 없는 뷰 종류: ${String((v as { viewType?: unknown }).viewType)}`, (v as { id: string }).id);
   }
 
+  // 대지경계선
+  for (const s of q.all('site')) {
+    if (!s.boundary) continue;
+    checkOneProfile(s.boundary, s.id, err, '대지경계선: ');
+    if (s.boundary.holes?.length) err('site.hole', '대지경계선에는 구멍을 둘 수 없음', s.id);
+    if (s.boundarySides?.some((x) => x.edge >= s.boundary!.outer.length)) err('site.noSuchEdge', '대지경계선에 없는 변', s.id);
+  }
+
   // 참조 평면: 선 길이, 방향은 선과 나란하지 않은 단위 벡터, 이름은 하나씩
   const refNames = new Set<string>();
   for (const r of q.all('refPlane')) {

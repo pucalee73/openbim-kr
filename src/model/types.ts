@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 39;
+export const MODEL_VERSION = 40;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -67,6 +67,34 @@ export interface Site extends EntityBase {
   readonly trueNorth?: number;
   /** 그림자가 떨어지는 땅의 높이 (mm). 없으면 0 */
   readonly ground?: number;
+  /** 대지경계선 (구멍 없음, 절대 좌표). 버전 40 */
+  readonly boundary?: Profile;
+  /** 대지경계선의 변마다 다른 것. edge = boundary의 변 번호 */
+  readonly boundarySides?: readonly SetbackSide[];
+  /** 정북 방향 높이 제한. 만들 때의 숫자를 그대로 저장한다 (법이 바뀌어도 이 프로젝트의 것은 그대로) */
+  readonly setback?: SiteSetback;
+}
+
+export interface SetbackSide {
+  readonly edge: number;
+  /** 도로 같은 것이 있을 때 이 변에서 기준이 되는 경계선까지 수직으로 잰 거리 (mm). 공동주택은 건너편까지의 절반 */
+  readonly beyond?: number;
+  /** 높이 제한을 받지 않는 변 */
+  readonly exempt?: boolean;
+}
+export interface SiteSetback {
+  /** src/knowledge/setbackRules.json의 id */
+  readonly rule: string;
+  /** [높이, 거리] mm. 높이 이하인 부분은 거리 이상 */
+  readonly steps: readonly (readonly [number, number])[];
+  /** 마지막 높이를 넘는 부분은 높이 × ratio 이상 */
+  readonly ratio: number;
+  /** 높이를 재는 지표면 (mm). 없으면 ground */
+  readonly base?: number;
+  /** 정남 방향으로 잰다 */
+  readonly south?: boolean;
+  /** 그리지 않는다 */
+  readonly hidden?: boolean;
 }
 
 /** 태양의 날짜와 시각 (그 지역의 표준시). 연도는 저장하지 않는다 */

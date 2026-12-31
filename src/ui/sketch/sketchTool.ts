@@ -206,8 +206,8 @@ export interface SketchSetup {
   readonly initial?: Partial<SketchState>;
 }
 
-/** 스케치의 종류: (인플레이스 형상) 익스트루전 단면, 회전 단면 + 축, 스윕 경로, 스윕 단면, (벽) 프로파일 */
-export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile' | 'wall';
+/** 스케치의 종류: (인플레이스 형상) 익스트루전 단면, 회전 단면 + 축, 스윕 경로, 스윕 단면, (벽) 프로파일, 대지경계선 */
+export type FormSketchKind = 'extrude' | 'revolve' | 'path' | 'profile' | 'wall' | 'lot';
 export interface FormSketchInfo {
   readonly void: boolean;
   readonly kind: FormSketchKind;
@@ -476,7 +476,7 @@ export class SketchController {
 
   /** 스플라인을 쓸 수 있는 스케치: 모델 인플레이스 형상의 단면 (결정사항 2026-12-28 (11)) */
   get canSpline(): boolean {
-    return !!this._setup.form && this._setup.form.kind !== 'path' && this._setup.form.kind !== 'wall';
+    return !!this._setup.form && this._setup.form.kind !== 'path' && this._setup.form.kind !== 'wall' && this._setup.form.kind !== 'lot';
   }
   /** 벽을 그리는 중인가 */
   get isWall(): boolean {
@@ -522,7 +522,7 @@ export class SketchController {
   /** 선 선택의 높이 옵션을 쓸 수 있는 스케치: 수평 작업면에 그리는 새 인플레이스 형상과 경로 */
   get canPickHeight(): boolean {
     const f = this._setup.form;
-    return !!f && !f.vertical && !this._setup.editing;
+    return !!f && f.kind !== 'lot' && !f.vertical && !this._setup.editing;
   }
   /** 다음에 고르는 선이 작업면을 옮기나: 옵션이 켜져 있고 아직 그린 선이 없을 때 (회전축은 작업면을 따라간다) */
   get pickLifts(): boolean {
