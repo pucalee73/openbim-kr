@@ -31,6 +31,8 @@ python scripts/validate_ifc.py tests/ifc/out/*.ifc   # ifcopenshell 검증
 
 `main`에 병합되면 GitHub Actions가 테스트·IFC 검증을 거쳐 GitHub Pages(https://bimbly.org)에 자동 배포합니다. 예전 주소 https://pucalee73.github.io/openbim-kr/ 로 들어와도 새 주소로 넘어갑니다.
 
+오른쪽 위 [피드백]으로 받은 글은 클라우드플레어 워커를 거쳐 비공개 저장소의 이슈로 쌓입니다. 설치와 관리: [`feedback/README.md`](feedback/README.md)
+
 ## 웹 버전 조작
 
 처음이면 오른쪽 위 [사용법]이나 https://bimbly.org/manual.md 를 보세요. 새로 바뀐 것도 거기에 있습니다. 아래는 자세한 목록입니다.

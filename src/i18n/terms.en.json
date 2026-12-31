@@ -1859,5 +1859,21 @@
   "drop.link": "Link",
   "drop.link.help": "View only. You are told when the original changes",
   "drop.import": "Import",
-  "drop.import.help": "Add the elements to this model and edit them. The original is no longer followed"
+  "drop.import.help": "Add the elements to this model and edit them. The original is no longer followed",
+  "feedback.title": "Feedback",
+  "feedback.button.title": "Send a problem, idea or question to the makers",
+  "feedback.kind": "Type",
+  "feedback.kind.bug": "Problem",
+  "feedback.kind.idea": "Idea",
+  "feedback.kind.question": "Question",
+  "feedback.text": "What were you doing and what happened, or what would you like?",
+  "feedback.contact": "Email for a reply (optional)",
+  "feedback.image": "Include the current screen",
+  "feedback.what": "This sends your text, email and screen image, plus the program version, language, window size and browser. Your model file is not sent. Feedback is kept in a GitHub repository only the makers can see.",
+  "feedback.send": "Send",
+  "feedback.cancel": "Cancel",
+  "feedback.sending": "Sending…",
+  "feedback.sent": "Feedback sent. Thank you",
+  "feedback.failed": "Could not send. Your text is still here, so please try again shortly",
+  "feedback.busy": "Too many in a short time. Please try again in a minute"
 }

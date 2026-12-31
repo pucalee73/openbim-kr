@@ -624,6 +624,22 @@
     ],
     "limits": []
   },
+  "feedback": {
+    "title": "Sending feedback",
+    "lead": "Send problems, ideas and questions straight to the makers. No sign-up is needed.",
+    "steps": [
+      "Press [Feedback] at the top right and choose [Problem], [Idea] or [Question].",
+      "Write your message and press [Send]. Add your email if you want a reply."
+    ],
+    "notes": [
+      "An image of the current screen goes with it. Turn off [Include the current screen] if you do not want that.",
+      "Your model file is not sent."
+    ],
+    "limits": [
+      "Dimensions and text labels are missing from the image.",
+      "You cannot attach other images or files."
+    ]
+  },
   "claude-connect": {
     "title": "Connecting Claude",
     "lead": "Once connected, Claude can see, build and edit the open model. You need Chrome and the Claude desktop app.",
