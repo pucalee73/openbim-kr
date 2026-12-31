@@ -165,6 +165,15 @@ export interface ExportOptions {
   /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
   levels?: readonly ExportLevel[];
   joins?: readonly ExportJoin[];
+  /** 대지의 위치와 진북(+Y에서 시계 방향, 도). 정한 것만 쓴다 */
+  site?: { readonly latitude?: number | undefined; readonly longitude?: number | undefined; readonly trueNorth?: number | undefined } | undefined;
+}
+
+/** 도 → 도·분·초·백만분의 초 (IfcCompoundPlaneAngleMeasure). 부호는 모두 같다 */
+export function compoundAngle(deg: number): string {
+  const s = deg < 0 ? -1 : 1;
+  const all = Math.round(Math.abs(deg) * 3.6e9);
+  return `(${[Math.floor(all / 3.6e9), Math.floor(all / 6e7) % 60, Math.floor(all / 1e6) % 60, all % 1e6].map((v) => v && v * s).join(',')})`;
 }
 
 /** 벽과 벽의 접합, 바닥과 벽의 맞물림 */
@@ -198,7 +207,10 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
   const dirZ = E('IFCDIRECTION((0.,0.,1.))');
   const dirX = E('IFCDIRECTION((1.,0.,0.))');
   const wcs = E(`IFCAXIS2PLACEMENT3D(${origin},${dirZ},${dirX})`);
-  const context = E(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${wcs},$)`);
+  const tn = options.site?.trueNorth;
+  const r = ((tn ?? 0) * Math.PI) / 180;
+  const north = tn === undefined ? '$' : E(`IFCDIRECTION((${[Math.sin(r), Math.cos(r)].map((x) => stepReal(Math.abs(x) < 1e-12 ? 0 : x)).join(',')}))`);
+  const context = E(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${wcs},${north})`);
   const body = E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${context},$,.MODEL_VIEW.,$)`);
   const units = E(
     `IFCUNITASSIGNMENT((${[
@@ -219,7 +231,9 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     return E(`IFCLOCALPLACEMENT(${relativeTo ?? '$'},${axis})`);
   };
   const sitePl = placement(null);
-  const site = E(`IFCSITE(${G()},$,'Site',$,$,${sitePl},$,$,.ELEMENT.,$,$,$,$,$)`);
+  const { latitude, longitude } = options.site ?? {};
+  const where = latitude === undefined || longitude === undefined ? '$,$' : `${compoundAngle(latitude)},${compoundAngle(longitude)}`;
+  const site = E(`IFCSITE(${G()},$,'Site',$,$,${sitePl},$,$,.ELEMENT.,${where},$,$,$)`);
   const buildingPl = placement(sitePl);
   const building = E(`IFCBUILDING(${G()},$,'Building',$,$,${buildingPl},$,$,.ELEMENT.,$,$,$)`);
   // 레벨마다 IfcBuildingStorey: 배치는 건물 기준 Z = 레벨 높이, Elevation도 같은 값

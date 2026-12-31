@@ -184,6 +184,7 @@ export class IfcDialog {
     const txt = exportExtrusionsIfc(inputs, {
       projectName: shown(q.project().name),
       fileName,
+      site: q.all('site')[0],
       levels: [...levelsFromModel(docs[0]!), ...this.extra.levels],
       joins: docs.flatMap((d) => joinsFromModel(d, this.store.registry)),
     });

@@ -4,8 +4,9 @@
 import { t, tf } from '../i18n';
 import type { TermKey } from '../i18n';
 import { isColored } from '../model/materials';
-import type { PartRole, View } from '../model/types';
+import type { PartRole, Site, View } from '../model/types';
 import { h, icon } from './dom';
+import { SunPanel, type SunActions } from './sunPanel';
 import { VIEW_ICONS } from './icons';
 import { calc } from './calc';
 import { fmtS } from './format';
@@ -14,6 +15,8 @@ import { GRID_RANGE, type GridSettings } from './gridPlane';
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
   change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean; hideEdges?: boolean }): void;
+  /** 태양빛과 그림자. 없으면 단추도 없다 (패밀리 편집기) */
+  readonly sun?: SunActions;
   /** 모든 선을 가늘게 보기 */
   thinLines(): void;
   /** 요소 구분 더하기와 고치기 */
@@ -62,6 +65,9 @@ function iconButton(svg: string, title: TermKey, id: string): HTMLButtonElement 
 export class ViewBar {
   private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
   private readonly edges = iconButton(VIEW_ICONS.edges, 'view.edges.title', 'view-edges');
+  private readonly sunBtn = iconButton(VIEW_ICONS.sun, 'view.sun.title', 'view-sun');
+  private readonly sunMore = h('button', { class: 'vb-icon vb-more', title: t('view.sun.more'), 'aria-label': t('view.sun.more'), 'data-testid': 'view-sun-more', text: '▴' });
+  readonly sunPanel: SunPanel | null;
   private readonly thin = iconButton(VIEW_ICONS.thinLines, 'view.thin.title', 'view-thin');
   private readonly all = chip('', 'part.all', 'part.bar.all', 'part-all');
   private chips: readonly (readonly [PartRole, HTMLButtonElement])[] = [];
@@ -98,6 +104,9 @@ export class ViewBar {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
     on(this.edges, () => act.change({ hideEdges: !this.edgesOff }));
+    this.sunPanel = act.sun ? new SunPanel(act.sun) : null;
+    on(this.sunBtn, () => act.sun?.change({ shade: this.sunBtn.classList.contains('on') ? 'none' : 'shadow' }));
+    on(this.sunMore, () => this.sunPanel?.open(!this.sunPanel.isOpen));
     on(this.thin, () => act.thinLines());
     on(this.all, () => this.show && act.change({ showParts: null }));
     on(this.dim, () => act.change({ dimOthers: !this.dimmed }));
@@ -127,6 +136,7 @@ export class ViewBar {
     on(this.gridMore, () => (this.pop.hidden = !this.pop.hidden));
     document.addEventListener('pointerdown', (e) => {
       if (!this.pop.hidden && !this.pop.contains(e.target as Node) && !this.gridMore.contains(e.target as Node)) this.pop.hidden = true;
+      if (this.sunPanel?.isOpen && (e.target as HTMLElement).closest('.view-bar') && !this.sunPanel.el.contains(e.target as Node) && !this.sunMore.contains(e.target as Node) && !this.sunBtn.contains(e.target as Node)) this.sunPanel.open(false);
     }, { capture: true });
     this.spacing.addEventListener('change', () => {
       const v = calc(this.spacing.value);
@@ -143,7 +153,7 @@ export class ViewBar {
     const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
-      group('vb-look', this.color, this.edges, this.thin, h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
+      group('vb-look', this.color, this.edges, this.thin, ...(this.sunPanel ? [h('span', { class: 'vb-grid' }, this.sunBtn, this.sunMore, this.sunPanel.el)] : []), h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView, this.lines),
@@ -187,6 +197,11 @@ export class ViewBar {
     this.spacingNow = set.spacing;
     if (document.activeElement !== this.spacing) this.spacing.value = fmtS(set.spacing);
     if (document.activeElement !== this.ink) this.ink.value = String(set.ink);
+  }
+
+  setSun(v: View | undefined, site: Site | undefined): void {
+    this.sunBtn.classList.toggle('on', !!v?.shade);
+    this.sunPanel?.update(v, site);
   }
 
   setThin(on: boolean): void {
