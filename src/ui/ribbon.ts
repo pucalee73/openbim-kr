@@ -67,7 +67,7 @@ export const RIBBON: readonly RibbonGroup[] = [
     ],
   },
   { mode: 'idle', caption: 'ribbon.group.insert', buttons: [{ id: 'link', label: 'ribbon.link', title: 'ribbon.link.title', icon: I.link }, { id: 'import', label: 'ribbon.import', title: 'ribbon.import.title', icon: I.importFile }] },
-  { mode: 'idle', caption: 'ribbon.group.datum', buttons: [{ id: 'refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane }] },
+  { mode: 'idle', caption: 'ribbon.group.datum', buttons: [{ id: 'refPlane', label: 'op.refPlane', title: 'op.refPlane.title', icon: I.refPlane }, { id: 'site', label: 'ribbon.site', title: 'ribbon.site.title', icon: I.site }] },
   { mode: 'idle', caption: 'ribbon.group.annotate', buttons: [{ id: 'dimension', label: 'op.dimension', title: 'op.dimension.title', icon: I.dimension }] },
   {
     mode: 'idle',

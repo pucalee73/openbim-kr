@@ -123,8 +123,7 @@
     ],
     "limits": [
       "Transparent materials such as glass cast no shadows. Cut faces receive no shadows.",
-      "Shadows are only on screen. They are not exported to DWG or SKP.",
-      "There is no tool that draws the north setback line yet."
+      "Shadows are only on screen. They are not exported to DWG or SKP."
     ]
   },
   "sunHours": {
@@ -146,6 +145,29 @@
       "Points and faces are not saved in the file.",
       "For design reference. It does not replace an official assessment.",
       "Only flat faces can be colored. Glass is taken to let all sun through."
+    ]
+  },
+  "site": {
+    "title": "Site and north setback",
+    "lead": "Set the site boundary and see whether the building goes over the height allowed toward true north.",
+    "steps": [
+      "Press [Site] (`ST`) and then [Draw Boundary]. Draw one closed line and press [Finish].",
+      "If a DWG is linked, use [Pick Lines] (`PL`) and click the boundary lines one by one.",
+      "Press [Show] to see the limit. Parts over it turn red, and the panel lists how far each element is over in height and short in distance."
+    ],
+    "notes": [
+      "Distances are measured toward true north. Set it with ▴ next to the sun button.",
+      "It starts with the rule in force in Korea from 2026-11-12. You can switch to the earlier rule or enter the distances of the local ordinance.",
+      "If there is a road or park to the north, enter the distance to the boundary across it in [Road width (mm)] of that edge. For apartments, enter half.",
+      "If the northern lot has a different ground level, enter the average of the two in [Ground level (mm)].",
+      "Plans show the lines where the distance rule changes, and sections show the limit at the cut.",
+      "Elements in the Site, Entourage and Furniture categories are not checked."
+    ],
+    "limits": [
+      "It cannot tell parts that are left out of the height, such as railings and rooftop structures.",
+      "Parts outside the site and linked models are not checked.",
+      "Height limits for daylight windows and building lines are not available yet.",
+      "The boundary and limit lines are not exported to DWG or IFC."
     ]
   },
   "hide": {
@@ -841,6 +863,10 @@
       [
         "SU",
         "Sunlight hours"
+      ],
+      [
+        "ST",
+        "Site"
       ],
       [
         "HH",

@@ -20,9 +20,10 @@ import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
+import setbackRules from '../knowledge/setbackRules.json';
 import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
-import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Site, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -511,6 +512,85 @@ export const projectSetLocation = defineCommand<SetLocationArgs, null>({
       else next[k] = k === 'trueNorth' ? Math.round((180 - ((((180 - v) % 360) + 360) % 360)) * 1e4) / 1e4 : k === 'ground' ? roundInput(v) : Math.round(v * 1e6) / 1e6;
     }
     tx.put(next as unknown as Site);
+    return null;
+  },
+});
+
+const siteNow = (tx: Transaction): Site => {
+  const site = tx.query().all('site')[0];
+  if (!site) throw new CommandError('site.notFound', '대지가 없음');
+  return site;
+};
+
+export const siteSetBoundary = defineCommand<{ profile?: Point2[]; arcs?: ProfileArc[]; remove?: boolean }, null>({
+  name: 'site.setBoundary',
+  termKey: 'command.site.setBoundary',
+  description: '대지경계선을 정한다. profile(꼭짓점 [x,y] 절대 좌표 mm, 닫힌 선, 마지막 점은 처음 점과 잇는다)·arcs(호인 변). 대지는 프로젝트에 하나다. remove: true면 경계선과 정북 높이 제한을 지운다. 모양을 바꿔도 같은 자리에 남은 변의 도로 설정은 지킨다.',
+  argsSchema: { type: 'object', properties: { profile, arcs, remove: { const: true } }, minProperties: 1, dependentRequired: { arcs: ['profile'] }, additionalProperties: false },
+  run(args, { tx }) {
+    const { boundary: was, boundarySides: sides, setback, ...site } = siteNow(tx);
+    if (args.remove) {
+      if (!was) throw new CommandError('site.noBoundary', '대지경계선이 없음');
+      tx.put(site);
+      return null;
+    }
+    if (!args.profile) throw new CommandError('site.noBoundary', '대지경계선(profile)이 없음');
+    const boundary = normalizeProfile(args.profile, args.arcs ?? []);
+    const same = (p: readonly number[], q: readonly number[]) => Math.hypot(p[0]! - q[0]!, p[1]! - q[1]!) < 1;
+    const [old, now] = [was?.outer ?? [], boundary.outer];
+    const kept = (sides ?? []).flatMap((s): SetbackSide[] => {
+      const edge = now.findIndex((p, i) => same(p, old[s.edge]!) && same(now[(i + 1) % now.length]!, old[(s.edge + 1) % old.length]!));
+      return edge < 0 ? [] : [{ ...s, edge }];
+    });
+    tx.put({ ...site, boundary, ...(kept.length ? { boundarySides: kept } : {}), ...(setback ? { setback } : {}) });
+    return null;
+  },
+});
+
+export const siteSetSides = defineCommand<{ sides: SetbackSide[] }, null>({
+  name: 'site.setSides',
+  termKey: 'command.site.setSides',
+  description: '대지경계선의 변마다 정북 높이 제한에서 다르게 볼 것을 정한다(전체를 바꿔 넣는다). edge = 변 번호(0부터, model_overview의 site.boundary 순서). beyond = 도로·공원 등이 있을 때 기준이 되는 경계선까지 변에 수직으로 잰 거리 mm(건너편 대지경계선까지, 공동주택은 그 절반). exempt = 그 변은 제한을 받지 않음.',
+  argsSchema: { type: 'object', properties: { sides: { type: 'array', items: { type: 'object', properties: { edge: { type: 'integer', minimum: 0 }, beyond: { type: 'number', minimum: 0 }, exempt: { type: 'boolean' } }, required: ['edge'], additionalProperties: false } } }, required: ['sides'], additionalProperties: false },
+  run(args, { tx }) {
+    const { boundarySides: _was, ...site } = siteNow(tx);
+    if (!site.boundary) throw new CommandError('site.noBoundary', '대지경계선이 없음');
+    const n = site.boundary.outer.length;
+    if (args.sides.some((s) => s.edge >= n) || new Set(args.sides.map((s) => s.edge)).size !== args.sides.length) throw new CommandError('site.noSuchEdge', `변 번호는 0부터 ${n - 1}까지 하나씩`);
+    tx.put({ ...site, ...(args.sides.length ? { boundarySides: args.sides.map((s) => ({ ...s, ...(s.beyond === undefined ? {} : { beyond: roundInput(s.beyond) }) })) } : {}) });
+    return null;
+  },
+});
+
+export interface SetSetbackArgs {
+  off?: boolean;
+  rule?: string;
+  steps?: [number, number][];
+  ratio?: number;
+  base?: number | null;
+  south?: boolean;
+  hidden?: boolean;
+}
+export const siteSetSetback = defineCommand<SetSetbackArgs, null>({
+  name: 'site.setSetback',
+  termKey: 'command.site.setSetback',
+  description:
+    `정북 방향 높이 제한을 켜거나 고친다. 처음 켜면 지금의 건축법 제61조제1항 값이 들어간다. rule(${setbackRules.map((r) => `"${r.id}" = ${r.from}부터`).join(', ')}; 바꾸면 그 숫자가 들어감)·steps([[높이, 거리]…] mm, 높이 이하인 부분은 거리 이상. 조례 값으로 고칠 때)·ratio(마지막 높이를 넘는 부분은 높이 × ratio 이상)·base(높이를 재는 지표면 mm, null = 땅의 높이)·south(정남 방향으로)·hidden(그리지 않음)·off: true(끄기). 진북은 project.setLocation.`,
+  argsSchema: { type: 'object', properties: { off: { const: true }, rule: { enum: setbackRules.map((r) => r.id) }, steps: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'number', minimum: 0 } } }, ratio: { type: 'number', exclusiveMinimum: 0, maximum: 10 }, base: { oneOf: [{ type: 'null' }, { type: 'number' }] }, south: { type: 'boolean' }, hidden: { type: 'boolean' } }, additionalProperties: false },
+  run(args, { tx }) {
+    const { setback: was, ...site } = siteNow(tx);
+    if (!site.boundary) throw new CommandError('site.noBoundary', '대지경계선이 없음');
+    if (args.off) {
+      tx.put(site);
+      return null;
+    }
+    const law = setbackRules.find((r) => r.id === (args.rule ?? was?.rule)) ?? setbackRules[0]!;
+    const fresh = !was || (args.rule !== undefined && args.rule !== was.rule);
+    const steps = (args.steps ?? (fresh ? (law.steps as [number, number][]) : was.steps)).map(([h, d]): [number, number] => [roundInput(h), roundInput(d)]);
+    if (steps.some(([h, d], i) => h <= (steps[i - 1]?.[0] ?? 0) || d < (steps[i - 1]?.[1] ?? 0))) throw new CommandError('site.stepsOrder', '높이는 낮은 것부터, 거리는 높아질수록 같거나 커야 함');
+    const base = args.base === undefined ? was?.base : (args.base ?? undefined);
+    const next: SiteSetback = { rule: law.id, steps, ratio: args.ratio ?? (fresh ? law.ratio : was.ratio), ...(base === undefined ? {} : { base: roundInput(base) }), ...((args.south ?? was?.south) ? { south: true } : {}), ...((args.hidden ?? was?.hidden) ? { hidden: true } : {}) };
+    tx.put({ ...site, setback: next });
     return null;
   },
 });
@@ -2323,6 +2403,9 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   partDelete,
   projectSetDefaultMaterial,
   projectSetLocation,
+  siteSetBoundary,
+  siteSetSides,
+  siteSetSetback,
   elementsSetMaterial,
   floorCreate,
   floorEdit,

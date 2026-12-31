@@ -5,6 +5,14 @@
       "Send problems, ideas and questions with [Feedback] at the top right. You can include an image of the current screen."
     ]
   },
+  "2026-12-31-07": {
+    "title": "Site boundary and north setback",
+    "items": [
+      "In [Site] (`ST`), draw the site boundary or take its lines from a linked DWG.",
+      "Press [Show] to see the height allowed toward true north, with parts over it in red.",
+      "It includes the Korean rule changed on 2026-11-12, and you can enter local distances and road widths."
+    ]
+  },
   "2026-12-31-06": {
     "title": "Sunlight hours",
     "items": [
