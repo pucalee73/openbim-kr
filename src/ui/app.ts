@@ -836,6 +836,7 @@ export class App {
     this.familyEditor?.relabel();
     this.region.relabel();
     this.measure.relabel();
+    this.sunHours.relabel();
     this.refresh();
     this.renderPropsForce();
     this.op?.redraw?.();

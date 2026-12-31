@@ -105,6 +105,7 @@ export class SunHours {
   private readonly chips = new Map<string, HTMLButtonElement>();
   private readonly mapRows: HTMLElement;
   private readonly legend = h('div', { class: 'sh-legend', 'data-testid': 'sh-legend' });
+  private readonly note = h('p', { class: 'sh-note', 'data-testid': 'sh-note' });
   private readonly box: HTMLElement;
   private active = false;
   private mode: 'point' | 'face' = 'point';
@@ -138,7 +139,8 @@ export class SunHours {
       row('sun.day', ...days, this.dayText), row('sunHours.basis', this.basis), row('sunHours.mode', chip('point', 'sunHours.point', () => this.setMode('point')), chip('face', 'sunHours.face', () => this.setMode('face'))),
       this.mapRows, this.warn, this.list,
       h('div', { class: 'sh-foot' }, btn('sunHours.copy', 'sh-copy', () => void this.copy()), btn('sunHours.clear', 'sh-clear', () => this.clear())),
-      h('p', { class: 'sh-note' }, ...SUN_RULES.map((r) => h('span', { title: `${t(`sunHours.basis.${r.id}`)} (${r.checked})`, text: tf(`sunHours.rule.${r.kind}`, { from: r.from / 60, to: r.to / 60, need: r.need / 60 }) })), h('span', { text: t('sunHours.note') })));
+      this.note);
+    this.writeNote();
     this.basis.addEventListener('change', () => ((this.solar = this.basis.value === 'solar'), this.basis.blur(), this.recalc()));
     this.cellSel.value = String(this.cell);
     this.cellSel.addEventListener('change', () => ((this.cell = Number(this.cellSel.value)), this.cellSel.blur(), this.recalc()));
@@ -202,6 +204,18 @@ export class SunHours {
 
   hint(): string {
     return t(this.mode === 'point' ? 'hint.sunHours.point' : 'hint.sunHours.face');
+  }
+
+  private writeNote(): void {
+    this.note.replaceChildren(...SUN_RULES.map((r) => h('span', { title: `${t(`sunHours.basis.${r.id}`)} (${r.checked})`, text: tf(`sunHours.rule.${r.kind}`, { from: r.from / 60, to: r.to / 60, need: r.need / 60 }) })), h('span', { text: t('sunHours.note') }));
+  }
+
+  /** 화면의 언어를 바꿨다 */
+  relabel(): void {
+    this.tip.textContent = '';
+    this.tip.hidden = true;
+    this.writeNote();
+    this.render();
   }
 
   private setMode(m: 'point' | 'face'): void {

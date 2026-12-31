@@ -79,6 +79,11 @@ test('면: 칸마다 색으로 보이고, 기준을 바꿔 보고, 다시 클릭
   await expect.poll(async () => { const s = await state(page); return !s.working && s.maps[0]?.cells; }).toBe(80 * 36);
   await click(page, -8000, 0, 8000);
   await expect(page.getByTestId('sh-map')).toHaveCount(0);
+  // 언어를 바꿔도 계산한 것은 그대로이고 문구만 바뀐다
+  await page.getByTestId('lang-en').click();
+  await expect(page.getByTestId('sh-note')).toContainText('2 hours or more in a row');
+  await expect(page.getByTestId('sh-box')).not.toContainText(/[가-힣]/);
+  await page.getByTestId('lang-ko').click();
   // 유리
   await page.evaluate((tower) => {
     const o = (window as any).__openbim;
