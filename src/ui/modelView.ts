@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergeResults, type GeometryKernel, type SolidForm, type SolidResult } from '../geometry/kernel';
 import { faceEdges, prismTriangles, visibleEdges } from '../geometry/prism';
+import { lineCut, resolveLine, withoutLines, type LineCut } from '../geometry/lineCut';
+import type { HiddenLine } from '../model/types';
 import { flatFaces, touching, withoutFlush, type Box3, type FlatFaces, type FlushMemo, type HiddenSeams } from '../geometry/flush';
 import { withoutSeams, withoutShared, withoutSplits, type SeamLine } from '../geometry/seams';
 import { isLayered } from '../model/floor';
@@ -504,7 +506,69 @@ export class ModelView {
 
   /** 바뀐 요소와 그 둘레의 선을 다시 본다 (그리기 직전에 한 번) */
   private settleEdges(): void {
+    this.settleFlush();
+    if (this.inkDirty) this.settleInk();
+  }
+
+  // ── 골라 숨긴 선 ──
+  private lines: readonly HiddenLine[] = [];
+  private inkDirty = false;
+  private readonly inked = new Set<GlobalId>();
+  /** 열린 뷰에서 골라 숨긴 모서리들 */
+  setHiddenLines(lines: readonly HiddenLine[]): void {
+    if (this.lines === lines || (!this.lines.length && !lines.length)) return;
+    this.lines = lines;
+    this.inkDirty = true;
+    this.vp.requestRender();
+  }
+
+  /** 골라 숨긴 선을 지금의 모서리로 (절대 좌표). 모양이 바뀌어 길이가 달라졌으면 달라진 대로 */
+  hiddenLineEdges(): { readonly line: HiddenLine; readonly edges: readonly ModelEdge[] }[] {
+    const q = this.store.query();
+    const cache = new Map<GlobalId, ModelEdge[]>();
+    return this.lines.flatMap((line) => {
+      const el = q.get(line.elementId, 'element');
+      if (!el || !this.meshes.get(el.id)?.visible) return [];
+      const z = q.baseZ(el, this.store.registry);
+      let own = cache.get(el.id);
+      if (!own) cache.set(el.id, (own = this.edgesOf(el.id)));
+      return [{ line, edges: resolveLine(line.pts.map((p): Vec3 => [p[0], p[1], p[2] + z]), own).map((pts) => ({ owner: el.id, pts })) }];
+    });
+  }
+
+  /** 숨긴 선이 지나는 요소마다 그 자리를 덜어 낸 모서리를 만든다. 같은 자리에 겹친 이웃의 선도 함께 */
+  private settleInk(): void {
+    this.inkDirty = false;
+    const cuts: LineCut[] = this.hiddenLineEdges().flatMap((x) => x.edges.map((e) => lineCut(e.pts)));
+    const before = new Set(this.inked);
+    this.inked.clear();
+    if (cuts.length) {
+      for (const [id, m] of this.meshes) {
+        if (!m.visible || !m.geometry.getAttribute('position')) continue;
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        const { min, max } = m.geometry.boundingBox!;
+        const z = m.position.z;
+        const near = cuts.filter((c) => c.min[0] <= max.x && c.max[0] >= min.x && c.min[1] <= max.y && c.max[1] >= min.y && c.min[2] <= max.z + z && c.max[2] >= min.z + z);
+        if (!near.length) continue;
+        const e = (m.userData.shownEdges as THREE.BufferAttribute | undefined) ?? ((m.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined);
+        const left = e && withoutLines(e.array, z, near);
+        if (!left) continue;
+        m.userData.inkEdges = new THREE.BufferAttribute(left, 3);
+        this.inked.add(id);
+        this.draw.touch(id);
+      }
+    }
+    for (const id of before) {
+      const m = this.meshes.get(id);
+      if (!m || this.inked.has(id) || !m.userData.inkEdges) continue;
+      m.userData.inkEdges = undefined;
+      this.draw.touch(id);
+    }
+  }
+
+  private settleFlush(): void {
     if (!this.changed.length) return;
+    this.inkDirty ||= this.lines.length > 0;
     const changed = this.changed.splice(0);
     const ids = new Set(changed.flatMap((b) => this.around(b)));
     for (const id of ids) {
@@ -530,7 +594,7 @@ export class ModelView {
       const pos = m.geometry.getAttribute('position');
       if (!m.visible || m.userData.empty || !pos) return [];
       const index = m.geometry.getIndex()?.array ?? null;
-      const edges = (m.userData.shownEdges as THREE.BufferAttribute | undefined) ?? (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
+      const edges = ((m.userData.inkEdges ?? m.userData.shownEdges) as THREE.BufferAttribute | undefined) ?? (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
       return [{ id, pos: pos.array, index, z: m.position.z, cuts: (m.geometry.userData.cuts as readonly CutRange[] | undefined) ?? [{ material: null, start: 0, count: index?.length ?? pos.count }], edges: edges?.array ?? [], outline: (m.userData.silCands as Float32Array | undefined) ?? [] }];
     });
   }
@@ -552,6 +616,7 @@ export class ModelView {
     m.material = pickMat;
     m.updateMatrixWorld(); // 화면(scene)에 없어 저절로 갱신되지 않는다
     this.meshes.set(id, m);
+    this.inkDirty ||= this.lines.length > 0;
     this.addFlat(id, m);
     this.draw.set(id, m, this.selected.has(id));
     this.applyVisible(id);

@@ -15,7 +15,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { MeshForm, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { MeshForm, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
@@ -355,6 +355,7 @@ export class App {
       isolate: () => this.hideSelected(true),
       endTemp: () => this.endTemp(),
       keepTemp: () => this.keepTemp(),
+      hideLines: () => this.toggleHideLines(),
       hideInView: () => this.hideInView(),
       reveal: () => this.toggleReveal(),
       unhideInView: () => this.unhideInView(),
@@ -1206,7 +1207,7 @@ export class App {
         : this.selection.length > 1
           ? multiProps(this.selection.map((id) => q.get(id, 'element')!).filter(Boolean), q, this.registry, act, walls.length ? wallMultiRows(walls, q, this.wallActions) : floors.length ? floorMultiRows(floors, q, this.floorActions) : ceilings.length ? ceilingMultiRows(ceilings, q, this.ceilingActions) : picked.every(isFamily) ? openingMultiRows(picked as FamilyElement[], q, this.openingActions) : [])
           : projectProps(q, act);
-    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices()));
+    if (this.op) nodes.unshift(...opProps(this.op, this.opOptions, () => this.refresh(), () => (this.op instanceof EdgePicker || this.op instanceof Path3DTool ? this.op.finish() : this.useLevelPlane()), this.planeChoices(), { count: this.activeView()?.hiddenLines?.length ?? 0, clear: () => this.unhideLines() }));
     this.props.replaceChildren(...nodes);
   }
 
@@ -4138,7 +4139,7 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension') this.endOp();
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension' || this.op?.op === 'hideLines') this.endOp();
     this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
@@ -4315,6 +4316,54 @@ export class App {
     }
   }
 
+  // ───────── 고른 선만 숨기기 (레빗 "선 작업"의 보이지 않는 선) ─────────
+  private linesAt: ModelDoc | null = null;
+  /** 켜져 있는 동안 클릭한 모서리가 숨고, 숨긴 것(자주색)을 클릭하면 돌아온다 */
+  private toggleHideLines(): void {
+    if (this.op?.op === 'hideLines') return void (this.endOp(), this.refresh());
+    const v = this.activeView();
+    if (!v || this.sketch || this.inPlace) return;
+    if (v.hideEdges) return this.toast(t('msg.hideLines.edgesOff'));
+    this.endOp();
+    this.setSelection([]);
+    const mv = this.modelView;
+    /** 화면의 숨긴 선 → 저장한 선 */
+    let saved = new Map<ModelEdge, HiddenLine>();
+    this.linesAt = this.store.doc;
+    this.op = new EdgePicker({
+      vp: this.viewport,
+      toast: (m) => this.toast(m),
+      edges: () => [],
+      owners: () => mv.visibleMeshes().map((m) => ({ box: new THREE.Box3().setFromObject(m), edges: () => mv.edgesOf(m.userData.id as GlobalId) })),
+      hidden: () => {
+        saved = new Map(mv.hiddenLineEdges().flatMap(({ line, edges }) => edges.map((e) => [e, line] as const)));
+        return [...saved.keys()];
+      },
+      occluders: () => [...mv.visibleMeshes(), ...this.under.solidMeshes()],
+      changed: () => this.refresh(),
+      cancel: () => (this.endOp(), this.refresh()),
+      done: () => {},
+      toggle: (set) => {
+        const q = this.store.query();
+        const add = set.filter((e) => !saved.has(e));
+        const args = add.length
+          ? {
+              hide: add.map((e): HiddenLine => {
+                const z = q.baseZ(q.get(e.owner as GlobalId, 'element')!, this.registry);
+                return { elementId: e.owner as GlobalId, pts: e.pts.map((p): Point3 => [p[0], p[1], p[2] - z]) };
+              }),
+            }
+          : { unhide: [...new Set(set.map((e) => saved.get(e)!))] };
+        this.run({ command: 'view.hideLines', args: { viewId: v.id, ...args } });
+      },
+    });
+    this.refresh();
+  }
+  private unhideLines(): void {
+    const v = this.activeView();
+    if (v?.hiddenLines) this.run({ command: 'view.hideLines', args: { viewId: v.id, unhide: 'all' } });
+  }
+
   /** 모서리 선 켜고 끄기: 뷰마다 저장 */
   private toggleEdges(): void {
     const v = this.activeView();
@@ -4373,6 +4422,7 @@ export class App {
     if (v && !kept.length) this.revealing.delete(v.id);
     const revealing = !!v && this.revealing.has(v.id);
     const { picked } = this;
+    this.viewBar.setHideLines(this.op?.op === 'hideLines', v?.hiddenLines?.length ?? 0);
     this.viewBar.sync(v, { temp: off.size, kept: kept.length, revealing, targets: picked.length > 0, keptTargets: revealing && picked.some((id) => kept.includes(id)) }, allParts(this.store.query()).map((p) => [p, partName(this.store.query(), p)] as const));
     this.vpHost.classList.toggle('temp-hidden', off.size > 0);
     this.vpHost.classList.toggle('reveal-hidden', revealing);
@@ -4381,6 +4431,11 @@ export class App {
     this.modelView.setMarked(marked);
     this.modelView.setColored(isColored(v));
     this.modelView.setEdges(!v?.hideEdges);
+    this.modelView.setHiddenLines(v?.hiddenLines ?? NO_LINES);
+    if (this.op instanceof EdgePicker && this.op.op === 'hideLines' && this.linesAt !== this.store.doc) {
+      this.linesAt = this.store.doc;
+      this.op.sync();
+    }
     this.sectionBox?.setOutlineShown(!(v?.viewType === '3d' && v.hideEdges)); // 도면의 잘린 선은 모서리 선과 따로다
     if (this.modelView.setFilter(v?.showParts ?? null, !!v?.dimOthers)) this.inPlace?.redraw();
     const hidden = this.selection.filter((id) => !this.modelView.isShown(id));
@@ -4901,6 +4956,7 @@ export class App {
       else if (cmd === 'measure') this.measure.toggle();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'edges') this.toggleEdges();
+      else if (cmd === 'hideLines') this.toggleHideLines();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');
       else if (this.drawingWall && !DRAW_TOOLS.includes(cmd.slice(5) as SketchTool)) {
         if (cmd === 'tool-modify') this.finishSketch();
@@ -4916,6 +4972,8 @@ export class App {
     }
   }
 }
+
+const NO_LINES: readonly HiddenLine[] = [];
 
 const sketchLoops = (p: Profile) => [profileToSketch(p), ...(p.holes ?? []).map(profileToSketch)];
 

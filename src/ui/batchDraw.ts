@@ -52,7 +52,7 @@ export function capParts(geo: THREE.BufferGeometry, paintOf: PaintOf): THREE.Mes
   });
 }
 
-/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
+/** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.inkEdges = 거기서 골라 숨긴 선까지 뺀 것(있을 때만), userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
 interface Item {
   mesh: THREE.Mesh;
   selected: boolean;
@@ -196,7 +196,7 @@ export class BatchDraw {
 function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void {
   const list = [...b.items].filter((it) => (faded || it.mesh.visible) && it.verts && (it.selected || !it.mesh.userData.empty)); // 구멍만 있는 개구부는 골랐을 때만
   const lined = (it: Item) => edges || it.selected || !!it.mesh.userData.marked;
-  const edgeOf = (it: Item) => !lined(it) ? undefined : (!it.selected && (it.mesh.userData.shownEdges as THREE.BufferAttribute | undefined)) || (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
+  const edgeOf = (it: Item) => !lined(it) ? undefined : (!it.selected && ((it.mesh.userData.inkEdges ?? it.mesh.userData.shownEdges) as THREE.BufferAttribute | undefined)) || (it.mesh.children[0] as THREE.LineSegments).geometry.getAttribute('position') as THREE.BufferAttribute | undefined;
   const candsOf = (it: Item) => (lined(it) ? (it.mesh.userData.silCands as Float32Array | undefined) : undefined);
   let [nv, ni, ne, ns] = [0, 0, 0, 0];
   for (const it of list) {

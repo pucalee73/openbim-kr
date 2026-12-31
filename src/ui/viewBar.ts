@@ -30,6 +30,8 @@ export interface ViewBarActions {
   endTemp(): void;
   keepTemp(): void;
   /** 뷰에 저장되는 숨기기 · 숨긴 것 표시 · 해제 */
+  /** 고른 선만 숨기기: 도구 켜고 끄기 */
+  hideLines(): void;
   hideInView(): void;
   reveal(): void;
   unhideInView(): void;
@@ -72,6 +74,7 @@ export class ViewBar {
   private readonly isolate = iconButton(VIEW_ICONS.isolate, 'view.isolate.title', 'view-isolate');
   private readonly end = iconButton(VIEW_ICONS.endTemp, 'view.unhide.title', 'view-unhide');
   private readonly keep = iconButton(VIEW_ICONS.keepTemp, 'view.keep.title', 'view-keep');
+  private readonly lines = iconButton(VIEW_ICONS.hideLines, 'view.hideLines.title', 'view-hide-lines');
   private readonly hideView = iconButton(VIEW_ICONS.hideInView, 'view.hideInView.title', 'view-hide-in-view');
   private readonly reveal = iconButton(VIEW_ICONS.reveal, 'view.reveal.title', 'view-reveal');
   private readonly unhideView = iconButton(VIEW_ICONS.unhideInView, 'view.unhideInView.title', 'view-unhide-in-view');
@@ -103,6 +106,7 @@ export class ViewBar {
     on(this.isolate, () => act.isolate());
     on(this.end, () => act.endTemp());
     on(this.keep, () => act.keepTemp());
+    on(this.lines, () => act.hideLines());
     on(this.hideView, () => act.hideInView());
     on(this.reveal, () => act.reveal());
     on(this.unhideView, () => act.unhideInView());
@@ -142,7 +146,7 @@ export class ViewBar {
       group('vb-look', this.color, this.edges, this.thin, h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
-      group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView),
+      group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView, this.lines),
       group('vb-ask', this.measure, this.region));
     if (prefix) for (const x of [this.el, ...this.el.querySelectorAll<HTMLElement>('[data-testid]')]) x.dataset.testid = prefix + x.dataset.testid;
   }
@@ -166,6 +170,11 @@ export class ViewBar {
 
   setRegion(on: boolean): void {
     this.region.classList.toggle('on', on);
+  }
+
+  setHideLines(on: boolean, count: number): void {
+    this.lines.classList.toggle('on', on);
+    this.lines.count.textContent = count ? String(count) : '';
   }
 
   setMeasure(on: boolean): void {
