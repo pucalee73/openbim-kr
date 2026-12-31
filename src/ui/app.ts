@@ -27,7 +27,7 @@ import { ExportDialog, type ExportFormat } from './export/exportDialog';
 import { kindName, viewDrawing } from './export/viewDrawing';
 import { writeDwg } from '../io/dwg';
 import { writeSkp, type SkpMaterial } from '../io/skp';
-import { ModelView, type ExtrusionShape, type PartResult } from './modelView';
+import { ModelView, type ExtrusionShape, type PartResult, type CutRange } from './modelView';
 import { NO_MATERIAL_WEIGHT, SectionBox, type ClipState } from './sectionBox';
 import { Dock } from './dock';
 import { ProjectBrowser } from './projectBrowser';
@@ -79,6 +79,8 @@ import { middle, RotateTool } from './rotateTool';
 import { ScaleTool } from './scaleTool';
 import { ViewNotes } from './viewNotes';
 import { MeasureTool } from './measureTool';
+import { SunHours, type SunHit } from './sunHours';
+import { planarFace } from '../geometry/planarFace';
 import { DEFAULT_SUN, drawingLight, solarSite, sunOf, sunPosition, sunVector } from '../geometry/sun';
 import { SunPath } from './sunPath';
 import { GRID_DEFAULT, gridSettings, type GridSettings } from './gridPlane';
@@ -227,6 +229,7 @@ export class App {
   region!: RegionAsk;
   /** 줄자 */
   measure!: MeasureTool;
+  sunHours!: SunHours;
   private readonly boxGrips: Grips;
   private readonly ribbon: Ribbon;
   private readonly props: HTMLElement;
@@ -362,7 +365,8 @@ export class App {
         const flat = !!this.flatFrame();
         this.setGrid({ ...this.grid, ...c, ...(on === undefined ? {} : flat ? { on2d: on } : { on3d: on }) });
       },
-      measure: () => this.measure.toggle(),
+      measure: () => this.toggleMeasure(),
+      sunHours: () => this.toggleSunHours(),
       editParts: () => openPartDialog(this.vpHost.parentElement!, { query: () => this.store.query(), run: (command, args) => this.run<{ partId?: GlobalId }>({ command, args }) }),
       askRegion: () => this.region.toggle(),
       hideTemp: () => this.hideSelected(false),
@@ -572,7 +576,7 @@ export class App {
       registry: this.registry,
       view: () => (this.inPlace ? undefined : this.activeView()),
       selected: () => this.dimSel,
-      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed && !this.measure?.on,
+      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed && !this.measure?.on && !this.sunHours?.on,
       select: (id) => this.selectDim(id),
       move: (dimensionId, through) => void this.run({ command: 'dimension.edit', args: { dimensionId, through } }),
     });
@@ -607,6 +611,21 @@ export class App {
         ortho: () => this.ortho,
         changed: () => {
           this.viewBar.setMeasure(this.measure.on);
+          this.refresh();
+        },
+      },
+      this.vpHost,
+    );
+    this.sunHours = new SunHours(
+      {
+        vp: this.viewport,
+        signature: () => [...this.modelView.visibleMeshes(), ...this.under.solidMeshes()].map((m) => `${m.geometry.uuid}@${m.position.z}:${m.parent?.matrix.elements.join() ?? ''}`).join('|') + `|${this.clearMaterials()}`,
+        blockers: () => this.sunBlockers(),
+        hit: (e) => this.sunHit(e),
+        site: () => this.store.query().all('site')[0],
+        toast: (m) => this.toast(m),
+        changed: () => {
+          this.viewBar.setSunHours(this.sunHours.on);
           this.refresh();
         },
       },
@@ -970,6 +989,7 @@ export class App {
     // 불리언·회전·스윕은 커널 계산이 끝나야 크기를 안다
     this.fitWhenReady = this.modelView.busy;
     this.notice.reset();
+    this.sunHours.clear();
     void this.sources.open(doc.projectId);
   }
   private fitWhenReady = false;
@@ -979,6 +999,7 @@ export class App {
     this.autosave.touch();
     this.notes?.sync();
     this.applyView();
+    this.sunHours?.sync();
     this.inPlace?.repaint(); // 뷰의 [재료 색]이나 재료의 색이 바뀌었을 때
     const sk = this.sketch;
     const ip = this.inPlace;
@@ -1039,6 +1060,8 @@ export class App {
     this.refSnapBtn.classList.toggle('on', this.refSnap);
     this.hintEl.textContent = this.measure?.on
       ? this.measure.hint()
+      : this.sunHours?.on
+      ? this.sunHours.hint()
       : this.op
       ? this.op.hint()
       : sk
@@ -4352,6 +4375,71 @@ export class App {
   }
 
   /** 가는 선: 모든 뷰에서 선 굵기를 똑같이 얇게. 레빗처럼 보는 설정이라 모델에 저장하지 않고 이 브라우저가 기억한다 (결정사항 2026-12-28 (6)) */
+  private toggleMeasure(): void {
+    this.sunHours.toggle(false);
+    this.measure.toggle();
+  }
+  private toggleSunHours(): void {
+    this.measure.toggle(false);
+    this.sunHours.toggle();
+  }
+
+  /** 비치는 재료들 (바뀌면 일조를 다시 계산) */
+  private clearMaterials(): string {
+    return this.store.query().all('material').filter((m) => m.transparency).map((m) => m.id).join();
+  }
+  private seeThrough(material: GlobalId | null, finish?: GlobalId): boolean {
+    const l = this.under.material(material);
+    const p = l ?? this.modelView.paintOf(material, finish);
+    return (p.transparency ?? 0) > 0 || ('hollow' in p && !!p.hollow);
+  }
+  private sunMeshes(): THREE.Mesh[] {
+    return [...this.modelView.visibleMeshes().filter((m) => !m.userData.empty), ...this.under.solidMeshes()];
+  }
+  /** 해를 가리는 삼각형: 보이는 것에서 비치는 재료를 뺀 것 */
+  private sunBlockers(): Float64Array {
+    const parts: Float64Array[] = [];
+    for (const m of this.sunMeshes()) {
+      const pos = m.geometry.getAttribute('position');
+      if (!pos) continue;
+      m.updateWorldMatrix(true, false);
+      const index = m.geometry.getIndex();
+      const all = index?.count ?? pos.count;
+      const cuts = m.geometry.userData.cuts as readonly CutRange[] | undefined;
+      const v = new THREE.Vector3();
+      for (const c of cuts?.length ? cuts : [{ material: null, start: 0, count: all }]) {
+        if (c.material && this.seeThrough(c.material, c.finish)) continue;
+        const count = Math.min(c.count, all - c.start);
+        if (count <= 0) continue;
+        const out = new Float64Array(count * 3);
+        for (let i = 0; i < count; i++) v.fromBufferAttribute(pos, index ? index.getX(c.start + i) : c.start + i).applyMatrix4(m.matrixWorld).toArray(out, i * 3);
+        parts.push(out);
+      }
+    }
+    const all = new Float64Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) all.set(p, at), (at += p.length);
+    return all;
+  }
+  private sunHit(e: PointerEvent): SunHit | null {
+    const x = this.viewport.intersect(e, this.sunMeshes());
+    if (!x?.face || x.faceIndex == null) return null;
+    const mesh = x.object as THREE.Mesh;
+    const n = x.face.normal.clone().transformDirection(mesh.matrixWorld);
+    const flip = n.dot(this.viewport.ray(e).direction) > 0;
+    if (flip) n.negate();
+    const tri = x.faceIndex;
+    const cut = (mesh.geometry.userData.cuts as readonly CutRange[] | undefined)?.find((c) => tri * 3 >= c.start && tri * 3 < c.start + c.count);
+    const face = () => {
+      const far = this.under.faceData(mesh, tri);
+      if (far) return planarFace({ pos: far.pos, index: null, normals: null, offset: [0, 0, 0] }, far.tri, []);
+      const o = mesh.position;
+      const g = mesh.geometry;
+      return planarFace({ pos: g.getAttribute('position').array, index: g.getIndex()?.array ?? null, normals: g.getAttribute('normal')?.array ?? null, offset: [o.x, o.y, o.z] }, tri, []);
+    };
+    return { p: x.point.toArray() as Vec3, n: n.toArray() as Vec3, clear: !!cut?.material && this.seeThrough(cut.material, cut.finish), face };
+  }
+
   private toggleShade(): void {
     const v = this.activeView();
     if (v) this.run({ command: 'view.edit', args: { viewId: v.id, shade: v.shade ? 'none' : 'shadow' } });
@@ -4777,6 +4865,7 @@ export class App {
     for (const ev of ['pointermove', 'pointerdown'] as const) this.vpHost.addEventListener(ev, (e) => (this.mouse = this.viewport.local(e)), { capture: true });
     c.addEventListener('pointerdown', (e) => {
       if (this.measure.on && e.button !== 1) return e.button === 2 ? this.measure.back() : this.measure.pointerDown(e);
+      if (this.sunHours.on && e.button !== 1) return e.button === 0 ? this.sunHours.pointerDown(e) : undefined;
       if (e.button === 2) {
         // 우클릭: 이동·복사·대칭 중이면 그 단계 취소, 스케치면 그리던 선 끝내기 (레빗처럼 그린 선은 남음)
         if (this.op) return this.op.cancelStep();
@@ -4837,6 +4926,7 @@ export class App {
         return;
       }
       if (this.measure.on) return this.measure.pointerMove(e);
+      if (this.sunHours.on) return this.sunHours.pointerMove(e);
       if (this.op) {
         this.op.pointerMove(e);
         const hp = (this.space?.vp ?? this.viewport).planePoint(e, this.opPlaneZ());
@@ -4867,7 +4957,7 @@ export class App {
     });
     c.addEventListener('pointerleave', () => this.sketch?.pointerLeave());
     c.addEventListener('dblclick', (e) => {
-      if (this.measure.on || this.sketch || this.op || this.cutMode || e.button !== 0) return;
+      if (this.measure.on || this.sunHours.on || this.sketch || this.op || this.cutMode || e.button !== 0) return;
       if (this.inPlace) {
         const f = this.inPlace.form(this.inPlace.pick(e));
         if (f) this.editForm(f);
@@ -4887,6 +4977,7 @@ export class App {
   private onKey(e: KeyboardEvent): void {
     if (this.region.armed && e.key === 'Escape') return this.region.disarm();
     if (this.measure.on && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName ?? '') && this.measure.keyDown(e)) return;
+    if (this.sunHours.on && e.key === 'Escape') return this.sunHours.toggle(false);
     if (this.grips.dragging && e.key === 'Escape') {
       this.grips.cancel();
       this.toast(t('grip.cancelled'));
@@ -5006,7 +5097,8 @@ export class App {
       else if (cmd === 'unhideInView') this.unhideInView();
       else if (cmd === 'reveal') this.toggleReveal();
       else if (cmd === 'askRegion') this.region.toggle();
-      else if (cmd === 'measure') this.measure.toggle();
+      else if (cmd === 'measure') this.toggleMeasure();
+      else if (cmd === 'sunHours') this.toggleSunHours();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
       else if (cmd === 'shadows') this.toggleShade();
       else if (cmd === 'edges') this.toggleEdges();

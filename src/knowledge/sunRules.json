@@ -1,0 +1,22 @@
+[
+  {
+    "id": "run",
+    "kind": "run",
+    "from": 540,
+    "to": 900,
+    "need": 120,
+    "basis": "건축법 시행령 제86조제3항제2호 단서 (같은 대지의 공동주택)",
+    "url": "https://law.go.kr/lsLinkCommonInfo.do?chrClsCd=010202&lspttninfSeq=105244",
+    "checked": "2026-12-31"
+  },
+  {
+    "id": "sum",
+    "kind": "sum",
+    "from": 480,
+    "to": 960,
+    "need": 240,
+    "basis": "대법원 판례의 수인한도 (대법원 2004. 9. 13. 선고 2003다64602 등)",
+    "url": "https://www.easylaw.go.kr/CSP/csp3/solomon/getSolomonDetail.do?slmnTrialSeq=1222",
+    "checked": "2026-12-31"
+  }
+]

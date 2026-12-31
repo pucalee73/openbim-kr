@@ -542,7 +542,7 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .measure-box[hidden], .vb-pop[hidden] { display: none; }
 .viewport.measuring canvas { cursor: crosshair; }
 .viewport.measuring .overlay *, .viewport.measuring .grips *, .viewport.measuring .view-notes *, .viewport.measuring .dim-layer *, .viewport.measuring .floor-lines *, .viewport.measuring .floor-grips *, .viewport.measuring .wall-grip { pointer-events: none !important; }
-.vb-measure.on, .vb-grid .vb-icon.on, .vb-look > .vb-icon.on { background: var(--accent-bg); }
+.vb-ask > .vb-icon.on, .vb-measure.on, .vb-grid .vb-icon.on, .vb-look > .vb-icon.on { background: var(--accent-bg); }
 .vb-grid { position: relative; display: inline-flex; }
 .vb-more { padding: 0 2px; font-size: 9px; color: var(--muted); }
 .vb-pop { position: absolute; left: 0; bottom: calc(100% + 6px); width: 232px; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 4px 16px #0003; z-index: 20; }
@@ -579,3 +579,33 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .tree-folder b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--text); }
 .tree-folder i { font-style: normal; color: var(--accent); }
 .tree-folder:hover { background: #eef4fc; }
+
+/* 일조시간 분석 */
+.sh-layer { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; z-index: 3; }
+.sh-layer circle { stroke: #fff; stroke-width: 1.5; }
+.sh-layer text { fill: #fff; font-size: 11px; font-weight: 700; text-anchor: middle; }
+.sh-layer .sh-run circle { fill: #2b8a3e; } .sh-layer .sh-sum circle { fill: #c77700; } .sh-layer .sh-none circle { fill: #c92a2a; }
+.sh-tip { position: absolute; z-index: 5; padding: 3px 8px; border-radius: 4px; background: #222c; color: #fff; font-size: 11.5px; pointer-events: none; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.sh-box { position: absolute; left: 12px; top: 12px; width: 296px; max-height: calc(100% - 24px); overflow: auto; padding: 10px 12px; background: #fff; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 2px 10px #0002; z-index: 6; font-size: 12px; }
+.sh-box[hidden], .sh-tip[hidden], .sh-warn[hidden] { display: none; }
+.sh-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; }
+.sh-row { display: flex; align-items: center; gap: 3px; margin: 4px 0; }
+.sh-row > span { min-width: 58px; margin-right: auto; color: var(--muted); }
+.sh-row input { width: 52px; font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 3px; text-align: right; }
+.sh-row select { font: inherit; padding: 2px 4px; border: 1px solid var(--line); border-radius: 3px; background: #fff; }
+.sh-warn { margin: 6px 0; padding: 6px 8px; border-radius: 4px; background: #fff4e0; color: #8a5200; line-height: 1.5; }
+.sh-legend { display: flex; margin: 6px 0; }
+.sh-legend span { flex: 1; padding: 2px 0; text-align: center; font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.sh-legend .dark:not(:nth-child(4)) { color: #fff; }
+.sh-pin { padding: 5px 0 6px; border-top: 1px solid var(--line); }
+.sh-pin > div:first-child { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.sh-pin b { min-width: 18px; height: 18px; border-radius: 9px; color: #fff; text-align: center; line-height: 18px; font-size: 11px; }
+.sh-pin.sh-run b { background: #2b8a3e; } .sh-pin.sh-sum b { background: #c77700; } .sh-pin.sh-none b { background: #c92a2a; }
+.sh-pin .ok { color: #2b8a3e; } .sh-pin .no { color: #c92a2a; } .sh-pin .ibtn { margin-left: auto; }
+.sh-bar { position: relative; height: 8px; margin-top: 4px; border-radius: 2px; background: #c9d1da; overflow: hidden; }
+.sh-bar i { position: absolute; top: 0; bottom: 0; background: #ffbf47; }
+.sh-map { display: flex; gap: 8px; padding: 5px 0; border-top: 1px solid var(--line); line-height: 1.5; }
+.sh-map b { white-space: nowrap; }
+.sh-empty { margin: 8px 0; color: var(--muted); line-height: 1.5; }
+.sh-foot { display: flex; gap: 6px; margin-top: 8px; } .sh-foot .pbtn { padding: 4px 10px; }
+.sh-note { margin: 8px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); } .sh-note span { display: block; }
