@@ -74,7 +74,7 @@ function savedGrid(): GridSettings {
 }
 
 /** 편집기에서도 되는 단축키 */
-const KEYS = ['fit', 'measure', 'askRegion', 'thinLines', 'edges', 'sectionBox', 'hide', 'isolate', 'endTemp'] as const;
+const KEYS = ['fit', 'measure', 'askRegion', 'thinLines', 'edges', 'wireframe', 'sectionBox', 'hide', 'isolate', 'endTemp'] as const;
 type Key = (typeof KEYS)[number];
 
 export class FamilyEditorTools {
@@ -87,7 +87,7 @@ export class FamilyEditorTools {
   private readonly boxBtn: HTMLButtonElement;
   private readonly wallBtn: HTMLButtonElement;
   private readonly viewId = newGlobalId();
-  private look: Pick<View3D, 'showParts' | 'dimOthers' | 'colored' | 'hideEdges'> = {};
+  private look: Pick<View3D, 'showParts' | 'dimOthers' | 'colored' | 'hideEdges' | 'wireframe'> = {};
   /** 숨긴 형상 */
   readonly hidden = new Set<GlobalId>();
   private wallOff = false;
@@ -103,8 +103,8 @@ export class FamilyEditorTools {
     const none = () => {};
     this.bar = new ViewBar({
       change: (c) => {
-        const { showParts, dimOthers, colored, hideEdges } = { ...this.look, ...c };
-        this.look = { ...(showParts?.length && showParts.length < host.parts().length ? { showParts } : {}), ...(dimOthers ? { dimOthers: true as const } : {}), ...(colored === undefined ? {} : { colored }), ...(hideEdges ? { hideEdges: true as const } : {}) };
+        const { showParts, dimOthers, colored, hideEdges, wireframe } = { ...this.look, ...c };
+        this.look = { ...(showParts?.length && showParts.length < host.parts().length ? { showParts } : {}), ...(dimOthers ? { dimOthers: true as const } : {}), ...(colored === undefined ? {} : { colored }), ...(hideEdges ? { hideEdges: true as const } : {}), ...(wireframe ? { wireframe: true as const } : {}) };
         this.sync();
       },
       thinLines: () => this.run('thinLines'),
@@ -270,8 +270,11 @@ export class FamilyEditorTools {
     view.setHidden(new Set(wall && this.wallOff ? [wall] : []));
     const v = this.asView();
     view.setColored(isColored(v));
-    view.setEdges(!this.look.hideEdges);
-    this.sectionBox.setOutlineShown(!this.look.hideEdges);
+    const wire = !!this.look.wireframe;
+    view.setEdges(wire || !this.look.hideEdges);
+    view.setWire(wire);
+    this.sectionBox.setFilled(!wire);
+    this.sectionBox.setOutlineShown(wire || !this.look.hideEdges);
     view.setFilter(this.look.showParts ?? null, !!this.look.dimOthers);
     this.bar.sync(v, { temp: this.hidden.size, kept: 0, revealing: false, targets: !!this.host.picked(), keptTargets: false }, this.host.parts());
     this.wallBtn.hidden = !wall;
@@ -332,6 +335,11 @@ export class FamilyEditorTools {
       write(THIN_KEY, this.thin ? '1' : '');
       this.sectionBox.setThin(this.thin);
       return this.bar.setThin(this.thin);
+    }
+    if (k === 'wireframe') {
+      const { wireframe, ...rest } = this.look;
+      this.look = wireframe ? rest : { ...rest, wireframe: true };
+      return this.sync();
     }
     if (k === 'edges') {
       const { hideEdges, ...rest } = this.look;

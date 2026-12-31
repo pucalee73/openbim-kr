@@ -128,7 +128,12 @@ describe('단면도 · 입면도', () => {
     const id = store.query().views()[0]!.id;
     const edit = (args: object) => ok(exec.execute({ command: 'view.edit', args: { viewId: id, ...args } }));
     const now = () => store.query().get(id, 'view')!;
+    edit({ wireframe: true });
+    expect(now().wireframe).toBe(true);
     edit({ hideEdges: true });
+    expect(now().wireframe).toBe(true);
+    edit({ wireframe: false });
+    expect('wireframe' in now()).toBe(false);
     edit({ colored: false });
     expect(now().hideEdges).toBe(true);
     edit({ hideEdges: false });

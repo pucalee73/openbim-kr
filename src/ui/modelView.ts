@@ -200,6 +200,13 @@ export class ModelView {
     this.vp.requestRender();
   }
 
+  /** 와이어프레임: 면 없이 선만 */
+  setWire(on: boolean): void {
+    this.draw.setWire(on);
+    this.dimDraw.setWire(on);
+    this.vp.requestRender();
+  }
+
   /** 요소에 든 구분들 */
   usedParts(): Set<PartRole> {
     return new Set([...this.roles.values()].flat());

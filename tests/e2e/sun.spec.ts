@@ -135,3 +135,79 @@ test('입면도는 왼쪽 위 45°의 빛: 그림자의 길이가 튀어나온 �
   await page.evaluate(() => { const o = (window as any).__openbim; o.app.run({ command: 'view.edit', args: { viewId: o.app.activeView().id, sectionBox: { min: [-500, -500, -500], max: [4000, 4000, 1000] } } }); });
   await expect.poll(() => light(page, ...far)).toBeGreaterThan(240);
 });
+
+/** 화면 가운데 말고 그 점에 면이 그려졌는가. 손대지 않은, 실제로 그려진 화면을 본다 (다시 그리면 문제가 가려진다) */
+const seen = async (page: Page, x: number, y: number, z: number) => {
+  await page.waitForTimeout(300);
+  const at = await page.evaluate(([x, y, z]) => { const v = (window as any).__openbim.viewport; const r = v.canvas.getBoundingClientRect(); const p = v.toScreen(x, y, z); return [r.left + p.x, r.top + p.y] as [number, number]; }, [x, y, z] as const);
+  const png = (await page.screenshot({ clip: { x: Math.round(at[0]), y: Math.round(at[1]), width: 1, height: 1 } })).toString('base64');
+  return page.evaluate(async (b) => { const i = new Image(); i.src = `data:image/png;base64,${b}`; await i.decode(); const c = document.createElement('canvas'); const g = c.getContext('2d')!; g.drawImage(i, 0, 0); return g.getImageData(0, 0, 1, 1).data[1]!; }, png);
+};
+
+test('숨기면 그림자도 사라지고, 그림자를 끄며 숨겨도 남은 것의 면은 그대로다', async ({ page }) => {
+  const { post, levelId } = await scene(page);
+  await page.keyboard.press('s');
+  await page.keyboard.press('h');
+  expect(await seen(page, ...NE)).toBeLessThan(215);
+  // 하나뿐인 것을 숨겨도
+  await page.evaluate((id) => (window as any).__openbim.app.setSelection([id]), post);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  expect(await seen(page, ...NE)).toBe(255);
+  await page.keyboard.press('h');
+  await page.keyboard.press('r');
+  expect(await seen(page, ...NE)).toBeLessThan(215);
+  // 그림자를 만든 화면 바로 다음에, 그림자 없이 물체만 바뀌는 화면
+  await page.evaluate(([post, levelId]) => {
+    const o = (window as any).__openbim;
+    const other = o.app.run({ command: 'extrusion.create', args: { levelId, profile: [[-2500, 3000], [-1500, 3000], [-1500, 4000], [-2500, 4000]], height: 1000 } }).result.elementId;
+    o.app.setSelection([]);
+    return new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => {
+      o.app.run({ command: 'view.edit', args: { viewId: o.app.activeView().id, shade: 'none', hide: [other] } });
+      ok(void post);
+    })));
+  }, [post, levelId] as const);
+  expect(await seen(page, 500, 0, 1500)).toBeLessThan(240);
+});
+
+test('와이어프레임(WF): 면과 그림자가 없고 뒤의 선이 보인다. 끄면 전에 보던 대로', async ({ page }) => {
+  await scene(page);
+  await page.keyboard.press('s');
+  await page.keyboard.press('h');
+  const face = await seen(page, 500, 0, 1500);
+  expect(face).toBeLessThan(240);
+  await page.keyboard.press('w');
+  await page.keyboard.press('f');
+  await expect(page.getByTestId('view-wire')).toHaveClass(/ on$/);
+  await page.mouse.move(5, 5);
+  expect(await seen(page, 500, 0, 1500)).toBe(255);
+  expect(await seen(page, ...NE)).toBe(255);
+  expect(await seen(page, 0, 1000, 1200)).toBeLessThan(230); // 뒤의 세로 모서리
+  await expect(page.getByTestId('view-sun')).toBeDisabled();
+  await page.screenshot({ path: 'test-results/wireframe.png' });
+  await page.getByTestId('view-wire').click();
+  expect(await seen(page, 500, 0, 1500)).toBe(face);
+  expect(await view(page)).toMatchObject({ shade: 'shadow' });
+});
+
+test('땅은 보이는 모델의 가장 낮은 자리. 높이를 넣으면 그 자리, 비우면 다시 저절로', async ({ page }) => {
+  const { levelId } = await scene(page);
+  const z = () => page.evaluate(() => (window as any).__openbim.viewport.lightState.groundZ as number);
+  await page.getByTestId('view-sun').click();
+  await expect.poll(z).toBe(0);
+  const slab = await page.evaluate((levelId) => (window as any).__openbim.app.run({ command: 'extrusion.create', args: { levelId, profile: [[-4000, -4000], [6000, -4000], [6000, 6000], [-4000, 6000]], height: 500, baseOffset: -2500 } }).result.elementId, levelId);
+  await expect.poll(z).toBe(-2500);
+  await page.evaluate((id) => (window as any).__openbim.app.setSelection([id]), slab);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  await expect.poll(z).toBe(0);
+  await page.getByTestId('view-sun-more').click();
+  const field = page.getByTestId('sun-ground');
+  await expect(field).toHaveValue('');
+  await field.fill('-1200');
+  await field.press('Enter');
+  await expect.poll(z).toBe(-1200);
+  await field.fill('');
+  await field.press('Enter');
+  await expect.poll(z).toBe(0);
+});
