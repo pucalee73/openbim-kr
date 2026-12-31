@@ -208,3 +208,17 @@ export function overLimit(s: Setback, rule: SetbackRule, base: number, tris: Arr
   }
   return out.length ? { tris: out, height, short } : null;
 }
+
+/** 면들을 평면으로 자른 선분 (단면도의 제한선) */
+export function cutFaces(faces: readonly (readonly Vec3[])[], cut: { readonly normal: Vec3; readonly at: Vec3 }): [Vec3, Vec3][] {
+  const d = (p: Vec3) => (p[0] - cut.at[0]) * cut.normal[0] + (p[1] - cut.at[1]) * cut.normal[1] + (p[2] - cut.at[2]) * cut.normal[2];
+  return faces.flatMap((f): [Vec3, Vec3][] => {
+    const on: Vec3[] = [];
+    f.forEach((p, i) => {
+      const q = f[(i + 1) % f.length]!;
+      const [a, b] = [d(p), d(q)];
+      if (a >= 0 !== b >= 0) on.push([0, 1, 2].map((k) => p[k]! + ((q[k]! - p[k]!) * a) / (a - b)) as unknown as Vec3);
+    });
+    return on.length === 2 ? [[on[0]!, on[1]!]] : [];
+  });
+}

@@ -4,6 +4,7 @@ import { DEFAULT_SUN, PLACES, daysIn, solarSite, sunOf, sunPosition, sunriseSuns
 import { t, tf, type TermKey } from '../i18n';
 import type { Site, SunTime, View } from '../model/types';
 import { calc } from './calc';
+import { readAngle, readPair } from './coords';
 import { h } from './dom';
 import { fmtS } from './format';
 
@@ -112,8 +113,13 @@ export class SunPanel {
         const v = calc(el.value);
         v >= lo && v <= hi ? run(v) : this.writeSite();
       });
-    num(this.lat, -90, 90, (latitude) => act.site({ latitude, longitude: solarSite(this.site).longitude }));
-    num(this.lon, -180, 180, (longitude) => act.site({ longitude, latitude: solarSite(this.site).latitude }));
+    for (const [el, axis] of [[this.lat, 'lat'], [this.lon, 'lon']] as const)
+      el.addEventListener('change', () => {
+        const at = solarSite(this.site);
+        const v = readAngle(el.value, axis);
+        const both = readPair(el.value) ?? (v === null ? null : axis === 'lat' ? { latitude: v, longitude: at.longitude } : { latitude: at.latitude, longitude: v });
+        both ? act.site({ ...both }) : this.writeSite();
+      });
     num(this.utc, -12, 14, (utcOffset) => act.site({ utcOffset }));
     num(this.north, -360, 360, (trueNorth) => act.site({ trueNorth }));
     num(this.ground, -1e6, 1e6, (ground) => act.site({ ground }));

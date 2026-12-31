@@ -6,9 +6,11 @@ import { dimensionLayout, sideOf, viewScale, type DrawingView } from '../../mode
 import { Families, isFamily } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
-import { bulgeThrough, tessellateChain } from '../../model/profile';
+import { bulgeThrough, profileToLoop, tessellateChain } from '../../model/profile';
 import type { ModelQuery } from '../../model/query';
 import type { Element } from '../../model/types';
+import { cutFaces, envelope } from '../../geometry/setback';
+import { baseOf, setbackOf } from '../siteView';
 import type { PaintOf } from '../batchDraw';
 import { DOT, LINE, dimensionShapes } from '../dim/dimDraw';
 import type { ShownItem } from '../modelView';
@@ -120,7 +122,23 @@ export function viewDrawing(s: ViewScene): Drawing {
     }
   }
 
-  // 5. 치수 (선과 글자로)
+  // 5. 대지경계선(평면도)과 정북 방향 높이 제한(평면도·단면도). 건물의 선과 겹쳐도 끊지 않는다
+  const site = q.all('site')[0];
+  if (site?.boundary && view.viewType === 'plan') {
+    const name = layer(t('drawing.layer.lot'), 0.35, 'center');
+    entities.push({ t: 'poly', layer: name, pts: profileToLoop(site.boundary).map((p) => [p[0], p[1], p[2] ?? 0] as const), closed: true });
+  }
+  const limit = site?.setback && !site.setback.hidden ? setbackOf(site) : null;
+  if (limit && view.viewType !== 'elevation') {
+    const name = layer(t('drawing.layer.setback'), 0.15, 'center');
+    const e = envelope(limit, site!.setback!, baseOf(site!));
+    const segs = view.viewType === 'section' ? cutFaces(e.faces, { normal: [side!.look[0], side!.look[1], 0], at: [view.line[0][0], view.line[0][1], 0] }) : e.marks.map((m) => [m.a, m.b] as const);
+    const own = new LineSet();
+    for (const [a, b] of segs) own.add(name, [...flat(a, 0), ...flat(b, 0)]);
+    entities.push(...own.entities());
+  }
+
+  // 6. 치수 (선과 글자로)
   for (const d of q.all('dimension')) {
     if (d.viewId !== view.id) continue;
     const type = q.get(d.typeId, 'dimensionType');
