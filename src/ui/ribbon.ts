@@ -235,6 +235,9 @@ export class Ribbon {
   /** 지식 노트 창 열기 */
   readonly notesButton = h('button', { class: 'link-btn', text: t('knowledge.title'), title: t('knowledge.button.title'), 'data-testid': 'knowledge-button' });
 
+  /** 피드백 창 열기 */
+  readonly feedbackButton = h('button', { class: 'link-btn', text: t('feedback.title'), title: t('feedback.button.title'), 'data-testid': 'feedback-button' });
+
   onLang: ((next: Lang) => void) | null = null;
   private savedAt: number | null = null;
   /** 두 언어를 나란히 두고 지금 것을 표시한다. 어느 언어를 쓰는 사람이든 알아보게 저마다의 말로 적는다 */
@@ -266,6 +269,7 @@ export class Ribbon {
       h('div', { class: 'lang', role: 'group', 'aria-label': '언어 / Language' }, ...this.langButtons),
       this.manualButton,
       this.notesButton,
+      this.feedbackButton,
       this.linkButton,
       h('span', { class: 'badge', 'data-testid': 'app-stage', text: t('app.stage') }),
     );
