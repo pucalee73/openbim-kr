@@ -239,5 +239,29 @@
     "why": "Closer things look larger. Using a projecting railing to measure the window behind it gives a wrong result.",
     "inApp": "Link a photo taken straight on and match the wall width with [Set Scale].",
     "basis": "A trial of modeling a real building"
+  },
+  "site-north-setback": {
+    "title": "Setback from the north boundary (from 2026-11-12)",
+    "rule": "In exclusive and general residential zones in Korea, keep this distance from the neighboring boundary to true north: at least 1.5 m for parts up to 10 m high, at least 5 m for parts above 10 m up to 17 m, and at least half the height for parts above 17 m.",
+    "why": "It protects sunlight for the neighbor to the north. Before, half the height applied from 10 m. Parts from 10 m to 17 m are now relaxed to 5 m.",
+    "inApp": "There is no tool that draws the setback line yet. Set true north with ▴ next to the sun button (`SH`), and shadows and sunlight hours follow it.",
+    "caution": "Local ordinances set the actual distance within this range. It is waived or measured from another line when the north side is a road, park or river, when the northern lot is in another zone, or in some district plan areas facing a road 20 m wide or more. It applies to permits and reports filed on or after 2026-11-12.",
+    "basis": "Building Act Article 61(1) (Act No. 21880, in force 2026-11-12), Enforcement Decree Article 86"
+  },
+  "site-sun-run": {
+    "title": "Facing blocks can be spaced by 2 continuous hours at the winter solstice",
+    "rule": "When two or more apartment blocks on one lot face each other, the spacing can be set so that every unit gets at least 2 continuous hours of sun between 9:00 and 15:00 on the winter solstice, instead of a multiple of the height.",
+    "why": "The sun is lowest and shadows are longest on the winter solstice. Units that get sun on this day are taken to get it on other days.",
+    "inApp": "Measure each window with the sunlight hours button (`SU`) at the bottom of the screen. ✓ next to Continuous means 2 hours or more.",
+    "caution": "Every unit must get it. It does not apply to apartments in general and central commercial zones.",
+    "basis": "Enforcement Decree of the Building Act Article 86(3)2, proviso (Presidential Decree No. 36817, in force 2026-11-12)"
+  },
+  "site-sun-limit": {
+    "title": "Loss of a neighbor's sunlight is judged by 2 continuous or 4 total hours",
+    "rule": "For apartments, it is generally taken as tolerable if they get at least 2 continuous hours of sun between 9:00 and 15:00, or at least 4 hours in all between 8:00 and 16:00, on the winter solstice.",
+    "why": "Even a building within the height limits can lead to damages or an injunction if it blocks too much of a neighbor's sun.",
+    "inApp": "Sunlight hours (`SU`) shows both. Hide the new building and show it again to compare before and after.",
+    "caution": "This is the usual test in court rulings and is not absolute. Courts also weigh facts such as whether other buildings already blocked the sun. Results differ between true solar time and standard time, so in a dispute check which one the appraiser uses.",
+    "basis": "Supreme Court of Korea, 2003Da64602, decided 2004-09-13, and others (checked through the Easy Law summary)"
   }
 }

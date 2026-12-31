@@ -180,6 +180,7 @@ export const ICONS = {
 /** 뷰 조절 막대의 작은 그림. 청록 = 임시, 자주 = 뷰에 저장. 20 px로 작게 보여 리본보다 굵은 선을 쓴다 */
 export const VIEW_ICONS = {
   grid: svg('<path d="M9 7h20l-6 18H3z" fill="#eef7f8" stroke="#0f8a96" stroke-width="1.700"/><path d="M15.700 7l-6 18M22.300 7l-6 18M7 13h20M5 19h20" stroke="#0f8a96" stroke-width="1.100"/>', 1.4),
+  sunHours: svg('<circle cx="16" cy="16" r="7" fill="#ffd24d" stroke="#c98a00" stroke-width="1.500"/><path d="M16 12v4.200l3 2" stroke="#6b4a00" stroke-width="1.500"/><path d="M16 3v2.500M16 26.500V29M3 16h2.500M26.500 16H29M6.800 6.800l1.800 1.800M23.400 23.400l1.800 1.800M6.800 25.200l1.800-1.800M23.400 8.600l1.800-1.800" stroke="#c98a00" stroke-width="1.500"/>', 1.4),
   measure: svg('<path d="M3.500 21.500L21.500 3.500l7 7-18 18z" fill="#fff6d6" stroke="#8a6d1a" stroke-width="1.500"/><path d="M8 17l3 3M12 13l4.500 4.500M16 9l3 3M20 5l4.500 4.500" stroke="#8a6d1a" stroke-width="1.300"/>', 1.4),
   edges: svg('<path d="M16 4l11 6v12l-11 6-11-6V10z" fill="#eef7f8" stroke="#0f8a96" stroke-width="1.700"/><path d="M5 10l11 6 11-6M16 16v12" stroke="#0f8a96" stroke-width="1.700"/>', 1.4),
   thinLines: svg('<path d="M4 8h24" stroke-width="5" stroke="#9aa4ae"/><path d="M4 17h24" stroke-width="1.400" stroke="#0f8a96"/><path d="M4 24h24" stroke-width="1.400" stroke="#0f8a96"/>', 1.4),

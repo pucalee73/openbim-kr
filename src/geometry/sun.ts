@@ -53,7 +53,8 @@ export interface SunPosition {
   readonly azimuth: number;
 }
 
-export function sunPosition(at: Pick<SolarSite, 'latitude' | 'longitude' | 'utcOffset'>, t: SunTime): SunPosition {
+/** @param solar true면 t를 진태양시로 읽는다 (해가 정남에 오는 때가 12시) */
+export function sunPosition(at: Pick<SolarSite, 'latitude' | 'longitude' | 'utcOffset'>, t: SunTime, solar = false): SunPosition {
   const jd = Date.UTC(YEAR, t.month - 1, t.day) / 86_400_000 + 2_440_587.5 + t.minute / 1440 - at.utcOffset / 24;
   const c = (jd - 2_451_545) / 36_525;
   const l0 = (280.46646 + c * (36_000.76983 + c * 0.0003032)) % 360;
@@ -68,7 +69,7 @@ export function sunPosition(at: Pick<SolarSite, 'latitude' | 'longitude' | 'utcO
   const l = l0 * RAD;
   // 균시차 (분)
   const eot = (4 / RAD) * (y * Math.sin(2 * l) - 2 * e * Math.sin(m) + 4 * e * y * Math.sin(m) * Math.cos(2 * l) - 0.5 * y * y * Math.sin(4 * l) - 1.25 * e * e * Math.sin(2 * m));
-  const h = ((t.minute + eot + 4 * at.longitude - 60 * at.utcOffset) / 4 - 180) * RAD;
+  const h = ((solar ? t.minute : t.minute + eot + 4 * at.longitude - 60 * at.utcOffset) / 4 - 180) * RAD;
   const lat = at.latitude * RAD;
   const up = Math.sin(lat) * Math.sin(dec) + Math.cos(lat) * Math.cos(dec) * Math.cos(h);
   const east = -Math.cos(dec) * Math.sin(h);

@@ -124,7 +124,28 @@
     "limits": [
       "Transparent materials such as glass cast no shadows. Cut faces receive no shadows.",
       "Shadows are only on screen. They are not exported to DWG or SKP.",
-      "There is no calculation of sunlight hours or north setback lines yet."
+      "There is no tool that draws the north setback line yet."
+    ]
+  },
+  "sunHours": {
+    "title": "Sunlight hours",
+    "lead": "Calculate how many hours of sun a point or a face gets.",
+    "steps": [
+      "First set the location and true north with ▴ next to the sun button.",
+      "Press the sunlight hours button (`SU`) at the bottom of the screen and click where to measure. Clicking the glass of a window measures the center of that glass.",
+      "Choose [Face] and click a wall or floor to see the hours of each cell in color."
+    ],
+    "notes": [
+      "The date starts at the winter solstice. Continuous counts from 9:00 to 15:00 and Total from 8:00 to 16:00. ✓ means 2 continuous hours or more, or 4 total hours or more.",
+      "Only what is visible blocks the sun. Hide the new building and show it again to compare before and after. Linked 3D files block the sun too.",
+      "Times start as [True solar time], where the sun is due south at 12:00. You can switch to [Standard time].",
+      "[Copy Table] gives a table you can paste into a spreadsheet.",
+      "The hours are recalculated when you change the model. The points stay where you placed them."
+    ],
+    "limits": [
+      "Points and faces are not saved in the file.",
+      "For design reference. It does not replace an official assessment.",
+      "Only flat faces can be colored. Glass is taken to let all sun through."
     ]
   },
   "hide": {
@@ -800,6 +821,10 @@
       [
         "SH",
         "Show or hide sun and shadows"
+      ],
+      [
+        "SU",
+        "Sunlight hours"
       ],
       [
         "HH",

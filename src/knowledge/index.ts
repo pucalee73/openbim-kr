@@ -3,7 +3,7 @@ import { lang } from '../i18n';
 import english from './notes.en.json';
 import notes from './notes.json';
 
-export const NOTE_CATEGORIES = ['wall', 'floor', 'window', 'ceiling', 'stair', 'railing', 'quantity', 'drawing'] as const;
+export const NOTE_CATEGORIES = ['wall', 'floor', 'window', 'ceiling', 'stair', 'railing', 'site', 'quantity', 'drawing'] as const;
 export type NoteCategory = (typeof NOTE_CATEGORIES)[number];
 /** law = 법령, study = 연구, project = 이 프로그램을 만들며 건축사와 정한 것, general = 출처를 붙이지 못한 것 */
 export type BasisKind = 'law' | 'study' | 'project' | 'general';

@@ -25,6 +25,8 @@ export interface ViewBarActions {
   grid(change: { on?: boolean; spacing?: number; ink?: number }): void;
   /** 줄자 */
   measure(): void;
+  /** 일조시간 분석. 없으면 단추도 없다 (패밀리 편집기) */
+  sunHours?(): void;
   /** 사각형을 그려 클로드에게 묻기 */
   askRegion(): void;
   /** 임시로 숨기기 · 고른 것만 남기기 · 끝내기 · 숨긴 상태를 뷰에 저장 */
@@ -93,6 +95,7 @@ export class ViewBar {
   private gridOn = false;
   private spacingNow = 0;
   private readonly measure = h('button', { class: 'vb-icon vb-measure', title: t('view.measure.title'), 'aria-label': t('view.measure'), 'data-testid': 'view-measure' }, h('span', { text: t('view.measure') }));
+  private readonly hours = iconButton(VIEW_ICONS.sunHours, 'view.sunHours.title', 'view-sun-hours');
   private colored = false;
   private edgesOff = false;
   private show: readonly PartRole[] | null = null;
@@ -124,6 +127,7 @@ export class ViewBar {
     this.grid.setAttribute('aria-label', t('view.grid'));
     this.measure.prepend(icon(VIEW_ICONS.measure));
     on(this.measure, () => act.measure());
+    on(this.hours, () => act.sunHours?.());
     on(this.grid, () => act.grid({ on: !this.gridOn }));
     const presets = [100, 300, 500, 1000, 5000].map((v) => {
       const b = h('button', { class: 'part-chip', text: String(v), 'data-testid': `grid-${v}` });
@@ -157,7 +161,7 @@ export class ViewBar {
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView, this.lines),
-      group('vb-ask', this.measure, this.region));
+      group('vb-ask', this.measure, ...(act.sunHours ? [this.hours] : []), this.region));
     if (prefix) for (const x of [this.el, ...this.el.querySelectorAll<HTMLElement>('[data-testid]')]) x.dataset.testid = prefix + x.dataset.testid;
   }
 
@@ -185,6 +189,10 @@ export class ViewBar {
   setHideLines(on: boolean, count: number): void {
     this.lines.classList.toggle('on', on);
     this.lines.count.textContent = count ? String(count) : '';
+  }
+
+  setSunHours(on: boolean): void {
+    this.hours.classList.toggle('on', on);
   }
 
   setMeasure(on: boolean): void {

@@ -1,4 +1,12 @@
 {
+  "2026-12-31-06": {
+    "title": "Sunlight hours",
+    "items": [
+      "Press the sunlight hours button (`SU`) at the bottom of the screen and click a window or wall to see its hours of sun on the winter solstice. It shows 2 continuous hours and 4 total hours together.",
+      "Choose [Face] to see a whole wall in color.",
+      "Three notes on sunlight rules are added to the knowledge notes, including the north setback distances changed on 2026-11-12."
+    ]
+  },
   "2026-12-31-05": {
     "title": "Sun and shadows",
     "items": [
