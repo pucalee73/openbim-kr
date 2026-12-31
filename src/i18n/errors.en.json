@@ -171,6 +171,7 @@
   "view.showParts": "The display filter is empty or has unknown values",
   "view.type": "Unknown kind of view",
   "view.wrongType": "This setting does not apply to this kind of view",
+  "view.lineShort": "The two ends of the line are the same",
   "wall.height": "The top of the wall must be above its base",
   "wall.line": "The wall is too short (under 1 mm)",
   "wall.notWall": "This is not a wall",

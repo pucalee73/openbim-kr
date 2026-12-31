@@ -1,4 +1,11 @@
 {
+  "2026-12-31-04": {
+    "title": "Hide single lines",
+    "items": [
+      "Press hide lines (`HL`) at the bottom of the screen and click an edge to hide just that line. Click it again to bring it back.",
+      "Each view keeps its own hidden lines, and they stay hidden when you move or rotate the element."
+    ]
+  },
   "2026-12-31-03": {
     "title": "Hide edges, see-through glass sections",
     "items": [

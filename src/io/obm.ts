@@ -91,6 +91,8 @@ function withPresetFamilies(doc: Record<string, unknown>, only?: readonly Family
 
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
+  // 38: 골라 숨긴 모서리 (선택이라 고칠 것이 없다)
+  37: (doc) => doc,
   // 37: 뷰의 모서리 선 숨기기 (선택이라 고칠 것이 없다)
   36: (doc) => doc,
   // 36: `.obm` 링크와 부착 (선택이라 고칠 것이 없다)

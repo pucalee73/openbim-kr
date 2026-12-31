@@ -20,7 +20,8 @@ import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
-import type { ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import { sameLine } from '../geometry/lineCut';
+import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -637,6 +638,22 @@ function elementsOf(tx: Transaction, list: readonly GlobalId[]): Element[] {
   });
 }
 
+/** 뷰에서 숨겨 둔 모서리가 옮기거나 돌린 요소를 따라가게 한다. 높이는 요소의 기준면에서 재므로 저절로 따라간다 */
+function carryLines(tx: Transaction, moved: ReadonlyMap<GlobalId, PlaneTransform>): void {
+  for (const v of tx.query().all('view')) {
+    if (!v.hiddenLines?.some((l) => moved.has(l.elementId))) continue;
+    tx.put({
+      ...v,
+      hiddenLines: v.hiddenLines.map((l) => {
+        const T = moved.get(l.elementId);
+        return T ? { ...l, pts: l.pts.map(([x, y, z]): Point3 => [...(transformPoint([x, y], T).map(fine) as [number, number]), z]) } : l;
+      }),
+    });
+  }
+}
+/** 여러 번 돌려도 어긋나지 않게 입력보다 잘게 */
+const fine = (v: number) => Math.round(v * 1e4) / 1e4;
+
 /** 이동 벡터: [dx, dy] 또는 높이까지 [dx, dy, dz] */
 export type MoveDelta = Point2 | readonly [number, number, number];
 const moveDelta: JsonSchema = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 3 };
@@ -676,6 +693,7 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
     const before = els.some(isWall) ? new ModelQuery({ ...now.doc, entities: { ...now.doc.entities } }) : now; // 옮기기 전 그대로 (tx는 제자리에서 바뀐다)
     const follow = !args.detach && (dx || dy) && els.some(isWall) ? movedWalls(before, registry, args.ids, [dx, dy]) : null;
     if (follow?.held && !dz && els.every(isWall)) throw new CommandError('move.held', '벽의 양 끝이 다른 벽에 붙어 있어 길이 방향으로는 움직이지 않습니다. 떼고 옮기려면 [붙은 벽과 분리]를 켜 주세요');
+    const carried = new Map<GlobalId, PlaneTransform>();
     for (const el of elementsOf(tx, withHosted(tx, args.ids))) {
       // 양 끝이 물린 벽은 직각 방향으로만 움직인다. 붙은 문·창도 그만큼만
       const wall = follow && isFamily(el) && !args.ids.includes(el.id) ? before.get(before.relatingOf('hosts', el.id)[0]!, 'element') : undefined;
@@ -687,7 +705,9 @@ export const elementsMove = defineCommand<ElementsMoveArgs, { elementIds: Global
         d = [n[0] * k, n[1] * k, dz];
       }
       tx.put(movedBy(el, d));
+      carried.set(el.id, { kind: 'move', d: [d[0], d[1]] });
     }
+    carryLines(tx, carried);
     // 옮긴 벽의 끝은 상대 벽을 계속 물고, 붙은 벽은 길이가 바뀐다
     if (follow) {
       for (const el of els) {
@@ -756,6 +776,7 @@ export const elementsMirror = defineCommand<ElementsMirrorArgs, { elementIds: Gl
     const place = (el: Element) => transformedIn(tx, el, T, all);
     if (args.copy === false) {
       for (const el of elementsOf(tx, all).map(place)) tx.put(el);
+      carryLines(tx, new Map(all.map((id) => [id, T])));
       return { elementIds: args.ids };
     }
     return { elementIds: copyAll(tx, args.ids, place, newId) };
@@ -790,6 +811,7 @@ export const elementsRotate = defineCommand<ElementsRotateArgs, { elementIds: Gl
     const place = (el: Element) => transformedIn(tx, el, T, all);
     if (args.copy) return { elementIds: copyAll(tx, args.ids, place, newId) };
     for (const el of elementsOf(tx, all).map(place)) tx.put(el);
+    carryLines(tx, new Map(all.map((id) => [id, T])));
     return { elementIds: args.ids };
   },
 });
@@ -1293,6 +1315,43 @@ function withFilter(q: ModelQuery, v: View, args: Pick<ViewEditArgs, 'showParts'
   const on = show.length > 0 && show.length < all.length;
   return { ...rest, ...(on ? { showParts: show } : {}), ...((args.dimOthers ?? oldDim) ? { dimOthers: true as const } : {}) } as View;
 }
+
+export interface ViewHideLinesArgs {
+  viewId: GlobalId;
+  hide?: HiddenLine[];
+  /** 다시 보일 것. 'all'이면 모두 */
+  unhide?: HiddenLine[] | 'all';
+}
+const hiddenLines: JsonSchema = {
+  type: 'array',
+  minItems: 1,
+  items: { type: 'object', properties: { elementId: globalId, pts: { type: 'array', minItems: 2, maxItems: 3, items: point3 } }, required: ['elementId', 'pts'], additionalProperties: false },
+};
+
+export const viewHideLines = defineCommand<ViewHideLinesArgs, { count: number }>({
+  name: 'view.hideLines',
+  termKey: 'command.view.hideLines',
+  description:
+    '이 뷰에서 모서리 선 몇 개만 골라 숨기거나(hide) 다시 보인다(unhide, 모두면 "all"). 선은 요소의 id와 점: 직선은 두 점, 원호는 시작·중간·끝 세 점. x, y는 절대 좌표, z는 요소의 기준면에서 mm. 같은 자리에 겹친 이웃 요소의 선도 함께 숨는다. 모델의 모양은 바뀌지 않는다. 모든 모서리를 숨기려면 view.edit의 hideEdges.',
+  argsSchema: { type: 'object', properties: { viewId: globalId, hide: hiddenLines, unhide: { oneOf: [{ const: 'all' }, hiddenLines] } }, required: ['viewId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx }) {
+    const v = tx.get(args.viewId, 'view');
+    if (!v) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
+    const missing = args.hide?.find((l) => !tx.get(l.elementId, 'element'));
+    if (missing) throw new CommandError('element.notFound', `없는 요소: ${missing.elementId}`);
+    const { unhide } = args;
+    const same = (a: HiddenLine, b: HiddenLine) => a.elementId === b.elementId && sameLine(a.pts, b.pts);
+    // 지운 요소의 것은 이때 함께 턴다
+    const list = unhide === 'all' ? [] : (v.hiddenLines ?? []).filter((l) => tx.get(l.elementId, 'element') && !unhide?.some((x) => same(x, l)));
+    for (const l of args.hide ?? []) {
+      if (Math.hypot(...[0, 1, 2].map((k) => l.pts.at(-1)![k]! - l.pts[0]![k]!)) < 0.01) throw new CommandError('view.lineShort', '선의 양 끝이 같음');
+      if (!list.some((x) => same(x, l))) list.push({ elementId: l.elementId, pts: l.pts.map((p): Point3 => [fine(p[0]), fine(p[1]), fine(p[2])]) });
+    }
+    const { hiddenLines: _old, ...rest } = v;
+    tx.put({ ...rest, ...(list.length ? { hiddenLines: list } : {}) } as View);
+    return { count: list.length };
+  },
+});
 
 export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
@@ -2179,6 +2238,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   elementsSetLevel,
   viewCreate,
   viewEdit,
+  viewHideLines,
   viewDelete,
   refPlaneCreate,
   refPlaneEdit,

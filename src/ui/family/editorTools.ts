@@ -119,7 +119,7 @@ export class FamilyEditorTools {
       hideTemp: () => this.run('hide'),
       isolate: () => this.run('isolate'),
       endTemp: () => this.run('endTemp'),
-      keepTemp: none, hideInView: none, reveal: none, unhideInView: none, // 뷰에 저장하는 것이라 편집기에는 없다
+      keepTemp: none, hideLines: none, hideInView: none, reveal: none, unhideInView: none, // 뷰에 저장하는 것이라 편집기에는 없다
     }, 'fe-');
     const extra = (svg: string, label: 'family.view.wall' | 'ribbon.sectionBox', title: 'family.view.wall.title' | 'ribbon.sectionBox.title', id: string, run: () => void) => {
       const b = h('button', { class: 'vb-icon vb-extra', title: t(title), 'aria-label': t(label), 'data-testid': id }, icon(svg), h('span', { text: t(label) }));

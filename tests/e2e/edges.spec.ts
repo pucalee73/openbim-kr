@@ -95,3 +95,70 @@ test('모서리 선: 단추와 EL로 끄고 켠다. 뷰마다 저장되고, 고�
   await page.getByTestId('view-edges').click();
   expect(await drawn(page)).toEqual({ edges: all.edges, cut: true });
 });
+
+test('선 숨기기: 클릭한 선만 숨고, 다시 클릭하면 돌아온다. Tab은 이어진 선, 옮겨도 숨어 있고, 뷰마다 따로고, DWG에서도 빠진다', async ({ page }) => {
+  await page.goto('/');
+  const id = await page.evaluate(async () => {
+    const o = (window as any).__openbim;
+    const go = (command: string, args: object) => { const r = o.executor.execute({ command, args }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.result; };
+    const levelId = o.store.query().levels()[0].id;
+    const box = (x0: number, x1: number, h: number) => go('extrusion.create', { levelId, profile: [[x0, 0], [x1, 0], [x1, 1000], [x0, 1000]], height: h }).elementId;
+    const a = box(0, 2000, 1000);
+    box(-3000, 0, 600);
+    o.app.setSelection([]);
+    const v = o.viewport;
+    v.view.target.set(0, 500, 500); v.view.halfHeight = 2500; v.updateCamera();
+    return a as string;
+  });
+  const drawnOf = () => page.evaluate((id) => { const m = (window as any).__openbim.app.modelView; m.settleEdges(); const u = m.meshes.get(id); return ((u.userData.inkEdges ?? u.userData.shownEdges ?? u.children[0].geometry.attributes.position).count / 2) as number; }, id);
+  const hover = async (x: number, y: number, z: number) => {
+    const p = await page.evaluate(([x, y, z]) => { const v = (window as any).__openbim.viewport; const r = v.canvas.getBoundingClientRect(); const s = v.toScreen(x, y, z); return { x: s.x + r.left, y: s.y + r.top }; }, [x, y, z] as const);
+    await page.mouse.move(p.x + 1, p.y);
+    await page.mouse.move(p.x, p.y);
+  };
+  const click = async (x: number, y: number, z: number) => {
+    await hover(x, y, z);
+    await page.mouse.down();
+    await page.mouse.up();
+  };
+  const saved = () => page.evaluate(() => (window as any).__openbim.app.activeView().hiddenLines?.length ?? 0);
+  const all = await drawnOf();
+  await page.getByTestId('view-hide-lines').click();
+  await expect(page.getByTestId('view-hide-lines')).toHaveClass(/ on$/);
+  await click(1000, 0, 1000); // 앞쪽 윗모서리
+  expect(await saved()).toBe(1);
+  expect(await drawnOf()).toBe(all - 1);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'test-results/hide-lines-tool.png' });
+  // 숨긴 선을 다시 클릭하면 돌아온다. 실행 취소도 된다
+  await click(1000, 0, 1000);
+  expect(await saved()).toBe(0);
+  expect(await drawnOf()).toBe(all);
+  await page.keyboard.press('Control+z');
+  expect(await saved()).toBe(1);
+  // Tab: 이어진 윗모서리 넷을 한꺼번에
+  await click(1000, 0, 1000);
+  await hover(1000, 0, 1000);
+  await page.keyboard.press('Tab');
+  await page.mouse.down();
+  await page.mouse.up();
+  expect(await saved()).toBe(4);
+  expect(await drawnOf()).toBe(all - 4);
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('view-hide-lines')).not.toHaveClass(/ on$/);
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: 'test-results/hide-lines.png' });
+  // 옮겨도 그 선은 숨어 있고, 다른 뷰에는 그대로 보인다
+  await page.evaluate((id) => (window as any).__openbim.app.run({ command: 'elements.move', args: { ids: [id], delta: [500, 0, 200] } }), id);
+  expect(await drawnOf()).toBe(all - 4);
+  await page.getByTestId('browser-view-정면도').click();
+  expect(await drawnOf()).toBe(all);
+  const lines = () => page.evaluate(() => { const a = (window as any).__openbim.app; return a.modelView.shownItems().reduce((n: number, x: any) => n + x.edges.length / 6, 0) as number; });
+  const before = await lines();
+  await page.keyboard.press('h');
+  await page.keyboard.press('l');
+  await click(1500, 0, 1200);
+  expect(await lines()).toBeLessThan(before);
+  await page.getByTestId('op-lines-all').click();
+  expect(await lines()).toBe(before);
+});

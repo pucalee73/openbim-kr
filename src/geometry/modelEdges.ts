@@ -41,7 +41,7 @@ export function classifyCurve(p: readonly Vec3[]): Vec3[] | null {
   return ok ? [a, m, b] : null;
 }
 
-function circleOf(a: Point2, m: Point2, b: Point2): { x: number; y: number; r: number } {
+export function circleOf(a: Point2, m: Point2, b: Point2): { x: number; y: number; r: number } {
   const d = 2 * (a[0] * (m[1] - b[1]) + m[0] * (b[1] - a[1]) + b[0] * (a[1] - m[1]));
   const [A, M, B] = [a, m, b].map((p) => p[0] ** 2 + p[1] ** 2) as [number, number, number];
   const x = (A * (m[1] - b[1]) + M * (b[1] - a[1]) + B * (a[1] - m[1])) / d;
@@ -50,7 +50,7 @@ function circleOf(a: Point2, m: Point2, b: Point2): { x: number; y: number; r: n
 }
 
 /** 원호가 놓인 평면 */
-function arcFrame(p: readonly Vec3[]): Frame {
+export function arcFrame(p: readonly Vec3[]): Frame {
   const u = unit(sub(p[2]!, p[0]!));
   const w = unit(cross3(sub(p[1]!, p[0]!), u));
   return { o: p[0]!, u, v: cross3(w, u), w };

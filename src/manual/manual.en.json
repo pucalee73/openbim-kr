@@ -71,9 +71,11 @@
     "notes": [
       "Click a level height in a section or elevation to change it.",
       "The thin lines button at the bottom (`TL`) shows every line thin, cut lines included.",
-      "Turn off the edges button (`EL`) at the bottom of the screen to see faces without lines. It is saved per view. Cut lines in plans and sections stay, and so do the lines of selected elements."
+      "Turn off the edges button (`EL`) at the bottom of the screen to see faces without lines. It is saved per view. Cut lines in plans and sections stay, and so do the lines of selected elements.",
+      "To hide a single line, press the hide lines button (`HL`) at the bottom of the screen and click the line. `Tab` takes all connected lines. While the tool is on, hidden lines show in magenta, and clicking one brings it back. It is saved per view, and hidden lines are left out of DWG too."
     ],
     "limits": [
+      "Hide lines cannot hide cut lines in plans and sections, outlines of curved faces, or lines of linked files. Hidden lines do not carry over to copies.",
       "Jogged section lines, hatches, sheets and PDF output do not exist yet."
     ]
   },
@@ -769,6 +771,10 @@
       [
         "EL",
         "Show or hide edges"
+      ],
+      [
+        "HL",
+        "Hide clicked lines"
       ],
       [
         "HH",

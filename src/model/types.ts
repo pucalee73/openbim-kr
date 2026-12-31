@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 37;
+export const MODEL_VERSION = 38;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -545,6 +545,13 @@ export interface Relation {
  * 뷰 (결정사항 2026-12-21 (5)): 프로젝트 문서에 함께 저장하지만 IFC로는 내보내지 않는다 — 참조 평면과 함께 IFC 클래스가 없는 객체.
  * 명령으로만 바꾸고 실행 취소가 된다(카메라 위치는 뷰에 넣지 않음).
  */
+/** 뷰에서 숨긴 모서리 하나 (결정사항 2026-12-31 (2)) */
+export interface HiddenLine {
+  readonly elementId: GlobalId;
+  /** 두 점 = 직선, 세 점 = 원호(시작·중간·끝). x, y는 절대 좌표, z는 요소의 기준면에서 */
+  readonly pts: readonly Point3[];
+}
+
 interface ViewBase {
   readonly kind: 'view';
   readonly id: GlobalId;
@@ -557,6 +564,8 @@ interface ViewBase {
   readonly colored?: boolean;
   /** 모서리 선을 그리지 않는다. 도면 뷰의 잘린 선은 그대로 (결정사항 2026-12-31) */
   readonly hideEdges?: true;
+  /** 이 뷰에서 골라 숨긴 모서리들. 지운 요소의 것이 남아 있을 수 있다 (읽는 쪽에서 무시) */
+  readonly hiddenLines?: readonly HiddenLine[];
   /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
   readonly hidden?: readonly GlobalId[];
   /** 축척의 분모 (1:100이면 100). 없으면 100. 치수처럼 출력 mm로 정한 것의 크기를 정한다. 3D 뷰에는 없다 */

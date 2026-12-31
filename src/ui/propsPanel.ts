@@ -608,7 +608,7 @@ function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () 
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */
-export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | DimensionTool, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices): HTMLElement[] {
+export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | DimensionTool, opt: TransformOptions, changed: () => void, confirm: () => void, planes: PlaneChoices, lines?: { readonly count: number; clear(): void }): HTMLElement[] {
   const out: HTMLElement[] = [h('h3', { text: tf('props.op', { op: op.label }) })];
   if (op.op === 'move') out.push(checkbox(t('op.opt.detach'), opt.detach, (v) => ((opt.detach = v), changed()), 'opt-detach'));
   if (op.op === 'copy') out.push(checkbox(t('op.opt.multiple'), opt.multiple, (v) => ((opt.multiple = v), changed()), 'opt-multiple'));
@@ -662,6 +662,13 @@ export function opProps(op: TransformTool | EdgePicker | Path3DTool | FacePicker
     out.push(row('', h('div', {}, btn('path3d.done', 'op-path3d-done', 'pbtn primary', confirm), ...(op.drawing || op.closed ? [] : [' ', btn('path3d.resume', 'op-path3d-resume', 'pbtn', () => op.resume())]))));
     out.push(help(t('help.path3d')));
     return out;
+  }
+  if (op.op === 'hideLines') {
+    const all = h('button', { class: 'pbtn', text: t('op.hideLines.all'), 'data-testid': 'op-lines-all', ...(lines?.count ? {} : { disabled: true }) });
+    all.addEventListener('click', () => lines?.clear());
+    const end = h('button', { class: 'pbtn primary', text: t('op.hideLines.done'), 'data-testid': 'op-lines-done' });
+    end.addEventListener('click', confirm);
+    return [...out, row(t('props.hiddenLines'), ro(tf('props.count', { n: lines?.count ?? 0 })), 'prop-hidden-lines'), row('', h('div', {}, end, ' ', all)), help(t('help.hideLines'))];
   }
   if (op.op === 'pickEdges') {
     const b = h('button', { class: 'pbtn primary', text: t('op.pickEdges.done'), 'data-testid': 'op-edges-done' });
