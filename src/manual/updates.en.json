@@ -1,4 +1,11 @@
 {
+  "2026-12-31-09": {
+    "title": "Latitude and longitude in the Site panel",
+    "items": [
+      "Enter latitude, longitude and true north in [Site] (`ST`). You can paste coordinates copied from a map.",
+      "The site boundary and the north setback are included in DWG export."
+    ]
+  },
   "2026-12-31-08": {
     "title": "Sending feedback",
     "items": [

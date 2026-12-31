@@ -1,7 +1,7 @@
 // 대지경계선과 정북 방향 높이 제한을 그린다 (결정사항 2026-12-31 (5)). 넘은 부분은 빨갛게.
 // 단면도에서는 자른 자리의 제한선만, 평면도에서는 거리가 바뀌는 선만 보인다.
 import * as THREE from 'three';
-import { envelope, overLimit, setback, type Lot, type Setback } from '../geometry/setback';
+import { cutFaces, envelope, overLimit, setback, type Lot, type Setback } from '../geometry/setback';
 import type { Vec3 } from '../geometry/workPlane';
 import type { GlobalId } from '../model/globalId';
 import { arcPoints, bulgeOf, profileToLoop } from '../model/profile';
@@ -79,17 +79,7 @@ export class SiteView {
       return;
     }
     if (cut) {
-      const d = (p: Vec3) => (p[0] - cut.at[0]) * cut.normal[0] + (p[1] - cut.at[1]) * cut.normal[1] + (p[2] - cut.at[2]) * cut.normal[2];
-      const segs: number[] = [];
-      for (const f of e.faces) {
-        const on: Vec3[] = [];
-        f.forEach((p, i) => {
-          const q = f[(i + 1) % f.length]!;
-          const [a, b] = [d(p), d(q)];
-          if (a >= 0 !== b >= 0) on.push([0, 1, 2].map((k) => p[k]! + ((q[k]! - p[k]!) * a) / (a - b)) as unknown as Vec3);
-        });
-        if (on.length === 2) segs.push(...on[0]!, ...on[1]!);
-      }
+      const segs = cutFaces(e.faces, cut).flatMap(([p, q]) => [...p, ...q]);
       if (segs.length) addFatSegments(this.group, segs, LINE, 2, this.vp, 14, []);
       return;
     }

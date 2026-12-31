@@ -1,10 +1,12 @@
 // 대지 창: 대지경계선, 정북 방향 높이 제한의 숫자, 변마다의 도로, 넘은 요소들 (결정사항 2026-12-31 (5))
 import rules from '../knowledge/setbackRules.json';
-import { t, tf, shown } from '../i18n';
+import { t, tf, shown, type TermKey } from '../i18n';
 import type { GlobalId } from '../model/globalId';
 import { loopArea, profileToLoop } from '../model/profile';
 import type { SetbackSide, Site, SiteSetback } from '../model/types';
+import { PLACES, SEOUL } from '../geometry/sun';
 import { calc } from './calc';
+import { readAngle, readPair } from './coords';
 import { h } from './dom';
 import { fmtS } from './format';
 import { lotOf, setbackOf, type SiteOver } from './siteView';
@@ -15,6 +17,8 @@ export interface SitePanelHost {
   site(): Site | undefined;
   draw(): void;
   removeBoundary(): void;
+  /** 위치와 진북. null = 처음 값으로 */
+  location(c: { latitude?: number | null; longitude?: number | null; utcOffset?: number | null; trueNorth?: number; ground?: number }): void;
   /** null = 높이 제한을 끈다 */
   setback(c: Partial<Omit<SiteSetback, 'base'>> & { base?: number | null } | null): void;
   sides(s: SetbackSide[]): void;
@@ -64,7 +68,14 @@ export class SitePanel {
   render(): void {
     this.labels();
     if (!this.active) return;
-    if (this.box.contains(document.activeElement) && document.activeElement?.tagName === 'INPUT') (document.activeElement as HTMLElement).blur();
+    // 고치던 칸은 마저 넣고, 다시 그린 뒤에 그 칸으로 돌아간다 (Tab으로 옮겨 다닐 수 있게)
+    const el = document.activeElement as HTMLInputElement | null;
+    const back = this.box.contains(el) && el?.tagName === 'INPUT' && el.type === 'text' ? el.dataset.testid : undefined;
+    if (back) el!.blur();
+    const show = (out: HTMLElement[]) => {
+      this.box.replaceChildren(...out);
+      if (back) this.box.querySelector<HTMLInputElement>(`[data-testid="${back}"]`)?.select();
+    };
     const { host } = this;
     const site = host.site();
     const s = site?.setback;
@@ -79,9 +90,10 @@ export class SitePanel {
       return el;
     };
     const out: HTMLElement[] = [h('div', { class: 'sh-head' }, h('b', { text: t('site') }), h('button', { class: 'ibtn', text: '×', title: t('sunHours.close'), 'aria-label': t('sunHours.close'), 'data-testid': 'site-close', onclick: () => this.toggle(false) }))];
+    out.push(...this.location(site, row, num));
     if (!site?.boundary) {
       out.push(h('p', { class: 'sh-empty', text: t('site.empty') }), h('div', { class: 'sh-foot' }, btn(t('site.draw'), 'site-draw', () => host.draw(), 'pbtn primary')));
-      this.box.replaceChildren(...out);
+      show(out);
       return;
     }
     out.push(row(t('site.area'), h('b', { 'data-testid': 'site-area', text: `${(Math.abs(loopArea(profileToLoop(site.boundary))) / 1e6).toFixed(2)} m²` })), h('div', { class: 'sh-foot' }, btn(t('site.edit'), 'site-edit', () => host.draw()), btn(t('site.remove'), 'site-remove', () => host.removeBoundary())));
@@ -113,12 +125,50 @@ export class SitePanel {
         no.addEventListener('change', () => put(e, { exempt: no.checked }));
         out.push(h('div', { class: 'sh-row' }, h('i', { class: 'site-no', text: String(e + 1) }), h('span', { text: t('site.beyond') }), num(side?.beyond ?? 0, `site-beyond-${e}`, 0, 1e6, (v) => put(e, { beyond: v })), h('label', {}, no, h('span', { text: t('site.exempt') }))));
       }
-      if (site.trueNorth === undefined) out.push(h('p', { class: 'sh-warn', 'data-testid': 'site-warn', text: `${t('sunHours.noNorth')} ${t('sunHours.setSite')}` }));
+      if (site.trueNorth === undefined) out.push(h('p', { class: 'sh-warn', 'data-testid': 'site-warn', text: t('sunHours.noNorth') }));
       out.push(h('div', { class: 'site-head' }, h('b', { text: t('site.over') }), h('span', { 'data-testid': 'site-over', class: this.over.length ? 'no' : 'ok', text: this.over.length ? tf('site.overCount', { n: this.over.length }) : `${t('site.overNone')} ✓` })));
       for (const o of this.over.slice(0, 30)) out.push(h('button', { class: 'site-over', 'data-testid': 'site-over-item', onclick: () => host.select(o.id) }, h('span', { text: shown(host.nameOf(o.id)) }), h('span', { text: tf('site.overBy', { h: fmtS(Math.round(o.height)), d: fmtS(Math.round(o.short)) }) })));
       out.push(h('p', { class: 'sh-note' }, h('span', { text: t(`site.basis.${s.rule}` as 'site.basis.2026-11') }), h('span', { text: t('site.note') })));
     }
-    this.box.replaceChildren(...out);
+    show(out);
+  }
+
+  /** 위치와 진북. 정하지 않은 칸은 비워 두고 서울의 값을 흐리게 보인다 */
+  private location(site: Site | undefined, row: (label: string, ...x: HTMLElement[]) => HTMLElement, num: (v: number, id: string, lo: number, hi: number, f: (v: number) => void, text?: string) => HTMLInputElement): HTMLElement[] {
+    const { host } = this;
+    const { latitude, longitude } = site ?? {};
+    const place = h('select', { 'data-testid': 'site-place' }, h('option', { value: '', text: t('site.noPlace') }), ...PLACES.map((p) => h('option', { value: p.key, text: t(`place.${p.key}` as TermKey) })), h('option', { value: '*', text: t('place.other') }));
+    place.value = latitude === undefined ? '' : (PLACES.find((p) => p.latitude === latitude && p.longitude === longitude)?.key ?? '*');
+    const coord = (id: string, v: number | undefined, hint: number) => h('input', { type: 'text', class: 'wide', autocomplete: 'off', value: v === undefined ? '' : String(v), placeholder: String(hint), 'data-testid': id });
+    const lat = coord('site-lat', latitude, SEOUL.latitude);
+    const lon = coord('site-lon', longitude, SEOUL.longitude);
+    place.addEventListener('change', () => {
+      const p = PLACES.find((x) => x.key === place.value);
+      if (p) host.location({ latitude: p.latitude, longitude: p.longitude, utcOffset: 9 });
+      else if (!place.value) host.location({ latitude: null, longitude: null });
+      else lat.focus();
+    });
+    for (const [el, axis] of [[lat, 'lat'], [lon, 'lon']] as const)
+      el.addEventListener('change', () => {
+        const pair = readPair(el.value);
+        if (pair) return host.location({ ...pair });
+        const v = readAngle(el.value, axis);
+        if (v === null) return void (el.value = String((axis === 'lat' ? latitude : longitude) ?? ''));
+        // 하나만 넣은 동안은 기다린다: 나머지를 서울의 값으로 채우면 엉뚱한 곳이 된다
+        const [a, b] = [readAngle(lat.value, 'lat'), readAngle(lon.value, 'lon')];
+        if (a !== null && b !== null) host.location({ latitude: a, longitude: b });
+      });
+    const utc = site?.utcOffset ?? 9;
+    const away = utc !== 9 || (longitude !== undefined && (longitude < 123 || longitude > 133));
+    return [
+      h('div', { class: 'site-head first' }, h('b', { text: t('site.location') })),
+      row(t('sun.place'), place), row(t('sun.latLon'), lat, lon),
+      h('p', { class: 'site-help', text: t('site.latLon.help') }),
+      ...(away ? [row(t('sun.utc'), num(utc, 'site-utc', -12, 14, (v) => host.location({ utcOffset: v }), String(utc)))] : []),
+      row(t('sun.north'), num(site?.trueNorth ?? 0, 'site-north', -360, 360, (v) => host.location({ trueNorth: v }), String(site?.trueNorth ?? 0))),
+      h('p', { class: 'site-help', text: t('site.north.help') }),
+      h('div', { class: 'site-head' }, h('b', { text: t('command.site.setBoundary') })),
+    ];
   }
 
   /** 북쪽을 보는 변의 번호 */

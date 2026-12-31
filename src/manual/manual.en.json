@@ -130,7 +130,7 @@
     "title": "Sunlight hours",
     "lead": "Calculate how many hours of sun a point or a face gets.",
     "steps": [
-      "First set the location and true north with ▴ next to the sun button.",
+      "First set the location and true north in [Site] (`ST`).",
       "Press the sunlight hours button (`SU`) at the bottom of the screen and click where to measure. Clicking the glass of a window measures the center of that glass.",
       "Choose [Face] and click a wall or floor to see the hours of each cell in color."
     ],
@@ -151,23 +151,26 @@
     "title": "Site and north setback",
     "lead": "Set the site boundary and see whether the building goes over the height allowed toward true north.",
     "steps": [
-      "Press [Site] (`ST`) and then [Draw Boundary]. Draw one closed line and press [Finish].",
+      "Press [Site] (`ST`) and choose a place or enter the latitude and longitude. Paste coordinates copied from a map into either box to fill both. Set [True north (°)] here too.",
+      "Press [Draw Boundary]. Draw one closed line and press [Finish].",
       "If a DWG is linked, use [Pick Lines] (`PL`) and click the boundary lines one by one.",
       "Press [Show] to see the limit. Parts over it turn red, and the panel lists how far each element is over in height and short in distance."
     ],
     "notes": [
-      "Distances are measured toward true north. Set it with ▴ next to the sun button.",
+      "Distances are measured toward true north.",
       "It starts with the rule in force in Korea from 2026-11-12. You can switch to the earlier rule or enter the distances of the local ordinance.",
       "If there is a road or park to the north, enter the distance to the boundary across it in [Road width (mm)] of that edge. For apartments, enter half.",
       "If the northern lot has a different ground level, enter the average of the two in [Ground level (mm)].",
       "Plans show the lines where the distance rule changes, and sections show the limit at the cut.",
-      "Elements in the Site, Entourage and Furniture categories are not checked."
+      "Elements in the Site, Entourage and Furniture categories are not checked.",
+      "DWG export includes the boundary and the distance lines in plans, and the limit in sections."
     ],
     "limits": [
       "It cannot tell parts that are left out of the height, such as railings and rooftop structures.",
       "Parts outside the site and linked models are not checked.",
       "Height limits for daylight windows and building lines are not available yet.",
-      "The boundary and limit lines are not exported to DWG or IFC."
+      "The limit in elevations is not exported to DWG. The boundary is not exported to IFC.",
+      "You cannot look up a location by address."
     ]
   },
   "hide": {

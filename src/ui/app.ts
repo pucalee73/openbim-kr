@@ -646,6 +646,7 @@ export class App {
         vp: this.viewport,
         site: () => this.store.query().all('site')[0],
         draw: () => this.enterLot(),
+        location: (c) => void this.run({ command: 'project.setLocation', args: c }),
         removeBoundary: () => void this.run({ command: 'site.setBoundary', args: { remove: true } }),
         setback: (c) => void this.run({ command: 'site.setSetback', args: c ? (c as object) : { off: true } }),
         sides: (sides) => void this.run({ command: 'site.setSides', args: { sides } }),
@@ -4880,7 +4881,7 @@ export class App {
   private openExport(): void {
     if (this.sketch || this.inPlace) return this.toast(t('export.finishFirst'));
     if (this.modelView.busy) return this.toast(t('export.waiting'));
-    if (!this.modelView.shownItems().length && !this.under.cutMeshes().length) return this.toast(t('export.nothing'));
+    if (!this.modelView.shownItems().length && !this.under.cutMeshes().length && !(this.activeView()?.viewType === 'plan' && this.store.query().all('site')[0]?.boundary)) return this.toast(t('export.nothing'));
     const v = this.activeView();
     const project = shown(this.store.query().project().name);
     this.exportDialog.open(isDrawing(v) ? 'dwg2010' : 'skp', { dwg: v ? `${project} ${shown(v.name)}` : project, skp: project });

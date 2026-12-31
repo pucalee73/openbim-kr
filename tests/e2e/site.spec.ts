@@ -1,5 +1,7 @@
 // 대지경계선과 정북 방향 높이 제한 (결정사항 2026-12-31 (5))
+import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { parseDxf } from '../../src/underlay/dxf';
 
 const at = (page: Page, x: number, y: number, z = 0) =>
   page.evaluate(([x, y, z]) => { const v = (window as any).__openbim.viewport; const r = v.canvas.getBoundingClientRect(); const s = v.toScreen(x, y, z); return { x: s.x + r.left, y: s.y + r.top }; }, [x, y, z] as const);
@@ -96,4 +98,65 @@ test('링크한 선을 골라 대지경계선으로. 고치다 취소하면 그�
   await page.getByTestId('rb-cancel').click();
   await expect(page.getByTestId('site-box')).toBeVisible();
   expect(await site(page)).toEqual({ ...s, setback: { rule: '2026-11', steps: [[10000, 1500], [17000, 5000]], ratio: 0.5 } });
+});
+
+test('위치와 진북을 대지 창에서 넣고, 경계선과 제한선이 DXF에 들어간다', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('browser-view-레벨 1').click();
+  await page.getByTestId('rb-site').click();
+  await expect(page.getByTestId('site-lat')).toHaveValue('');
+  // 하나만 넣은 동안은 기다린다
+  await page.getByTestId('site-lat').fill('37.2');
+  await page.getByTestId('site-lat').press('Tab');
+  expect((await site(page)).latitude).toBeUndefined();
+  await expect(page.getByTestId('site-lon')).toBeFocused();
+  await page.keyboard.type('126.8');
+  await page.keyboard.press('Tab');
+  expect(await site(page)).toMatchObject({ latitude: 37.2, longitude: 126.8 });
+  // 지도에서 복사한 짝
+  await page.getByTestId('site-lon').fill('37.1996, 126.8312');
+  await page.getByTestId('site-lon').press('Enter');
+  expect(await site(page)).toMatchObject({ latitude: 37.1996, longitude: 126.8312 });
+  await expect(page.getByTestId('site-lat')).toHaveValue('37.1996');
+  await page.getByTestId('site-north').fill('-10');
+  await page.getByTestId('site-north').press('Enter');
+  expect((await site(page)).trueNorth).toBe(-10);
+  await page.getByTestId('site-place').selectOption('busan');
+  expect(await site(page)).toMatchObject({ latitude: 35.18, longitude: 129.08 });
+  await page.getByTestId('site-place').selectOption('');
+  expect((await site(page)).latitude).toBeUndefined();
+  await run(page, 'project.setLocation', { trueNorth: 0 });
+  await run(page, 'site.setBoundary', { profile: [[0, 0], [20000, 0], [20000, 30000], [0, 30000]], arcs: [{ edge: 0, mid: [10000, -2000] }] });
+  await page.getByTestId('site-on').click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: 'test-results/site-location.png' });
+  const dxf = async () => {
+    await page.getByTestId('rb-export').click();
+    await page.getByTestId('export-format').selectOption('dxf2010');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-save').click()]);
+    await expect(page.getByTestId('export-dialog')).toBeHidden();
+    return parseDxf(readFileSync(await dl.path()));
+  };
+  // 요소가 하나도 없어도 대지만 내보낼 수 있다
+  const plan = await dxf();
+  const on = (d: typeof plan, layer: string) => d.ents.filter((e) => e.layer === layer) as any[];
+  const [lot] = on(plan, '대지경계선');
+  expect(lot.closed).toBe(true);
+  expect(lot.pts.map((p: number[]) => p.slice(0, 2).map(Math.round)).sort()).toEqual([[0, 0], [20000, 0], [20000, 30000], [0, 30000]].sort());
+  expect(lot.pts.filter((p: number[]) => p[3])).toHaveLength(1);
+  expect(on(plan, '정북높이제한').map((e) => Math.round(e.pts[0][1])).sort()).toEqual([21500, 25000, 28500]);
+  // 단면도에는 잘린 자리의 제한선
+  const levelId = await page.evaluate(() => (window as any).__openbim.store.query().levels()[0].id);
+  await run(page, 'extrusion.create', { levelId, profile: [[2000, 5000], [12000, 5000], [12000, 20000], [2000, 20000]], height: 9000 });
+  await run(page, 'view.create', { viewType: 'section', line: [[6000, -2000], [6000, 32000]], depth: 5000, name: '남북' });
+  await page.getByTestId('browser-view-남북').click();
+  await page.waitForTimeout(500);
+  const cut = await dxf();
+  expect(on(cut, '대지경계선')).toHaveLength(0);
+  const ys = on(cut, '정북높이제한').flatMap((e) => e.pts.map((p: number[]) => Math.round(p[1]!)));
+  expect(Math.min(...ys)).toBe(0);
+  expect([10000, 17000].every((y) => ys.includes(y))).toBe(true);
+  // 숨기면 빠진다
+  await page.getByTestId('site-hide').click();
+  expect(on(await dxf(), '정북높이제한')).toHaveLength(0);
 });
