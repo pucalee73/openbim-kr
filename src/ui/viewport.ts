@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { halfTan, polar, UPRIGHT_MAX } from '../geometry/camera';
 import type { Point3 } from '../model/types';
+import { SunLight, type SunSetting } from './sunLight';
 import { GridPlane, type GridPlace, type GridSettings } from './gridPlane';
 
 export interface ViewState {
@@ -45,9 +46,7 @@ const TURN_SPEED = 0.9;
 export class Viewport {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
-  private readonly ambient = new THREE.AmbientLight(0xffffff);
-  private readonly sun = new THREE.DirectionalLight(0xffffff);
-  private readonly fill = new THREE.DirectionalLight(0xffffff);
+  private readonly light: SunLight;
   private readonly ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1e6);
   private readonly persp = new THREE.PerspectiveCamera();
   /** 투시 렌즈. null이면 평행 투영 */
@@ -88,6 +87,7 @@ export class Viewport {
     this.overlay.className = 'overlay';
     host.appendChild(this.overlay);
     this.scene.background = new THREE.Color(0xffffff);
+    this.light = new SunLight(this.renderer, this.scene, () => this.boundsProvider());
     this.setupScene();
     this.bindInput();
     new ResizeObserver(() => this.resize()).observe(host);
@@ -190,6 +190,7 @@ export class Viewport {
   }
 
   requestRender(): void {
+    this.light?.touch();
     this.dirty = true;
   }
   onRender(f: () => void): () => void {
@@ -232,19 +233,20 @@ export class Viewport {
     return this.grid.frame.o[2];
   }
 
-  /** 조명. 색으로 볼 때는 흰 벽이 희게 보이도록 밝고 고르게 */
+  /** 고른 조명의 밝기: 재료의 색으로 볼 때와 회색으로 볼 때 */
   setColorLight(on: boolean): void {
-    [this.ambient.intensity, this.sun.intensity, this.fill.intensity] = on ? [2.05, 1.05, 0.55] : [1.5, 1.7, 0.55];
+    this.light.setColored(on);
+  }
+  /** 태양빛과 그림자. null이면 고른 조명 */
+  setSun(sun: SunSetting | null): void {
+    if (this.light.set(sun)) this.dirty = true;
+  }
+  /** 시험용: 조명의 상태 */
+  get lightState() {
+    return this.light.state;
   }
 
   private setupScene(): void {
-    this.setColorLight(false);
-    this.scene.add(this.ambient);
-    const { sun, fill } = this;
-    sun.position.set(0.45, -0.7, 1);
-    this.scene.add(sun);
-    fill.position.set(-0.6, 0.5, 0.3);
-    this.scene.add(fill);
     this.scene.add(this.grid.group);
     const axis = (to: THREE.Vector3, color: number) =>
       this.axisLines.add(
@@ -273,7 +275,7 @@ export class Viewport {
       c.updateMatrixWorld();
     }
     this.followGrid();
-    this.requestRender();
+    this.dirty = true; // 그림자는 카메라만 움직였다고 다시 만들지 않는다
     for (const f of this.cameraHooks) f();
   }
 

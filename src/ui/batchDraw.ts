@@ -155,6 +155,7 @@ export class BatchDraw {
     for (const m of [this.faceMat, this.glassMat, this.seamMat, this.edgeMat, this.outlineMat]) {
       if (m.clippingPlanes === planes) continue;
       m.clippingPlanes = planes;
+      m.clipShadows = true; // 잘라 낸 부분은 그림자도 없다
       m.needsUpdate = true;
     }
   }
@@ -179,6 +180,9 @@ export class BatchDraw {
     };
     this.batches.push(b);
     b.seams.renderOrder = -1; // 모서리선보다 먼저
+    // 그림자: 비치는 재료와 흐린 것은 그림자를 만들지 않는다
+    b.faces.castShadow = !this.faded;
+    b.faces.receiveShadow = b.seams.receiveShadow = b.glass.receiveShadow = !this.faded;
     this.group.add(b.faces, b.glass, b.seams, b.edges, b.outline);
     return b;
   }

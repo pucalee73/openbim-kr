@@ -20,8 +20,9 @@ import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
 import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '../model/types';
+import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
-import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
+import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, Site, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -479,6 +480,37 @@ export const projectSetDefaultMaterial = defineCommand<{ part: BuiltinPart; mate
     const p = tx.query().project();
     const { [args.part]: _old, ...rest } = p.defaultMaterials ?? {};
     tx.put({ ...p, defaultMaterials: args.materialId ? { ...rest, [args.part]: args.materialId } : rest });
+    return null;
+  },
+});
+
+export interface SetLocationArgs {
+  latitude?: number | null;
+  longitude?: number | null;
+  utcOffset?: number | null;
+  trueNorth?: number | null;
+  ground?: number | null;
+}
+const orNull = (min: number, max: number): JsonSchema => ({ oneOf: [{ type: 'null' }, { type: 'number', minimum: min, maximum: max }] });
+
+export const projectSetLocation = defineCommand<SetLocationArgs, null>({
+  name: 'project.setLocation',
+  termKey: 'command.project.setLocation',
+  description:
+    '대지의 위치와 방위를 정한다. 태양빛과 그림자가 이 값을 쓰고, IFC로 위도·경도와 진북이 나간다. latitude·longitude(북위·동경, 도, 둘은 함께)·utcOffset(표준시, 한국 9)·trueNorth(진북이 도면 위쪽 +Y에서 시계 방향으로 몇 도인가. 반시계면 음수)·ground(3D에서 그림자가 떨어지는 땅의 높이 mm). null이면 처음 값(서울, 9, 0, 0).',
+  argsSchema: { type: 'object', properties: { latitude: orNull(-90, 90), longitude: orNull(-180, 180), utcOffset: orNull(-12, 14), trueNorth: orNull(-360, 360), ground: orNull(-1e6, 1e6) }, minProperties: 1, additionalProperties: false },
+  run(args, { tx }) {
+    if ((typeof args.latitude) !== (typeof args.longitude) || (args.latitude === null) !== (args.longitude === null)) throw new CommandError('site.latLon', '위도와 경도는 함께 정한다');
+    const site = tx.query().all('site')[0];
+    if (!site) throw new CommandError('site.notFound', '대지가 없음');
+    const next: Record<string, unknown> = { ...site };
+    for (const k of ['latitude', 'longitude', 'utcOffset', 'trueNorth', 'ground'] as const) {
+      const v = args[k];
+      if (v === undefined) continue;
+      if (v === null) delete next[k];
+      else next[k] = k === 'trueNorth' ? Math.round((180 - ((((180 - v) % 360) + 360) % 360)) * 1e4) / 1e4 : k === 'ground' ? roundInput(v) : Math.round(v * 1e6) / 1e6;
+    }
+    tx.put(next as unknown as Site);
     return null;
   },
 });
@@ -1287,6 +1319,10 @@ export interface ViewEditArgs {
   colored?: boolean;
   /** 모서리 선 숨기기 */
   hideEdges?: boolean;
+  /** 태양빛: none 끄기, sun 명암만, shadow 그림자까지 */
+  shade?: 'none' | 'sun' | 'shadow';
+  /** 태양의 날짜와 시각, 또는 도면의 빛. null이면 처음 값으로 */
+  sun?: SunTime | 'left' | 'right' | null;
   scale?: number;
   /** 이 뷰에서 숨길 요소와 링크 */
   hide?: GlobalId[];
@@ -1353,11 +1389,19 @@ export const viewHideLines = defineCommand<ViewHideLinesArgs, { count: number }>
   },
 });
 
+/** 태양빛 바꾸기 */
+function withSun(args: Pick<ViewEditArgs, 'shade' | 'sun'>, shadeWas: View['shade'], sunWas: View['sun']): Pick<View, 'shade' | 'sun'> {
+  const shade = args.shade === undefined ? shadeWas : args.shade === 'none' ? undefined : args.shade;
+  const sun = args.sun === undefined ? sunWas : (args.sun ?? undefined);
+  if (typeof sun === 'object' && sun.day > daysIn(sun.month)) throw new CommandError('view.noSuchDay', `없는 날짜: ${sun.month}월 ${sun.day}일`);
+  return { ...(shade ? { shade } : {}), ...(sun ? { sun } : {}) };
+}
+
 export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 3D가 아닌 뷰: scale(축척의 분모. 1:50이면 50, 처음 값 100. 치수의 크기를 정한다). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hideEdges(모서리 선을 숨기고 면만. 도면 뷰의 잘린 선은 남는다)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 3D가 아닌 뷰: scale(축척의 분모. 1:50이면 50, 처음 값 100. 치수의 크기를 정한다). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hideEdges(모서리 선을 숨기고 면만. 도면 뷰의 잘린 선은 남는다)·shade(태양빛. none = 고른 조명, sun = 해의 방향에 따른 명암, shadow = 그림자까지)·sun(해: {month,day,minute} 그 지역 표준시, minute은 0시부터의 분. 3D가 아닌 뷰는 도면의 빛 left·right = 왼쪽·오른쪽 위 45°도. null = 처음 값. 위치와 진북은 project.setLocation)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1376,6 +1420,14 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       dimOthers: { type: 'boolean' },
       colored: { type: 'boolean' },
       hideEdges: { type: 'boolean' },
+      shade: { enum: ['none', 'sun', 'shadow'] },
+      sun: {
+        oneOf: [
+          { type: 'null' },
+          { enum: ['left', 'right'] },
+          { type: 'object', properties: { month: { type: 'integer', minimum: 1, maximum: 12 }, day: { type: 'integer', minimum: 1, maximum: 31 }, minute: { type: 'integer', minimum: 0, maximum: 1439 } }, required: ['month', 'day', 'minute'], additionalProperties: false },
+        ],
+      },
       scale: { type: 'number', minimum: 1, maximum: 10000 },
     },
     required: ['viewId'],
@@ -1385,8 +1437,9 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const { hideEdges: was, ...kept } = withHidden(tx, withFilter(tx.query(), old, args), args);
-    const v: View = { ...(kept as View), ...((args.hideEdges ?? was) ? { hideEdges: true as const } : {}), ...(args.colored === undefined ? {} : { colored: args.colored }), ...(args.scale === undefined ? {} : { scale: roundInput(args.scale) }) };
+    const { hideEdges: was, shade: shadeWas, sun: sunWas, ...kept } = withHidden(tx, withFilter(tx.query(), old, args), args);
+    const v: View = { ...(kept as View), ...((args.hideEdges ?? was) ? { hideEdges: true as const } : {}), ...withSun(args, shadeWas, sunWas), ...(args.colored === undefined ? {} : { colored: args.colored }), ...(args.scale === undefined ? {} : { scale: roundInput(args.scale) }) };
+    if (typeof args.sun === 'string' && v.viewType === '3d') throw new CommandError('view.sunFlat', '도면의 빛(left·right)은 3D 뷰에 쓸 수 없음');
     if (args.scale !== undefined && v.viewType === '3d') throw new CommandError('view.wrongType', `이 종류의 뷰(${v.viewType})에는 없는 속성: scale`);
     const name = args.name?.trim() ?? v.name;
     if (tx.query().all('view').some((w) => w.id !== v.id && w.viewType === v.viewType && w.name === name)) throw new CommandError('view.nameTaken', `같은 이름의 뷰가 있음: ${name}`);
@@ -2269,6 +2322,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   partRename,
   partDelete,
   projectSetDefaultMaterial,
+  projectSetLocation,
   elementsSetMaterial,
   floorCreate,
   floorEdit,

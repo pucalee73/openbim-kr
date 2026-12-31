@@ -106,6 +106,27 @@
     ],
     "limits": []
   },
+  "sun": {
+    "title": "Sun and shadows",
+    "lead": "See shading and shadows from the direction of the sun.",
+    "steps": [
+      "Press the sun button (`SH`) at the bottom of the screen to show shading and shadows in this view.",
+      "Press ▴ next to it to set the date and time. In 3D views, the compass and the path of the sun show while the panel is open.",
+      "In the lower part of the panel, set the place and [True north (°)]. All views share these values."
+    ],
+    "notes": [
+      "Elevations and sections start with light from the [Top left 45°]. Shadows are as long as the depth of the projection. You can switch to [Real sun].",
+      "[Shading only] changes the brightness of faces without shadows.",
+      "True north is the angle measured clockwise from the top of the plan. Use a negative number for counterclockwise.",
+      "Shadows in 3D fall on the [Ground height]. It starts at 0.",
+      "Location and true north are written to IFC once you set them. Until then Seoul is used and nothing is written to IFC."
+    ],
+    "limits": [
+      "Transparent materials such as glass cast no shadows. Cut faces receive no shadows.",
+      "Shadows are only on screen. They are not exported to DWG or SKP.",
+      "There is no calculation of sunlight hours or north setback lines yet."
+    ]
+  },
   "hide": {
     "title": "Filtering and hiding",
     "lead": "Filter by element category or hide elements from the bar at the bottom.",
@@ -775,6 +796,10 @@
       [
         "HL",
         "Hide clicked lines"
+      ],
+      [
+        "SH",
+        "Show or hide sun and shadows"
       ],
       [
         "HH",

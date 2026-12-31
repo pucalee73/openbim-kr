@@ -1,4 +1,12 @@
 {
+  "2026-12-31-05": {
+    "title": "Sun and shadows",
+    "items": [
+      "Turn on shading and shadows with the sun button (`SH`) at the bottom of the screen. Each view has its own date and time.",
+      "You can set the location and true north of the project. They are written to IFC too.",
+      "Elevations and sections can have shadows with light from the top left at 45°."
+    ]
+  },
   "2026-12-31-04": {
     "title": "Hide single lines",
     "items": [

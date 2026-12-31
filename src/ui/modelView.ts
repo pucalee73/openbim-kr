@@ -791,6 +791,7 @@ const setCuts = (geo: THREE.BufferGeometry, list: readonly { material: GlobalId 
 /** 재료마다의 구간(cuts)을 저마다의 색과 투명도로 칠한다. 묶어 그리지 않는 메시용 (편집 중인 인플레이스) */
 export function paintMesh(m: THREE.Mesh, paintOf: PaintOf): void {
   const old = m.material;
+  m.castShadow = m.receiveShadow = true;
   m.geometry.clearGroups();
   m.material = ((m.geometry.userData.cuts ?? []) as readonly CutRange[]).map((c, i) => {
     m.geometry.addGroup(c.start, c.count, i);

@@ -211,6 +211,7 @@ export class UnderlayView {
       fg.computeVertexNormals();
       const opt = { vertexColors: true, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 2 };
       it.faces = new THREE.Mesh(fg, g.solid ? new THREE.MeshLambertMaterial(opt) : new THREE.MeshBasicMaterial({ ...opt, transparent: true, opacity: 0.35, depthWrite: false }));
+      it.faces.castShadow = it.faces.receiveShadow = !!g.solid;
       it.group.add(it.faces);
       if (g.model?.materials.some((m) => m.transparency)) {
         // 위치와 법선은 함께 쓰고 색에만 불투명도를 더한다

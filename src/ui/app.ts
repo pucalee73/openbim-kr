@@ -15,7 +15,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { MeshForm, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { MeshForm, SunTime, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
@@ -79,6 +79,8 @@ import { middle, RotateTool } from './rotateTool';
 import { ScaleTool } from './scaleTool';
 import { ViewNotes } from './viewNotes';
 import { MeasureTool } from './measureTool';
+import { DEFAULT_SUN, drawingLight, solarSite, sunOf, sunPosition, sunVector } from '../geometry/sun';
+import { SunPath } from './sunPath';
 import { GRID_DEFAULT, gridSettings, type GridSettings } from './gridPlane';
 import { faceOffsets } from '../geometry/faceSnap';
 import { mirrored, PROFILE_OVERHANG, profileAt } from '../model/wallProfile';
@@ -343,6 +345,18 @@ export class App {
         const v = this.activeView();
         if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
       },
+      sun: {
+        change: (c) => {
+          const v = this.activeView();
+          if (v) this.run({ command: 'view.edit', args: { viewId: v.id, ...c } });
+        },
+        preview: (sun) => {
+          this.sunDrag = sun;
+          this.applySun();
+        },
+        site: (c) => this.run({ command: 'project.setLocation', args: c }),
+        opened: () => this.applySun(),
+      },
       thinLines: () => this.setThinLines(!this.thinLines),
       grid: ({ on, ...c }) => {
         const flat = !!this.flatFrame();
@@ -372,6 +386,7 @@ export class App {
     this.ribbon.notesButton.addEventListener('click', () => openKnowledgeDialog(this.vpHost.parentElement!));
 
     this.viewport = new Viewport(vpHost);
+    this.sunPath = new SunPath(this.viewport.scene);
     vpHost.append(toastEl, this.guideEl);
     this.toaster = new Toast(toastEl);
     this.overlays = new Overlays(this.viewport);
@@ -4213,6 +4228,7 @@ export class App {
     this.viewport.lockRotation = plan;
     this.placeGrid();
     this.viewport.setAxesVisible(!side);
+    this.applySun();
     this.vpHost.classList.toggle('plan-view', plan);
     if (this.sectionBox.apply(state)) this.updateSectionCaps();
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
@@ -4226,6 +4242,38 @@ export class App {
       this.updateSectionCaps();
     }
     this.syncLock();
+  }
+
+  /** 태양의 시각을 끄는 동안의 값 (아직 저장 전) */
+  private sunDrag: SunTime | null = null;
+  private sunPath!: SunPath;
+
+  /** 태양빛·그림자와 태양 길 */
+  private applySun(): void {
+    const v = this.activeView();
+    const q = this.store.query();
+    const site = q.all('site')[0];
+    if (!this.sunDrag) this.viewBar.setSun(v, site);
+    const at = solarSite(site);
+    const sun = v ? (this.sunDrag ?? sunOf(v)) : DEFAULT_SUN;
+    const ground = site?.ground ?? 0;
+    if (!v?.shade) this.viewport.setSun(null);
+    else {
+      const side = this.sideFrame();
+      let dir: Vec3;
+      if (typeof sun === 'object') dir = sunVector(sunPosition(at, sun), at.trueNorth);
+      else if (side) {
+        const back = viewDirection(cameraTheta(side), 0).toArray() as Vec3;
+        dir = drawingLight(sun, { right: [-back[1], back[0], 0], up: [0, 0, 1], back });
+      } else dir = drawingLight(sun, { right: [1, 0, 0], up: [0, 1, 0], back: [0, 0, 1] });
+      // 평면도는 땅이 뷰 깊이 안에 있을 때만, 입면도와 단면도에서는 땅이 선이라 그리지 않는다
+      const low = v.viewType === 'plan' ? (q.get(v.levelId, 'level')?.elevation ?? 0) + Math.min(v.viewDepth, 0) : -Infinity;
+      this.viewport.setSun({ dir, shadow: v.shade === 'shadow', ground: side || ground < low - 1 ? null : ground });
+    }
+    const shown = !!this.viewBar.sunPanel?.isOpen && v?.viewType === '3d' && !!v.shade && typeof sun === 'object';
+    if (shown) this.sunPath.show(at, sun, this.modelBounds(), ground, [t('sun.n'), t('sun.e'), t('sun.s'), t('sun.w')]);
+    if (shown || this.sunPath.visible) this.viewport.requestRender();
+    if (!shown) this.sunPath.hide();
   }
 
   /** 잘린 면을 채워 둔 .obm 링크들 */
@@ -4304,6 +4352,11 @@ export class App {
   }
 
   /** 가는 선: 모든 뷰에서 선 굵기를 똑같이 얇게. 레빗처럼 보는 설정이라 모델에 저장하지 않고 이 브라우저가 기억한다 (결정사항 2026-12-28 (6)) */
+  private toggleShade(): void {
+    const v = this.activeView();
+    if (v) this.run({ command: 'view.edit', args: { viewId: v.id, shade: v.shade ? 'none' : 'shadow' } });
+  }
+
   private thinLines = false;
   private setThinLines(on: boolean): void {
     this.thinLines = on;
@@ -4955,6 +5008,7 @@ export class App {
       else if (cmd === 'askRegion') this.region.toggle();
       else if (cmd === 'measure') this.measure.toggle();
       else if (cmd === 'thinLines') this.setThinLines(!this.thinLines);
+      else if (cmd === 'shadows') this.toggleShade();
       else if (cmd === 'edges') this.toggleEdges();
       else if (cmd === 'hideLines') this.toggleHideLines();
       else if (cmd === 'pin' || cmd === 'unpin') this.pinUnderlay(cmd === 'pin');

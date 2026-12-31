@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 38;
+export const MODEL_VERSION = 39;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -58,6 +58,23 @@ export interface Finish extends EntityBase {
 export interface Site extends EntityBase {
   readonly kind: 'site';
   readonly ifcClass: 'IfcSite';
+  /** 북위·동경 (도). 없으면 서울로 계산하고 IFC에는 쓰지 않는다 */
+  readonly latitude?: number;
+  readonly longitude?: number;
+  /** 표준시: UTC에서 시간. 없으면 9 */
+  readonly utcOffset?: number;
+  /** 진북의 방향: 도면 위쪽(+Y)에서 시계 방향으로 (도, -180 초과 180 이하). 없으면 0 */
+  readonly trueNorth?: number;
+  /** 그림자가 떨어지는 땅의 높이 (mm). 없으면 0 */
+  readonly ground?: number;
+}
+
+/** 태양의 날짜와 시각 (그 지역의 표준시). 연도는 저장하지 않는다 */
+export interface SunTime {
+  readonly month: number;
+  readonly day: number;
+  /** 0시부터 (분) */
+  readonly minute: number;
 }
 
 export interface Building extends EntityBase {
@@ -564,6 +581,10 @@ interface ViewBase {
   readonly colored?: boolean;
   /** 모서리 선을 그리지 않는다. 도면 뷰의 잘린 선은 그대로 (결정사항 2026-12-31) */
   readonly hideEdges?: true;
+  /** 태양빛: 'sun' = 명암만, 'shadow' = 명암과 그림자. 없으면 고른 조명 (결정사항 2026-12-31 (3)) */
+  readonly shade?: 'sun' | 'shadow';
+  /** 태양의 날짜와 시각, 또는 도면에서 쓰는 빛(왼쪽·오른쪽 위 45°, 3D 뷰에는 없다). 없으면 sunOf의 처음 값 */
+  readonly sun?: SunTime | 'left' | 'right';
   /** 이 뷰에서 골라 숨긴 모서리들. 지운 요소의 것이 남아 있을 수 있다 (읽는 쪽에서 무시) */
   readonly hiddenLines?: readonly HiddenLine[];
   /** 이 뷰에서 숨긴 요소와 링크. 그사이 지운 것의 id가 남아 있을 수 있다 (읽는 쪽에서 무시) */
