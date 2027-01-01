@@ -184,7 +184,7 @@
     "rule": "The width that has to meet the limit is the one 30 cm away from the narrow end, not the narrow end itself.",
     "why": "Splitting 90° into three from a single point gives about 15 cm there, and splitting it into two about 23 cm. Both fall short of the usual tread limits.",
     "inApp": "The winders of the default stairs split from one point at the inner corner. Where a tread limit applies, choose the flat landing.",
-    "caution": "This is an interpretation from 2018. The text in force since October 6, 2026 could not be opened. Check the original before relying on it.",
+    "caution": "The interpretation is from 2018. Article 15(2) in force since October 6, 2026 still says to measure 30 cm from the narrow end.",
     "basis": "Rules on Evacuation and Fire-Resistant Construction of Buildings (Korea), Article 15(2); Ministry of Government Legislation interpretation 18-0465"
   },
   "rail-housing": {
@@ -209,6 +209,46 @@
     "why": "A material for every color scatters the quantities of the same product.",
     "inApp": "The [Materials] window keeps base colors and finish colors separately.",
     "basis": "Decision log 2026-12-26 (9)"
+  },
+  "area-centerline": {
+    "title": "Only externally insulated walls are measured from the structure (Korea)",
+    "rule": "For floor area, an exterior wall facing outside air with insulation outside its structure is measured from the centerline of the inner load-bearing wall. Every other wall is measured from the centerline of its full thickness, finishes included. Interior walls always use the full thickness, whatever they are made of.",
+    "why": "The rule keeps thick external insulation from adding floor area. Measuring exterior and interior walls the same way gives a different area.",
+    "inApp": "Rooms and area measurement are not available yet. The centerline can be worked out from the layer thicknesses in the wall type.",
+    "caution": "Basement walls are often insulated inside or not at all. In that case use the centerline of the full wall. The same goes for above-ground walls with internal insulation.",
+    "basis": "Enforcement Decree of the Building Act (Korea), Article 119(1)3; Enforcement Rules, Article 43(1); MOLIT Notice 2021-1422, 2.3.2 (checked against the original files). Interior and basement walls follow architects' practice"
+  },
+  "area-stair": {
+    "title": "Stairwells count toward floor area on every floor (Korea)",
+    "rule": "A stairwell is normally included in the floor area of every floor. If the open well between flights is large enough to matter, that part is sometimes left out.",
+    "why": "Stairs are treated as continuous floor, but a large opening is not usable floor.",
+    "inApp": "Rooms and area measurement are not available yet.",
+    "caution": "The Enforcement Decree and the detailed measurement standard give no size for when a well may be left out. Check with the permitting authority first. Stair towers on the roof are not counted.",
+    "basis": "Practice recorded with an architect, 2027-01-01. Stair towers: Enforcement Decree of the Building Act (Korea), Article 119(1)3"
+  },
+  "area-elevator": {
+    "title": "Elevator shafts count unless the elevator is accessible (Korea)",
+    "rule": "Include an elevator shaft in the floor area of every floor. Leave out the shaft of an accessible elevator. The elevator lobby is included even then.",
+    "why": "The rule keeps accessibility features from using up the allowed area.",
+    "inApp": "Rooms and area measurement are not available yet. A plan alone does not show whether an elevator is accessible, so confirm each one.",
+    "caution": "The elevator has to meet Annex 2 of the Enforcement Decree of the accessibility act. It is left out even when it also serves as an ordinary elevator. Building area (footprint) treats it the same way.",
+    "basis": "Enforcement Decree of the Building Act (Korea), Article 119(1)2 and 119(1)3; figures in MOLIT Notice 2021-1422, 2.3.2 (checked against the original files). Counting ordinary shafts on every floor is architects' practice"
+  },
+  "area-shaft": {
+    "title": "A pipe shaft counts as floor area if it has a floor (Korea)",
+    "rule": "If a shaft has a floor, include it in the floor area. If it has none, leave it out.",
+    "why": "Shafts now usually have a floor on every story. Electrical shafts nearly always do. Mechanical shafts are sometimes built without floors, using light steel framing, when the area is far over the limit.",
+    "inApp": "Rooms and area measurement are not available yet. Whether the floor is cut at the shaft will decide whether it counts.",
+    "caution": "The decree says only that service ducts and the like are not counted, and does not mention floors. Opinions can differ, so check with the permitting authority. Without a floor, also check whether the shaft walls and access doors have to provide the fire separation between stories.",
+    "basis": "Practice recorded with an architect, 2027-01-01. Service ducts: Enforcement Decree of the Building Act (Korea), Article 119(1)3. Fire compartments per story: Rules on Evacuation and Fire-Resistant Construction of Buildings, Article 14(1)2"
+  },
+  "area-dwelling": {
+    "title": "Apartment exclusive area is measured from the inner line of exterior walls (Korea)",
+    "rule": "The exclusive residential area of multi-unit housing is measured from the inner line of the exterior walls. The exterior wall area left over after subtracting it from the centerline floor area is added to the common area.",
+    "why": "The same plan gives two different areas. Floor area uses centerlines and exclusive area uses the inner line, so they are measured separately.",
+    "inApp": "Rooms and area measurement are not available yet.",
+    "caution": "Detached houses differ. Start from the centerline floor area and subtract basements not used as habitable rooms, and storage, garages and toilets separate from the main building. For multi-household houses, also subtract shared corridors, stairs and entrances above ground.",
+    "basis": "Enforcement Rules of the Housing Act (Korea), Article 2 (checked against the original file of the version in force since December 30, 2026)"
   },
   "quantity-once": {
     "title": "Count each place only once",
