@@ -7,6 +7,7 @@ import { createEmptyModel } from '../../src/model/factory';
 import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { Rooms, type Space } from '../../src/model/room';
+import { innerPoint, partsOf, planSpace, readOption, roomAreas, spaceSign } from '../../src/model/roomPlan';
 import { splitCandidates } from '../../src/model/roomSplit';
 import { ModelStore } from '../../src/model/store';
 import { hasErrors, validateModel } from '../../src/model/validate';
@@ -254,5 +255,84 @@ describe('나눌 자리', () => {
     expect(s.split(1000, 1000)[0]).toMatchObject({ reasons: ['wallFinish'], recommended: false });
     s.run('wall.setType', { ids: [find(8000, 0, 4000)], typeId });
     expect(s.split(1000, 1000)[0]).toMatchObject({ reasons: ['wallFinish'], recommended: true });
+  });
+});
+
+describe('클로드의 제안', () => {
+  /** 트인 방 6 × 4 m, 왼쪽 2 m만 석재 */
+  const open = () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    const mat = (n: string) => s.q().materials().find((m) => m.name === n)!.id;
+    for (const [n, x0, x1] of [['일반석재', 0, 2000], ['지정마루', 2000, 6000]] as const) {
+      const { typeId } = s.run('floorType.create', { name: n, layers: [{ material: mat(n), thickness: 20, part: 'interior' }] });
+      s.run('floor.create', { levelId: s.levelId, typeId, profiles: [{ profile: [[x0, 0], [x1, 0], [x1, 4000], [x0, 4000]] }] });
+    }
+    return s;
+  };
+  const plan = (o: object) => ({ title: '나누기', reason: '재료', confidence: 'high' as const, splits: [1], rooms: [{ at: [1000, 1000], name: '현관' }, { at: [5000, 1000], name: '거실', habitable: true }], ...o }) as never;
+  const read = (s: S, o: object) => {
+    const space = planSpace(s.rooms(), s.levelId, [1000, 1000]);
+    return readOption(s.rooms(), s.registry, space, splitCandidates(s.rooms(), s.registry, space), plan(o));
+  };
+
+  it('판단할 재료: 마감, 놓인 것, 문, 후보', () => {
+    const s = open();
+    s.run('inPlace.create', { levelId: s.levelId, name: '소파', forms: [{ profile: [[3000, 500], [5000, 500], [5000, 1300], [3000, 1300]], start: 0, end: 400 }] });
+    s.run('inPlace.create', { levelId: s.levelId, name: '바깥 화단', forms: [{ profile: [[9000, 0], [9500, 0], [9500, 500]], start: 0, end: 400 }] });
+    const door = s.q().families('door')[0]!;
+    s.run('opening.place', { hostId: s.q().all('element')[0]!.id, typeId: s.q().familyTypes(door.id)[0]!.id, at: [-150, 2000] });
+    const [a, ...rest] = roomAreas(s.rooms(), s.registry, s.levelId) as any[];
+    expect(rest).toEqual([]);
+    expect(a.floorFinishes).toEqual([{ name: '지정마루', amount: 16 }, { name: '일반석재', amount: 8 }]);
+    expect(a.wallFinishes).toEqual([{ name: '석고보드', amount: 20000 }]);
+    expect(a.things).toEqual([{ name: '소파', at: [4000, 900] }]);
+    expect(a.openings).toMatchObject([{ category: 'door' }]);
+    expect(a.candidates[0]).toMatchObject({ no: 1, recommended: true, netAreas: [16, 8] });
+    s.run('room.create', { levelId: s.levelId, at: [1000, 1000], name: '거실' });
+    const [b] = roomAreas(s.rooms(), s.registry, s.levelId) as any[];
+    expect([b.room.name, b.candidates]).toEqual(['거실', undefined]);
+  });
+
+  it('번호로 나누고 자리마다 이름을 붙인다. 모델은 그대로', () => {
+    const s = open();
+    const doc = s.store.doc;
+    const o = read(s, {});
+    expect(o.rooms.map((r) => [r.name, Math.round(r.space.net / 1e4) / 100])).toEqual([['현관', 8], ['거실', 16]]);
+    expect(s.store.doc).toBe(doc);
+    // 받아들이면 미리 본 면적 그대로, 실행 취소 한 번에 되돌아간다
+    const r = s.run('room.arrange', { areas: [{ levelId: s.levelId, lines: o.lines.map(([a, b]) => ({ a, b })), rooms: o.rooms.map((x) => ({ at: x.at, name: x.name, habitable: !!x.habitable })) }] });
+    expect([r.roomIds.length, r.roomLineIds.length]).toEqual([2, 1]);
+    for (const [i, id] of r.roomIds.entries()) expect(s.rooms().of(s.q().get(id, 'room')!)!.legal).toBeCloseTo(o.rooms[i]!.space.legal, -1);
+    s.store.undo();
+    expect([s.q().all('room').length, s.q().all('roomLine').length]).toEqual([0, 0]);
+  });
+
+  it('맞지 않는 안은 까닭과 나뉜 자리를 돌려준다', () => {
+    const s = open();
+    const err = (o: object): any => { try { read(s, o); } catch (e) { return e; } throw new Error('거부되지 않음'); };
+    expect(err({ splits: [7] })).toMatchObject({ code: 'split' });
+    const e = err({ rooms: [{ at: [1000, 1000], name: '현관' }] });
+    expect(e.code).toBe('rooms');
+    expect(e.parts.map((p: any) => p.netArea)).toEqual([16, 8]);
+    expect(err({ rooms: [{ at: [1000, 1000], name: '가' }, { at: [1100, 1000], name: '나' }] }).message).toContain('같은 자리');
+    expect(err({ splits: [], rooms: [{ at: [99000, 0], name: '가' }] }).message).toContain('안에 있지 않음');
+    expect(() => planSpace(s.rooms(), s.levelId, [99000, 0])).toThrow('둘러싸인');
+    s.run('room.create', { levelId: s.levelId, at: [1000, 1000] });
+    expect(() => planSpace(s.rooms(), s.levelId, [1000, 1000])).toThrow('이미 실이');
+  });
+
+  it('안쪽의 점은 ㄱ자 방에서도 안에 있고, 자리의 모양이 바뀌면 값이 달라진다', () => {
+    const s = setup();
+    const ids = s.walls('내벽', [[0, 0], [0, 6000], [2000, 6000], [2000, 2000], [8000, 2000], [8000, 0], [0, 0]]);
+    const a = s.at(1000, 1000)!;
+    const p = innerPoint(a);
+    expect(s.at(p[0], p[1])).toBe(a);
+    expect(partsOf(s.rooms(), a, [])).toEqual([a]);
+    const was = spaceSign(a);
+    s.walls('내벽', [[20000, 0], [22000, 0]]);
+    expect(spaceSign(s.at(1000, 1000)!)).toBe(was);
+    s.run('elements.move', { ids: [ids[4]], delta: [500, 0] });
+    expect(spaceSign(s.at(1000, 1000)!)).not.toBe(was);
   });
 });

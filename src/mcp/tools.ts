@@ -3,6 +3,7 @@
 import type { CommandInfo } from '../commands/registry';
 import type { JsonSchema } from '../commands/types';
 import { NOTE_CATEGORIES } from '../knowledge';
+import { ROOM_USES } from '../model/types';
 
 export interface ToolDef {
   readonly name: string;
@@ -73,6 +74,64 @@ const READ: readonly ToolDef[] = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'room_candidates',
+    description:
+      '한 층에서 벽과 실 구분선으로 둘러싸인 자리들과, 자리마다 나눌 만한 선의 후보(번호)를 읽는다. 실을 나누거나 이름 붙여 달라고 하면 먼저 부른다. 자리마다: at(안쪽의 한 점), legalArea 법정·netArea 안목 면적, floorFinishes·wallFinishes 마감, things 안에 놓인 가구·위생기구, openings 둘레의 문·창. 이미 실이 있으면 room, 없으면 candidates. reasons: floorFinish 바닥 재료가 다름, wallFinish 벽 재료가 다름, floorStep 바닥 높이가 다름, ceiling 천장 높이가 다름, neck 벽 끝과 벽 끝 사이, extension 벽을 늘인 선. recommended는 마감이 달라 프로그램이 권하는 것.',
+    inputSchema: object({ levelId: { type: 'string' } }, ['levelId']),
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'room_propose',
+    description:
+      '실을 나누는 안을 사용자 화면에 점선으로 보여 준다. 모델은 바뀌지 않고, 사용자가 안을 고르고 이름을 고쳐 받아들여야 실이 생긴다. 먼저 room_candidates를 읽는다. 좌표로 선을 긋지 않고 splits에 후보의 번호를 넣는다(나누지 않으면 빈 목록). 나뉜 자리마다 rooms를 하나씩, at은 그 자리 안의 점. 자리 수나 점이 맞지 않으면 나뉜 자리들(parts)을 돌려주니 그것을 보고 다시 낸다. options는 가장 나은 안을 먼저, 다른 생각이 있을 때만 한두 개 더(더 나누기, 합치기). 알맞은 후보가 없으면 나누지 않은 안을 내고 reason에 사람이 직접 그을 곳을 적는다. 마감이 정해지지 않아 가구와 벽의 모양으로 짐작했으면 confidence를 low로. 제목과 까닭은 사용자의 언어로 짧게.',
+    inputSchema: object(
+      {
+        levelId: { type: 'string' },
+        areas: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 60,
+          items: object(
+            {
+              at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2, description: 'room_candidates가 준 그 자리의 at' },
+              options: {
+                type: 'array',
+                minItems: 1,
+                maxItems: 3,
+                items: object(
+                  {
+                    title: { type: 'string', pattern: '\\S', maxLength: 40, description: '안의 이름. 예: 현관만 나누기' },
+                    reason: { type: 'string', pattern: '\\S', maxLength: 300, description: '이렇게 나눈 까닭 한두 문장' },
+                    confidence: { type: 'string', enum: ['high', 'low'] },
+                    splits: { type: 'array', items: { type: 'integer', minimum: 1 }, description: '그을 후보의 번호들' },
+                    rooms: {
+                      type: 'array',
+                      minItems: 1,
+                      items: object(
+                        {
+                          at: { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 },
+                          name: { type: 'string', pattern: '\\S', maxLength: 50 },
+                          use: { type: 'string', enum: ROOM_USES },
+                          habitable: { type: 'boolean', description: '건축법의 거실(거주·집무·작업·집회·오락에 쓰는 방)이면 true' },
+                          reason: { type: 'string', maxLength: 200, description: '이름이나 쓰임의 까닭. 뻔하면 비움' },
+                        },
+                        ['at', 'name'],
+                      ),
+                    },
+                  },
+                  ['title', 'reason', 'confidence', 'splits', 'rooms'],
+                ),
+              },
+            },
+            ['at', 'options'],
+          ),
+        },
+      },
+      ['levelId', 'areas'],
+    ),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'selection_set',
     description: '사용자 화면에서 요소를 선택해 보여 준다. 빈 목록이면 선택 해제.',
     inputSchema: object({ ids: { type: 'array', items: { type: 'string' } } }, ['ids']),
@@ -116,7 +175,7 @@ export const INSTRUCTIONS = `BIMBLY — 사용자의 브라우저에 열린 BIM 
 4. 문과 창은 opening_place로 벽(hostId)에 놓는다. 벽은 저절로 뚫린다. 유형은 model_overview의 types 가운데 family가 있는 것(category door·window). 크기가 다르면 familyType_create로 유형을 더한다. 형상이나 파라미터를 바꾸려면 element_get과 model_overview의 families를 보고 family_save.
    가구·위생기구·계단·난간처럼 바닥 위에 놓는 패밀리(category furniture·sanitary·stair·railing·generic)는 component_place로 놓는다. 난간의 길이처럼 놓은 것마다 다른 값은 values에. 되풀이하는 형상은 repeat, 손잡이처럼 경로를 따라가는 것은 path, 층 높이는 levelH.
    치수는 dimension_create로 평면도·단면도·입면도에 넣는다. 재는 자리를 요소에 붙이므로 모델이 바뀌면 숫자가 따라간다. 숫자를 글자로 적어 넣지 않는다. view_capture의 그림에는 치수가 나오지 않으니 결과의 values로 확인한다.
-   실(방)은 room_create로 방 안의 점을 주어 만든다. 결과의 netArea는 안목, legalArea는 법정 면적(m²)이고, 벽이 바뀌면 저절로 따라간다. 트인 곳은 roomLine_create로 먼저 막는다. 어디서 나눌지는 knowledge_notes의 room-finish를 본다.
+   실(방)을 나누거나 이름 붙여 달라고 하면 바로 만들지 말고 room_candidates → knowledge_notes의 room-finish → room_propose로 안을 내어 사용자가 고르게 한다. 첫째 기준은 바닥과 벽의 재료가 달라지는 곳이고, 모두 같으면 하나로 둔다. 한 벽만 다른 것으로는 나누지 않는다. 사용자가 자리와 이름을 정해 주며 만들라고 하면 room_create로, 트인 곳은 roomLine_create로 먼저 막는다. 면적은 벽이 바뀌면 저절로 따라간다.
 5. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점

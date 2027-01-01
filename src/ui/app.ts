@@ -118,6 +118,7 @@ import { DimensionTool, type DimSettings } from './dim/dimTool';
 import { RoomLayer } from './room/roomLayer';
 import { roomLineProps, roomProps, roomToolProps, type RoomActions } from './room/roomPanel';
 import { roomCreated, RoomTool, snapToWalls, type RoomSettings } from './room/roomTool';
+import { arrangeArgs, proposalProps, RoomProposals, type Proposal, type ProposalActions, type ProposalArea } from './room/roomProposals';
 import { Rooms } from '../model/room';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
@@ -187,6 +188,9 @@ interface FormJob {
   readonly draft?: { readonly loops: readonly Loop[]; readonly opens: readonly Loop[] };
 }
 
+/** 속성창에 실 제안을 보이는 상태 */
+const PROPOSALS = 'proposals';
+
 export class App {
   /** 단축키 → 명령 (시험: 단추 없는 단축키가 없는지) */
   readonly keyCommands: Readonly<Record<string, string>> = KEY_COMMANDS;
@@ -216,7 +220,7 @@ export class App {
   private refSel: GlobalId | null = null;
   private dimSel: GlobalId | null = null;
   /** 고른 실이나 실 구분선 */
-  private roomSel: GlobalId | null = null;
+  private roomSel: GlobalId | typeof PROPOSALS | null = null;
   private dims!: DimLayer;
   private roomLayer!: RoomLayer;
   private readonly dimSettings: DimSettings = { typeId: null, pick: 'all' };
@@ -420,7 +424,7 @@ export class App {
     this.symbols = new OpeningSymbols(this.viewport);
     this.sources = new LinkSources({ links: () => this.store.query().underlays(), changed: () => this.sourcesChanged() });
     this.notice = new LinkNotice({ project: () => this.store.doc.projectId, sources: this.sources, links: () => this.store.query().underlays(), reload: (list) => void this.reloadLinks(list), chooseFolder: () => void this.chooseFolder(), unlock: () => void this.sources.unlock() });
-    vpHost.append(this.notice.el);
+    vpHost.append(this.notice.el, this.proposalBar);
     this.under = new UnderlayView(this.viewport, this.store, this.underFiles);
     this.under.onChange = (id) => {
       if (this.under.status(id) === 'failed') this.toast(tf('underlay.msg.failed', { name: this.store.query().get(id, 'underlay')?.name ?? '' }));
@@ -605,7 +609,9 @@ export class App {
       query: () => this.store.query(),
       registry: this.registry,
       view: () => (this.inPlace || this.sketch ? undefined : this.activeView()),
-      selected: () => this.roomSel,
+      selected: () => (this.roomSel === PROPOSALS ? null : this.roomSel),
+      proposals: () => this.proposals(),
+      openProposals: () => this.showProposals(),
       interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed && !this.measure?.on && !this.sunHours?.on,
       select: (id) => this.selectRoom(id),
       rename: (id) => this.nameRoom(id),
@@ -711,7 +717,8 @@ export class App {
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
       if (this.refSel && !q.get(this.refSel, 'refPlane')) this.refSel = null;
       if (this.dimSel && !q.get(this.dimSel, 'dimension')) this.dimSel = null;
-      if (this.roomSel && !q.get(this.roomSel, 'room') && !q.get(this.roomSel, 'roomLine')) this.roomSel = null;
+      if (this.roomSel && this.roomSel !== PROPOSALS && !q.get(this.roomSel, 'room') && !q.get(this.roomSel, 'roomLine')) this.roomSel = null;
+      this.checkProposals();
       if (this.op instanceof RoomTool) this.op.redraw();
       if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
@@ -1056,6 +1063,7 @@ export class App {
   refresh(): void {
     this.autosave.touch();
     this.notes?.sync();
+    this.syncProposalBar();
     this.applyView();
     this.sunHours?.sync();
     this.syncSite();
@@ -1289,6 +1297,8 @@ export class App {
         ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.sources.info(q.get(this.underSel, 'underlay')!), this.underlayActions(this.underSel))
         : this.dimSel
         ? dimensionProps(q.get(this.dimSel, 'dimension')!, q, this.registry, this.dimActions)
+        : this.roomSel === PROPOSALS
+        ? proposalProps(this.proposals(), q, this.proposalActions)
         : this.roomSel
         ? q.get(this.roomSel, 'room')
           ? roomProps(q.get(this.roomSel, 'room')!, q, this.registry, this.roomActions)
@@ -1807,6 +1817,86 @@ export class App {
     });
     this.refresh();
   }
+
+  // ───────── 클로드의 실 제안 ─────────
+  private readonly roomProposals = new RoomProposals();
+  private readonly proposalBar = h('div', { class: 'link-notice room-notice', 'data-testid': 'proposal-notice', role: 'status' });
+  private proposalCount = 0;
+  private proposals(): Proposal[] {
+    return this.roomProposals.visible(this.store.query(), this.registry);
+  }
+
+  /** 클로드 연결이 부른다. 맞지 않으면 PlanError */
+  propose(levelId: GlobalId, areas: readonly ProposalArea[]): Proposal[] {
+    const made = this.roomProposals.add(this.store.query(), this.registry, levelId, areas);
+    this.proposalCount = this.proposals().length;
+    this.viewport.requestRender();
+    // 사용자가 하던 일이 없을 때만 속성창을 바꾼다. 아니면 위쪽 띠로 알린다
+    if (!this.op && !this.sketch && !this.inPlace && !this.selection.length && !this.roomSel && !this.dimSel && !this.refSel && !this.underSel && !this.sectionSel && !this.sectionBox.selected) this.roomSel = PROPOSALS;
+    this.refresh();
+    return made;
+  }
+
+  private showProposals(): void {
+    const list = this.proposals();
+    if (!list.length) return;
+    this.endOp();
+    const v = this.activeView();
+    if (v?.viewType !== 'plan' || !list.some((p) => p.levelId === v.levelId)) {
+      const plan = this.store.query().views().find((x) => x.viewType === 'plan' && x.levelId === list[0]!.levelId);
+      if (plan) this.openView(plan.id);
+    }
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+    this.roomSel = PROPOSALS;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  /** 모델이 바뀌어 맞지 않게 된 제안은 접는다 */
+  private checkProposals(): void {
+    const n = this.proposals().length;
+    if (n < this.proposalCount) this.toast(t('msg.proposal.stale'));
+    this.proposalCount = n;
+    if (!n && this.roomSel === PROPOSALS) this.roomSel = null;
+  }
+
+  private syncProposalBar(): void {
+    const v = this.activeView();
+    const list = this.proposals();
+    const seen = this.roomSel === PROPOSALS && v?.viewType === 'plan' && list.some((p) => p.levelId === v.levelId);
+    const show = list.length > 0 && !seen && !this.sketch && !this.inPlace;
+    this.proposalBar.classList.toggle('show', show);
+    const key = show ? `${list.length}${t('proposal.show')}` : '';
+    if (this.proposalBar.dataset.key === key) return;
+    this.proposalBar.dataset.key = key;
+    if (!show) return this.proposalBar.replaceChildren();
+    const b = h('button', { class: 'pbtn primary', text: t('proposal.show'), 'data-testid': 'proposal-show' });
+    b.addEventListener('click', () => this.showProposals());
+    this.proposalBar.replaceChildren(h('span', { text: tf('proposal.notice', { n: list.length }) }), b);
+  }
+
+  private readonly proposalActions: ProposalActions = {
+    accept: (list) => {
+      const n = this.proposalCount;
+      this.proposalCount = 0; // 받아들인 것은 접혔다고 알리지 않는다
+      const r = this.run<{ roomIds: GlobalId[] }>({ command: 'room.arrange', args: arrangeArgs(list) });
+      if (r.ok) this.toast(tf('msg.proposal.accepted', { n: r.result.roomIds.length }));
+      else this.proposalCount = n;
+    },
+    drop: (list) => {
+      this.roomProposals.drop(list.map((p) => p.key));
+      this.proposalCount = this.proposals().length;
+      if (!this.proposalCount && this.roomSel === PROPOSALS) this.roomSel = null;
+      this.viewport.requestRender();
+      this.refresh();
+    },
+    changed: () => {
+      this.viewport.requestRender();
+      this.refresh();
+    },
+  };
 
   private selectRoom(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
@@ -5398,7 +5488,7 @@ export class App {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.underSel) return this.deleteUnderlay();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.dimSel) return this.dimActions.remove(this.dimSel);
-      if ((e.key === 'Delete' || e.key === 'Backspace') && this.roomSel) return this.roomActions.remove(this.roomSel);
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.roomSel && this.roomSel !== PROPOSALS) return this.roomActions.remove(this.roomSel);
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();

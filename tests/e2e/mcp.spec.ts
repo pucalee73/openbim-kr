@@ -208,3 +208,87 @@ test('평면도에서도 다른 방향 화면을 받고, 서버 둘이 같은 �
   await expect.poll(async () => (await call(b, 'model_overview')).isError ?? false, { timeout: 15_000 }).toBe(false);
   await expect(page.getByTestId('link-button')).toHaveText('● 클로드 연결됨');
 });
+
+test('실 나누기: 클로드가 안을 내고, 사용자가 고르고 고쳐 받아들인다', async ({ page }) => {
+  test.setTimeout(120_000);
+  const c = await connect();
+  await link(page);
+  const o = await json(c, 'model_overview');
+  const levelId = o.levels[0].id;
+  const typeOf = (n: string) => o.types.find((t: any) => t.wallLayers && t.name.startsWith(n)).id;
+  const mat = (n: string) => o.materials.find((m: any) => m.name === n).id;
+  const wall = (n: string, pts: number[][]) => json(c, 'wall_create', { levelId, typeId: typeOf(n), lines: pts.slice(1).map((b, i) => ({ a: pts[i], b })) });
+  await wall('외벽', [[-150, -150], [-150, 6150], [10150, 6150], [10150, -150], [-150, -150]]);
+  await wall('내벽', [[4000, 6150], [4000, 2500], [-150, 2500]]);
+  await wall('칸막이', [[6500, -150], [6500, 2000]]);
+  await wall('칸막이', [[6500, 6150], [6500, 4200]]);
+  for (const [n, p] of [['일반석재', rect(0, 0, 1800, 2400)], ['지정마루', [[1800, 0], [10000, 0], [10000, 6000], [0, 6000], [0, 2400], [1800, 2400]]]] as const) {
+    const { result } = await json(c, 'floorType_create', { name: n, layers: [{ material: mat(n), thickness: 20, part: 'interior' }] });
+    await json(c, 'floor_create', { levelId, typeId: result.typeId, profiles: [{ profile: p }] });
+  }
+
+  const { areas } = await json(c, 'room_candidates', { levelId });
+  expect(areas).toHaveLength(2);
+  const [big, bed] = areas;
+  expect(big.candidates[0]).toMatchObject({ no: 1, recommended: true, reasons: ['floorFinish'] });
+  const neck = big.candidates.find((x: any) => x.reasons.includes('neck')).no;
+
+  // 이름이 빠진 안은 나뉜 자리를 알려 주고 아무것도 보이지 않는다
+  const option = (title: string, splits: number[], rooms: object[], more = {}) => ({ title, reason: '현관만 바닥이 석재라 마감표에서 따로 적는 것이 좋음', confidence: 'high', splits, rooms, ...more });
+  const bad = await call(c, 'room_propose', { levelId, areas: [{ at: big.at, options: [option('나누기', [1], [{ at: [900, 1200], name: '현관' }])] }] });
+  expect(bad.isError).toBe(true);
+  expect(JSON.parse(bad.content[0]!.text!).parts).toHaveLength(2);
+  expect((await call(c, 'room_propose', { levelId, areas: [] })).isError).toBe(true);
+  await expect(page.getByTestId('proposal-notice')).toBeHidden();
+
+  const living = { at: [5200, 1200], name: '거실·주방', habitable: true };
+  const hall = { at: [900, 1200], name: '현관', reason: '출입문 쪽이고 바닥이 석재' };
+  const r = await json(c, 'room_propose', { levelId, areas: [
+    { at: big.at, options: [option('현관만 나누기', [1], [hall, living]), option('주방도 나누기', [1, neck], [hall, { ...living, name: '거실' }, { at: [8500, 3000], name: '주방 및 식당', habitable: true }], { confidence: 'low', reason: '주방의 마감이 거실과 같아 칸막이 끝에서 나눔' })] },
+    { at: bed.at, options: [option('그대로', [], [{ at: bed.at, name: '침실', habitable: true }], { reason: '벽으로 막힌 방' })] },
+  ] });
+  expect(r.proposals[0].options.map((x: any) => x.rooms.length)).toEqual([2, 3]);
+  // 모델은 그대로
+  expect((await json(c, 'model_overview')).rooms).toEqual([]);
+
+  // 3D 화면에서는 띠로 알리고, [보기]를 누르면 평면도로 간다
+  await expect(page.getByTestId('proposal-notice')).toContainText('2곳');
+  await page.getByTestId('proposal-show').click();
+  await expect(page.getByTestId('proposal-notice')).toBeHidden();
+  await expect(page.getByTestId('room-proposal')).toHaveCount(2);
+  await page.evaluate(() => { const v = (window as any).__openbim.viewport; v.view.target.set(5000, 3000, 0); v.view.halfHeight = 4300; v.updateCamera(); });
+  await expect(page.getByTestId('proposal-title').first()).toHaveText('현관만 나누기');
+  await page.getByTestId('proposal-option').nth(1).click();
+  await expect(page.getByTestId('proposal-low')).toBeVisible();
+  await expect(page.getByTestId('room-proposal').first()).toContainText('주방 및 식당');
+  await page.screenshot({ path: 'test-results/room-proposal.png' });
+  await page.getByTestId('proposal-name').nth(1).fill('가족실');
+  await page.getByTestId('proposal-name').nth(1).press('Enter');
+  await expect(page.getByTestId('room-proposal').first()).toContainText('가족실');
+
+  await page.getByTestId('proposal-accept').first().click();
+  await expect(page.getByTestId('room-label')).toHaveCount(3);
+  await expect(page.getByTestId('room-line')).toHaveCount(2);
+  await expect(page.getByTestId('room-proposal')).toHaveCount(1);
+  expect((await json(c, 'model_overview')).rooms.map((x: any) => x.name).sort()).toEqual(['가족실', '주방 및 식당', '현관']);
+  // 실행 취소하면 제안이 다시 보여 다른 안을 고를 수 있다
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('room-label')).toHaveCount(0);
+  await expect(page.getByTestId('room-proposal')).toHaveCount(2);
+  await page.getByTestId('proposal-option').nth(0).click();
+  await page.getByTestId('proposal-accept-all').click();
+  await expect(page.getByTestId('room-label')).toHaveCount(3);
+  await expect(page.getByTestId('room-proposal')).toHaveCount(0);
+  // 정한 실은 다시 나누지 않는다
+  const again = await call(c, 'room_propose', { levelId, areas: [{ at: bed.at, options: [option('다시', [], [{ at: bed.at, name: '방' }])] }] });
+  expect(again.content[0]!.text).toContain('taken');
+
+  // 벽이 바뀌어 맞지 않게 된 제안은 접고 알린다
+  await page.keyboard.press('Control+z');
+  await expect(page.getByTestId('room-proposal')).toHaveCount(2);
+  const side = (await json(c, 'model_overview')).elements.filter((e: any) => e.recipe === 'wall')[4].id;
+  await page.evaluate((id) => (window as any).__openbim.executor.execute({ command: 'elements.move', args: { ids: [id], delta: [500, 0] } }), side);
+  await expect(page.getByTestId('room-proposal')).toHaveCount(0);
+  await expect(page.getByTestId('toast')).toContainText('접었');
+  await page.screenshot({ path: 'test-results/room-proposal-stale.png' });
+});

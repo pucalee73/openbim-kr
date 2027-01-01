@@ -44,7 +44,7 @@ export function roomToolProps(s: RoomSettings, act: RoomActions): HTMLElement[] 
           row(t('props.name'), text(s.name, 'opt-room-name', (x) => act.settings({ name: x.value.trim() }), t('room.defaultName'))),
           row(t('room.use'), useSelect(s.use, 'opt-room-use', (use) => act.settings({ use }))),
           checkbox(t('room.habitable'), s.habitable, (habitable) => act.settings({ habitable }), 'opt-room-habitable'),
-          help(t('help.room.pick'), t('help.room.split')),
+          help(t('help.room.pick'), t('help.room.split'), t('help.room.ask')),
         ]),
   ];
 }

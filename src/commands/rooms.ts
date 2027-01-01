@@ -82,6 +82,55 @@ export const roomCreate = defineCommand<{ levelId: GlobalId; at: Point2 } & Room
   },
 });
 
+/** 제안을 받아들일 때 화면이 부른다: 구분선과 실을 한 단계로 */
+export const roomArrange = defineCommand<{ areas: { levelId: GlobalId; lines: { a: Point2; b: Point2 }[]; rooms: ({ at: Point2 } & RoomFields)[] }[] }, { roomIds: GlobalId[]; roomLineIds: GlobalId[] }>({
+  name: 'room.arrange',
+  termKey: 'command.room.arrange',
+  internal: true,
+  description: '여러 자리를 구분선으로 나누고 나뉜 자리마다 실을 만든다. 클로드의 제안을 사용자가 받아들일 때 쓴다(결정사항 2027-01-02).',
+  argsSchema: {
+    type: 'object',
+    properties: {
+      areas: {
+        type: 'array',
+        minItems: 1,
+        items: {
+          type: 'object',
+          properties: {
+            levelId: globalId,
+            lines: { type: 'array', items: { type: 'object', properties: { a: point2, b: point2 }, required: ['a', 'b'], additionalProperties: false } },
+            rooms: { type: 'array', minItems: 1, items: { type: 'object', properties: { at: point2, ...fields }, required: ['at'], additionalProperties: false } },
+          },
+          required: ['levelId', 'lines', 'rooms'],
+          additionalProperties: false,
+        },
+      },
+    },
+    required: ['areas'],
+    additionalProperties: false,
+  },
+  run(args, { tx, registry, newId }) {
+    const [roomIds, roomLineIds]: [GlobalId[], GlobalId[]] = [[], []];
+    for (const { levelId, lines, rooms } of args.areas) {
+      levelOf(tx, levelId);
+      if (lines.length) {
+        const now = Rooms.of(tx.query(), registry);
+        const made = lines.map(({ a, b }): RoomLine => ({ kind: 'roomLine', id: newId(), levelId, ends: endsOf([a, b], levelId, now) }));
+        tx.add(...made);
+        roomLineIds.push(...made.map((l) => l.id));
+      }
+      for (const r of rooms) {
+        const at = round2(r.at);
+        placeFor(tx, registry, levelId, at);
+        const room = filled({ kind: 'room', ifcClass: 'IfcSpace', id: newId(), name: t('room.defaultName'), at }, r);
+        tx.add(room, relation('aggregates', levelId, room.id, newId));
+        roomIds.push(room.id);
+      }
+    }
+    return { roomIds, roomLineIds };
+  },
+});
+
 export const roomEdit = defineCommand<{ roomId: GlobalId; at?: Point2 } & RoomFields, { roomId: GlobalId }>({
   name: 'room.edit',
   termKey: 'command.room.edit',
@@ -155,4 +204,4 @@ export const roomLineDelete = defineCommand<{ ids: GlobalId[] }, null>({
   },
 });
 
-export const roomCommands = [roomCreate, roomEdit, roomDelete, roomLineCreate, roomLineEdit, roomLineDelete];
+export const roomCommands = [roomCreate, roomArrange, roomEdit, roomDelete, roomLineCreate, roomLineEdit, roomLineDelete];

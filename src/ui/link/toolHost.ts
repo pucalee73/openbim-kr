@@ -1,6 +1,9 @@
 // 클로드가 부른 도구를 이 탭의 모델에서 실행한다. 모델을 바꾸는 것은 모두 등록된 명령으로만.
 import { squareMeters } from '../../commands/rooms';
 import { Rooms } from '../../model/room';
+import { describePart, PlanError, roomAreas } from '../../model/roomPlan';
+import type { ProposalArea } from '../room/roomProposals';
+import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
 import { dimensionLayout, viewScale } from '../../model/dimension';
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
@@ -52,6 +55,10 @@ export class ToolHost {
           return text(await this.manual(args));
         case 'updates_list':
           return text({ updates: updatesNow().slice(0, Number(args.limit ?? 5)).map(news), total: updatesNow().length });
+        case 'room_candidates':
+          return this.roomCandidates(args);
+        case 'room_propose':
+          return this.roomPropose(args);
         case 'selection_set':
           return this.select(args);
         case 'history_undo':
@@ -104,6 +111,40 @@ export class ToolHost {
     if (!ok) return fail(undo ? '실행 취소할 것이 없음' : '다시 실행할 것이 없음');
     this.app.toast(t(undo ? 'link.toast.undo' : 'link.toast.redo'));
     return text({ ok: true, ...(label ? { undone: label } : {}) });
+  }
+
+  private roomCandidates(args: Args): ToolResult {
+    const q = this.app.store.query();
+    const level = q.get(String(args.levelId ?? ''), 'level');
+    if (!level) return fail('없는 레벨. model_overview의 levels에서 id를 고를 것');
+    const areas = roomAreas(Rooms.of(q, this.app.store.registry), this.app.store.registry, level.id);
+    return text({
+      level: level.name,
+      units: 'legalArea·netArea·netAreas·floorFinishes의 amount = m², wallFinishes의 amount = 벽을 따라 잰 길이 mm, 좌표 = mm',
+      areas,
+      ...(areas.length ? {} : { note: '벽으로 둘러싸인 자리가 없음' }),
+    });
+  }
+
+  private checkPlan: ValidateFunction | null = null;
+  private roomPropose(args: Args): ToolResult {
+    this.checkPlan ??= new Ajv2020({ allErrors: true }).compile(this.tools.find((x) => x.name === 'room_propose')!.inputSchema);
+    if (!this.checkPlan(args)) return fail({ error: '인자가 맞지 않음', details: this.checkPlan.errors?.map((e) => `${e.instancePath} ${e.message}`) });
+    const { levelId, areas } = args as unknown as { levelId: GlobalId; areas: ProposalArea[] };
+    if (!this.app.store.query().get(levelId, 'level')) return fail('없는 레벨. model_overview의 levels에서 id를 고를 것');
+    try {
+      const made = this.app.propose(levelId, areas);
+      const registry = this.app.store.registry;
+      const rooms = Rooms.of(this.app.store.query(), registry);
+      return text({
+        ok: true,
+        note: '화면에 점선으로 보였을 뿐 모델은 그대로임. 사용자가 안을 고르고 [이대로 만들기]를 눌러야 실이 생김. 어떤 안을 왜 냈는지 짧게 말하고 골라 달라고 할 것',
+        proposals: made.map((p) => ({ at: p.at, options: p.options.map((o) => ({ title: o.title, splits: o.splits, rooms: o.rooms.map((r) => ({ name: r.name, ...((d) => ({ at: d.at, legalArea: d.legalArea, netArea: d.netArea }))(describePart(rooms, registry, r.space)) })) })) })),
+      });
+    } catch (e) {
+      if (e instanceof PlanError) return fail({ error: e.code, message: e.message, ...(e.parts ? { parts: e.parts } : {}), note: '아무 제안도 보이지 않았음. 고쳐서 전부 다시 낼 것' });
+      throw e;
+    }
   }
 
   private find(ids: unknown): { found: Element[]; missing: string[] } {
