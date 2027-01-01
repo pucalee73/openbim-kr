@@ -20,7 +20,9 @@ import { expandLoop, profileHoleLoops, profileToLoop, profileToSketch, splineOf,
 import type { ModelStore } from '../model/store';
 import type { Entity, Element, PartRole, Profile, SurfaceAnchor } from '../model/types';
 import { AIR } from '../model/types';
-import { BatchDraw, COLOR, EDGE_COLOR, type PaintOf, type SurfaceDress } from './batchDraw';
+import { BatchDraw, COLOR, EDGE_COLOR, type PaintOf } from './batchDraw';
+import type { SurfaceDress } from '../geometry/surface';
+import { fitSurfaces, fitUnits, type FitUnit } from '../geometry/surfaceFit';
 import { circleOf } from '../geometry/modelEdges';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
@@ -115,11 +117,13 @@ export class ModelView {
     vp.scene.onBeforeRender = (...a) => {
       before.apply(vp.scene, a);
       this.settleEdges();
+      this.settleFits();
     };
     this.draw = new BatchDraw(vp.scene, false, this.paintOf);
     this.dimDraw = new BatchDraw(vp.scene, true);
     vp.scene.add(this.ghostGroup);
     store.subscribe((ev) => {
+      this.fitDirty = true;
       for (const id of ev.affected.removed) {
         this.drop(id);
         this.pending.delete(id); // 지운 요소의 커널 결과는 버림
@@ -602,6 +606,7 @@ export class ModelView {
   /** 화면에 보이는 요소들의 메시와, 이어진 면의 선을 뺀 모서리 (파일로 내보내기용). z = 메시의 높이 */
   shownItems(): ShownItem[] {
     this.settleEdges();
+    this.settleFits();
     return [...this.meshes].flatMap(([id, m]): ShownItem[] => {
       const pos = m.geometry.getAttribute('position');
       if (!m.visible || m.userData.empty || !pos) return [];
@@ -629,9 +634,45 @@ export class ModelView {
     const line = el.recipe.kind === 'wall' && el.recipe.line.mid ? el.recipe.line : null;
     const c = line && circleOf(line.a, line.mid!, line.b);
     const next: SurfaceDress = { ...(anchors ? { anchors } : {}), ...(el.recipe.kind === 'wall' ? { wall: true } : {}), ...(c ? { arc: { c: [c.x, c.y], mid: Math.atan2(line.mid![1] - c.y, line.mid![0] - c.x) } } : {}) };
+    this.setDress(id, m, next, (m.userData.dress as SurfaceDress | undefined)?.fits);
+  }
+  private setDress(id: GlobalId, m: THREE.Mesh, dress: SurfaceDress, fits: SurfaceDress['fits']): void {
+    const { fits: _old, ...rest } = dress;
+    const next: SurfaceDress = { ...rest, ...(fits?.length ? { fits } : {}) };
     const old = m.userData.dress as SurfaceDress | undefined;
     m.userData.dress = next;
     if (old && JSON.stringify(old) !== JSON.stringify(next)) this.draw.touch(id);
+  }
+
+  // ── 무늬의 등분 (결정사항 2027-01-01 (3)) ──
+  /** 형상이나 재료가 바뀌었다 */
+  private fitDirty = true;
+  private fitted = false;
+  /** 이어진 면마다 장수를 다시 나눈다. 숨긴 요소도 함께 세어 뷰마다 나누기가 달라지지 않는다 */
+  private settleFits(): void {
+    if (!this.fitDirty) return;
+    this.fitDirty = false;
+    const mats = new Map(this.store.query().materials().flatMap((m) => (m.surface?.fit ? [[m.id as string, m.surface] as const] : [])));
+    if (!mats.size && !this.fitted) return;
+    this.fitted = mats.size > 0;
+    const units = new Map<string, readonly FitUnit[]>();
+    const ids = [...mats.keys()].join();
+    for (const [id, m] of this.meshes) {
+      const cuts = (m.geometry.userData.cuts as readonly CutRange[] | undefined)?.flatMap((c) => (c.material && c.finish !== AIR && mats.has(c.material) ? [{ material: c.material as string, start: c.start, count: c.count }] : []));
+      const [pos, nor] = [m.geometry.getAttribute('position'), m.geometry.getAttribute('normal')];
+      if (!cuts?.length || !pos || !nor) continue;
+      const { arc, wall } = (m.userData.dress ?? {}) as SurfaceDress;
+      // 안 바뀐 메시는 지난번에 모은 면을 그대로 쓴다
+      const key = `${ids}|${m.position.z}|${JSON.stringify(arc)}`;
+      let c = m.userData.fitUnits as { key: string; at: THREE.BufferGeometry; units: FitUnit[] } | undefined;
+      if (c?.key !== key || c.at !== m.geometry) m.userData.fitUnits = c = { key, at: m.geometry, units: fitUnits({ pos: pos.array, nor: nor.array, index: m.geometry.getIndex()?.array ?? null, z: m.position.z, ...(arc ? { arc } : {}), ...(wall ? { wall } : {}), cuts }) };
+      units.set(id, c.units);
+    }
+    const fits = fitSurfaces(units, (k) => mats.get(k));
+    for (const [id, m] of this.meshes) {
+      const dress = m.userData.dress as SurfaceDress | undefined;
+      if (dress && (dress.fits || fits.has(id))) this.setDress(id, m, dress, fits.get(id));
+    }
   }
   /** 줄눈을 맞추는 동안의 미리보기. null이면 저장된 대로 */
   previewSurface(ids: Iterable<GlobalId>, anchors: ((id: GlobalId) => readonly SurfaceAnchor[]) | null): void {
@@ -647,6 +688,7 @@ export class ModelView {
     m.material = pickMat;
     m.updateMatrixWorld(); // 화면(scene)에 없어 저절로 갱신되지 않는다
     this.meshes.set(id, m);
+    this.fitDirty = true;
     this.dress(id);
     this.inkDirty ||= this.lines.length > 0;
     this.addFlat(id, m);
@@ -709,6 +751,7 @@ export class ModelView {
   /** 실제로 화면에 그리는 묶음 메시 (잘린 면 채움용) */
   drawnMeshes(): THREE.Mesh[] {
     this.settleEdges();
+    this.settleFits();
     return this.draw.faceMeshes();
   }
 

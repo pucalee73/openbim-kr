@@ -36,7 +36,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { Entity, SurfacePattern, WallLine } from '../model/types';
-import type { SurfaceDress } from './batchDraw';
+import type { SurfaceDress } from '../geometry/surface';
 import { jointProps } from './propsPanel';
 import { AIR, type Profile, type Underlay } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';

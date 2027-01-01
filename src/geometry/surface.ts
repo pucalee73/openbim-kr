@@ -52,6 +52,33 @@ export function surfaceChart(n: Vec3, p: Vec3, arc?: SurfaceArc): SurfaceChart {
   };
 }
 
+/** 등분한 면 (surfaceFit.ts가 계산). u·v = [무늬의 원점, 한 장의 치수] */
+export interface SurfaceFit {
+  readonly of: SurfacePattern;
+  readonly normal: Vec3;
+  /** 평평한 면: 법선 방향의 거리, 둥근 면: 반지름 */
+  readonly d: number;
+  readonly side: -1 | 0 | 1;
+  readonly u?: Uv;
+  readonly v?: Uv;
+}
+/** 요소마다 다른 무늬의 조건: 맞춘 자리, 수평면을 뺄지(벽), 휜 벽의 중심, 등분한 면들 */
+export interface SurfaceDress {
+  readonly anchors?: readonly SurfaceAnchor[];
+  readonly wall?: boolean;
+  /** 휜 벽: 둥근 면을 펴서 잰다 */
+  readonly arc?: SurfaceArc;
+  readonly fits?: readonly SurfaceFit[];
+}
+/** 점 p에서 법선이 n인 면에 그릴 무늬: 펴는 법, 원점, 치수(등분했으면 나눈 값) */
+export function surfaceOn(s: SurfacePattern, n: Vec3, p: Vec3, dress?: SurfaceDress): { readonly chart: SurfaceChart; readonly origin: Uv; readonly size: SurfacePattern } {
+  const chart = surfaceChart(n, p, dress?.arc);
+  const o = chart.origin(s, dress?.anchors);
+  const d = () => (chart.side ? Math.hypot(p[0] - dress!.arc!.c[0], p[1] - dress!.arc!.c[1]) : dot(n, p));
+  const f = s.fit && dress?.fits?.find((x) => x.of === s && x.side === chart.side && Math.abs(x.d - d()) < 1 && (x.side || dot(x.normal, n) > 0.99999));
+  return f ? { chart, origin: [f.u?.[0] ?? o[0], f.v?.[0] ?? o[1]], size: { ...s, width: f.u?.[1] ?? s.width, height: f.v?.[1] ?? s.height } } : { chart, origin: o, size: s };
+}
+
 /** 한 장과 줄눈 하나를 더한 간격. 0 = 그 방향의 줄눈이 없음 */
 export const pitch = (p: SurfacePattern): Uv => [p.width ? p.width + p.joint : 0, p.height ? p.height + p.joint : 0];
 

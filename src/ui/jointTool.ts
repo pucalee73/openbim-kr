@@ -48,6 +48,7 @@ interface Face {
   has(tri: number): boolean;
 }
 
+const MISS = { none: 'hint.joints.none', curved: 'hint.joints.curved', fit: 'hint.joints.fit' } as const;
 const PICK_PX = 12;
 /** 이만큼(mm) 안에서 이어지면 한 벽면으로 본다 */
 const TOUCH = 30;
@@ -58,7 +59,7 @@ export class JointTool {
   together = true;
   private readonly group = new THREE.Group();
   private hover: { face: Face; axis: Axis; at: Uv } | null = null;
-  private miss: 'none' | 'curved' | null = null;
+  private miss: keyof typeof MISS | null = null;
   private from: { faces: Face[]; axis: Axis; joint: Uv; origin: Uv } | null = null;
   private target: { at: Uv; snapped: boolean } | null = null;
   private forced: Axis | null = null;
@@ -77,7 +78,7 @@ export class JointTool {
   }
 
   hint(): string {
-    if (!this.from) return t(this.miss === 'curved' ? 'hint.joints.curved' : this.miss === 'none' ? 'hint.joints.none' : 'hint.joints');
+    if (!this.from) return t(this.miss ? MISS[this.miss] : 'hint.joints');
     const m = this.shift();
     return tf('hint.joints.to', { n: m ? [m[0], m[1]].map((x) => Math.round(x)).join(', ') : '0, 0' });
   }
@@ -98,13 +99,19 @@ export class JointTool {
   }
 
   // ── 면 ──
+  /** 옮길 수 있는 줄눈만 남긴 무늬: 등분한 쪽은 저절로 나뉘므로 옮기지 않는다 */
+  private pattern(mesh: THREE.Mesh, tri: number): { material: string; surface: SurfacePattern } | null {
+    const p = this.host.pattern(mesh, tri);
+    const fit = p?.surface.fit;
+    return p && { material: p.material, surface: { ...p.surface, ...(fit && fit !== 'height' ? { width: 0 } : {}), ...(fit && fit !== 'width' ? { height: 0 } : {}) } };
+  }
   /** 메시에서 그 삼각형이 든 면. 무늬가 없거나 둥글면 null */
   private faceAt(mesh: THREE.Mesh, tri: number): Face | null {
     let c = this.found.get(mesh);
     if (!c || c.at !== mesh.geometry) this.found.set(mesh, (c = { at: mesh.geometry, faces: [] }));
     const known = c.faces.find((f) => f.has(tri));
     if (known) return known;
-    const p = this.host.pattern(mesh, tri);
+    const p = this.pattern(mesh, tri);
     if (!p) return null;
     const g = mesh.geometry;
     const round = this.roundFace(mesh, tri, p);
@@ -260,7 +267,8 @@ export class JointTool {
     if (!hit) return;
     const mesh = hit.object as THREE.Mesh;
     const tri = hit.faceIndex ?? -1;
-    const p = mesh.userData.id ? this.host.pattern(mesh, tri) : null;
+    const p = mesh.userData.id ? this.pattern(mesh, tri) : null;
+    if (p && !p.surface.width && !p.surface.height) return void (this.miss = 'fit');
     const face = p && this.faceAt(mesh, tri);
     if (!face) return void (this.miss = p ? 'curved' : 'none');
     const at = face.chart.uv([hit.point.x, hit.point.y, hit.point.z]);
@@ -370,7 +378,7 @@ export class JointTool {
   pointerDown(ev: { clientX: number; clientY: number }): void {
     this.pointerMove(ev);
     if (!this.from) {
-      if (!this.hover) return this.host.toast(t(this.miss === 'curved' ? 'hint.joints.curved' : 'hint.joints.none'));
+      if (!this.hover) return this.host.toast(t(MISS[this.miss ?? 'none']));
       const { face, axis, at } = this.hover;
       const origin = this.origin(face);
       this.from = { faces: this.joined(face), axis, joint: at, origin };

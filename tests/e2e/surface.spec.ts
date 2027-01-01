@@ -255,3 +255,54 @@ test('세로줄만: 목록에서 고르면 바닥부터 꼭대기까지 한 줄�
   expect(segs.length).toBeGreaterThan(15);
   expect(segs.every((s) => Math.abs(s[0]! - s[2]!) < 0.01)).toBe(true);
 });
+
+test('등분: 이어진 벽 전체를 나누고, 벽 길이를 바꾸면 다시 나눈다', async ({ page }) => {
+  await page.goto('/');
+  const ids = await page.evaluate(() => {
+    const o = (window as any).__openbim;
+    const go = (command: string, args: object) => { const r = o.executor.execute({ command, args }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.result; };
+    const q = o.store.query();
+    const levelId = q.levels()[0].id, typeId = q.all('type').find((t: any) => t.ifcClass === 'IfcWallType').id;
+    const wall = (b: number, baseOffset: number) => go('wall.create', { levelId, typeId, height: 1500, ...(baseOffset ? { baseOffset } : {}), lines: [{ a: [b, 0], b: [0, 0] }] }).elementIds[0];
+    const r = { low: wall(5000, 0), up: wall(5000, 1500) };
+    o.app.setSelection([]);
+    o.app.setGrid({ ...o.app.grid, on3d: false, on2d: false });
+    o.app.openView(o.store.query().all('view').find((v: any) => v.viewType === 'elevation' && v.angle === 90).id);
+    o.viewport.view.halfHeight = 1900; o.viewport.view.target.set(2500, -300, 1500); o.viewport.updateCamera();
+    return r;
+  });
+  await page.getByTestId('rb-materials').click();
+  await page.getByTestId('mt-surface-벽돌').selectOption('heads');
+  await page.getByTestId('mt-surface-width-벽돌').fill('600');
+  await page.getByTestId('mt-surface-width-벽돌').press('Enter');
+  await page.getByTestId('mt-surface-fit-벽돌').selectOption('width');
+  await page.screenshot({ path: 'test-results/surface-fit-dialog.png' });
+  await page.getByTestId('mt-close').click();
+  /** 줄눈의 자리들과 벽의 양 끝 */
+  const gaps = async () => {
+    const xs = [...new Set((await patternLines(page)).filter((s) => Math.abs(s[0]! - s[2]!) < 0.01).map((s) => Math.round(s[0]! * 100) / 100))].sort((a, b) => a - b);
+    const b = await page.evaluate(() => { const b = (window as any).__openbim.app.modelView.bounds(); return [b.min.x, b.max.x] as [number, number]; });
+    return { xs, b };
+  };
+  const check = ({ xs, b }: { xs: number[]; b: [number, number] }) => {
+    const pitch = (b[1] - b[0] + 5) / (xs.length + 1);
+    xs.forEach((x, i) => expect(x).toBeCloseTo(b[0] - 2.5 + pitch * (i + 1), 0));
+    expect(Math.abs(pitch - 605)).toBeLessThan(40);
+  };
+  const one = await gaps();
+  check(one);
+  await page.screenshot({ path: 'test-results/surface-fit.png' });
+  // 둘 다 늘린다
+  await page.evaluate(({ low, up }) => {
+    const o = (window as any).__openbim;
+    for (const wallId of [low, up]) { const r = o.executor.execute({ command: 'wall.edit', args: { elementId: wallId, line: { a: [5900, 0], b: [0, 0] } } }); if (!r.ok) throw new Error(JSON.stringify(r)); }
+  }, ids);
+  const two = await gaps();
+  check(two);
+  expect(two.xs.length).toBeGreaterThan(one.xs.length);
+  // 등분한 방향은 옮기지 않는다
+  await page.evaluate((id) => (window as any).__openbim.app.setSelection([id]), ids.low);
+  await page.getByTestId('prop-joints').click();
+  await page.mouse.click(...(await at(page, 2500, -300, 700)));
+  await expect(page.getByText('등분한 무늬는 면의 끝에 저절로 맞습니다').first()).toBeVisible();
+});

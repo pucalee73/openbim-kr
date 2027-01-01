@@ -137,10 +137,15 @@ export const newMaterial = (input: { name: string; cutWeight: number; transparen
   ...(input.surface ? { surface: cleanSurface(input.surface) } : {}),
 });
 
+/** 줄눈이 없는 방향의 등분은 뺀다 */
+const fitOf = (s: SurfacePattern): Pick<SurfacePattern, 'fit'> => {
+  const [w, h] = [!!s.width && !!s.fit && s.fit !== 'height', !!s.height && !!s.fit && s.fit !== 'width'];
+  return w || h ? { fit: w && h ? 'both' : w ? 'width' : 'height' } : {};
+};
 /** 표준 벽돌 190 × 57, 줄눈 10, 반 장씩 어긋난 길이쌓기 */
 export const BRICK_SURFACE: SurfacePattern = { width: 190, height: 57, joint: 10, shift: 0.5 };
 export const cleanSurface = (s: SurfacePattern): SurfacePattern => ({
-  width: roundInput(s.width), height: roundInput(s.height), joint: roundInput(s.joint), shift: Math.round(s.shift * 1e4) / 1e4, ...(s.color ? { color: s.color.toLowerCase() } : {}),
+  ...fitOf(s), width: roundInput(s.width), height: roundInput(s.height), joint: roundInput(s.joint), shift: Math.round(s.shift * 1e4) / 1e4, ...(s.color ? { color: s.color.toLowerCase() } : {}),
 });
 
 export const newFinish = (input: { name: string; color: string }, newId: IdSource = newGlobalId): Finish => ({ kind: 'finish', ifcClass: 'IfcSurfaceStyle', id: newId(), name: input.name.trim(), color: input.color.toLowerCase() });

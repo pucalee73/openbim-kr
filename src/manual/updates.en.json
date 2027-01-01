@@ -1,4 +1,11 @@
 {
+  "2027-01-01-03": {
+    "title": "Divide surface patterns evenly",
+    "items": [
+      "Turn on [Divide evenly] for a surface pattern in [Materials] to divide connected wall faces into full units. They are divided again when a wall changes length.",
+      "On round walls that close on themselves, the first and last vertical joints now meet."
+    ]
+  },
   "2027-01-01-02": {
     "title": "Brick joints: surface patterns and joint alignment",
     "items": [
