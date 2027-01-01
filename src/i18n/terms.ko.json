@@ -1563,6 +1563,7 @@
   "knowledge.cat.stair": { "label": "계단" },
   "knowledge.cat.railing": { "label": "난간" },
   "knowledge.cat.site": { "label": "대지와 일조" },
+  "knowledge.cat.area": { "label": "면적" },
   "knowledge.cat.quantity": { "label": "재료와 물량" },
   "knowledge.cat.drawing": { "label": "도면과 사진" },
   "knowledge.basis.law": { "label": "법령" },
