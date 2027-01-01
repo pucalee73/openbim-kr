@@ -18,9 +18,10 @@ import { elementForms, elementPart, elementParts, isExtrusionSolid, needsKernel,
 import type { GlobalId } from '../model/globalId';
 import { expandLoop, profileHoleLoops, profileToLoop, profileToSketch, splineOf, tessellateLoop, xy, type Loop } from '../model/profile';
 import type { ModelStore } from '../model/store';
-import type { Entity, Element, PartRole, Profile } from '../model/types';
+import type { Entity, Element, PartRole, Profile, SurfaceAnchor } from '../model/types';
 import { AIR } from '../model/types';
-import { BatchDraw, COLOR, EDGE_COLOR, type PaintOf } from './batchDraw';
+import { BatchDraw, COLOR, EDGE_COLOR, type PaintOf, type SurfaceDress } from './batchDraw';
+import { circleOf } from '../geometry/modelEdges';
 import type { Viewport } from './viewport';
 import type { ModelEdge } from '../geometry/modelEdges';
 import type { Vec3 } from '../geometry/workPlane';
@@ -70,6 +71,9 @@ export interface ShownItem {
   readonly edges: ArrayLike<number>;
   /** 곡면 윤곽선 후보: 두 점과 양쪽 면의 법선 (열두 수씩) */
   readonly outline: ArrayLike<number>;
+  /** 겉면의 무늬를 그릴 때: 점마다의 법선, 맞춘 자리 */
+  readonly nor?: ArrayLike<number>;
+  readonly dress?: SurfaceDress;
 }
 
 export class ModelView {
@@ -126,7 +130,7 @@ export class ModelView {
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
       // 재료의 투명도와 색은 형상을 다시 계산하지 않고 그리기만 다시
-      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? `${e.transparency}|${e.color}` : e?.kind === 'finish' ? e.color : undefined);
+      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? `${e.transparency}|${e.color}|${JSON.stringify(e.surface)}` : e?.kind === 'finish' ? e.color : undefined);
       if (ev.change?.patches.some((p) => clear(p.before) !== clear(p.after))) this.draw.refresh();
       vp.requestRender();
       this.onMeshesChanged?.();
@@ -138,7 +142,8 @@ export class ModelView {
   readonly paintOf: PaintOf = (material, finish) => {
     const q = this.store.query();
     if (finish === AIR) return { transparency: 88, color: this.colored ? AIR_COLOR : null, hollow: true };
-    return { transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
+    const surface = material ? q.get(material, 'material')?.surface : undefined;
+    return { ...(surface ? { surface } : {}), transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
   };
 
   // ── 구성 필터 ──
@@ -339,7 +344,7 @@ export class ModelView {
     const parts = el ? elementParts(el, this.store.registry, this.store.query()) : [];
     // 벽 하나를 옮기면 이웃이 모두 다시 불려 온다. 모양이 그대로인 것은 건너뛴다 (커널 계산도 그대로 쓴다)
     const from = el && this.madeFrom(el, parts);
-    if (from && this.made.get(id) === from && this.meshes.has(id)) return;
+    if (from && this.made.get(id) === from && this.meshes.has(id)) return this.dress(id);
     this.results.delete(id);
     this.pending.delete(id);
     this.made.delete(id);
@@ -602,7 +607,7 @@ export class ModelView {
       if (!m.visible || m.userData.empty || !pos) return [];
       const index = m.geometry.getIndex()?.array ?? null;
       const edges = ((m.userData.inkEdges ?? m.userData.shownEdges) as THREE.BufferAttribute | undefined) ?? (m.children[0] as THREE.LineSegments).geometry.getAttribute('position');
-      return [{ id, pos: pos.array, index, z: m.position.z, cuts: (m.geometry.userData.cuts as readonly CutRange[] | undefined) ?? [{ material: null, start: 0, count: index?.length ?? pos.count }], edges: edges?.array ?? [], outline: (m.userData.silCands as Float32Array | undefined) ?? [] }];
+      return [{ id, nor: m.geometry.getAttribute('normal').array, dress: m.userData.dress as SurfaceDress, pos: pos.array, index, z: m.position.z, cuts: (m.geometry.userData.cuts as readonly CutRange[] | undefined) ?? [{ material: null, start: 0, count: index?.length ?? pos.count }], edges: edges?.array ?? [], outline: (m.userData.silCands as Float32Array | undefined) ?? [] }];
     });
   }
 
@@ -615,6 +620,25 @@ export class ModelView {
     this.putMesh(id, buildMesh(shape));
   }
 
+  /** 표면 무늬를 맞춘 자리와 휜 벽의 중심을 메시에 적는다. 바뀌었으면 다시 그린다 */
+  private dress(id: GlobalId, preview?: readonly SurfaceAnchor[]): void {
+    const m = this.meshes.get(id);
+    const el = this.store.query().get(id, 'element');
+    if (!m || !el) return;
+    const anchors = preview ?? el.surfaceAnchors;
+    const line = el.recipe.kind === 'wall' && el.recipe.line.mid ? el.recipe.line : null;
+    const c = line && circleOf(line.a, line.mid!, line.b);
+    const next: SurfaceDress = { ...(anchors ? { anchors } : {}), ...(el.recipe.kind === 'wall' ? { wall: true } : {}), ...(c ? { arc: { c: [c.x, c.y], mid: Math.atan2(line.mid![1] - c.y, line.mid![0] - c.x) } } : {}) };
+    const old = m.userData.dress as SurfaceDress | undefined;
+    m.userData.dress = next;
+    if (old && JSON.stringify(old) !== JSON.stringify(next)) this.draw.touch(id);
+  }
+  /** 줄눈을 맞추는 동안의 미리보기. null이면 저장된 대로 */
+  previewSurface(ids: Iterable<GlobalId>, anchors: ((id: GlobalId) => readonly SurfaceAnchor[]) | null): void {
+    for (const id of ids) this.dress(id, anchors?.(id));
+    this.vp.requestRender();
+  }
+
   private putMesh(id: GlobalId, m: THREE.Mesh): void {
     m.userData.id = id;
     m.userData.marked = this.marked.has(id);
@@ -623,6 +647,7 @@ export class ModelView {
     m.material = pickMat;
     m.updateMatrixWorld(); // 화면(scene)에 없어 저절로 갱신되지 않는다
     this.meshes.set(id, m);
+    this.dress(id);
     this.inkDirty ||= this.lines.length > 0;
     this.addFlat(id, m);
     this.draw.set(id, m, this.selected.has(id));

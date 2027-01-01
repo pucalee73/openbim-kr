@@ -18,6 +18,7 @@ import { h, rich, type Child, nameValue } from './dom';
 import { fmt, fmtS } from './format';
 import type * as THREE from 'three';
 import type { DraftForm, FormChange, InPlaceEditor, PartVolume } from './inPlace/inPlaceEditor';
+import type { JointTool } from './jointTool';
 import type { EdgePicker } from './edgePicker';
 import type { OpeningTool } from './family/openingTool';
 import type { FacePicker } from './facePicker';
@@ -606,6 +607,22 @@ function planeChooser(op: 'workPlane' | 'pickFace', ch: PlaneChoices, level: () 
   const lv = h('button', { class: 'pbtn', text: t('op.workPlane.level'), 'data-testid': 'op-level-plane' });
   lv.addEventListener('click', level);
   return [row(t('op.plane.how'), h('div', { class: 'planerow' }, mode('face', op === 'pickFace'), mode('points', op === 'workPlane'))), row(t('op.plane.name'), sel), row('', lv), help(t(op === 'pickFace' ? 'help.pickFace' : 'help.workPlane'))];
+}
+
+/** 줄눈 맞추는 중 */
+export function jointProps(op: JointTool, changed: () => void, end: () => void): HTMLElement[] {
+  const btn = (key: TermKey, id: string, cls: string, f: () => void, off = false) => {
+    const b = h('button', { class: cls, text: t(key), 'data-testid': id });
+    b.disabled = off;
+    b.addEventListener('click', f);
+    return b;
+  };
+  return [
+    h('h3', { text: tf('props.op', { op: op.label }) }),
+    checkbox(t('op.joints.together'), op.together, (v) => (op.setTogether(v), changed()), 'opt-joints-together'),
+    row('', h('div', {}, btn('op.joints.done', 'op-joints-done', 'pbtn primary', end), ' ', btn('op.joints.reset', 'op-joints-reset', 'pbtn', () => op.reset(), !op.busy))),
+    help(t('help.joints')),
+  ];
 }
 
 /** 이동·복사·대칭 중: 도구 이름과 옵션 (레빗 옵션 막대 자리) */

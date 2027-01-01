@@ -37,6 +37,7 @@ import {
   type WallLayer,
   type Finish,
   type Material,
+  type SurfacePattern,
   type WallLine,
 } from './types';
 import { FLOOR_PRESETS } from './floor';
@@ -117,7 +118,7 @@ export const defaultDimensionType = (newId: IdSource = newGlobalId): DimensionTy
 
 /** 처음 들어 있는 재료·벽 유형·기본 재료 */
 export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entity[]; defaults: Partial<Record<BuiltinPart, GlobalId>> } {
-  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name], color: PRESET_COLORS[name] }, newId));
+  const materials = (Object.entries(MATERIAL_PRESETS) as [MaterialPreset, number][]).map(([name, cutWeight]) => newMaterial({ name, cutWeight, transparency: PRESET_TRANSPARENCY[name], color: PRESET_COLORS[name], ...(name === '벽돌' ? { surface: BRICK_SURFACE } : {}) }, newId));
   const id = (name: MaterialPreset) => materials.find((m) => m.name === name)!.id;
   const types = WALL_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId));
   types.push(...FLOOR_PRESETS.map((p) => newWallType({ name: p.name, layers: p.layers.map((l) => ({ ...l, material: id(l.material) })) }, newId, 'IfcSlabType')));
@@ -125,7 +126,7 @@ export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entit
   return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
-export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number; color?: string }, newId: IdSource = newGlobalId): Material => ({
+export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern }, newId: IdSource = newGlobalId): Material => ({
   kind: 'material',
   ifcClass: 'IfcMaterial',
   id: newId(),
@@ -133,6 +134,13 @@ export const newMaterial = (input: { name: string; cutWeight: number; transparen
   cutWeight: roundInput(input.cutWeight),
   ...(input.transparency ? { transparency: roundInput(input.transparency) } : {}),
   ...(input.color ? { color: input.color.toLowerCase() } : {}),
+  ...(input.surface ? { surface: cleanSurface(input.surface) } : {}),
+});
+
+/** 표준 벽돌 190 × 57, 줄눈 10, 반 장씩 어긋난 길이쌓기 */
+export const BRICK_SURFACE: SurfacePattern = { width: 190, height: 57, joint: 10, shift: 0.5 };
+export const cleanSurface = (s: SurfacePattern): SurfacePattern => ({
+  width: roundInput(s.width), height: roundInput(s.height), joint: roundInput(s.joint), shift: Math.round(s.shift * 1e4) / 1e4, ...(s.color ? { color: s.color.toLowerCase() } : {}),
 });
 
 export const newFinish = (input: { name: string; color: string }, newId: IdSource = newGlobalId): Finish => ({ kind: 'finish', ifcClass: 'IfcSurfaceStyle', id: newId(), name: input.name.trim(), color: input.color.toLowerCase() });

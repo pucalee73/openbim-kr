@@ -1,4 +1,14 @@
 {
+  "2027-01-01-02": {
+    "title": "Brick joints: surface patterns and joint alignment",
+    "items": [
+      "Choose a surface pattern in [Materials] to see brick joints at real size in 3D and elevations. Brick in new projects has one from the start.",
+      "Select a wall and press [Align Joints] to line joints up with a wall end or the side of a window.",
+      "Patterns with only horizontal or only vertical lines are available for boards.",
+      "Joints on curved walls can be aligned and exported to DWG too.",
+      "Elevations exported to DWG include the joints on their own layer."
+    ]
+  },
   "2027-01-01-01": {
     "title": "Wireframe, and shadow fixes when hiding",
     "items": [

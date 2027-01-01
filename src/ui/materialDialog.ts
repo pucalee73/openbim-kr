@@ -4,7 +4,8 @@ import type { CommandResult } from '../commands/types';
 import type { GlobalId } from '../model/globalId';
 import { finishUse, materialUse } from '../model/materials';
 import type { ModelQuery } from '../model/query';
-import type { BuiltinPart } from '../model/types';
+import type { BuiltinPart, Material, SurfacePattern } from '../model/types';
+import { BRICK_SURFACE } from '../model/factory';
 import { h, nameValue } from './dom';
 
 export interface MaterialHost {
@@ -21,6 +22,49 @@ function colorInput(value: string, testid: string, set: (color: string) => void)
   const el = h('input', { type: 'color', value, 'data-testid': testid });
   el.addEventListener('change', () => set(el.value));
   return el;
+}
+
+/** 고르기만 하면 되는 무늬 */
+const SURFACES = {
+  running: BRICK_SURFACE,
+  stack: { ...BRICK_SURFACE, shift: 0 },
+  beds: { width: 0, height: 150, joint: 5, shift: 0 },
+  heads: { width: 150, height: 0, joint: 5, shift: 0 },
+} as const satisfies Record<string, SurfacePattern>;
+type SurfaceKind = keyof typeof SURFACES;
+const kindOf = (s: SurfacePattern | undefined): SurfaceKind | 'none' | 'custom' => (!s ? 'none' : !s.width ? 'beds' : !s.height ? 'heads' : s.shift === 0 ? 'stack' : s.shift === 0.5 ? 'running' : 'custom');
+
+/** 표면 무늬 고르기와, 골랐으면 재료 줄 아래의 치수 */
+function surfaceRow(m: Material, set: (s: SurfacePattern | null) => void): { select: HTMLElement; sizes: HTMLElement | null } {
+  const s = m.surface;
+  const kind = kindOf(s);
+  const sel = h('select', { 'data-testid': `mt-surface-${m.name}` });
+  for (const k of ['none', 'running', 'stack', 'beds', 'heads', 'custom'] as const) sel.append(h('option', { value: k, text: t(`surface.${k}`), selected: k === kind }));
+  sel.addEventListener('change', () => {
+    const k = sel.value as SurfaceKind | 'none' | 'custom';
+    if (k === 'none') return set(null);
+    // 치수를 고쳐 둔 것은 남긴다
+    const base = s ?? BRICK_SURFACE;
+    set(k === 'custom' ? { ...base, width: base.width || BRICK_SURFACE.width, height: base.height || BRICK_SURFACE.height, shift: base.shift === 0.5 || base.shift === 0 ? 0.3333 : base.shift } : k === 'beds' || k === 'heads' || !base.width || !base.height ? { ...SURFACES[k], ...(s?.color ? { color: s.color } : {}) } : { ...base, shift: SURFACES[k].shift });
+  });
+  if (!s) return { select: sel, sizes: null };
+  const row = h('div', { class: 'mt-surface' });
+  const num = (key: 'width' | 'height' | 'joint' | 'shift', k = 1) => {
+    const i = h('input', { type: 'number', min: '0', step: key === 'shift' ? '5' : '1', value: String(Math.round(s[key] * k * 100) / 100), title: t('surface.note'), 'data-testid': `mt-surface-${key}-${m.name}` });
+    i.addEventListener('change', () => {
+      const v = parseFloat(i.value) / k;
+      set(v >= 0 ? { ...s, [key]: key === 'shift' ? v % 1 : v } : s);
+    });
+    return h('label', {}, h('span', { text: t(`surface.${key}`) }), i);
+  };
+  row.append(num('width'), num('height'), num('joint'), num('shift', 100), h('label', {}, h('span', { text: t('surface.color') }), colorInput(s.color ?? '#6b5a52', `mt-surface-color-${m.name}`, (color) => set({ ...s, color }))));
+  if (s.color) {
+    const { color: _old, ...auto } = s;
+    const b = h('button', { class: 'ibtn', text: '×', title: t('surface.autoColor'), 'data-testid': `mt-surface-auto-${m.name}` });
+    b.addEventListener('click', () => set(auto));
+    row.append(b);
+  }
+  return { select: sel, sizes: row };
 }
 
 export function openMaterialDialog(root: HTMLElement, host: MaterialHost): void {
@@ -46,7 +90,7 @@ export function openMaterialDialog(root: HTMLElement, host: MaterialHost): void 
     const mats = q.materials();
     const defaults = q.project().defaultMaterials ?? {};
     body.replaceChildren(
-      h('div', { class: 'mt-row head' }, h('span', { text: t('material.col.name') }), h('span', { text: t('material.col.color') }), h('span', { text: t('material.col.weight') }), h('span', { text: t('material.col.transparency') })),
+      h('div', { class: 'mt-row head' }, h('span', { text: t('material.col.name') }), h('span', { text: t('material.col.color') }), h('span', { text: t('material.col.weight') }), h('span', { text: t('material.col.transparency') }), h('span', { text: t('material.surface') })),
       h('div', { class: 'mt-list' }, ...mats.map((m) => {
         const name = h('input', { value: m.name, 'data-testid': `mt-name-${m.name}` });
         name.addEventListener('change', () => (nameValue(name).trim() ? run('material.edit', { materialId: m.id, name: nameValue(name) }) : draw()));
@@ -62,7 +106,8 @@ export function openMaterialDialog(root: HTMLElement, host: MaterialHost): void 
         const used = materialUse(q, m.id);
         const del = h('button', { class: 'ibtn', text: '×', disabled: used.length > 0, title: used.length ? tf('material.inUse', { where: used.slice(0, 3).join(', ') }) : t('material.delete'), 'data-testid': `mt-delete-${m.name}` });
         del.addEventListener('click', () => run('material.delete', { materialId: m.id }));
-        return h('div', { class: 'mt-row' }, name, c, w, tr, del);
+        const { select, sizes } = surfaceRow(m, (surface) => void run('material.edit', { materialId: m.id, surface }));
+        return h('div', { class: 'mt-item' }, h('div', { class: 'mt-row' }, name, c, w, tr, select, del), ...(sizes ? [sizes] : []));
       })),
       add,
       h('div', { class: 'mt-head', text: t('finish.title') }),
