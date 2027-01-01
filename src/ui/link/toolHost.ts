@@ -1,4 +1,6 @@
 // 클로드가 부른 도구를 이 탭의 모델에서 실행한다. 모델을 바꾸는 것은 모두 등록된 명령으로만.
+import { squareMeters } from '../../commands/rooms';
+import { Rooms } from '../../model/room';
 import { dimensionLayout, viewScale } from '../../model/dimension';
 import * as THREE from 'three';
 import { t, tf } from '../../i18n';
@@ -174,6 +176,8 @@ export class ToolHost {
       views: q.views().map((v) => ({ id: v.id, name: v.name, viewType: v.viewType, ...(v.viewType === '3d' ? {} : { scale: viewScale(v) }), ...(v.viewType === '3d' && v.camera ? { camera: v.camera } : {}), ...(v.id === app.activeView()?.id ? { open: true } : {}) })),
       dimensionTypes: q.dimensionTypes().map(({ kind: _k, ...x }) => x),
       dimensions: q.all('dimension').map((d) => ({ id: d.id, viewId: d.viewId, values: dimensionLayout(d, q, app.store.registry)?.values ?? null })),
+      rooms: q.levels().flatMap((l) => q.roomsOn(l.id).map((r) => ((s) => ({ id: r.id, levelId: l.id, name: r.name, ...(r.number ? { number: r.number } : {}), use: r.use ?? 'room', habitable: !!r.habitable, at: r.at, netArea: s && squareMeters(s.net), legalArea: s && squareMeters(s.legal) }))(Rooms.of(q, app.store.registry).of(r)))),
+      roomLines: q.all('roomLine').map((l) => ({ id: l.id, levelId: l.levelId, line: Rooms.of(q, app.store.registry).lineOf(l) })),
       elementCount: all.length,
       elements: await Promise.all(all.slice(offset, offset + limit).map((el) => this.describe(el))),
       selection: app.selection,

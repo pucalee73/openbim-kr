@@ -31,6 +31,8 @@ import type {
   CustomPart,
   Dimension,
   DimensionType,
+  Room,
+  RoomLine,
   PartRole,
 } from './types';
 
@@ -51,6 +53,8 @@ type ByKind = {
   part: CustomPart;
   dimension: Dimension;
   dimensionType: DimensionType;
+  room: Room;
+  roomLine: RoomLine;
 };
 
 export class ModelQuery {
@@ -172,6 +176,18 @@ export class ModelQuery {
       .filter((e): e is Element => !!e);
   }
 
+  /** 그 레벨의 실 (이름순) */
+  roomsOn(levelId: GlobalId): Room[] {
+    return this.relatedOf('aggregates', levelId)
+      .flatMap((id) => this.get(id, 'room') ?? [])
+      .sort((a, b) => a.name.localeCompare(b.name, 'ko', { numeric: true }));
+  }
+  /** 실이 속한 레벨 */
+  levelOfRoom(roomId: GlobalId): Level | undefined {
+    const id = this.relatingOf('aggregates', roomId)[0];
+    return id ? this.get(id, 'level') : undefined;
+  }
+
   typeOf(elementId: GlobalId): ElementType | undefined {
     const id = this.relatingOf('definesByType', elementId)[0];
     return id ? this.get(id, 'type') : undefined;
@@ -214,5 +230,5 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
 }
 
 export function entityLabel(e: Entity): string {
-  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : e.kind === 'dimension' ? `dimension(${e.id})` : `${e.kind} "${e.name}"`;
+  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : e.kind === 'dimension' || e.kind === 'roomLine' ? `${e.kind}(${e.id})` : `${e.kind} "${e.name}"`;
 }

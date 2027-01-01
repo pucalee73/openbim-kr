@@ -1,0 +1,158 @@
+// 실과 실 구분선 명령 (결정사항 2027-01-01 (6))
+import { stored as t } from '../i18n';
+import { relation } from '../model/factory';
+import type { GlobalId } from '../model/globalId';
+import type { ParameterRegistry } from '../model/parameters';
+import { gap, roomLineEnds, Rooms, type Segment, type Space } from '../model/room';
+import type { Transaction } from '../model/store';
+import { ROOM_USES, type Point2, type Room, type RoomLine, type RoomUse } from '../model/types';
+import { roundInput } from '../model/units';
+import { CommandError, defineCommand } from './types';
+
+const globalId = { type: 'string', pattern: '^[0-3][0-9A-Za-z_$]{21}$' } as const;
+const ids = { type: 'array', items: globalId, minItems: 1, uniqueItems: true } as const;
+const point2 = { type: 'array', items: { type: 'number' }, minItems: 2, maxItems: 2 } as const;
+const fields = {
+  name: { type: 'string', pattern: '\\S' },
+  number: { type: ['string', 'null'], pattern: '\\S', maxLength: 50 },
+  use: { enum: [...ROOM_USES] },
+  habitable: { type: 'boolean' },
+} as const;
+
+interface RoomFields {
+  name?: string;
+  number?: string | null;
+  use?: RoomUse;
+  habitable?: boolean;
+}
+
+const round2 = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
+/** 제곱미터, 소수 둘째 자리까지 */
+export const squareMeters = (mm2: number): number => Math.round(mm2 / 1e4) / 100;
+
+function roomOf(tx: Transaction, id: GlobalId): Room {
+  const r = tx.get(id, 'room');
+  if (!r) throw new CommandError('room.notFound', `없는 실: ${id}`);
+  return r;
+}
+function lineOf(tx: Transaction, id: GlobalId): RoomLine {
+  const l = tx.get(id, 'roomLine');
+  if (!l) throw new CommandError('roomLine.notFound', `없는 실 구분선: ${id}`);
+  return l;
+}
+function levelOf(tx: Transaction, id: GlobalId): void {
+  if (!tx.get(id, 'level')) throw new CommandError('level.notFound', `없는 레벨: ${id}`);
+}
+/** 둘러싸인 자리이고 다른 실이 없어야 한다 */
+function placeFor(tx: Transaction, registry: ParameterRegistry, levelId: GlobalId, at: Point2, own?: GlobalId): Space {
+  const q = tx.query();
+  const rooms = Rooms.of(q, registry);
+  const space = rooms.at(levelId, at);
+  if (!space) throw new CommandError('room.open', '벽과 실 구분선으로 둘러싸인 자리가 아님');
+  const other = q.roomsOn(levelId).find((r) => r.id !== own && rooms.at(levelId, r.at) === space);
+  if (other) throw new CommandError('room.taken', `이미 실이 있는 자리: ${other.name}`);
+  return space;
+}
+/** 값을 정리해 넣는다. 기본값은 저장하지 않는다 */
+function filled(r: Room, f: RoomFields): Room {
+  const { number, use, habitable, ...rest } = r;
+  const next = { number: f.number === undefined ? number : f.number?.trim() || undefined, use: f.use ?? use, habitable: f.habitable ?? habitable };
+  return {
+    ...rest,
+    name: f.name?.trim() ?? r.name,
+    ...(next.number ? { number: next.number } : {}),
+    ...(next.use && next.use !== 'room' ? { use: next.use } : {}),
+    ...(next.habitable ? { habitable: true as const } : {}),
+  };
+}
+
+export const roomCreate = defineCommand<{ levelId: GlobalId; at: Point2 } & RoomFields, { roomId: GlobalId; netArea: number; legalArea: number }>({
+  name: 'room.create',
+  termKey: 'command.room.create',
+  description:
+    '점(at)이 든 자리에 실을 만든다. 경계는 벽과 실 구분선(roomLine)이고, 문·창·문짝 없는 개구부는 막힌 것으로 본다. 둘러싸이지 않은 자리는 room.open으로 거부하니 roomLine.create로 먼저 막는다. 한 자리에 실은 하나(room.taken). use = room(기본)·stair 계단실·elevator 승강로·shaft 샤프트·void 위가 트인 곳, habitable = 건축법의 거실. 결과의 면적은 m²: netArea 안목(마감면까지), legalArea 법정(벽 전체의 중심선까지, 외단열 외벽은 구조의 중심선까지). 벽이 바뀌면 면적은 저절로 따라간다.',
+  argsSchema: { type: 'object', properties: { levelId: globalId, at: point2, ...fields }, required: ['levelId', 'at'], additionalProperties: false },
+  run(args, { tx, registry, newId }) {
+    levelOf(tx, args.levelId);
+    const at = round2(args.at);
+    const space = placeFor(tx, registry, args.levelId, at);
+    const room = filled({ kind: 'room', ifcClass: 'IfcSpace', id: newId(), name: t('room.defaultName'), at }, args);
+    tx.add(room, relation('aggregates', args.levelId, room.id, newId));
+    return { roomId: room.id, netArea: squareMeters(space.net), legalArea: squareMeters(space.legal) };
+  },
+});
+
+export const roomEdit = defineCommand<{ roomId: GlobalId; at?: Point2 } & RoomFields, { roomId: GlobalId }>({
+  name: 'room.edit',
+  termKey: 'command.room.edit',
+  description: '실의 이름, 번호(null이면 없앰), 종류(use), 거실 여부(habitable), 자리(at = 실 안의 점이자 이름표의 자리)를 바꾼다. 면적은 계산하는 값이라 고칠 수 없다.',
+  argsSchema: { type: 'object', properties: { roomId: globalId, at: point2, ...fields }, required: ['roomId'], minProperties: 2, additionalProperties: false },
+  run(args, { tx, registry }) {
+    const r = roomOf(tx, args.roomId);
+    const at = args.at ? round2(args.at) : r.at;
+    if (args.at) placeFor(tx, registry, tx.query().levelOfRoom(r.id)!.id, at, r.id);
+    tx.put({ ...filled(r, args), at });
+    return { roomId: r.id };
+  },
+});
+
+export const roomDelete = defineCommand<{ ids: GlobalId[] }, null>({
+  name: 'room.delete',
+  termKey: 'command.room.delete',
+  description: '실을 지운다. 벽과 실 구분선은 그대로다.',
+  argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
+  run(args, { tx }) {
+    for (const id of args.ids) tx.remove(roomOf(tx, id).id, { withRelations: true });
+    return null;
+  },
+});
+
+export const roomLineCreate = defineCommand<{ levelId: GlobalId; lines: { a: Point2; b: Point2 }[] }, { roomLineIds: GlobalId[] }>({
+  name: 'roomLine.create',
+  termKey: 'command.roomLine.create',
+  description:
+    '벽이 없는 곳에 실의 경계(실 구분선)를 긋는다. 두께가 없고 면적에 영향을 주지 않는다. 끝이 벽에 닿으면(5 mm 안) 벽에 붙어 벽을 따라간다. 나뉘는 자리에 이미 실이 있으면 점이 든 쪽의 실로 남고, 반대쪽은 room.create로 더한다. 실내재료마감상세도를 그리기 좋게 바닥이나 벽의 재료가 달라지는 곳에서 나눈다.',
+  argsSchema: {
+    type: 'object',
+    properties: { levelId: globalId, lines: { type: 'array', minItems: 1, items: { type: 'object', properties: { a: point2, b: point2 }, required: ['a', 'b'], additionalProperties: false } } },
+    required: ['levelId', 'lines'],
+    additionalProperties: false,
+  },
+  run(args, { tx, registry, newId }) {
+    levelOf(tx, args.levelId);
+    const rooms = Rooms.of(tx.query(), registry);
+    const made = args.lines.map(({ a, b }): RoomLine => ({ kind: 'roomLine', id: newId(), levelId: args.levelId, ends: endsOf([a, b], args.levelId, rooms) }));
+    tx.add(...made);
+    return { roomLineIds: made.map((l) => l.id) };
+  },
+});
+
+function endsOf(seg: Segment, levelId: GlobalId, rooms: Rooms): RoomLine['ends'] {
+  if (gap(...seg) < 10) throw new CommandError('roomLine.short', '실 구분선이 너무 짧음');
+  return roomLineEnds(seg, levelId, rooms);
+}
+
+export const roomLineEdit = defineCommand<{ roomLineId: GlobalId; a: Point2; b: Point2 }, { roomLineId: GlobalId }>({
+  name: 'roomLine.edit',
+  termKey: 'command.roomLine.edit',
+  description: '실 구분선의 두 끝을 옮긴다. 벽에 닿은 끝은 그 벽에 붙는다.',
+  argsSchema: { type: 'object', properties: { roomLineId: globalId, a: point2, b: point2 }, required: ['roomLineId', 'a', 'b'], additionalProperties: false },
+  run(args, { tx, registry }) {
+    const l = lineOf(tx, args.roomLineId);
+    tx.put({ ...l, ends: endsOf([args.a, args.b], l.levelId, Rooms.of(tx.query(), registry)) });
+    return { roomLineId: l.id };
+  },
+});
+
+export const roomLineDelete = defineCommand<{ ids: GlobalId[] }, null>({
+  name: 'roomLine.delete',
+  termKey: 'command.roomLine.delete',
+  description: '실 구분선을 지운다. 양쪽이 한 자리가 되어 실이 둘이면 면적은 둘 다 합친 자리의 것이 되니 하나를 room.delete로 지운다.',
+  argsSchema: { type: 'object', properties: { ids }, required: ['ids'], additionalProperties: false },
+  run(args, { tx }) {
+    for (const id of args.ids) tx.remove(lineOf(tx, id).id);
+    return null;
+  },
+});
+
+export const roomCommands = [roomCreate, roomEdit, roomDelete, roomLineCreate, roomLineEdit, roomLineDelete];

@@ -525,6 +525,29 @@
       "Angle, radius and height symbols do not exist yet. The numbers cannot be overwritten."
     ]
   },
+  "room": {
+    "title": "Rooms and area",
+    "lead": "Click inside an area in a plan to create a room and see its area. The area follows the walls when they move.",
+    "steps": [
+      "Open a plan and press [Room] (`RM`).",
+      "Click inside an area. Doors, windows and openings count as closed.",
+      "Open spaces show numbered dashed lines. Click the line where you want to split, or press its number, then click each part.",
+      "If no line fits, press [Draw separator] in the properties panel and click two points."
+    ],
+    "notes": [
+      "An orange dashed line marks where the floor or wall material changes. Splitting there suits a room finish schedule. Nothing changes until you click.",
+      "Clear area goes to the finished wall faces. Legal area goes to the wall centerline. Only exterior walls insulated on the outside are measured to the centerline of their structure, such as the concrete.",
+      "Double-click a label to rename the room, or drag it to move it. Set the number, use and habitable room in the properties panel.",
+      "Drag a separator to move it. Ends that touch a wall follow the wall.",
+      "Rooms are included in IFC and DWG exports."
+    ],
+    "limits": [
+      "Per-floor area tables, coverage and floor area ratios, and apartment exclusive area are not available yet.",
+      "Insulation is recognized from the material name. Without a word such as insulation or XPS in the name, exterior walls are also measured to the full wall centerline.",
+      "Only walls that stand 1,200 mm above the level are used. Columns and walls made as in-place models do not count as boundaries.",
+      "Rooms cannot be copied or rotated, and labels cannot be hidden on their own."
+    ]
+  },
   "models": {
     "title": "Splitting work into several files",
     "lead": "Split a large building or a group of buildings into several `.obm` files and link them. When needed, import the elements into one model.",
@@ -762,6 +785,10 @@
       [
         "DI",
         "Dimension"
+      ],
+      [
+        "RM",
+        "Room"
       ],
       [
         "ME",

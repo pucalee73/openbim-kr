@@ -197,5 +197,13 @@
   "wallType.last": "The last wall type cannot be deleted",
   "wallType.layers": "The type has no layers",
   "wallType.notFound": "The wall type does not exist",
-  "wallType.thickness": "Every layer needs a thickness greater than 0"
+  "wallType.thickness": "Every layer needs a thickness greater than 0",
+  "room.notFound": "The room does not exist",
+  "room.open": "This area is not enclosed by walls and room separators",
+  "room.taken": "There is already a room here",
+  "room.level": "The room does not belong to a level",
+  "roomLine.notFound": "The room separator does not exist",
+  "roomLine.short": "The room separator is too short",
+  "roomLine.level": "The level of the room separator does not exist",
+  "roomLine.wall": "The wall this room separator is attached to does not exist"
 }

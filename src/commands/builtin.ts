@@ -26,6 +26,7 @@ import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
 import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, SurfacePattern, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
+import { roomCommands } from './rooms';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
 import { FAMILY_COMMANDS, withHosted } from './families';
@@ -647,7 +648,7 @@ export const entityRename = defineCommand<EntityRenameArgs, null>({
   },
   run(args, { tx }) {
     const target = tx.entity(args.id);
-    if (!target || target.kind === 'relation' || target.kind === 'dimension') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
+    if (!target || target.kind === 'relation' || target.kind === 'dimension' || target.kind === 'roomLine') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
     tx.put({ ...target, name: args.name.trim() });
     return null;
   },
@@ -1226,8 +1227,10 @@ export const levelDelete = defineCommand<LevelDeleteArgs, null>({
     if (tops) throw new CommandError('level.isTop', `이 레벨까지 올라가는 벽이 ${tops}개 있음`);
     const links = q.underlays().filter((u) => u.levelId === args.levelId);
     if (links.length) throw new CommandError('level.notEmpty', `레벨에 링크가 있음: ${links.map((u) => u.name).join(', ')}`);
-    // 그 레벨의 평면도도 함께
+    // 그 레벨의 평면도, 실, 실 구분선도 함께
     for (const v of q.all('view')) if (v.viewType === 'plan' && v.levelId === args.levelId) tx.remove(v.id);
+    for (const r of q.roomsOn(args.levelId)) tx.remove(r.id, { withRelations: true });
+    for (const l of q.all('roomLine')) if (l.levelId === args.levelId) tx.remove(l.id);
     tx.remove(args.levelId, { withRelations: true });
     return null;
   },
@@ -2439,6 +2442,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   refPlaneEdit,
   refPlaneDelete,
   ...dimensionCommands,
+  ...roomCommands,
   underlayCreate,
   underlayEdit,
   underlayCopy,

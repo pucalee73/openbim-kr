@@ -25,8 +25,8 @@ export const placeOf = (u: Underlay, doc: ModelDoc): Place => {
 };
 
 const KEEP: ReadonlySet<Entity['kind']> = new Set(['project', 'site', 'building', 'level', 'element', 'type', 'relation', 'material', 'finish', 'family', 'part']);
-/** 뷰·치수·참조 평면·링크를 뺀 모델 */
-const bare = (doc: ModelDoc): ModelDoc => ({ ...doc, entities: Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => KEEP.has(e.kind))) });
+/** 뷰·치수·실·참조 평면·링크를 뺀 모델 */
+const bare = (doc: ModelDoc): ModelDoc => ({ ...doc, entities: Object.fromEntries(Object.entries(doc.entities).filter(([, e]) => KEEP.has(e.kind) && !(e.kind === 'relation' && doc.entities[e.related]?.kind === 'room'))) });
 
 /** 모델 전체를 옮기고 돌린다. 높이는 레벨을 옮긴다 */
 export function placedModel(doc: ModelDoc, { at, angle }: Place): ModelDoc {

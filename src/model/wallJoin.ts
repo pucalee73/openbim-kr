@@ -596,6 +596,23 @@ interface Node {
   readonly solved: Map<string, ReturnType<typeof solvePieces>>;
 }
 
+/** 방의 경계 한 변이 놓인 벽의 면 */
+export interface WallFace {
+  readonly id: GlobalId;
+  /** 그 자리에서 벽 전체의 중심선까지 (변에서 벽 속으로, mm) */
+  readonly center: number;
+  /** 구조의 중심선까지. 구조가 없으면 null */
+  readonly core: number | null;
+  /** 반대쪽 면까지 */
+  readonly far: number;
+  /** 구조보다 바깥(반대쪽)에 있는 층들의 재료 */
+  readonly beyond: readonly (GlobalId | null)[];
+  /** 방에서 보이는 층의 재료와 마감색 */
+  readonly finish: string;
+  /** 휜 벽: 이 면의 반지름과, 방이 중심 쪽이면 1 (바깥쪽이면 -1) */
+  readonly arc?: { readonly radius: number; readonly side: 1 | -1 };
+}
+
 /** 문서 하나의 벽 접합 전체. 문서는 바뀌지 않는 값이라 한 번만 푼다 */
 export class WallJoins {
   private static readonly cache = new WeakMap<ModelDoc, WallJoins>();
@@ -626,6 +643,94 @@ export class WallJoins {
   /** 한 벽을 이루는 다른 조각들 (익스플로드한 벽)과 그 선의 자리 */
   mates(id: GlobalId): { readonly id: GlobalId; readonly shift: number }[] {
     return this.infos.get(id)?.mates.map((m) => ({ id: m.wall.id, shift: m.shift })) ?? [];
+  }
+
+  /** 높이 z에 있는 벽들의 id */
+  private crossing(z: number): Wall[] {
+    return [...this.infos.values()].filter((w) => w.z0 < z && w.z1 > z);
+  }
+  /** 조각까지 합친 층들 (이 벽의 선에서 왼쪽으로) */
+  private layersOf(w: Wall): Strip[] {
+    return [...w.strips, ...w.mates.flatMap((m) => m.wall.strips.map((s) => ({ ...s, o0: s.o0 + m.shift, o1: s.o1 + m.shift })))].filter((s) => !s.gap).sort((a, b) => a.o0 - b.o0);
+  }
+
+  /** 높이 z에서, 점 p를 지나고 n(벽 속을 향한 단위 벡터)에 수직인 변이 놓인 벽. 벽의 옆면(마구리)이면 null */
+  faceAt(p: Point2, n: Point2, z: number): WallFace | null {
+    let best: { d: number; w: Wall; o: number; dir: 1 | -1 } | null = null;
+    for (const w of this.crossing(z)) {
+      const [h0, h1] = hull(w);
+      const { s, o } = project(w, p);
+      const loose = w.curve.arc ? 5 : 1; // 호를 나눈 현의 가운데는 면에서 조금 떨어져 있다
+      const t = tangent(w, s);
+      const across = -Math.sin(t) * n[0] + Math.cos(t) * n[1];
+      if (Math.abs(across) < 0.995 || o < h0 - loose || o > h1 + loose) continue;
+      const over = Math.max(0, -s, s - w.L);
+      if (over > h1 - h0 + 1) continue;
+      const dir = across > 0 ? 1 : -1;
+      const d = over + Math.abs(o - (dir > 0 ? h0 : h1));
+      if (!best || d < best.d - 0.01) best = { d, w, o, dir };
+    }
+    if (!best) return null;
+    const { w, dir } = best;
+    const [h0, h1] = hull(w);
+    const face = dir > 0 ? h0 : h1;
+    const o = w.curve.arc && Math.abs(best.o - face) < 5 ? face : best.o;
+    const all = this.layersOf(w);
+    const solid = all.filter((s) => s.part === 'structure');
+    const core = solid.length ? ([solid[0]!.o0, solid.at(-1)!.o1] as const) : null;
+    const near = dir > 0 ? all[0] : all.at(-1);
+    const to = (x: number) => Math.max(0, dir * (x - o));
+    const c = w.curve;
+    return {
+      ...(c.arc ? { arc: { radius: c.R - c.sgn * o, side: (-c.sgn * dir) as 1 | -1 } } : {}),
+      id: w.id, center: to((h0 + h1) / 2), core: core && to((core[0] + core[1]) / 2), far: to(dir > 0 ? h1 : h0),
+      beyond: core ? all.filter((s) => (dir > 0 ? s.o0 >= core[1] - 0.01 : s.o1 <= core[0] + 0.01)).map((s) => s.material) : [],
+      finish: near ? `${near.material ?? ''}|${near.finish ?? ''}` : '',
+    };
+  }
+
+  /** 곧은 벽의 두 면 (높이 z): 선의 양 끝과 방에서 보이는 마감 */
+  facesAlong(z: number): { readonly id: GlobalId; readonly seg: readonly [Point2, Point2]; readonly finish: string }[] {
+    return this.crossing(z).flatMap((w) => {
+      if (w.curve.arc) return [];
+      const all = this.layersOf(w);
+      const [h0, h1] = hull(w);
+      return ([[h0, all[0]], [h1, all.at(-1)]] as const).map(([o, l]) => ({ id: w.id, seg: [at(w, 0, o), at(w, w.L, o)] as const, finish: l ? `${l.material ?? ''}|${l.finish ?? ''}` : '' }));
+    });
+  }
+
+  /** 점이 벽에 닿아 있으면 그 자리를 벽에서 잰 값으로. u = 선이 벽으로 들어가는 방향. 벽을 가로지르는 선은 벽의 중심까지 늘린다 (두께가 바뀌어도 닿아 있게) */
+  hold(p: Point2, u: Point2, z: number, near = 5): { readonly wall: GlobalId; readonly from: 'a' | 'b'; readonly along: number; readonly across: number } | null {
+    let best: { score: number; wall: Wall; s: number; o: number } | null = null;
+    for (const w of this.crossing(z)) {
+      const [h0, h1] = hull(w);
+      let { s, o } = project(w, p);
+      if (o < h0 - near || o > h1 + near || s < -near || s > w.L + near) continue;
+      const t = tangent(w, s);
+      const across = -Math.sin(t) * u[0] + Math.cos(t) * u[1];
+      if (Math.abs(across) > 0.3) {
+        const k = ((h0 + h1) / 2 - o) / across;
+        ({ s, o } = project(w, [p[0] + u[0] * k, p[1] + u[1] * k]));
+      }
+      const score = Math.abs(across);
+      if (!best || score > best.score + 1e-6) best = { score, wall: w, s, o };
+    }
+    if (!best) return null;
+    const { wall: w, s, o } = best;
+    const [h0, h1] = hull(w);
+    const from = s <= w.L / 2 ? 'a' : 'b';
+    return { wall: w.id, from, along: Math.round((from === 'a' ? s : w.L - s) * 100) / 100, across: Math.round(((o - h0) / (h1 - h0)) * 1e4) / 1e4 };
+  }
+  /** hold로 잰 자리의 지금 좌표. 벽이 없으면 null */
+  held(e: { readonly wall: GlobalId; readonly from: 'a' | 'b'; readonly along: number; readonly across: number }): Point2 | null {
+    const w = this.info(e.wall);
+    if (!w) return null;
+    const [h0, h1] = hull(w);
+    return at(w, e.from === 'a' ? e.along : w.L - e.along, h0 + e.across * (h1 - h0));
+  }
+  /** 벽의 윗면 높이 */
+  topOf(id: GlobalId): number | null {
+    return this.info(id)?.z1 ?? null;
   }
 
   /** 접합까지 푼 레이어 솔리드들. 벽을 만들 수 없으면 null */

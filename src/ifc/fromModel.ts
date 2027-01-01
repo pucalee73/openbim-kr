@@ -7,6 +7,8 @@ import { arcInfo, profileArea, profileHoleLoops, profileToLoop, type Loop } from
 import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
+import { profileOf } from '../geometry/clip';
+import { Rooms } from '../model/room';
 import { FloorJoins } from '../model/floorJoin';
 import { openingsArea, VOID_PARTS, Families, bodySolids, sharedShapes, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
 import { WallJoins } from '../model/wallJoin';
@@ -19,7 +21,7 @@ import { t } from '../i18n';
 import { isWall, lineLength, lineOf, lineDepth, typeLayers, wallBaseHeight, wallEdge, wallHeight, wallPlan, wallWidth, type WallElement, type WallPlan } from '../model/wall';
 import type { ElementSolids } from './kernelSolids';
 import { surfaceColor } from '../model/materials';
-import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningProduct, SurfaceStyle } from './exportExtrusions';
+import type { ExportJoin, ExportLevel, ExtrusionInput, OpeningProduct, SpaceInput, SurfaceStyle } from './exportExtrusions';
 
 /**
  * @param solids 모델 인플레이스의 커널 결과(체적·높이 범위·스윕 메시). 없으면 그 요소의 Volume 물량을 쓰지 않는다. 스윕이 있는 요소는 반드시 있어야 한다
@@ -212,6 +214,18 @@ export function joinsFromModel(doc: ModelDoc, registry: ParameterRegistry): Expo
     const at = r.relType === 'joins' ? joins.places(r.relating, r.related) : null;
     return at ? [{ id: r.id, relating: r.relating, related: r.related, at }] : [];
   });
+}
+
+/** 실 → IfcSpace */
+export function spacesFromModel(doc: ModelDoc, registry: ParameterRegistry): SpaceInput[] {
+  const q = ModelQuery.of(doc);
+  const rooms = Rooms.of(q, registry);
+  return q.levels().flatMap((l) =>
+    q.roomsOn(l.id).map((r): SpaceInput => {
+      const s = rooms.of(r);
+      return { id: r.id, name: r.name, ...(r.number ? { number: r.number } : {}), levelId: l.id, use: t(`room.use.${r.use ?? 'room'}`), habitable: !!r.habitable, ...(s ? { shape: { profile: profileOf(s.region), height: rooms.heightOf(s), perimeter: s.perimeter, net: s.net, legal: s.legal } } : {}) };
+    }),
+  );
 }
 
 /** 레벨 목록 → IFC 내보내기 옵션 */

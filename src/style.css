@@ -56,7 +56,7 @@ body {
 .btn:disabled svg { opacity: .32; filter: grayscale(1); }
 /* 넓은 화면에서는 더 크게 */
 /* 스케치 리본은 버튼이 많다: 노트북 폭에서는 촘촘하게 */
-@media (max-width: 2340px) {
+@media (max-width: 2400px) {
   .grp { padding: 0 4px; }
   .grp .btns { gap: 0; }
   .btn { min-width: 46px; padding: 5px 2px 3px; }
@@ -92,7 +92,7 @@ body {
 @media (max-width: 1580px) {
   html[lang=en] .btn .txt { font-size: 9.8px; letter-spacing: -.4px; }
 }
-@media (min-width: 2780px) {
+@media (min-width: 2850px) {
   .grp { padding: 0 8px; }
   .grp .btns { gap: 3px; }
   .btn { width: auto; min-width: 60px; max-width: 86px; }
@@ -491,6 +491,8 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .dim-layer .hit { stroke: transparent; stroke-width: 14; fill: none; pointer-events: stroke; cursor: pointer; }
 .dim-layer .dim text, .dim-layer .dim rect { pointer-events: all; cursor: pointer; }
 .dim-layer .dim.on .hit, .dim-layer .dim.on text { cursor: move; }
+.dim-layer .room-end { pointer-events: all; cursor: move; }
+.dim-layer .halo { paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; stroke-opacity: .85; }
 .dim-layer.off * { pointer-events: none !important; }
 .dlg .box.dt { width: min(420px, 94vw); }
 .dt-buttons { display: flex; gap: 6px; margin: 6px 0; }

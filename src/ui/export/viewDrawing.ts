@@ -14,6 +14,8 @@ import { cutFaces, envelope } from '../../geometry/setback';
 import { baseOf, setbackOf } from '../siteView';
 import type { PaintOf } from '../batchDraw';
 import { DOT, LINE, dimensionShapes } from '../dim/dimDraw';
+import { roomLabel, SEPARATOR } from '../room/roomDraw';
+import { Rooms, visibleLine } from '../../model/room';
 import type { ShownItem } from '../modelView';
 import { levelText } from '../viewNotes';
 
@@ -190,6 +192,21 @@ export function viewDrawing(s: ViewScene): Drawing {
     for (const x of g.texts) {
       const r = (x.angle * Math.PI) / 180;
       entities.push({ t: 'text', layer: name, at: [x.at[0] + Math.sin(r) * x.up, -x.at[1] + Math.cos(r) * x.up], size: x.size * CAP, angle: -x.angle, align: 'center', text: x.text, width: type.widthFactor });
+    }
+  }
+
+  // 7. 실 이름표와 실 구분선 (평면도)
+  if (view.viewType === 'plan') {
+    const rooms = Rooms.of(q, registry);
+    for (const l of q.all('roomLine')) {
+      const seg = l.levelId === view.levelId && rooms.lineOf(l);
+      if (!seg) continue;
+      const [a, b] = visibleLine(seg, view.levelId, rooms);
+      entities.push({ t: 'poly', layer: layer(t('drawing.layer.roomLine'), SEPARATOR, 'center'), pts: [[a[0], a[1], 0], [b[0], b[1], 0]], closed: false });
+    }
+    for (const r of q.roomsOn(view.levelId)) {
+      const name = layer(t('drawing.layer.room'), SEEN);
+      for (const x of roomLabel(r, rooms.of(r))) entities.push({ t: 'text', layer: name, at: [r.at[0], r.at[1] - x.dy * scale], size: x.size * CAP * scale, angle: 0, align: 'center', text: x.text });
     }
   }
   return { layers: [...layers.values()], entities, lineScale: scale / 4 };

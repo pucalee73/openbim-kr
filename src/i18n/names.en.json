@@ -303,5 +303,6 @@
   "글자": "Text",
   "그림": "Image",
   "면 메시 없음": "faces without mesh",
-  "기본 치수": "Default Dimension"
+  "기본 치수": "Default Dimension",
+  "실": "Room"
 }

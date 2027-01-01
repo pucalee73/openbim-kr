@@ -1,4 +1,12 @@
 {
+  "2027-01-01-06": {
+    "title": "Rooms and area",
+    "items": [
+      "Press [Room] (`RM`) in a plan and click inside an area to create a room. It shows the clear area to the finished faces and the legal area to the centerlines.",
+      "In open spaces it finds where the floor or wall material changes and suggests splitting there. You can pick another line or draw your own.",
+      "Areas follow the walls when they move, and rooms are included in IFC and DWG."
+    ]
+  },
   "2027-01-01-05": {
     "title": "Knowledge Notes: how to divide rooms",
     "items": [

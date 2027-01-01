@@ -156,6 +156,18 @@ export interface ExtrusionInput {
   volume?: number;
 }
 
+/** 실 (IfcSpace). 도형은 마감면까지, 레벨의 높이에서 위로 */
+export interface SpaceInput {
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly number?: string;
+  readonly levelId: GlobalId;
+  readonly use: string;
+  readonly habitable: boolean;
+  /** 둘러싸이지 않은 실은 없음 */
+  readonly shape?: { readonly profile: Profile; readonly height: number; /** mm, mm² */ readonly perimeter: number; readonly net: number; readonly legal: number };
+}
+
 export interface ExportOptions {
   projectName: string;
   fileName: string;
@@ -165,6 +177,7 @@ export interface ExportOptions {
   /** 레벨 → IfcBuildingStorey (GlobalId 그대로). 없으면 'Level 1'(0) 하나 */
   levels?: readonly ExportLevel[];
   joins?: readonly ExportJoin[];
+  spaces?: readonly SpaceInput[];
   /** 대지의 위치와 진북(+Y에서 시계 방향, 도). 정한 것만 쓴다 */
   site?: { readonly latitude?: number | undefined; readonly longitude?: number | undefined; readonly trueNorth?: number | undefined } | undefined;
 }
@@ -656,6 +669,31 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
     const pset = E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Identity',$,(${props.join(',')}))`);
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${products.join(',')}),${pset})`);
   }
+  // ── 실: 레벨 ←(IfcRelAggregates)— IfcSpace ──
+  const inside = new Map<string, string[]>();
+  for (const s of options.spaces ?? []) {
+    const st = storeyOf(s.levelId);
+    const shape = s.shape ? E(`IFCPRODUCTDEFINITIONSHAPE($,$,(${E(`IFCSHAPEREPRESENTATION(${body},'Body','SweptSolid',(${extruded(s.shape.profile, 0, s.shape.height)}))`)}))`) : '$';
+    const ref = E(`IFCSPACE(${G(s.id)},$,${stepString(s.number ?? s.name)},$,$,${placement(st.pl)},${shape},${stepString(s.name)},.ELEMENT.,.SPACE.,$)`);
+    inside.set(st.ref, [...(inside.get(st.ref) ?? []), ref]);
+    if (s.shape) {
+      const q = E(`IFCELEMENTQUANTITY(${G()},$,'Qto_SpaceBaseQuantities',$,$,(${[
+        E(`IFCQUANTITYLENGTH('Height',$,$,${stepLength(s.shape.height)},$)`),
+        E(`IFCQUANTITYLENGTH('NetPerimeter',$,$,${stepLength(s.shape.perimeter)},$)`),
+        E(`IFCQUANTITYAREA('NetFloorArea',$,$,${stepReal(s.shape.net / 1e6)},$)`),
+        E(`IFCQUANTITYVOLUME('NetVolume',$,$,${stepReal((s.shape.net * s.shape.height) / 1e9)},$)`),
+      ].join(',')}))`);
+      E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${q})`);
+    }
+    const props = [
+      E(`IFCPROPERTYSINGLEVALUE('Use',$,IFCLABEL(${stepString(s.use)}),$)`),
+      E(`IFCPROPERTYSINGLEVALUE('HabitableRoom',$,IFCBOOLEAN(${s.habitable ? '.T.' : '.F.'}),$)`),
+      // 건축법의 선으로 잰 면적. 표준 물량에는 맞는 자리가 없다 (GrossFloorArea는 실 안의 기둥과 벽까지라는 다른 뜻)
+      ...(s.shape ? [E(`IFCPROPERTYSINGLEVALUE('LegalFloorArea',$,IFCAREAMEASURE(${stepReal(s.shape.legal / 1e6)}),$)`)] : []),
+    ];
+    E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Space',$,(${props.join(',')}))`)})`);
+  }
+  for (const [storey, refs] of inside) E(`IFCRELAGGREGATES(${G()},$,$,$,${storey},(${refs.join(',')}))`);
   for (const s of storeys) {
     if (s.products.length) E(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${G()},$,$,$,(${s.products.join(',')}),${s.ref})`);
   }
