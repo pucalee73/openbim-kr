@@ -226,6 +226,14 @@
     "caution": "The Enforcement Decree and the detailed measurement standard give no size for when a well may be left out. Check with the permitting authority first. Stair towers on the roof are not counted.",
     "basis": "Practice recorded with an architect, 2027-01-01. Stair towers: Enforcement Decree of the Building Act (Korea), Article 119(1)3"
   },
+  "area-void": {
+    "title": "Double-height openings are left out of the upper floor area (Korea)",
+    "rule": "Where a space such as a living room is open through two stories and the upper story has no floor, leave that part out of the upper floor area.",
+    "why": "The space has already been counted once below, and there is no usable floor above.",
+    "inApp": "Rooms and area measurement are not available yet.",
+    "caution": "Stairwells differ. They are normally counted on every floor even though the floor is open there.",
+    "basis": "Practice recorded with an architect, 2027-01-01"
+  },
   "area-elevator": {
     "title": "Elevator shafts count unless the elevator is accessible (Korea)",
     "rule": "Include an elevator shaft in the floor area of every floor. Leave out the shaft of an accessible elevator. The elevator lobby is included even then.",
@@ -243,11 +251,11 @@
     "basis": "Practice recorded with an architect, 2027-01-01. Service ducts: Enforcement Decree of the Building Act (Korea), Article 119(1)3. Fire compartments per story: Rules on Evacuation and Fire-Resistant Construction of Buildings, Article 14(1)2"
   },
   "area-dwelling": {
-    "title": "Apartment exclusive area is measured from the inner line of exterior walls (Korea)",
-    "rule": "The exclusive residential area of multi-unit housing is measured from the inner line of the exterior walls. The exterior wall area left over after subtracting it from the centerline floor area is added to the common area.",
+    "title": "Apartment exclusive area is measured from the finish line inside the unit (Korea)",
+    "rule": "The exclusive residential area of multi-unit housing is measured from the finish line on the unit side of every enclosing wall: exterior walls, walls between units, and walls facing stairs and corridors. The thickness of these walls all goes to the common area.",
     "why": "The same plan gives two different areas. Floor area uses centerlines and exclusive area uses the inner line, so they are measured separately.",
     "inApp": "Rooms and area measurement are not available yet.",
-    "caution": "Detached houses differ. Start from the centerline floor area and subtract basements not used as habitable rooms, and storage, garages and toilets separate from the main building. For multi-household houses, also subtract shared corridors, stairs and entrances above ground.",
+    "caution": "The law only says \"the inner line of the exterior walls\". The other walls and the use of the finish line follow architects' practice. Detached houses differ. Start from the centerline floor area and subtract basements not used as habitable rooms, and storage, garages and toilets separate from the main building. For multi-household houses, also subtract shared corridors, stairs and entrances above ground.",
     "basis": "Enforcement Rules of the Housing Act (Korea), Article 2 (checked against the original file of the version in force since December 30, 2026)"
   },
   "quantity-once": {
@@ -257,6 +265,14 @@
     "inApp": "In plans and sections, lines between touching parts are hidden and only overlaps show an outline. Find those outlines and fix them.",
     "caution": "Overlaps away from the cut are not visible.",
     "basis": "Decision log 2026-12-26 (8), 2026-12-27 (2)"
+  },
+  "room-finish": {
+    "title": "Divide rooms where the finishes change",
+    "rule": "If the wall or floor finish changes, divide the room there even without a wall. If a connected space has the same finishes throughout, keep it as one room.",
+    "why": "The main reason to divide rooms is to draw the interior finish schedule and finish details. A room with several finishes does not fit on one line of the schedule, and its quantities get mixed.",
+    "inApp": "Rooms and area measurement are not available yet. Setting the finish layers and finish colors of wall and floor types now will give clues for finding boundaries later.",
+    "caution": "For partial finishes, such as one accent wall or some tile on a kitchen wall, it is better to keep one room and note the exception. The habitable area used for daylight and ventilation may not match rooms divided by finish, so group and count it separately.",
+    "basis": "Practice recorded with an architect, 2027-01-01. The cautions about partial finishes and habitable area were added while making this program"
   },
   "line-weight": {
     "title": "The material decides the line weight",
