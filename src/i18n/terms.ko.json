@@ -547,6 +547,7 @@
   "grip.side": { "label": "옆면 — 드래그로 밀기/당기기" },
   "grip.clickToType": { "label": "클릭하면 거리 입력" },
   "grip.input": { "label": "이동 거리 (밖 +, 안 −)" },
+  "snap.joint": { "label": "줄눈" },
   "snap.near": { "label": "근처점" },
   "snap.perp": { "label": "직각" },
   "snap.cross": { "label": "교차점" },

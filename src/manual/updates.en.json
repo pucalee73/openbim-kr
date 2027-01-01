@@ -3,6 +3,7 @@
     "title": "Divide surface patterns evenly",
     "items": [
       "Turn on [Divide evenly] for a surface pattern in [Materials] to divide connected wall faces into full units. They are divided again when a wall changes length.",
+      "[Tape Measure] snaps to joints, so you can measure the width of one unit.",
       "On round walls that close on themselves, the first and last vertical joints now meet."
     ]
   },

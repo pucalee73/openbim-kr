@@ -1,5 +1,5 @@
 // 줄자 (결정사항 2026-12-29 (15)): 점을 찍으면 거리가 뜬다. 모델에 남지 않고, 스케치나 이동을 하던 중에도 하던 일을 멈추지 않고 쓴다.
-// - 붙는 자리: 끝점 > 중간점·중심점·사분점 > 직각점 > 모서리 위 > 물체의 면 > 작업면
+// - 붙는 자리: 끝점 > 중간점·중심점·사분점 > 직각점 > 모서리와 줄눈 위 > 물체의 면 > 작업면
 // - 면을 정면으로 보는 화면(평면도, 단면도, 입면도, 위에서 본 3D)에서는 보이는 면에서 잰다. 앞뒤로 떨어진 거리는 넣지 않는다.
 // - 이어서 찍으면 합계도 보인다. 우클릭·Esc = 이번 것을 끝냄, 한 번 더 = 줄자를 끔.
 import { edgePolyline, type ModelEdge } from '../geometry/modelEdges';
@@ -17,6 +17,8 @@ export interface MeasureHost {
   /** 마우스 가까이의 링크 파일 모서리 */
   nearEdges(m: ScreenPoint): readonly ModelEdge[];
   points(): readonly Vec3[];
+  /** 커서 밑의 표면 무늬의 줄눈: 가까운 선과 만나는 점 */
+  joints?(e: PointerEvent): { readonly lines: readonly (readonly [Vec3, Vec3])[]; readonly points: readonly Vec3[] } | null;
   /** 커서 밑의 물체 표면 */
   surface(e: PointerEvent): Vec3 | null;
   /** 커서 밑의 작업면 */
@@ -28,12 +30,12 @@ export interface MeasureHost {
   changed(): void;
 }
 
-type Kind = 'end' | 'mid' | 'center' | 'quad' | 'perp' | 'near' | 'axis' | null;
+type Kind = 'end' | 'mid' | 'center' | 'quad' | 'perp' | 'near' | 'joint' | 'axis' | null;
 export interface Spot {
   readonly p: Vec3;
   readonly kind: Kind;
 }
-const NAME: Record<Exclude<Kind, null>, TermKey> = { end: 'snap.end', mid: 'snap.mid', center: 'snap.center', quad: 'snap.quad', perp: 'snap.perp', near: 'snap.near', axis: 'measure.axis' };
+const NAME: Record<Exclude<Kind, null>, TermKey> = { end: 'snap.end', mid: 'snap.mid', center: 'snap.center', quad: 'snap.quad', perp: 'snap.perp', near: 'snap.near', joint: 'snap.joint', axis: 'measure.axis' };
 const PX = 11;
 const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -109,7 +111,11 @@ export class MeasureTool {
     };
     const done = () => (best as { s: Spot } | null)?.s ?? null;
     const extra = near.flatMap((e) => [{ p: e.pts[0]!, kind: 'end' as Kind }, { p: e.pts.at(-1)!, kind: 'end' as Kind }, ...modelOsnaps(e)]);
-    const own = this.pts.map((p) => ({ p, kind: 'end' as Kind }));
+    const joints = this.host.joints?.(ev);
+    extra.push(...(joints?.points ?? []).map((p) => ({ p, kind: 'joint' as Kind })));
+    const lines = new Set((joints?.lines ?? []).map((pts): ModelEdge => ({ owner: 'joint', pts })));
+    // 끝낸 측정의 점은 줄눈 옆에서는 잡지 않는다 (멀리서 잰 가운데가 가까이서 잴 가장자리를 가로챈다)
+    const own = this.closed && lines.size ? [] : this.pts.map((p) => ({ p, kind: 'end' as Kind }));
     for (const only of [true, false]) {
       for (const s of [...spots, ...extra, ...own]) {
         if ((s.kind === 'end') !== only) continue;
@@ -121,8 +127,8 @@ export class MeasureTool {
     }
     const last = this.closed ? undefined : this.pts.at(-1);
     const n = this.host.facing();
-    const hits: { a: Vec3; b: Vec3; k: number; d: number }[] = [];
-    for (const e of [...edges, ...near]) {
+    const hits: { a: Vec3; b: Vec3; k: number; d: number; joint: boolean }[] = [];
+    for (const e of [...edges, ...near, ...lines]) {
       const line = edgePolyline(e);
       for (let i = 1; i < line.length; i++) {
         const [a, b] = [line[i - 1]!, line[i]!];
@@ -130,7 +136,7 @@ export class MeasureTool {
         const [vx, vy] = [q.x - p.x, q.y - p.y];
         const k = Math.min(1, Math.max(0, ((m.x - p.x) * vx + (m.y - p.y) * vy) / (vx * vx + vy * vy || 1)));
         const d = Math.hypot(p.x + vx * k - m.x, p.y + vy * k - m.y);
-        if (d < PX) hits.push({ a, b, k, d });
+        if (d < PX) hits.push({ a, b, k, d, joint: lines.has(e) });
       }
     }
     if (last) {
@@ -147,7 +153,7 @@ export class MeasureTool {
       }
       if (best) return done();
     }
-    for (const x of hits) if (x.d < 7) take(along(x.a, sub(x.b, x.a), x.k), 'near', x.d);
+    for (const x of hits) if (x.d < 7) take(along(x.a, sub(x.b, x.a), x.k), x.joint ? 'joint' : 'near', x.d);
     if (best) return done();
     const free = (n ? this.host.plane(ev) : null) ?? this.host.surface(ev) ?? this.host.plane(ev);
     if (last && this.host.ortho() !== ev.shiftKey) {

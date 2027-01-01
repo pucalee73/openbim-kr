@@ -547,6 +547,7 @@
   "grip.side": "Side face — drag to push or pull",
   "grip.clickToType": "Click to type a distance",
   "grip.input": "Distance (out +, in −)",
+  "snap.joint": "Joint",
   "snap.near": "Nearest",
   "snap.perp": "Perpendicular",
   "snap.cross": "Intersection",

@@ -324,7 +324,7 @@
       "Brick in new projects has standard bricks (190 × 57, joint 10) in running bond. In older files, choose it in [Materials]."
     ],
     "limits": [
-      "Joints cannot be moved in an evenly divided direction. Windows do not affect the division, and the resulting unit size is not shown as a number.",
+      "Joints cannot be moved in an evenly divided direction. Windows do not affect the division. Use [Tape Measure] to get the size of one unit.",
       "Curved faces other than walls, such as round columns, cannot be aligned, and their vertical joints may be unevenly spaced.",
       "Patterns do not show while you edit an in-place model or in linked files, and are not exported to IFC.",
       "In DWG they are lines, not a hatch object."
@@ -469,6 +469,7 @@
     "notes": [
       "Lines also align when nearly parallel or perpendicular to nearby lines. This turns on and off with Ortho.",
       "To measure, press [Tape Measure] (`ME`) in the bar below the view and click points. It works while you draw and adds nothing to the model. Press `Esc` to turn it off.",
+      "[Tape Measure] also snaps to surface pattern joints. From afar it snaps to the middle of a joint; zoom in until the joint looks thick and it snaps to both edges, so you can measure one unit.",
       "When you look straight at a face, as in plans and elevations, [Tape Measure] measures in that plane. In an angled 3D view it gives the true distance."
     ],
     "limits": []

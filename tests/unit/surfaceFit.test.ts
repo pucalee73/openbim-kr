@@ -1,6 +1,6 @@
 // 표면 무늬의 등분 (결정사항 2027-01-01 (3))
 import { describe, expect, it } from 'vitest';
-import { surfaceOn } from '../../src/geometry/surface';
+import { jointsNear, surfaceOn } from '../../src/geometry/surface';
 import { fitSurfaces, fitUnits, type FitMesh } from '../../src/geometry/surfaceFit';
 import { cleanSurface } from '../../src/model/factory';
 import type { SurfacePattern } from '../../src/model/types';
@@ -72,5 +72,15 @@ describe('등분', () => {
   it('줄눈이 없는 방향의 등분은 저장하지 않는다', () => {
     expect(cleanSurface({ ...PANEL, fit: 'both' }).fit).toBe('width');
     expect(cleanSurface({ ...PANEL, fit: 'height' }).fit).toBeUndefined();
+  });
+  it('줄자가 붙을 자리: 가운데나 양쪽 가장자리, 휜 면에서는 면 위의 점', () => {
+    const B: SurfacePattern = { width: 190, height: 57, joint: 10, shift: 0.5 };
+    const on = surfaceOn(B, [0, -1, 0], [0, -300, 0]);
+    const c = jointsNear(on, [196, -300, 2], 20, false);
+    expect(c.points.map((p) => p.map(Math.round))).toEqual([[195, -300, -5]]);
+    expect(jointsNear(on, [196, -300, 2], 20, true).points).toHaveLength(4);
+    expect(jointsNear(on, [100, -300, 30], 20, true).lines).toHaveLength(0);
+    const r = surfaceOn({ ...B, height: 0 }, [0, -1, 0], [0, -3000, 0], { arc: { c: [0, 0], mid: -Math.PI / 2 } });
+    for (const l of jointsNear(r, [3000 * Math.cos(-1.5), 3000 * Math.sin(-1.5), 500], 200, false).lines) for (const p of l) expect(Math.hypot(p[0], p[1])).toBeCloseTo(3000, 6);
   });
 });

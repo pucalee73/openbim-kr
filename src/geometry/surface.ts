@@ -24,6 +24,8 @@ export interface SurfaceChart {
   /** 둥근 면이면 1 = 볼록한 쪽, -1 = 오목한 쪽. 평평하면 0 */
   readonly side: -1 | 0 | 1;
   uv(p: Vec3): Uv;
+  /** 편 자리 → 면 위의 점 */
+  at(q: Uv): Vec3;
   /** 무늬의 원점 */
   origin(p: SurfacePattern, anchors: readonly SurfaceAnchor[] | undefined): Uv;
 }
@@ -33,7 +35,8 @@ export function surfaceChart(n: Vec3, p: Vec3, arc?: SurfaceArc): SurfaceChart {
   const radial = arc && Math.abs(n[2]) < 0.1 ? (n[0] * x + n[1] * y) / (Math.hypot(x, y) || 1) : 0;
   if (!arc || Math.abs(radial) < 0.95) {
     const { u, v } = surfaceAxes(n);
-    return { side: 0, uv: (q) => [dot(u, q), dot(v, q)], origin: (s, a) => surfaceOrigin(s, n, a) };
+    const [pu, pv] = [dot(u, p), dot(v, p)];
+    return { side: 0, at: ([a, b]) => [0, 1, 2].map((k) => p[k]! + u[k]! * (a - pu) + v[k]! * (b - pv)) as unknown as Vec3, uv: (q) => [dot(u, q), dot(v, q)], origin: (s, a) => surfaceOrigin(s, n, a) };
   }
   const side = radial > 0 ? 1 : -1;
   const angle = (q: Vec3) => {
@@ -45,6 +48,7 @@ export function surfaceChart(n: Vec3, p: Vec3, arc?: SurfaceArc): SurfaceChart {
   return {
     side,
     uv: (q) => [angle(q) * r * side, q[2]],
+    at: ([a, b]) => [arc.c[0] + r * Math.cos((a / r) * side), arc.c[1] + r * Math.sin((a / r) * side), b],
     origin: (s, anchors) => {
       const a = anchors?.find(({ normal: m, at }) => Math.abs(m[2]) < 0.1 && (m[0] * (at[0] - arc.c[0]) + m[1] * (at[1] - arc.c[1])) * side > 0);
       return a ? [angle(a.at) * r * side, a.at[2]] : [-s.joint / 2, -s.joint / 2];
@@ -99,6 +103,29 @@ export function nearestJoint(p: SurfacePattern, o: Uv, at: Uv): { readonly u: nu
   const row = pv ? Math.floor((at[1] - o[1]) / pv) : 0;
   const off = o[0] + row * p.shift * pu;
   return { u: pu ? off + near(at[0] - off, pu) : null, v: pv ? o[1] + near(at[1] - o[1], pv) : null, row };
+}
+
+/**
+ * 줄자가 붙을 줄눈: 그 점 가까이(reach mm 안)의 짧은 선들과, 줄눈이 만나는 점들.
+ * wide면 줄눈의 양쪽 가장자리, 아니면 줄눈의 가운데.
+ */
+export function jointsNear(on: ReturnType<typeof surfaceOn>, p: Vec3, reach: number, wide: boolean): { readonly lines: (readonly [Vec3, Vec3])[]; readonly points: Vec3[] } {
+  const { chart, origin, size } = on;
+  const at = chart.uv(p);
+  const j = nearestJoint(size, origin, at);
+  const pv = pitch(size)[1];
+  const sides = wide && size.joint ? [-size.joint / 2, size.joint / 2] : [0];
+  const near = (x: number | null, c: number) => (x === null ? [] : sides.map((d) => x + d).filter((y) => Math.abs(y - c) <= reach));
+  const [us, vs] = [near(j.u, at[0]), near(j.v, at[1])];
+  // 세로 줄눈은 그 단 안에서만
+  const [lo, hi] = pv ? [origin[1] + j.row * pv, origin[1] + (j.row + 1) * pv] : [-Infinity, Infinity];
+  return {
+    lines: [
+      ...us.map((u) => [chart.at([u, Math.max(lo, at[1] - reach)]), chart.at([u, Math.min(hi, at[1] + reach)])] as const),
+      ...vs.flatMap((v) => [[chart.at([at[0] - reach, v]), chart.at([at[0], v])] as const, [chart.at([at[0], v]), chart.at([at[0] + reach, v])] as const]),
+    ],
+    points: us.flatMap((u) => vs.map((v) => chart.at([u, v]))),
+  };
 }
 
 /** 삼각형들(세 점씩 u, v)이 덮은 자리 안의 줄눈. double이면 줄눈의 양쪽 선, 아니면 가운데 선 하나 */

@@ -291,6 +291,26 @@ test('등분: 이어진 벽 전체를 나누고, 벽 길이를 바꾸면 다시 
   };
   const one = await gaps();
   check(one);
+  // 줄자가 줄눈에 붙는다: 멀리서는 가운데끼리(한 장 + 줄눈), 가까이서는 가장자리끼리(한 장)
+  const pitch = (one.b[1] - one.b[0] + 5) / (one.xs.length + 1);
+  const length = async () => parseFloat((await page.getByTestId('measure-length').textContent())!.replace(/[^\d.]/g, ''));
+  await page.getByTestId('view-measure').click();
+  const go = async (x: number, z: number, dx: number) => { const p = await at(page, x, -300, z); await page.mouse.move(p[0] + dx, p[1]); await page.mouse.click(p[0] + dx, p[1]); };
+  await go(one.xs[3]!, 1000, 4);
+  await page.mouse.move(...(await at(page, one.xs[4]!, -300, 1000)));
+  await expect(page.locator('.measure-layer .snap')).toHaveText(/줄눈|직각/);
+  await go(one.xs[4]!, 1000, -5);
+  expect(Math.abs((await length()) - pitch)).toBeLessThan(0.02);
+  await page.screenshot({ path: 'test-results/measure-joints.png' });
+  await page.keyboard.press('Escape');
+  await page.evaluate((x) => { const v = (window as any).__openbim.viewport; v.view.halfHeight = 150; v.view.target.x = x; v.view.target.z = 1000; v.updateCamera(); }, one.xs[3]! + 2.5);
+  await go(one.xs[3]! + 2.5, 1000, 2);
+  await page.evaluate((x) => { const v = (window as any).__openbim.viewport; v.view.target.x = x; v.updateCamera(); }, one.xs[4]! - 2.5);
+  await go(one.xs[4]! - 2.5, 1000, -2);
+  expect(Math.abs((await length()) - (pitch - 5))).toBeLessThan(0.02);
+  await page.evaluate(() => { const v = (window as any).__openbim.viewport; v.view.halfHeight = 1900; v.view.target.set(2500, -300, 1500); v.updateCamera(); });
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
   await page.screenshot({ path: 'test-results/surface-fit.png' });
   // 둘 다 늘린다
   await page.evaluate(({ low, up }) => {
