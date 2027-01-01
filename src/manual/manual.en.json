@@ -537,6 +537,7 @@
     "notes": [
       "An orange dashed line marks where the floor or wall material changes. Splitting there suits a room finish schedule. Nothing changes until you click.",
       "Clear area goes to the finished wall faces. Legal area goes to the wall centerline. Only exterior walls insulated on the outside are measured to the centerline of their structure, such as the concrete.",
+      "The label shows the legal area only. The clear area is for finish quantities and appears in the properties panel when you select the room.",
       "Double-click a label to rename the room, or drag it to move it. Set the number, use and habitable room in the properties panel.",
       "Drag a separator to move it. Ends that touch a wall follow the wall.",
       "Rooms are included in IFC and DWG exports."

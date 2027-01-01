@@ -11,14 +11,13 @@ export const SEPARATOR = 0.18;
 
 /** 제곱미터, 소수 둘째 자리까지 */
 export const areaText = (mm2: number): string => `${(Math.round(mm2 / 1e4) / 100).toFixed(2).replace(/\B(?=(\d{3})+\.)/g, ',')} m²`;
-export const netText = (s: Pick<Space, 'net'>): string => `${t('room.net')} ${areaText(s.net)}`;
 export const legalText = (s: Pick<Space, 'legal'>): string => `${t('room.legal')} ${areaText(s.legal)}`;
 
-/** 이름표의 줄들: 가운데 정렬, dy = 놓는 점에서 글자 아랫줄까지 (아래로, 출력 mm) */
+/** 이름표의 줄들. 면적은 법정만: 안목은 마감 물량에 쓰고, 공동주택이 아니면 면적으로 적지 않아 속성창에만 둔다 (콜리): 가운데 정렬, dy = 놓는 점에서 글자 아랫줄까지 (아래로, 출력 mm) */
 export function roomLabel(room: Pick<Room, 'name' | 'number'>, space: Space | null): { readonly text: string; readonly size: number; readonly dy: number; readonly bold: boolean }[] {
   const lines = [
     { text: [room.number, shown(room.name)].filter(Boolean).join(' '), size: NAME_SIZE, bold: true },
-    ...(space ? [netText(space), legalText(space)] : [t('room.open.label')]).map((text) => ({ text, size: AREA_SIZE, bold: false })),
+    ...(space ? [legalText(space)] : [t('room.open.label')]).map((text) => ({ text, size: AREA_SIZE, bold: false })),
   ];
   const all = lines.reduce((n, l) => n + l.size * LEAD, 0);
   let y = -all / 2;

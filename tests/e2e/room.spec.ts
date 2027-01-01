@@ -38,7 +38,8 @@ const house = (page: Page) => app(page, (o) => {
   const mat = (n: string) => q().materials().find((m: any) => m.name === n).id;
   const floor = (n: string, x0: number, y0: number, x1: number, y1: number) => run('floor.create', { levelId, typeId: run('floorType.create', { name: n, layers: [{ material: mat(n), thickness: 20, part: 'interior' }] }).typeId, profiles: [{ profile: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] }] });
   floor('일반석재', 0, 0, 1800, 2400);
-  floor('지정마루', 1800, 0, 10000, 6000);
+  const wood = run('floorType.create', { name: '지정마루', layers: [{ material: mat('지정마루'), thickness: 20, part: 'interior' }] }).typeId;
+  run('floor.create', { levelId, typeId: wood, profiles: [{ profile: [[1800, 0], [10000, 0], [10000, 6000], [0, 6000], [0, 2400], [1800, 2400]] }] });
   const door = q().families('door')[0];
   run('opening.place', { hostId: side, typeId: q().familyTypes(door.id)[0].id, at: [4000, 4000] });
   return { outer, side };
@@ -54,13 +55,13 @@ test('방을 클릭해 실을 만들고, 권하는 선으로 나누고, 벽을 �
   // 막힌 침실: 후보 없이 바로
   const p = await at(page, [2000, 4500]);
   await page.mouse.move(p.x, p.y);
-  await expect(page.getByTestId('room-note')).toContainText('안목');
+  await expect(page.getByTestId('room-note')).toContainText('법정');
   await expect(page.getByTestId('room-candidate')).toHaveCount(0);
   await page.getByTestId('opt-room-name').fill('침실');
   await page.getByTestId('opt-room-name').press('Enter');
   await page.getByTestId('opt-room-habitable').check();
   await click(page, [2000, 4500]);
-  await expect.poll(() => labels(page)).toEqual([['침실', '안목 12.90 m²', '법정 15.15 m²']]);
+  await expect.poll(() => labels(page)).toEqual([['침실', '법정 15.15 m²']]);
   await click(page, [2000, 3500]);
   await expect(page.getByTestId('error-bar').or(page.getByTestId('toast'))).toContainText('이미');
 
@@ -96,7 +97,7 @@ test('방을 클릭해 실을 만들고, 권하는 선으로 나누고, 벽을 �
   expect(Math.abs(sum - 10.3 * 6.3)).toBeLessThan(0.03);
 
   await app(page, (o, id) => o.executor.execute({ command: 'elements.move', args: { ids: [id], delta: [1000, 0] } }), side);
-  await expect.poll(async () => (await labels(page)).find((l) => l[0] === '침실')![1]).toBe('안목 16.25 m²');
+  await expect.poll(async () => (await labels(page)).find((l) => l[0] === '침실')![1]).toBe('법정 18.80 m²');
 });
 
 test('구분선을 긋고, 고르고, 끌어 옮기고, 이름을 바꾸고, 지운다', async ({ page }) => {
@@ -111,10 +112,10 @@ test('구분선을 긋고, 고르고, 끌어 옮기고, 이름을 바꾸고, 지
   await page.keyboard.press('Escape');
   await click(page, [9000, 3000]);
   await page.keyboard.press('Escape');
-  await expect.poll(() => labels(page)).toEqual([['실', '안목 12.00 m²', '법정 13.55 m²']]);
+  await expect.poll(() => labels(page)).toEqual([['실', '법정 13.55 m²']]);
   // 선을 밀면 두 끝이 벽에 닿은 채로 간다
   await drag(page, [8000, 1500], [7000, 1700]);
-  await expect.poll(async () => (await labels(page))[0]![1]).toMatch(/안목 (17\.9|18\.0)/);
+  await expect.poll(async () => (await labels(page))[0]![1]).toMatch(/법정 19\.[89]/);
   await expect(page.getByTestId('prop-room-line-held')).toContainText('2개 가운데 2개');
   await page.screenshot({ path: 'test-results/room-line.png' });
   await page.keyboard.press('Delete');
@@ -137,7 +138,7 @@ test('구분선을 긋고, 고르고, 끌어 옮기고, 이름을 바꾸고, 지
   await page.getByTestId('export-format').selectOption('dxf2010');
   const [file] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-save').click()]);
   const dxf = readFileSync((await file.path())!, 'utf8');
-  for (const x of ['201 계단실', '안목 18.00 m²', '실구분선']) expect(dxf).toContain(x);
+  for (const x of ['201 계단실', '법정 19.85 m²', '실구분선']) expect(dxf).toContain(x);
   await page.keyboard.press('Escape');
   await page.getByTestId('room-label').locator('text').first().click({ force: true });
   await page.keyboard.press('Delete');

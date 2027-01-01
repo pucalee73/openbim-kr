@@ -7,7 +7,7 @@ import { along, crossOf, dotOf, gap, Rooms, sub, unitOf, type Segment, type Spac
 import { splitCandidates, type SplitCandidate } from '../../model/roomSplit';
 import type { Point2, RoomUse } from '../../model/types';
 import type { Viewport } from '../viewport';
-import { areaText, legalText, netText } from './roomDraw';
+import { areaText, legalText } from './roomDraw';
 import type { RoomLayer } from './roomLayer';
 
 export interface RoomSettings {
@@ -151,10 +151,10 @@ export class RoomTool {
     const list = this.candidates();
     this.hot = p ? list.map((c) => ({ c, d: Math.min(...c.lines.map((l) => reach(p, l))) })).filter((x) => x.d <= this.near()).sort((a, b) => a.d - b.d)[0]?.c ?? null : null;
     const at = p && line ? snapToWalls(p, this.from, rooms, this.host.levelId(), this.near()) : null;
-    const note = !p || line ? null : this.hot ? `${this.hot.no}. ${this.hot.reasons.map((r) => t(`room.reason.${r}`)).join(' · ')} — ${this.hot.areas.map(areaText).join(' / ')}` : this.space ? `${netText(this.space)} · ${legalText(this.space)}` : null;
+    const note = !p || line ? null : this.hot ? `${this.hot.no}. ${this.hot.reasons.map((r) => t(`room.reason.${r}`)).join(' · ')}` : this.space ? legalText(this.space) : null;
     this.host.layer.draft = { space: this.space, candidates: list, hot: this.hot?.no ?? null, line: this.from && at ? [this.from, at] : null, point: at, note: p && note ? { at: p, text: note } : null };
     this.host.vp.requestRender();
     this.host.changed();
   }
 }
-export const roomCreated = (name: string, s: Space): string => tf('msg.room.created', { name, net: areaText(s.net), legal: areaText(s.legal) });
+export const roomCreated = (name: string, s: Space): string => tf('msg.room.created', { name, legal: areaText(s.legal) });

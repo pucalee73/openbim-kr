@@ -1931,7 +1931,7 @@
   "hint.room.line2": { "label": "다음 점 클릭 · Esc 처음부터" },
   "msg.room.view": { "label": "실은 평면도에서 만듭니다" },
   "msg.room.open": { "label": "벽으로 둘러싸인 자리가 아닙니다. 트인 곳은 실 구분선으로 막아 주세요" },
-  "msg.room.created": { "label": "{name}: 안목 {net}, 법정 {legal}" },
+  "msg.room.created": { "label": "{name}: 법정 {legal}" },
   "msg.room.deleted": { "label": "실을 지웠습니다" },
   "msg.roomLine.deleted": { "label": "실 구분선을 지웠습니다" },
   "room.net": { "label": "안목" },

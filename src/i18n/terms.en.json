@@ -1931,7 +1931,7 @@
   "hint.room.line2": "Click the next point · Esc to start over",
   "msg.room.view": "Rooms are created in plan views",
   "msg.room.open": "This area is not enclosed by walls. Close the open side with a room separator",
-  "msg.room.created": "{name}: clear {net}, legal {legal}",
+  "msg.room.created": "{name}: legal {legal}",
   "msg.room.deleted": "Room deleted",
   "msg.roomLine.deleted": "Room separator deleted",
   "room.net": "Clear",
