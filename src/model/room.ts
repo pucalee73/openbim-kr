@@ -98,8 +98,15 @@ export class Rooms {
   private constructor(
     readonly q: ModelQuery,
     private readonly registry: ParameterRegistry,
+    /** 아직 모델에 넣지 않은 구분선 */
+    private readonly drafts: ReadonlyMap<GlobalId, readonly Segment[]> = new Map(),
   ) {
     this.joins = WallJoins.of(q, registry);
+  }
+
+  /** 구분선을 더 그었다면 (모델은 그대로) */
+  withLines(levelId: GlobalId, lines: readonly Segment[]): Rooms {
+    return lines.length ? new Rooms(this.q, this.registry, new Map([[levelId, lines]])) : this;
   }
 
   level(levelId: GlobalId): LevelSpaces | null {
@@ -115,6 +122,7 @@ export class Rooms {
         return (this.joins.shape(el.id)?.solids ?? []).filter((x) => x.z0 + base < z && x.z1 + base > z).map((x) => regionOf(x.profile));
       });
       const lines = this.q.all('roomLine').flatMap((x) => ((seg) => (x.levelId === levelId && seg && gap(...seg) > 1 ? [{ id: x.id, seg }] : []))(this.lineOf(x)));
+      (this.drafts.get(levelId) ?? []).forEach((seg, i) => lines.push({ id: `draft-${i}` as GlobalId, seg }));
       const inner = (solid: readonly Region[]) => subtract(solid.flatMap((r) => r.holes.map((h) => ({ outer: h, holes: [] }))), solid);
       const solid = unite(walls);
       const yards = inner(solid);

@@ -1,4 +1,11 @@
 {
+  "2027-01-02-01": {
+    "title": "Ask Claude to divide rooms",
+    "items": [
+      "Connect Claude and ask it to divide this floor into rooms. It looks at floor and wall finishes and furniture, then proposes where to split and what to name each room.",
+      "Compare the options and edit the names. Nothing enters the model until you press [Create these]."
+    ]
+  },
   "2027-01-01-06": {
     "title": "Rooms and area",
     "items": [

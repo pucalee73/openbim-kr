@@ -105,7 +105,7 @@ function borders(list: readonly Surface[], room: Region, differs: (a: Surface | 
 }
 
 /** 위에 덮인 것을 뺀 바닥의 마감면들 */
-function floorsOf(rooms: Rooms, registry: ParameterRegistry, levelId: GlobalId, room: Region): Surface[] {
+export function floorsOf(rooms: Rooms, registry: ParameterRegistry, levelId: GlobalId, room: Region): Surface[] {
   const { q } = rooms;
   const base = q.get(levelId, 'level')!.elevation;
   const box = boxOf(room);

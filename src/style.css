@@ -638,3 +638,18 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .fb-shot img { height: 72px; margin-left: auto; border: 1px solid var(--line); border-radius: 3px; }
 .fb-shot img.off { opacity: .2; }
 .dlg .box.fb .mt-note { margin: 10px 16px 12px; }
+
+/* 클로드의 실 제안 */
+.link-notice.show ~ .room-notice { top: 58px; }
+.room-notice { border-color: #b9a3e3; background: #f6f1ff; }
+.rp-card { margin: 10px; padding: 10px; border: 1px solid var(--line); border-left: 3px solid #6f42c1; border-radius: 4px; background: #fff; font-size: 12px; line-height: 1.6; }
+.rp-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; color: var(--muted); }
+.rp-title { font-size: 13px; }
+.rp-low { margin-left: 6px; padding: 1px 6px; border-radius: 8px; background: #fdeed9; color: #8a4b00; font-size: 11px; white-space: nowrap; }
+.rp-card p { margin: 3px 0; color: var(--muted); overflow-wrap: anywhere; }
+.rp-card ul { margin: 8px 0; padding: 0; list-style: none; }
+.rp-card li { padding: 6px 0; border-top: 1px solid var(--line); }
+.rp-card li input { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; font: inherit; box-sizing: border-box; margin-bottom: 2px; font-weight: 600; }
+.rp-foot { display: flex; gap: 6px; }
+.rp-foot .pbtn { padding: 5px 10px; white-space: nowrap; }
+.props > .rp-foot { padding: 0 10px; }

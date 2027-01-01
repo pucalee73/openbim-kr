@@ -1972,5 +1972,19 @@
   "help.room.selected": { "label": "이름표를 끌면 옮겨짐 · 더블클릭하면 이름 바꾸기 · [Delete] 지우기" },
   "help.roomLine.selected": { "label": "선을 끌면 나란히 밀리고, 끝의 동그라미를 끌면 그 끝만 옮겨짐 · [Delete] 지우기" },
   "drawing.layer.room": { "label": "실" },
-  "drawing.layer.roomLine": { "label": "실구분선" }
+  "drawing.layer.roomLine": { "label": "실구분선" },
+  "command.room.arrange": { "label": "실 제안 받기" },
+  "proposal.title": { "label": "클로드의 실 제안" },
+  "proposal.option": { "label": "{n}안" },
+  "proposal.low": { "label": "확신 낮음" },
+  "proposal.accept": { "label": "이대로 만들기" },
+  "proposal.acceptAll": { "label": "{n}곳 모두 만들기" },
+  "proposal.drop": { "label": "버리기" },
+  "proposal.dropAll": { "label": "모두 버리기" },
+  "proposal.notice": { "label": "클로드가 실을 나누는 안을 냈습니다: {n}곳" },
+  "proposal.show": { "label": "보기" },
+  "msg.proposal.accepted": { "label": "실 {n}개를 만들었습니다" },
+  "msg.proposal.stale": { "label": "모델이 바뀌어 맞지 않는 제안을 접었습니다" },
+  "help.proposal": { "label": "보라색 점선과 이름은 아직 제안일 뿐 모델에 들어가지 않음. 안을 바꿔 보고, 이름을 고치고, 마음에 들면 만드세요. 만든 뒤에도 구분선과 이름을 고칠 수 있음" },
+  "help.room.ask": { "label": "클로드를 연결했다면 \"이 층의 실을 나눠 줘\"라고 부탁해 보세요. 어디서 나누고 무엇이라 부를지 안을 냄" }
 }

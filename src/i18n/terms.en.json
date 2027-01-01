@@ -1972,5 +1972,19 @@
   "help.room.selected": "Drag the label to move it · double-click to rename · [Delete] to remove",
   "help.roomLine.selected": "Drag the line to shift it, or a circle to move one end · [Delete] to remove",
   "drawing.layer.room": "Room",
-  "drawing.layer.roomLine": "RoomSeparator"
+  "drawing.layer.roomLine": "RoomSeparator",
+  "command.room.arrange": "Accept Room Proposal",
+  "proposal.title": "Room Proposals from Claude",
+  "proposal.option": "Option {n}",
+  "proposal.low": "Low confidence",
+  "proposal.accept": "Create these",
+  "proposal.acceptAll": "Create all {n}",
+  "proposal.drop": "Discard",
+  "proposal.dropAll": "Discard all",
+  "proposal.notice": "Claude proposed how to divide rooms in {n} areas",
+  "proposal.show": "Show",
+  "msg.proposal.accepted": "{n} rooms created",
+  "msg.proposal.stale": "Proposals that no longer match the model were put away",
+  "help.proposal": "The purple dashed lines and names are only proposals and are not in the model yet. Compare the options, edit names, then create the ones you like. You can still change separators and names afterward",
+  "help.room.ask": "If Claude is connected, ask it to divide this floor into rooms. It proposes where to split and what to name each room"
 }

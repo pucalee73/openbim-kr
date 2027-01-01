@@ -9,7 +9,8 @@ import { viewScale } from '../../model/dimension';
 import type { Point2, View } from '../../model/types';
 import { BUNDLED_FONT } from '../dim/dimDraw';
 import type { Viewport } from '../viewport';
-import { roomLabel, SEPARATOR } from './roomDraw';
+import { legalText, roomLabel, SEPARATOR } from './roomDraw';
+import { nameOf, optionOf, type Proposal } from './roomProposals';
 
 export interface RoomLayerHost {
   readonly vp: Viewport;
@@ -22,6 +23,9 @@ export interface RoomLayerHost {
   rename(id: GlobalId): void;
   moveLabel(id: GlobalId, at: Point2): void;
   moveLine(id: GlobalId, seg: Segment): void;
+  /** 클로드의 제안 (모델에 없는 것) */
+  proposals(): readonly Proposal[];
+  openProposals(): void;
   /** 가까이의 벽 모서리나 면에 붙인 자리 */
   snap(p: Point2, from: Point2 | null): Point2;
 }
@@ -43,6 +47,7 @@ const BLUE = '#1f6fd1';
 const RED = '#c0392b';
 const ORANGE = '#c2570c';
 const SLATE = '#5b6b7b';
+const VIOLET = '#6f42c1';
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const f1 = (v: number) => v.toFixed(1);
 
@@ -89,6 +94,10 @@ export class RoomLayer {
   }
 
   private down(e: PointerEvent): void {
+    if (e.button === 0 && this.host.interactive() && (e.target as Element).closest('[data-proposal]')) {
+      e.stopPropagation();
+      return this.host.openProposals();
+    }
     const el = (e.target as Element).closest<SVGElement>('[data-room],[data-line]');
     if (e.button !== 0 || !el || !this.host.interactive()) return;
     e.preventDefault();
@@ -169,6 +178,19 @@ export class RoomLayer {
       out += `<g data-line="${l.id}" data-testid="room-line" class="dim${on ? ' on' : ''}"><path d="${d}" fill="none" stroke="${on ? BLUE : INK}" stroke-width="${f1(Math.max(1, SEPARATOR * mm) * (on ? 1.6 : 1))}" stroke-dasharray="${dash}"/><path class="hit" d="${d}"/>`;
       if (on) out += seg.map((p, i) => ((s) => `<circle data-end="${i}" data-testid="room-line-end" class="room-end" cx="${f1(s[0])}" cy="${f1(s[1])}" r="5" fill="#fff" stroke="${BLUE}" stroke-width="1.6"/>`)(to(p))).join('');
       out += '</g>';
+    }
+
+    // 제안: 도구를 쓰는 중에는 후보와 섞이지 않게 감춘다
+    for (const p of t ? [] : this.host.proposals()) {
+      if (p.levelId !== v.levelId) continue;
+      const o = optionOf(p);
+      out += `<g data-proposal="${p.key}" data-testid="room-proposal" class="dim">${o.rooms.map((r) => `<path d="${area(r.space.region)}" fill="${VIOLET}" fill-opacity="0.07" fill-rule="evenodd" stroke="none"/>`).join('')}${o.lines.map((l) => `<path d="${path(l)}" fill="none" stroke="#fff" stroke-width="5" stroke-opacity="0.75"/><path d="${path(l)}" fill="none" stroke="${VIOLET}" stroke-width="2.2" stroke-dasharray="7 5"/>`).join('')}${o.rooms
+        .map((r, i) => {
+          const [x, y] = to(r.at);
+          const size = Math.max(11, 3 * mm);
+          return `<text x="${f1(x)}" y="${f1(y)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size, 700)}>${esc(nameOf(p, i))}</text><text x="${f1(x)}" y="${f1(y + size * 1.25)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size * 0.75, 400)}>${esc(legalText(r.space))}</text>`;
+        })
+        .join('')}</g>`;
     }
 
     for (const c of t?.candidates ?? []) {
