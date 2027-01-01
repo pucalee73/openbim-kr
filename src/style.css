@@ -78,6 +78,7 @@ body {
   .btn svg { width: 28px; height: 28px; }
 }
 @media (max-width: 1360px) {
+  .grp { padding: 0; }
   .btn { min-width: 26px; padding: 5px 0 3px; }
   .btn svg { width: 25px; height: 28px; }
   .btn .txt { letter-spacing: -.3px; }
