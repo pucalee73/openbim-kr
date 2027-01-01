@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 43;
+export const MODEL_VERSION = 44;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -807,8 +807,45 @@ export interface DimensionType {
   readonly comma?: false;
 }
 
+/** 실의 종류. 법정 면적에 넣을지는 종류로 정하지 않고 나중에 산입 규칙이 읽는다 */
+export const ROOM_USES = ['room', 'stair', 'elevator', 'shaft', 'void'] as const;
+export type RoomUse = (typeof ROOM_USES)[number];
+
+/** 실 (결정사항 2027-01-01 (6)): 안쪽의 한 점만 저장하고 경계와 면적은 늘 벽과 실 구분선에서 계산한다. 레벨에는 aggregates 관계로 속한다 */
+export interface Room {
+  readonly kind: 'room';
+  readonly ifcClass: 'IfcSpace';
+  readonly id: GlobalId;
+  readonly name: string;
+  readonly description?: string;
+  /** 실 번호 (정하지 않으면 없음) */
+  readonly number?: string;
+  /** 실 안의 한 점. 이름표도 여기 놓인다 */
+  readonly at: Point2;
+  /** 없으면 보통 실 */
+  readonly use?: Exclude<RoomUse, 'room'>;
+  /** 건축법의 거실 (거주·집무·작업·집회·오락에 쓰는 방) */
+  readonly habitable?: true;
+}
+
+/**
+ * 실 구분선의 끝. 벽에 붙은 끝은 벽의 어느 자리인지를 저장해 벽을 따라간다:
+ * from 쪽 끝에서 선을 따라 along만큼, 벽 두께의 across(오른쪽 면 0 ~ 왼쪽 면 1) 자리
+ */
+export type RoomLineEnd =
+  | { readonly at: Point2 }
+  | { readonly wall: GlobalId; readonly from: 'a' | 'b'; readonly along: number; readonly across: number };
+
+/** 실 구분선: 벽이 없는 곳의 실 경계. 두께가 없고 IFC로는 내보내지 않는다 */
+export interface RoomLine {
+  readonly kind: 'roomLine';
+  readonly id: GlobalId;
+  readonly levelId: GlobalId;
+  readonly ends: readonly [RoomLineEnd, RoomLineEnd];
+}
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart | Dimension | DimensionType;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart | Dimension | DimensionType | Room | RoomLine;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

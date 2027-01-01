@@ -1,0 +1,258 @@
+// 실: 벽에서 경계를 찾고, 두 면적을 재고, 벽을 따라가고, 나눌 자리를 권하는가
+import { describe, expect, it } from 'vitest';
+import { createDefaultCommands } from '../../src/commands/builtin';
+import { CommandExecutor } from '../../src/commands/executor';
+import { packObm, readModel, unpackObm } from '../../src/io/obm';
+import { createEmptyModel } from '../../src/model/factory';
+import type { GlobalId } from '../../src/model/globalId';
+import { createDefaultRegistry } from '../../src/model/parameters';
+import { Rooms, type Space } from '../../src/model/room';
+import { splitCandidates } from '../../src/model/roomSplit';
+import { ModelStore } from '../../src/model/store';
+import { hasErrors, validateModel } from '../../src/model/validate';
+
+function setup() {
+  const registry = createDefaultRegistry();
+  const store = new ModelStore(createEmptyModel(), registry);
+  const ex = new CommandExecutor(store, createDefaultCommands());
+  const raw = (command: string, args: object): any => ex.execute<any>({ command, args });
+  const run = (command: string, args: object): any => {
+    const r = raw(command, args);
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    return r.result;
+  };
+  const q = () => store.query();
+  const levelId = q().levels()[0]!.id;
+  const typeOf = (cls: string, n: string) => q().all('type').find((t) => t.ifcClass === cls && t.name.startsWith(n))!.id;
+  const walls = (n: string, pts: number[][], more: object = {}): GlobalId[] => run('wall.create', { levelId, typeId: typeOf('IfcWallType', n), lines: pts.slice(1).map((b, i) => ({ a: pts[i], b })), ...more }).elementIds;
+  const rooms = () => Rooms.of(q(), registry);
+  const at = (x: number, y: number) => rooms().at(levelId, [x, y]);
+  const m2 = (s: Space | null) => s && [s.net, s.legal].map((v) => Math.round(v / 1e4) / 100);
+  const split = (x: number, y: number) => splitCandidates(rooms(), registry, at(x, y)!);
+  return { registry, store, raw, run, q, levelId, walls, typeOf, rooms, at, m2, split };
+}
+type S = ReturnType<typeof setup>;
+/** 안쪽이 w × h인 외벽 상자 (왼쪽 아래 안쪽 모서리가 원점). 구조 중심선은 마감면에서 150 밖 */
+const box = (s: S, w: number, h: number) => s.walls('외벽', [[-150, -150], [-150, h + 150], [w + 150, h + 150], [w + 150, -150], [-150, -150]]);
+
+describe('면적', () => {
+  it('외단열 외벽은 안목이 마감면, 법정이 구조 중심선까지', () => {
+    const s = setup();
+    box(s, 3000, 4000);
+    expect(s.m2(s.at(1500, 2000))).toEqual([12, 14.19]);
+    expect(s.at(1500, 2000)!.coreWalls).toHaveLength(4);
+    expect(s.at(9000, 9000)).toBeNull();
+    const r = s.run('room.create', { levelId: s.levelId, at: [1500, 2000], name: '침실' });
+    expect([r.netArea, r.legalArea]).toEqual([12, 14.19]);
+  });
+
+  it('내벽은 벽 전체의 중심선. 이웃한 실의 법정 면적을 더하면 전체와 같다', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    const whole = s.at(3000, 2000)!.legal;
+    s.walls('내벽', [[2500, -150], [2500, 4150]]);
+    const [a, b] = [s.at(1000, 2000)!, s.at(4000, 2000)!];
+    expect(a.legal + b.legal).toBeCloseTo(whole, -1);
+    expect(a.legal).toBeCloseTo(2650 * 4300, -1);
+    expect(a.net).toBeCloseTo((2500 - 150) * 4000, -1);
+    // 건식벽으로 바꿔도 중심선은 그대로
+    s.run('wall.setType', { ids: [s.q().all('element').at(-1)!.id], typeId: s.typeOf('IfcWallType', '칸막이') });
+    expect(s.at(1000, 2000)!.legal + s.at(4000, 2000)!.legal).toBeCloseTo(whole, -1);
+  });
+
+  it('외벽 유형이라도 양쪽이 실내이면 벽 전체의 중심선', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    s.walls('외벽', [[3000, -150], [3000, 4150]]);
+    const all = [s.at(1000, 2000)!, s.at(5000, 2000)!];
+    expect(all.map((x) => x.coreWalls.length)).toEqual([3, 3]);
+    expect(all[0]!.legal + all[1]!.legal).toBeCloseTo(6300 * 4300, -1);
+  });
+
+  it('단열재를 안쪽에 둔 벽(지하 외벽)은 벽 전체의 중심선', () => {
+    const s = setup();
+    const ids = box(s, 3000, 4000);
+    const mat = (n: string) => s.q().materials().find((m) => m.name === n)!.id;
+    const { typeId } = s.run('wallType.create', { name: '지하 외벽', layers: [{ material: mat('콘크리트'), thickness: 300, part: 'structure' }, { material: mat('단열재'), thickness: 100, part: 'interior' }] });
+    s.run('wall.setType', { ids, typeId });
+    // 위치선(구조 중심선)은 그대로라 안쪽 면은 중심에서 150 + 100
+    const room = s.at(1500, 2000)!;
+    expect(room.coreWalls).toHaveLength(0);
+    expect(room.net).toBeCloseTo((3300 - 500) * (4300 - 500), -1);
+    expect(room.legal).toBeCloseTo((3300 - 100) * (4300 - 100), -1);
+  });
+
+  it('한 벽의 일부만 외기에 면하면 거기서 재는 선을 나눈다 (ㄱ자 집)', () => {
+    const s = setup();
+    s.walls('외벽', [[0, 0], [0, 6000], [4000, 6000], [4000, 0], [0, 0]]);
+    s.walls('외벽', [[4000, 3000], [8000, 3000], [8000, 0], [4000, 0]]);
+    const [a, b] = [s.at(2000, 3000)!, s.at(6000, 1500)!];
+    // 사이벽은 바깥(오른쪽)이 마감 270, 안이 150: 벽 전체의 중심은 구조 중심에서 85 오른쪽
+    expect(a.legal).toBeCloseTo(4000 * 6000 + 85 * 3000, -1);
+    expect(b.legal).toBeCloseTo((4000 - 85) * 3000, -1);
+  });
+
+  it('떨어져 선 벽과 방 안으로 나온 벽은 안목에서 빠지고 법정에는 든다', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    const whole = s.at(1000, 1000)!;
+    s.walls('내벽', [[3000, 2000], [3000, 3000]]);
+    s.walls('내벽', [[4500, -150], [4500, 1500]]);
+    const now = s.at(1000, 1000)!;
+    expect(now.net).toBeCloseTo(whole.net - 300 * 1000 - 300 * 1500, -1);
+    expect(now.legal).toBeCloseTo(whole.legal, -1);
+  });
+
+  it('둥근 벽', () => {
+    const s = setup();
+    const typeId = s.typeOf('IfcWallType', '내벽');
+    s.run('wall.create', { levelId: s.levelId, typeId, lines: [{ a: [3000, 0], b: [-3000, 0], mid: [0, 3000] }, { a: [-3000, 0], b: [3000, 0], mid: [0, -3000] }] });
+    const r = s.at(0, 0)!;
+    expect(r.net / (Math.PI * 2850 ** 2)).toBeCloseTo(1, 3);
+    expect(r.legal / (Math.PI * 3000 ** 2)).toBeCloseTo(1, 3);
+  });
+
+  it('문·창·개구부가 있어도 막힌 것으로 본다', () => {
+    const s = setup();
+    const ids = box(s, 3000, 4000);
+    const type = s.q().families('opening')[0] ?? s.q().families('door')[0]!;
+    s.run('opening.place', { hostId: ids[0], typeId: s.q().familyTypes(type.id)[0]!.id, at: [-150, 2000] });
+    expect(s.m2(s.at(1500, 2000))).toEqual([12, 14.19]);
+  });
+});
+
+describe('실과 구분선', () => {
+  it('벽을 옮기면 면적이 따라가고, 통째로 옮기면 실도 따라간다', () => {
+    const s = setup();
+    const ids = box(s, 3000, 4000);
+    const { roomId } = s.run('room.create', { levelId: s.levelId, at: [1500, 2000] });
+    const area = () => s.m2(s.rooms().of(s.q().get(roomId, 'room')!));
+    s.run('elements.move', { ids: [ids[2]], delta: [1000, 0] });
+    expect(area()![0]).toBe(16);
+    s.run('elements.move', { ids, delta: [20000, 0] });
+    expect(s.q().get(roomId, 'room')!.at).toEqual([21500, 2000]);
+    expect(area()![0]).toBe(16);
+    s.store.undo();
+    expect(s.q().get(roomId, 'room')!.at).toEqual([1500, 2000]);
+  });
+
+  it('구분선으로 나누면 두 면적의 합이 그대로이고, 벽에 붙은 끝이 벽을 따라간다', () => {
+    const s = setup();
+    const ids = box(s, 6000, 4000);
+    const whole = s.at(1000, 1000)!;
+    const { roomLineIds } = s.run('roomLine.create', { levelId: s.levelId, lines: [{ a: [2000, 0], b: [2000, 4000] }] });
+    const line = () => s.q().get(roomLineIds[0], 'roomLine')!;
+    expect(line().ends.every((e) => 'wall' in e)).toBe(true);
+    const [a, b] = [s.at(1000, 1000)!, s.at(4000, 1000)!];
+    expect(a.net).toBeCloseTo(2000 * 4000, -1);
+    expect(a.net + b.net).toBeCloseTo(whole.net, -1);
+    expect(a.legal + b.legal).toBeCloseTo(whole.legal, -1);
+    // 위쪽 벽을 올리면 구분선도 늘어난다
+    s.run('elements.move', { ids: [ids[1]], delta: [0, 500] });
+    expect(s.at(1000, 1000)!.net).toBeCloseTo(2000 * 4500, -1);
+    // 벽을 지우면 그 끝은 제자리에 남는다
+    const was = s.rooms().lineOf(line());
+    s.run('elements.delete', { ids: [ids[1]] });
+    expect(line().ends.filter((e) => 'wall' in e)).toHaveLength(1);
+    const now = s.rooms().lineOf(line())!;
+    expect(now.flat().every((v, i) => Math.abs(v - was!.flat()[i]!) < 0.02)).toBe(true);
+    expect(s.at(1000, 1000)).toBeNull();
+  });
+
+  it('구분선만으로도 둘러쌀 수 있다 (처마 아래 테라스)', () => {
+    const s = setup();
+    const c = [[0, 0], [2000, 0], [2000, 1000], [0, 1000]];
+    s.run('roomLine.create', { levelId: s.levelId, lines: c.map((a, i) => ({ a, b: c[(i + 1) % 4] })) });
+    expect(s.m2(s.at(500, 500))).toEqual([2, 2]);
+  });
+
+  it('잘못된 요청은 까닭을 알린다', () => {
+    const s = setup();
+    box(s, 3000, 4000);
+    const code = (c: string, a: object) => s.raw(c, a).code;
+    expect(code('room.create', { levelId: s.levelId, at: [9000, 0] })).toBe('room.open');
+    const { roomId } = s.run('room.create', { levelId: s.levelId, at: [1500, 2000], number: '101', habitable: true, use: 'stair' });
+    expect(code('room.create', { levelId: s.levelId, at: [500, 500] })).toBe('room.taken');
+    expect(code('roomLine.create', { levelId: s.levelId, lines: [{ a: [0, 0], b: [1, 0] }] })).toBe('roomLine.short');
+    s.run('room.edit', { roomId, number: null, use: 'room', habitable: false, name: '거실' });
+    expect(Object.keys(s.q().get(roomId, 'room')!).sort()).toEqual(['at', 'id', 'ifcClass', 'kind', 'name']);
+  });
+
+  it('저장하고 다시 열어도 같고, 레벨을 지우면 함께 지워진다', async () => {
+    const s = setup();
+    box(s, 3000, 4000);
+    s.run('room.create', { levelId: s.levelId, at: [1500, 2000], number: '101' });
+    s.run('roomLine.create', { levelId: s.levelId, lines: [{ a: [0, 1000], b: [3000, 1000] }] });
+    expect(hasErrors(validateModel(s.store.doc, s.registry))).toBe(false);
+    const back = readModel(await unpackObm(await packObm(s.store.doc, 'test')) as never);
+    expect(back).toEqual(s.store.doc);
+    s.run('level.create', { name: '레벨 2', elevation: 3000 });
+    s.run('elements.delete', { ids: s.q().all('element').map((e) => e.id) });
+    s.run('level.delete', { levelId: s.levelId });
+    expect([s.q().all('room').length, s.q().all('roomLine').length]).toEqual([0, 0]);
+  });
+});
+
+describe('나눌 자리', () => {
+  it('반듯하고 마감이 하나인 방은 나누지 않는다', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    expect(s.split(1000, 1000)).toEqual([]);
+  });
+
+  it('바닥 재료가 달라지는 선을 먼저 권한다', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    const mat = (n: string) => s.q().materials().find((m) => m.name === n)!.id;
+    const [a, b] = ['지정마루', '일반석재'].map((n) => s.run('floorType.create', { name: n, layers: [{ material: mat(n), thickness: 20, part: 'interior' }] }).typeId);
+    const rect = (x0: number, x1: number) => [[x0, 0], [x1, 0], [x1, 4000], [x0, 4000]];
+    s.run('floor.create', { levelId: s.levelId, typeId: a, profiles: [{ profile: rect(0, 4500) }] });
+    s.run('floor.create', { levelId: s.levelId, typeId: b, profiles: [{ profile: rect(4500, 6000) }] });
+    const [c, ...rest] = s.split(1000, 1000);
+    expect(rest).toEqual([]);
+    expect(c).toMatchObject({ no: 1, reasons: ['floorFinish'], recommended: true });
+    expect(c!.lines[0]!.map((p) => p[0])).toEqual([4500, 4500]);
+    expect(c!.areas.map((v) => Math.round(v / 1e6))).toEqual([18, 6]);
+    // 권한 대로 그으면 나뉘고, 나뉜 쪽에는 더 권하지 않는다
+    s.run('roomLine.create', { levelId: s.levelId, lines: c!.lines.map(([p, r]) => ({ a: p, b: r })) });
+    expect(s.at(1000, 1000)!.net).toBeCloseTo(4500 * 4000, -1);
+    expect(s.split(1000, 1000)).toEqual([]);
+  });
+
+  it('벽 끝과 벽 끝 사이의 목은 벽의 중심선을 잇는다', () => {
+    const s = setup();
+    box(s, 8000, 4000);
+    s.walls('내벽', [[3000, -150], [3000, 1200]]);
+    s.walls('내벽', [[3000, 4150], [3000, 2400]]);
+    const c = s.split(1000, 1000);
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatchObject({ reasons: ['neck'], recommended: false });
+    expect(Math.round(c[0]!.length)).toBe(1200);
+    expect(c[0]!.lines[0]!.map((p) => Math.round(p[0]))).toEqual([3000, 3000]);
+  });
+
+  it('ㄱ자 방은 벽을 늘인 두 선을 짧은 것부터', () => {
+    const s = setup();
+    s.walls('내벽', [[0, 0], [0, 6000], [3000, 6000], [3000, 2000], [8000, 2000], [8000, 0], [0, 0]]);
+    const c = s.split(1000, 1000);
+    expect(c.map((x) => x.reasons)).toEqual([['extension'], ['extension']]);
+    expect(c[0]!.length).toBeLessThan(c[1]!.length);
+  });
+
+  it('양쪽 벽의 마감이 함께 바뀌면 권하고, 한쪽만 바뀌면 내놓기만 한다', () => {
+    const s = setup();
+    const mat = (n: string) => s.q().materials().find((m) => m.name === n)!.id;
+    const { typeId } = s.run('wallType.create', { name: '타일벽', layers: [{ material: mat('일반석재'), thickness: 50, part: 'interior' }, { material: mat('콘크리트'), thickness: 200, part: 'structure' }, { material: mat('일반석재'), thickness: 50, part: 'interior' }] });
+    const plain = [[0, 0], [0, 4000], [4000, 4000]];
+    s.walls('내벽', plain);
+    s.walls('내벽', [[4000, 4000], [8000, 4000], [8000, 0], [4000, 0]]);
+    s.walls('내벽', [[4000, 0], [0, 0]]);
+    expect(s.split(1000, 1000)).toEqual([]);
+    const top = s.q().all('element').filter((e) => e.recipe.kind === 'wall').map((e) => ({ id: e.id, l: (e.recipe as any).line }));
+    const find = (ax: number, ay: number, bx: number) => top.find((w) => w.l.a[0] === ax && w.l.a[1] === ay && w.l.b[0] === bx)!.id;
+    s.run('wall.setType', { ids: [find(4000, 4000, 8000)], typeId });
+    expect(s.split(1000, 1000)[0]).toMatchObject({ reasons: ['wallFinish'], recommended: false });
+    s.run('wall.setType', { ids: [find(8000, 0, 4000)], typeId });
+    expect(s.split(1000, 1000)[0]).toMatchObject({ reasons: ['wallFinish'], recommended: true });
+  });
+});

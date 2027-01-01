@@ -63,6 +63,11 @@ export class Transaction {
     this.working = { ...base.entities };
   }
 
+  /** 트랜잭션을 시작할 때의 모델 */
+  get started(): ModelDoc {
+    return this.base;
+  }
+
   get<K extends EntityKind>(id: string, kind: K): Extract<Entity, { kind: K }> | undefined {
     const e = this.working[id];
     return e && e.kind === kind ? (e as Extract<Entity, { kind: K }>) : undefined;

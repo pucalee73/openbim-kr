@@ -7,6 +7,7 @@ import { stored as t } from '../i18n';
 import { newGlobalId, type GlobalId } from '../model/globalId';
 import { syncDimensions } from '../model/dimension';
 import { syncFloorJoins } from '../model/floorJoin';
+import { syncRooms } from '../model/room';
 import { syncWallJoins } from '../model/wallJoin';
 import type { CommandRecord, ModelStore } from '../model/store';
 import type { CommandRegistry } from './registry';
@@ -66,6 +67,7 @@ export class CommandExecutor {
           syncWallJoins(tx, this.store.registry, newId); // 벽이 바뀌었으면 접합 관계를 맞춘다
           syncFloorJoins(tx, this.store.registry, newId);
           syncDimensions(tx); // 지운 것에 붙은 치수를 정리한다
+          syncRooms(tx, this.store.registry); // 지운 벽에 붙은 실 구분선, 통째로 옮긴 실
           if (replayIds && created.length !== replayIds.length) {
             throw new CommandError('replay.ids', '재생 중 기록과 다른 수의 GlobalId를 사용함');
           }

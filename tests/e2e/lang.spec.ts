@@ -144,7 +144,7 @@ test('고른 언어를 기억하고, 스케치를 하던 중에 바꿔도 이어
   await page.reload();
   await expect(page.getByTestId('rb-floor')).toContainText('Floor');
   expect(await korean(page)).toEqual([]);
-  for (const width of [1280, 1360, 1361, 1440, 1580, 1581, 1780, 1781, 1920, 2000, 2001, 2060, 2061, 2340, 2341, 2600, 2779, 2780]) {
+  for (const width of [1280, 1420, 1421, 1640, 1641, 1840, 1841, 1920, 2060, 2061, 2120, 2121, 2240, 2460, 2461, 2600, 2919, 2920]) {
     for (const mode of ['idle', 'sketch']) {
       if (mode === 'sketch') { await page.getByTestId('browser-view-레벨 1').click(); await page.getByTestId('rb-floor').click(); }
       await page.setViewportSize({ width, height: 800 });

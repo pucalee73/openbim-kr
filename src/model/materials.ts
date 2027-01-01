@@ -26,6 +26,9 @@ export function finishUse(q: ModelQuery, id: GlobalId): string[] {
   ];
 }
 
+/** 단열재인가 (재료의 이름으로 안다). 외벽의 법정 면적을 구조 중심선으로 잴지 정한다 */
+export const isInsulation = (name: string | undefined): boolean => !!name && /단열|insul|스티로폼|비드법|압출법|우레탄|그라스울|글라스울|유리면|미네랄울|암면|페놀폼|\b(EPS|XPS|PIR|PF)\b/i.test(name);
+
 export const COLOR_PATTERN = '^#[0-9a-f]{6}$';
 
 /** 겉에 보이는 색: 마감색, 없으면 재료의 기본색. 둘 다 없으면 null (회색으로 그린다) */

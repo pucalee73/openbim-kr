@@ -46,6 +46,7 @@ const ALLOWED_PAIRS: Record<RelationType, ReadonlyArray<readonly [EntityKind, En
     ['project', 'site'],
     ['site', 'building'],
     ['building', 'level'],
+    ['level', 'room'],
   ],
   contains: [['level', 'element']],
   definesByType: [['type', 'element']],
@@ -67,7 +68,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const [key, e] of Object.entries(doc.entities)) {
     if (key !== e.id) err('id.keyMismatch', `맵 키와 id가 다름: ${key} ≠ ${e.id}`, key);
     if (!isGlobalId(e.id)) err('id.format', `GlobalId 형식이 아님: ${e.id}`, key);
-    if (e.kind !== 'relation' && e.kind !== 'dimension' && (typeof e.name !== 'string' || e.name.trim() === '')) {
+    if (e.kind !== 'relation' && e.kind !== 'dimension' && e.kind !== 'roomLine' && (typeof e.name !== 'string' || e.name.trim() === '')) {
       err('name.empty', '이름이 비어 있음', e.id);
     }
   }
@@ -166,6 +167,13 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     const lost = d.refs.find((r) => !refAlive(r, q));
     if (lost) err('dimension.ref', `치수가 재는 것이 없음: ${refTarget(lost)}`, d.id);
     if (Math.abs(Math.hypot(...d.dir) - 1) > 1e-6) err('dimension.dir', '치수의 방향이 단위 벡터가 아님', d.id);
+  }
+
+  // 실과 실 구분선: 레벨에 속하고, 벽에 붙은 끝은 있는 벽을 가리킨다. 벽이 바뀌어 둘러싸이지 않게 된 실은 화면에서 알린다
+  for (const r of q.all('room')) if (q.relatingOf('aggregates', r.id).length !== 1) err('room.level', '실이 레벨 하나에 속하지 않음', r.id);
+  for (const l of q.all('roomLine')) {
+    if (!q.get(l.levelId, 'level')) err('roomLine.level', `실 구분선의 레벨이 없음: ${l.levelId}`, l.id);
+    if (l.ends.some((e) => 'wall' in e && !isWall(q.get(e.wall, 'element')))) err('roomLine.wall', '실 구분선이 붙은 벽이 없음', l.id);
   }
 
   // 요소 구분: 가리키는 구분이 있고, 사용자가 만든 구분의 이름은 하나씩

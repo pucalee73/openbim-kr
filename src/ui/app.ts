@@ -115,6 +115,10 @@ import { isDrawing, sideOf, type DrawingView } from '../model/dimension';
 import { DimLayer } from './dim/dimLayer';
 import { dimensionProps, dimToolProps, openDimTypeDialog, type DimActions } from './dim/dimPanel';
 import { DimensionTool, type DimSettings } from './dim/dimTool';
+import { RoomLayer } from './room/roomLayer';
+import { roomLineProps, roomProps, roomToolProps, type RoomActions } from './room/roomPanel';
+import { roomCreated, RoomTool, snapToWalls, type RoomSettings } from './room/roomTool';
+import { Rooms } from '../model/room';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
@@ -135,7 +139,7 @@ import { viewDirection, HOME_VIEW, Viewport } from './viewport';
 const SNAP_STEPS = [0, 1, 5, 10, 50, 100] as const;
 
 /** 오른쪽 버튼 메뉴의 [반복]으로 다시 쓸 도구 */
-const REPEATABLE = ['wall', 'floor', 'ceiling', 'window', 'door', 'opening', 'component', 'inPlace', 'dimension', 'refPlane', 'view-section', 'view-elevation', 'view-camera'];
+const REPEATABLE = ['wall', 'floor', 'ceiling', 'window', 'door', 'opening', 'component', 'inPlace', 'dimension', 'room', 'refPlane', 'view-section', 'view-elevation', 'view-camera'];
 
 /** 자동 저장하는 편집 상태: 어디를 어떻게 보며 무엇을 고치고 있었나 */
 interface EditDraft {
@@ -211,7 +215,10 @@ export class App {
   /** 고른 참조 평면 */
   private refSel: GlobalId | null = null;
   private dimSel: GlobalId | null = null;
+  /** 고른 실이나 실 구분선 */
+  private roomSel: GlobalId | null = null;
   private dims!: DimLayer;
+  private roomLayer!: RoomLayer;
   private readonly dimSettings: DimSettings = { typeId: null, pick: 'all' };
   /** 링크 파일: 내용, 그림, 고른 것 (프로젝트 탐색기에서 고른다) */
   private under!: UnderlayView;
@@ -268,7 +275,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | JointTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | RoomTool | JointTool | null = null;
   /** 패밀리 편집기 (처음 열 때 만든다) */
   familyEditor: FamilyEditor | null = null;
   private symbols!: OpeningSymbols;
@@ -593,6 +600,22 @@ export class App {
       select: (id) => this.selectDim(id),
       move: (dimensionId, through) => void this.run({ command: 'dimension.edit', args: { dimensionId, through } }),
     });
+    this.roomLayer = new RoomLayer({
+      vp: this.viewport,
+      query: () => this.store.query(),
+      registry: this.registry,
+      view: () => (this.inPlace || this.sketch ? undefined : this.activeView()),
+      selected: () => this.roomSel,
+      interactive: () => !this.op && !this.sketch && !this.inPlace && !this.region?.armed && !this.measure?.on && !this.sunHours?.on,
+      select: (id) => this.selectRoom(id),
+      rename: (id) => this.nameRoom(id),
+      moveLabel: (roomId, at) => void this.run({ command: 'room.edit', args: { roomId, at } }),
+      moveLine: (roomLineId, [a, b]) => void this.run({ command: 'roomLine.edit', args: { roomLineId, a, b } }),
+      snap: (p, from) => {
+        const v = this.activeView();
+        return v?.viewType === 'plan' ? snapToWalls(p, from, Rooms.of(this.store.query(), this.registry), v.levelId, 10 * this.viewport.worldPerPixel()) : p;
+      },
+    });
     this.box = new BoxSelect(this.viewport);
     this.measure = new MeasureTool(
       {
@@ -688,6 +711,8 @@ export class App {
       if (this.sectionSel && !q.get(this.sectionSel, 'view')) this.sectionSel = null;
       if (this.refSel && !q.get(this.refSel, 'refPlane')) this.refSel = null;
       if (this.dimSel && !q.get(this.dimSel, 'dimension')) this.dimSel = null;
+      if (this.roomSel && !q.get(this.roomSel, 'room') && !q.get(this.roomSel, 'roomLine')) this.roomSel = null;
+      if (this.op instanceof RoomTool) this.op.redraw();
       if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
       if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
@@ -1042,7 +1067,7 @@ export class App {
     if (this.sectionBox.enabled && !this.sectionBox.planMode) on.push('sectionBox', 'ip-sectionBox');
     if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera') on.push(`view-${this.op.op}`);
     if (this.cutMode) on.push(`ip-${this.cutMode}`);
-    if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension') on.push(this.op.op);
+    if (this.op instanceof OpeningTool || this.op instanceof ComponentTool || this.op?.op === 'ceiling' || this.op?.op === 'dimension' || this.op?.op === 'room') on.push(this.op.op);
     if (this.sitePanel?.on) on.push('site');
     if (this.op?.op === 'refPlane') on.push('refPlane', 'ip-refPlane');
     if (ip && !this.formJob && (this.op?.op === 'pickFace' || this.op?.op === 'workPlane')) on.push('ip-plane');
@@ -1244,6 +1269,7 @@ export class App {
     if (this.op instanceof OpeningTool) return this.props.replaceChildren(...openingPlaceProps(this.opening, this.op.op, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     if (this.op instanceof ComponentTool) return this.props.replaceChildren(...componentPlaceProps(this.component, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     if (this.op instanceof DimensionTool) return this.props.replaceChildren(...dimToolProps(this.dimSettings, q, this.dimActions));
+    if (this.op instanceof RoomTool) return this.props.replaceChildren(...roomToolProps(this.roomSettings, this.roomActions));
     if (this.op?.op === 'ceiling') return this.props.replaceChildren(...ceilingPlaceProps(q, act, this.ceilingActions, this.ceilingType, this.ceilingHeight));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
@@ -1263,6 +1289,10 @@ export class App {
         ? underlayProps(q.get(this.underSel, 'underlay')!, q, this.under.status(this.underSel), this.under.geometry(this.underSel), this.sources.info(q.get(this.underSel, 'underlay')!), this.underlayActions(this.underSel))
         : this.dimSel
         ? dimensionProps(q.get(this.dimSel, 'dimension')!, q, this.registry, this.dimActions)
+        : this.roomSel
+        ? q.get(this.roomSel, 'room')
+          ? roomProps(q.get(this.roomSel, 'room')!, q, this.registry, this.roomActions)
+          : roomLineProps(q.get(this.roomSel, 'roomLine')!, q, this.registry, this.roomActions)
         : this.refSel
         ? refPlaneProps(q.get(this.refSel, 'refPlane')!, { edit: (c) => this.run({ command: 'refPlane.edit', args: { refPlaneId: this.refSel!, ...c } }).ok || this.renderPropsForce(), remove: () => this.deleteRef() })
         : isWall(el)
@@ -1351,7 +1381,7 @@ export class App {
 
   setSelection(ids: readonly GlobalId[]): void {
     this.selection = [...new Set(ids)];
-    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = this.roomSel = null;
     this.sectionBox.select(false); // 요소를 고르면 단면 상자는 놓는다
     this.modelView.setSelected(this.selection);
     this.refresh();
@@ -1744,10 +1774,77 @@ export class App {
     this.refresh();
   }
 
+  // ───────── 실 ─────────
+  private readonly roomSettings: RoomSettings = { mode: 'room', name: '', use: 'room', habitable: false };
+  private startRoom(): void {
+    if (this.sketch || this.inPlace) return;
+    const again = this.op instanceof RoomTool;
+    this.endOp();
+    if (again) return;
+    if (this.activeView()?.viewType !== 'plan') return this.toast(t('msg.room.view'));
+    this.select(null);
+    this.roomSettings.mode = 'room';
+    this.op = new RoomTool({
+      vp: this.viewport,
+      layer: this.roomLayer,
+      registry: this.registry,
+      settings: this.roomSettings,
+      query: () => this.store.query(),
+      levelId: () => (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId,
+      place: (at) => {
+        const levelId = (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId;
+        const { name, use, habitable } = this.roomSettings;
+        const r = this.run<{ roomId: GlobalId }>({ command: 'room.create', args: { levelId, at, ...(name ? { name } : {}), use, habitable } });
+        const room = r.ok && this.store.query().get(r.result.roomId, 'room');
+        if (room) this.toast(roomCreated(shown(room.name), Rooms.of(this.store.query(), this.registry).of(room)!));
+      },
+      line: (lines) => this.run({ command: 'roomLine.create', args: { levelId: (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId, lines } }).ok,
+      toast: (m) => this.toast(m),
+      done: () => this.endOp(),
+      changed: () => {
+        this.hintEl.textContent = this.op?.hint() ?? '';
+      },
+    });
+    this.refresh();
+  }
+
+  private selectRoom(id: GlobalId): void {
+    if (this.selection.length) this.setSelection([]);
+    this.sectionBox.select(false);
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = this.roomSel = null;
+    this.roomSel = id;
+    this.dock.show('props');
+    this.refresh();
+  }
+
+  /** 이름표를 더블클릭하면 그 자리에서 이름을 바꾼다 */
+  private nameRoom(id: GlobalId): void {
+    const r = this.store.query().get(id, 'room');
+    if (!r) return;
+    const at = this.viewport.toScreen(r.at[0], r.at[1], 0);
+    this.numInput.edit({ x: at.x, y: at.y }, { width: this.viewport.width, height: this.viewport.height }, shown(r.name), t('room.name.title'), (str) => {
+      const name = str.trim();
+      if (name && name !== r.name && name !== shown(r.name)) this.run({ command: 'room.edit', args: { roomId: id, name } });
+    });
+  }
+
+  private readonly roomActions: RoomActions = {
+    settings: (change) => {
+      if (change.mode && this.op instanceof RoomTool) this.op.setMode(change.mode);
+      Object.assign(this.roomSettings, change);
+      this.refresh();
+    },
+    edit: (roomId, change) => void (this.run({ command: 'room.edit', args: { roomId, ...change } }).ok || this.renderPropsForce()),
+    remove: (id) => {
+      const room = !!this.store.query().get(id, 'room');
+      if (this.run({ command: room ? 'room.delete' : 'roomLine.delete', args: { ids: [id] } }).ok) this.toast(t(room ? 'msg.room.deleted' : 'msg.roomLine.deleted'));
+    },
+  };
+
   private selectDim(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = this.roomSel = null;
     this.dimSel = id;
     this.dock.show('props');
     this.refresh();
@@ -2836,7 +2933,7 @@ export class App {
     this.endOp();
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = this.refSel = this.dimSel = null;
+    this.sectionSel = this.refSel = this.dimSel = this.roomSel = null;
     this.underSel = id;
     this.dock.show('props');
     this.refresh();
@@ -3122,7 +3219,7 @@ export class App {
   private selectRef(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.sectionSel = this.underSel = this.dimSel = null;
+    this.sectionSel = this.underSel = this.dimSel = this.roomSel = null;
     this.refSel = id;
     this.dock.show('props');
     this.refresh();
@@ -4114,6 +4211,8 @@ export class App {
         return void this.importFile();
       case 'dimension':
         return this.startDimension();
+      case 'room':
+        return this.startRoom();
       case 'site':
         return this.toggleSite();
       case 'refPlane':
@@ -4221,8 +4320,8 @@ export class App {
     const cur = this.activeView();
     const vw = this.viewport.view;
     if (cur) this.cams.set(cur.id, this.camNow());
-    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension' || this.op?.op === 'hideLines' || this.op?.op === 'joints') this.endOp();
-    this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+    if (this.op?.op === 'section' || this.op?.op === 'elevation' || this.op?.op === 'camera' || this.op?.op === 'refPlane' || this.op?.op === 'dimension' || this.op?.op === 'room' || this.op?.op === 'hideLines' || this.op?.op === 'joints') this.endOp();
+    this.sectionSel = this.refSel = this.underSel = this.dimSel = this.roomSel = null;
     this.activeViewId = id;
     if (v.viewType === 'plan') {
       const level = q.get(v.levelId, 'level');
@@ -4879,7 +4978,7 @@ export class App {
   private selectSection(id: GlobalId): void {
     if (this.selection.length) this.setSelection([]);
     this.sectionBox.select(false);
-    this.refSel = this.underSel = this.dimSel = null;
+    this.refSel = this.underSel = this.dimSel = this.roomSel = null;
     this.sectionSel = id;
     this.dock.show('props');
     this.refresh();
@@ -5128,7 +5227,7 @@ export class App {
         return;
       }
       this.sectionBox.select(false);
-      this.sectionSel = this.refSel = this.underSel = this.dimSel = null;
+      this.sectionSel = this.refSel = this.underSel = this.dimSel = this.roomSel = null;
       if (this.inPlace) {
         // 인플레이스 편집: 형상 고르기 (고른 형상에 그립)
         if (this.cutMode) return this.pickCut(e);
@@ -5299,12 +5398,14 @@ export class App {
       }
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.underSel) return this.deleteUnderlay();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.dimSel) return this.dimActions.remove(this.dimSel);
+      if ((e.key === 'Delete' || e.key === 'Backspace') && this.roomSel) return this.roomActions.remove(this.roomSel);
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.refSel) return this.deleteRef();
       if ((e.key === 'Delete' || e.key === 'Backspace') && this.sectionSel) return this.deleteView(this.sectionSel);
       if (e.key === 'Delete' || e.key === 'Backspace') return this.deleteSelected();
       if (e.key === 'Escape') {
         if (this.notes.dragging) return this.notes.cancel();
         if (this.dims.dragging) return this.dims.cancel();
+        if (this.roomLayer.dragging) return this.roomLayer.cancel();
         if (this.floorGrips.clearPick()) return; // 고른 높이 점부터 놓는다
         this.sectionBox.select(false);
         return this.select(null);
@@ -5330,6 +5431,7 @@ export class App {
       else if (cmd === 'sectionBox') this.toggleSectionBox();
       else if (cmd === 'refPlane') this.startRefPlane();
       else if (cmd === 'dimension') this.startDimension();
+      else if (cmd === 'room') this.startRoom();
       else if (cmd === 'link' && !this.sketch && !this.inPlace) void this.linkFile();
       else if (cmd === 'explode') this.explodeSelected();
       else if (cmd === 'hide' || cmd === 'isolate') this.hideSelected(cmd === 'isolate');

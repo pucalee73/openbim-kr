@@ -3,7 +3,7 @@ import type { GeometryKernel } from '../geometry/kernel';
 import { t, tf, shown } from '../i18n';
 import { localNames } from '../ifc/localNames';
 import { exportExtrusionsIfc } from '../ifc/exportExtrusions';
-import { extrusionInputsFromModel, joinsFromModel, levelsFromModel } from '../ifc/fromModel';
+import { extrusionInputsFromModel, joinsFromModel, levelsFromModel, spacesFromModel } from '../ifc/fromModel';
 import { needsMesh, solidsOf, type ElementSolids } from '../ifc/kernelSolids';
 import { elementForms } from '../model/forms';
 import type { GlobalId } from '../model/globalId';
@@ -187,6 +187,7 @@ export class IfcDialog {
       site: q.all('site')[0],
       levels: [...levelsFromModel(docs[0]!), ...this.extra.levels],
       joins: docs.flatMap((d) => joinsFromModel(d, this.store.registry)),
+      spaces: spacesFromModel(docs[0]!, this.store.registry),
     });
     this.text.value = txt;
     if (this.url) URL.revokeObjectURL(this.url);
