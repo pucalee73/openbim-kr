@@ -628,7 +628,7 @@ export class ModelView {
     const anchors = preview ?? el.surfaceAnchors;
     const line = el.recipe.kind === 'wall' && el.recipe.line.mid ? el.recipe.line : null;
     const c = line && circleOf(line.a, line.mid!, line.b);
-    const next: SurfaceDress = { ...(anchors ? { anchors } : {}), ...(el.recipe.kind === 'wall' ? { wall: true } : {}), ...(c ? { arc: { c: [c.x, c.y], from: Math.atan2(line.mid![1] - c.y, line.mid![0] - c.x) } } : {}) };
+    const next: SurfaceDress = { ...(anchors ? { anchors } : {}), ...(el.recipe.kind === 'wall' ? { wall: true } : {}), ...(c ? { arc: { c: [c.x, c.y], mid: Math.atan2(line.mid![1] - c.y, line.mid![0] - c.x) } } : {}) };
     const old = m.userData.dress as SurfaceDress | undefined;
     m.userData.dress = next;
     if (old && JSON.stringify(old) !== JSON.stringify(next)) this.draw.touch(id);

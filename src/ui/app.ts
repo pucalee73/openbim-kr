@@ -4678,9 +4678,10 @@ export class App {
       pattern: (m, i) => this.patternOf(m, i),
       anchors: (id) => this.store.query().get(id, 'element')?.surfaceAnchors,
       exactPoints: (m) => mv.edgesOf(m.userData.id as GlobalId).flatMap((e) => [...e.pts]),
-      onArc: (m, p, n) => this.onArcSide(m.userData.id as GlobalId, p, n) || !!(m.userData.dress as SurfaceDress | undefined)?.arc,
+      arc: (m) => (m.userData.dress as SurfaceDress | undefined)?.arc,
+      onArc: (m, p, n) => this.onArcSide(m.userData.id as GlobalId, p, n),
       preview: (ids, a) => mv.previewSurface(ids, a && ((id) => [a, ...(this.store.query().get(id, 'element')?.surfaceAnchors ?? [])])),
-      apply: (ids, normal, at) => void this.run({ command: 'surface.align', args: { ids, normal, at } }),
+      apply: (ids, normal, at) => void this.run({ command: 'surface.align', args: { ids, ...(normal ? { normal } : {}), at } }),
       cancel: () => (this.endOp(), this.refresh()),
       changed: () => this.refresh(),
     });

@@ -2,7 +2,7 @@
 // 면의 가장자리에 맞추면 줄눈의 가운데가 아니라 벽돌의 끝이 거기에 닿는다.
 import * as THREE from 'three';
 import { planarFace, type PlanarFace } from '../geometry/planarFace';
-import { nearestJoint, pitch, surfaceAxes, surfaceOrigin, type Uv } from '../geometry/surface';
+import { nearestJoint, pitch, surfaceAxes, surfaceChart, type SurfaceArc, type SurfaceChart, type Uv } from '../geometry/surface';
 import { dot3, type Vec3 } from '../geometry/workPlane';
 import { t, tf } from '../i18n';
 import type { GlobalId } from '../model/globalId';
@@ -19,11 +19,13 @@ export interface JointToolHost {
   /** 그 삼각형의 재료와 무늬. 무늬가 없으면 null */
   pattern(mesh: THREE.Mesh, tri: number): { readonly material: string; readonly surface: SurfacePattern } | null;
   anchors(id: GlobalId): readonly SurfaceAnchor[] | undefined;
+  /** 휜 벽의 중심 */
+  arc(mesh: THREE.Mesh): SurfaceArc | undefined;
   exactPoints(mesh: THREE.Mesh): Vec3[];
   onArc(mesh: THREE.Mesh, p: Vec3, n: Vec3): boolean;
   /** 저장하지 않고 화면에만. null이면 되돌림 */
   preview(ids: readonly GlobalId[], anchor: SurfaceAnchor | null): void;
-  apply(ids: readonly GlobalId[], normal: Vec3, at: Vec3 | null): void;
+  apply(ids: readonly GlobalId[], normal: Vec3 | null, at: Vec3 | null): void;
   cancel(): void;
   changed(): void;
 }
@@ -34,9 +36,12 @@ interface Face {
   readonly mesh: THREE.Mesh;
   readonly material: string;
   readonly surface: SurfacePattern;
+  readonly chart: SurfaceChart;
+  /** 평평한 면: 바깥 방향과 그쪽으로의 거리 */
   readonly normal: Vec3;
-  /** 면의 높이: 법선 방향의 거리 */
   readonly d: number;
+  /** 휜 벽의 둥근 면 */
+  readonly round?: { readonly arc: SurfaceArc; readonly r: number; readonly side: 1 | -1 };
   /** 테두리 (u0, v0, u1, v1) */
   readonly border: readonly number[];
   readonly box: readonly [number, number, number, number];
@@ -102,26 +107,67 @@ export class JointTool {
     const p = this.host.pattern(mesh, tri);
     if (!p) return null;
     const g = mesh.geometry;
+    const round = this.roundFace(mesh, tri, p);
+    if (round) {
+      c.faces.push(round);
+      return round;
+    }
     const f: PlanarFace | null = planarFace({ pos: g.getAttribute('position').array, index: g.getIndex()?.array ?? null, normals: g.getAttribute('normal')?.array ?? null, offset: [mesh.position.x, mesh.position.y, mesh.position.z] }, tri, this.host.exactPoints(mesh));
     if (!f || !f.pts.length || this.host.onArc(mesh, f.pts[0]!, f.normal)) return null;
-    const { u, v } = surfaceAxes(f.normal);
+    const chart = surfaceChart(f.normal, f.pts[0]!);
     const border: number[] = [];
     const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
     for (let i = 0; i < f.border.length; i += 3) {
       const q: Vec3 = [f.border[i]!, f.border[i + 1]!, f.border[i + 2]!];
-      const [a, b] = [dot3(q, u), dot3(q, v)];
+      const [a, b] = chart.uv(q);
       border.push(a, b);
       box[0] = Math.min(box[0], a);
       box[1] = Math.min(box[1], b);
       box[2] = Math.max(box[2], a);
       box[3] = Math.max(box[3], b);
     }
-    const face: Face = { id: mesh.userData.id as GlobalId, mesh, ...p, normal: f.normal, d: dot3(f.pts[0]!, f.normal), border, box, has: f.has };
+    const face: Face = { id: mesh.userData.id as GlobalId, mesh, ...p, chart, normal: f.normal, d: dot3(f.pts[0]!, f.normal), border, box, has: f.has };
     c.faces.push(face);
     return face;
   }
 
-  /** 같은 평면에서 이어진, 같은 재료의 면들 */
+  /** 휜 벽의 둥근 면: 짧은 평면들을 한 면으로 모아 편다. 둥근 면이 아니면 null */
+  private roundFace(mesh: THREE.Mesh, tri: number, p: { material: string; surface: SurfacePattern }): Face | null {
+    const arc = this.host.arc(mesh);
+    if (!arc) return null;
+    const g = mesh.geometry;
+    const [pos, nor, idx] = [g.getAttribute('position').array, g.getAttribute('normal').array, g.getIndex()?.array];
+    const at = (k: number, e: number) => (idx ? idx[k * 3 + e]! : k * 3 + e) * 3;
+    const point = (i: number): Vec3 => [pos[i]!, pos[i + 1]!, pos[i + 2]! + mesh.position.z];
+    const normal = (i: number): Vec3 => [nor[i]!, nor[i + 1]!, nor[i + 2]!];
+    const first = at(tri, 0);
+    const chart = surfaceChart(normal(first), point(first), arc);
+    if (!chart.side) return null;
+    const far = (q: Vec3) => Math.hypot(q[0] - arc.c[0], q[1] - arc.c[1]);
+    const r = far(point(first));
+    const set = new Set<number>();
+    const edges = new Map<string, { n: number; a: Uv; b: Uv }>();
+    const box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let k = 0; k < (idx?.length ?? pos.length / 3) / 3; k++) {
+      const q = [0, 1, 2].map((e) => point(at(k, e)));
+      if (q.some((x) => Math.abs(far(x) - r) > 0.5) || surfaceChart(normal(at(k, 0)), q[0]!, arc).side !== chart.side || this.host.pattern(mesh, k)?.material !== p.material) continue;
+      set.add(k);
+      const uv = q.map((x) => chart.uv(x));
+      uv.forEach(([a, b], e) => {
+        (box[0] = Math.min(box[0], a)), (box[1] = Math.min(box[1], b)), (box[2] = Math.max(box[2], a)), (box[3] = Math.max(box[3], b));
+        const w = uv[(e + 1) % 3]!;
+        const [x, y] = [[a, b], w].map((z) => z.map((t) => Math.round(t * 20)).join(','));
+        const key = x! < y! ? `${x}|${y}` : `${y}|${x}`;
+        const old = edges.get(key);
+        if (old) old.n++;
+        else edges.set(key, { n: 1, a: [a, b], b: w });
+      });
+    }
+    const border = [...edges.values()].filter((e) => e.n === 1).flatMap((e) => [...e.a, ...e.b]);
+    return { id: mesh.userData.id as GlobalId, mesh, ...p, chart, normal: [0, 0, 0], d: 0, round: { arc, r, side: chart.side }, border, box, has: (k) => set.has(k) };
+  }
+
+  /** 같은 평면(휜 벽이면 같은 원통)에서 이어진, 같은 재료의 면들 */
   private joined(first: Face): Face[] {
     if (!this.together) return [first, ...this.coplanar(first).filter((f) => f.id === first.id && f !== first)];
     const rest = this.coplanar(first).filter((f) => f !== first);
@@ -137,6 +183,19 @@ export class JointTool {
   }
   private coplanar(f: Face): Face[] {
     const out: Face[] = [];
+    if (f.round) {
+      const { arc, r, side } = f.round;
+      for (const mesh of this.host.meshes()) {
+        const own = this.host.arc(mesh);
+        if (!own || Math.hypot(own.c[0] - arc.c[0], own.c[1] - arc.c[1]) > 0.5) continue;
+        const n = (mesh.geometry.getIndex()?.count ?? mesh.geometry.getAttribute('position')?.count ?? 0) / 3;
+        for (let k = 0; k < n; k++) {
+          const x = this.host.pattern(mesh, k)?.material === f.material ? this.faceAt(mesh, k) : null;
+          if (x?.round && x.round.side === side && Math.abs(x.round.r - r) < 0.5 && !out.includes(x)) out.push(x);
+        }
+      }
+      return out;
+    }
     for (const mesh of this.host.meshes()) {
       const g = mesh.geometry;
       const [pos, nor, idx] = [g.getAttribute('position')?.array, g.getAttribute('normal')?.array, g.getIndex()?.array];
@@ -154,6 +213,11 @@ export class JointTool {
   }
 
   private point(f: Face, at: Uv): Vec3 {
+    if (f.round) {
+      const { arc, r, side } = f.round;
+      const a = (at[0] / r) * side;
+      return [arc.c[0] + r * Math.cos(a), arc.c[1] + r * Math.sin(a), at[1]];
+    }
     const { u, v } = surfaceAxes(f.normal);
     return [0, 1, 2].map((k) => u[k]! * at[0] + v[k]! * at[1] + f.normal[k]! * f.d) as unknown as Vec3;
   }
@@ -161,14 +225,24 @@ export class JointTool {
     return this.host.vp.toScreen(...this.point(f, at));
   }
   private origin(f: Face): Uv {
-    return surfaceOrigin(f.surface, f.normal, this.host.anchors(f.id));
+    return f.chart.origin(f.surface, this.host.anchors(f.id));
   }
   /** 커서의 광선이 면(의 연장)과 만나는 자리 */
   private onPlane(ev: { clientX: number; clientY: number }, f: Face): Uv | null {
+    if (f.round) {
+      // 원통과 만나는 두 자리 가운데 이쪽을 보는 면
+      const { origin: o, direction: d } = this.host.vp.ray(ev);
+      const { arc, r, side } = f.round;
+      const [x, y] = [o.x - arc.c[0], o.y - arc.c[1]];
+      const [A, B, C] = [d.x * d.x + d.y * d.y, x * d.x + y * d.y, x * x + y * y - r * r];
+      const q = B * B - A * C;
+      if (A < 1e-9 || q < 0) return null;
+      const t = (-B - side * Math.sqrt(q)) / A;
+      return f.chart.uv([o.x + d.x * t, o.y + d.y * t, o.z + d.z * t]);
+    }
     const hit = this.host.vp.ray(ev).intersectPlane(new THREE.Plane(new THREE.Vector3(...f.normal), -f.d), new THREE.Vector3());
     if (!hit) return null;
-    const { u, v } = surfaceAxes(f.normal);
-    return [dot3([hit.x, hit.y, hit.z], u), dot3([hit.x, hit.y, hit.z], v)];
+    return f.chart.uv([hit.x, hit.y, hit.z]);
   }
 
   // ── 고르기 ──
@@ -189,8 +263,7 @@ export class JointTool {
     const p = mesh.userData.id ? this.host.pattern(mesh, tri) : null;
     const face = p && this.faceAt(mesh, tri);
     if (!face) return void (this.miss = p ? 'curved' : 'none');
-    const { u, v } = surfaceAxes(face.normal);
-    const at: Uv = [dot3([hit.point.x, hit.point.y, hit.point.z], u), dot3([hit.point.x, hit.point.y, hit.point.z], v)];
+    const at = face.chart.uv([hit.point.x, hit.point.y, hit.point.z]);
     const j = nearestJoint(face.surface, this.origin(face), at);
     const m = this.screen(face, at);
     const px = (q: Uv) => {
@@ -233,8 +306,7 @@ export class JointTool {
     }
     const hit = this.host.vp.intersect(ev, this.host.meshes());
     if (hit) {
-      const { u, v } = surfaceAxes(first.normal);
-      for (const p of this.host.exactPoints(hit.object as THREE.Mesh)) take([dot3(p, u), dot3(p, v)], PICK_PX, 90);
+      for (const p of this.host.exactPoints(hit.object as THREE.Mesh)) take(first.chart.uv(p), PICK_PX, 90);
     }
     this.target = { at: (best as { at: Uv } | null)?.at ?? free, snapped: !!best };
     this.host.preview(this.ids(), this.anchor());
@@ -279,7 +351,20 @@ export class JointTool {
   private anchor(): SurfaceAnchor | null {
     const m = this.shift();
     const f = this.from!.faces[0]!;
-    return m && { normal: f.normal, at: this.point(f, [this.from!.origin[0] + m[0], this.from!.origin[1] + m[1]]) };
+    if (!m) return null;
+    let [u, v] = [this.from!.origin[0] + m[0], this.from!.origin[1] + m[1]];
+    if (!f.round) return { normal: f.normal, at: this.point(f, [u, v]) };
+    // 휜 벽: 각도가 한 바퀴를 넘지 않게 벽 가운데 가까이로 (간격의 배수만큼 옮긴다)
+    const { arc, r, side } = f.round;
+    const [pu, pv] = pitch(f.surface);
+    if (pv && pu && f.surface.shift) {
+      const rows = Math.round((this.from!.joint[1] - v) / pv);
+      (v += rows * pv), (u += rows * f.surface.shift * pu);
+    }
+    const middle = (f.box[0] + f.box[2]) / 2;
+    u = pu ? u + Math.round((middle - u) / pu) * pu : middle;
+    const at = this.point(f, [u, v]);
+    return { normal: [((at[0] - arc.c[0]) / r) * side, ((at[1] - arc.c[1]) / r) * side, 0], at };
   }
 
   pointerDown(ev: { clientX: number; clientY: number }): void {
@@ -308,7 +393,7 @@ export class JointTool {
     if (!f) return;
     const ids = this.ids();
     this.back();
-    this.host.apply(ids, f.normal, null);
+    this.host.apply(ids, f.round ? null : f.normal, null);
   }
 
   setTogether(on: boolean): void {
@@ -366,7 +451,8 @@ export class JointTool {
       const [u0, u1] = [Math.min(...faces.map((x) => x.box[0])), Math.max(...faces.map((x) => x.box[2]))];
       const pv = pitch(f.surface)[1];
       const segs: Vec3[] = [];
-      if (axis !== 'u') segs.push(this.point(f, [u0, at[1]]), this.point(f, [u1, at[1]]));
+      const parts = f.round ? Math.ceil((u1 - u0) / f.round.r / 0.05) : 1;
+      if (axis !== 'u') for (let k = 0; k < parts; k++) segs.push(this.point(f, [u0 + ((u1 - u0) * k) / parts, at[1]]), this.point(f, [u0 + ((u1 - u0) * (k + 1)) / parts, at[1]]));
       if (axis !== 'v') {
         // 그 줄눈이 든 단
         const o = from ? ([from.origin[0] + m[0], from.origin[1] + m[1]] as const) : this.origin(f);

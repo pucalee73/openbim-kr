@@ -318,10 +318,12 @@
       "Walls of the same material that continue in the same plane move together. Turn off [Include connected faces] to move only one wall.",
       "Before you align anything, the whole building shares one origin: a course starts at height 0 and courses continue between floors. [Reset Position] goes back to this.",
       "The position follows the wall when you move or rotate it.",
+      "On curved walls the face is unrolled along the arc, so you align and export joints just as on flat walls. Curved walls stacked above each other move together.",
+      "For boards that run sideways choose [Horizontal Lines (boards)]; for upright boards choose [Vertical Lines (boards)].",
       "Brick in new projects has standard bricks (190 × 57, joint 10) in running bond. In older files, choose it in [Materials]."
     ],
     "limits": [
-      "Joints on curved walls show on screen only. They cannot be aligned or exported to DWG.",
+      "Curved faces other than walls, such as round columns, cannot be aligned, and their vertical joints may be unevenly spaced.",
       "Patterns do not show while you edit an in-place model or in linked files, and are not exported to IFC.",
       "In DWG they are lines, not a hatch object."
     ]

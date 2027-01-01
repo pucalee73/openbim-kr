@@ -14,6 +14,44 @@ export function surfaceAxes(n: Vec3): { readonly u: Vec3; readonly v: Vec3 } {
   return { u, v: [-n[2] * u[1], n[2] * u[0], n[0] * u[1] - n[1] * u[0]] };
 }
 
+/** 휜 벽의 중심과, 각도를 재는 가운데 (라디안, 벽의 가운데 방향) */
+export interface SurfaceArc {
+  readonly c: readonly [number, number];
+  readonly mid: number;
+}
+/** 면을 (u, v)로 펴는 법. 둥근 면은 원둘레를 따라 펴므로 줄눈의 간격이 그대로다 */
+export interface SurfaceChart {
+  /** 둥근 면이면 1 = 볼록한 쪽, -1 = 오목한 쪽. 평평하면 0 */
+  readonly side: -1 | 0 | 1;
+  uv(p: Vec3): Uv;
+  /** 무늬의 원점 */
+  origin(p: SurfacePattern, anchors: readonly SurfaceAnchor[] | undefined): Uv;
+}
+/** 점 p에서 법선이 n인 면 */
+export function surfaceChart(n: Vec3, p: Vec3, arc?: SurfaceArc): SurfaceChart {
+  const [x, y] = arc ? [p[0] - arc.c[0], p[1] - arc.c[1]] : [0, 0];
+  const radial = arc && Math.abs(n[2]) < 0.1 ? (n[0] * x + n[1] * y) / (Math.hypot(x, y) || 1) : 0;
+  if (!arc || Math.abs(radial) < 0.95) {
+    const { u, v } = surfaceAxes(n);
+    return { side: 0, uv: (q) => [dot(u, q), dot(v, q)], origin: (s, a) => surfaceOrigin(s, n, a) };
+  }
+  const side = radial > 0 ? 1 : -1;
+  const angle = (q: Vec3) => {
+    const d = Math.atan2(q[1] - arc.c[1], q[0] - arc.c[0]) - arc.mid;
+    return arc.mid + d - Math.round(d / (2 * Math.PI)) * 2 * Math.PI;
+  };
+  const r = Math.hypot(x, y);
+  // 밖에서 볼 때 오른쪽: 볼록한 쪽은 반시계, 오목한 쪽은 시계 방향
+  return {
+    side,
+    uv: (q) => [angle(q) * r * side, q[2]],
+    origin: (s, anchors) => {
+      const a = anchors?.find(({ normal: m, at }) => Math.abs(m[2]) < 0.1 && (m[0] * (at[0] - arc.c[0]) + m[1] * (at[1] - arc.c[1])) * side > 0);
+      return a ? [angle(a.at) * r * side, a.at[2]] : [-s.joint / 2, -s.joint / 2];
+    },
+  };
+}
+
 /** 한 장과 줄눈 하나를 더한 간격. 0 = 그 방향의 줄눈이 없음 */
 export const pitch = (p: SurfacePattern): Uv => [p.width ? p.width + p.joint : 0, p.height ? p.height + p.joint : 0];
 

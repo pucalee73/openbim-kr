@@ -2,6 +2,7 @@
 import { DEFAULT_LENS, LENS_RANGE } from '../geometry/camera';
 import { scaleForm, transformForm } from '../model/forms';
 import { stored, storedf as tf } from '../i18n';
+import { circleOf } from '../geometry/modelEdges';
 import { cleanSurface, defaultLevelName, defaultRefPlaneName, defaultSectionName, newExtrusion, newInPlace, newLevel, newPlanView, newFloor, newFinish, newMaterial, newWall, newWallType, normalizeLayers, normalizeForms, normalizeProfile, relation, type InPlaceFormInput } from '../model/factory';
 import { MAX_SPLINE_POINTS, profileToLoop, tessellateLoop, transformPoint, transformProfile, type HoleInput, type PlaneTransform } from '../model/profile';
 import { isPlain, withLine } from '../model/wallProfile';
@@ -964,7 +965,7 @@ export const surfaceAlign = defineCommand<{ ids: GlobalId[]; normal?: Point3; at
   name: 'surface.align',
   termKey: 'command.surface.align',
   description:
-    '재료의 표면 무늬(줄눈)를 요소의 면에 맞춘다. normal = 면의 바깥 방향(단위 벡터), at = 줄눈 둘이 만나는 자리의 가운데가 지날 점(절대 좌표 mm, 면에서 벗어나도 됨). 이어진 벽들은 ids에 함께 넣어야 줄눈이 이어진다. at이 null이면 처음 자리(건물 전체가 같은 기준, 높이 0에 한 단의 밑)로 되돌리고, 그때 normal을 빼면 모든 면을 되돌린다. 요소를 옮기거나 돌리면 따라간다.',
+    '재료의 표면 무늬(줄눈)를 요소의 면에 맞춘다. normal = 면의 바깥 방향(단위 벡터), at = 줄눈 둘이 만나는 자리의 가운데가 지날 점(절대 좌표 mm, 면에서 벗어나도 됨). 이어진 벽들은 ids에 함께 넣어야 줄눈이 이어진다. at이 null이면 처음 자리(건물 전체가 같은 기준, 높이 0에 한 단의 밑)로 되돌리고, 그때 normal을 빼면 모든 면을 되돌린다. 휜 벽은 둥근 면을 원둘레를 따라 펴서 재고, at은 그 면 위의 점, normal은 거기서의 바깥 방향이다(볼록한 쪽과 오목한 쪽에 하나씩). 요소를 옮기거나 돌리면 따라간다.',
   argsSchema: { type: 'object', properties: { ids, normal: xyzPoint, at: { oneOf: [{ type: 'null' }, xyzPoint] } }, required: ['ids', 'at'], additionalProperties: false },
   run(args, { tx }) {
     const { at } = args;
@@ -973,7 +974,12 @@ export const surfaceAlign = defineCommand<{ ids: GlobalId[]; normal?: Point3; at
     const n = args.normal?.map((v) => unit(v / L)) as unknown as Point3 | undefined;
     for (const el of elementsOf(tx, args.ids)) {
       const { surfaceAnchors: old, ...rest } = el;
-      const kept = n ? (old ?? []).filter((a) => a.normal[0] * n[0] + a.normal[1] * n[1] + a.normal[2] * n[2] < 0.999) : [];
+      // 휜 벽의 둥근 면은 볼록한 쪽과 오목한 쪽에 하나씩
+      const line = el.recipe.kind === 'wall' && el.recipe.line.mid ? el.recipe.line : null;
+      const c = line && circleOf(line.a, line.mid!, line.b);
+      const side = (m: Point3, p: Point3) => (c && Math.abs(m[2]) < 0.1 ? Math.round((m[0] * (p[0] - c.x) + m[1] * (p[1] - c.y)) / (Math.hypot(p[0] - c.x, p[1] - c.y) || 1)) : 0);
+      const own = n && at ? side(n, at) : 0;
+      const kept = n ? (old ?? []).filter((a) => a.normal[0] * n[0] + a.normal[1] * n[1] + a.normal[2] * n[2] < 0.999 && !(own && side(a.normal, a.at) === own)) : [];
       const list = at ? [...kept, { normal: n!, at: at.map(fine) as unknown as Point3 }] : kept;
       tx.put({ ...rest, ...(list.length ? { surfaceAnchors: list } : {}) } as Element);
     }

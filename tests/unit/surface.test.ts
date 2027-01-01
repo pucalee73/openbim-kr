@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
-import { jointLines, nearestJoint, surfaceAxes, surfaceOrigin } from '../../src/geometry/surface';
+import { jointLines, nearestJoint, surfaceAxes, surfaceChart, surfaceOrigin } from '../../src/geometry/surface';
 import { BRICK_SURFACE, createEmptyModel } from '../../src/model/factory';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { ModelStore } from '../../src/model/store';
@@ -90,7 +90,45 @@ describe('줄눈의 자리', () => {
     expect(up.filter((s) => s[3] < 68).map((s) => s[0])).toEqual([200, 400, 600, 800]);
     expect(up.filter((s) => s[1] > 66).map((s) => s[0]).sort((a, b) => a - b)).toEqual([100, 300, 500, 700, 900]);
     expect(jointLines(BRICK_SURFACE, [0, 0], tris, true).length).toBeGreaterThan(l.length * 1.5);
+    // 세로줄만: 바닥부터 꼭대기까지 한 줄
+    const heads = jointLines({ width: 150, height: 0, joint: 5, shift: 0 }, [0, 0], tris, false).filter((s) => s[0] > 1 && s[0] < 999);
+    expect(heads).toHaveLength(6);
+    expect(heads.every((s) => s[0] === s[2] && s[1] < 0.01 && s[3] > 133.99)).toBe(true);
     // 가로줄만
     expect(jointLines({ width: 0, height: 50, joint: 0, shift: 0 }, [0, 0], tris, false).every((s) => s[1] === s[3])).toBe(true);
+  });
+});
+
+describe('휜 벽의 줄눈', () => {
+  const arc = { c: [1000, 0] as const, mid: -Math.PI / 2 };
+  const on = (r: number, deg: number, z = 0) => [1000 + r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180), z] as const;
+  const out = (deg: number, k = 1) => [k * Math.cos((deg * Math.PI) / 180), k * Math.sin((deg * Math.PI) / 180), 0] as const;
+  it('볼록한 쪽과 오목한 쪽 모두 밖에서 볼 때 오른쪽이 u이고, 거리는 그 면의 원둘레', () => {
+    const a = surfaceChart(out(-90), on(3000, -90), arc);
+    expect(a.side).toBe(1);
+    expect(a.uv(on(3000, -80, 50))[0] - a.uv(on(3000, -90))[0]).toBeCloseTo((3000 * Math.PI) / 18);
+    expect(a.uv(on(3000, -80, 50))[1]).toBe(50);
+    const b = surfaceChart(out(-90, -1), on(2800, -90), arc);
+    expect(b.side).toBe(-1);
+    expect(b.uv(on(2800, -80))[0] - b.uv(on(2800, -90))[0]).toBeCloseTo((-2800 * Math.PI) / 18);
+    // 가운데에서 반 바퀴까지는 끊기지 않는다
+    expect(a.uv(on(3000, 80))[0] - a.uv(on(3000, -260 + 10))[0]).toBeCloseTo((3000 * 330 * Math.PI) / 180);
+  });
+  it('벽 끝의 평평한 면은 펴지 않는다', () => {
+    expect(surfaceChart([0, 1, 0], [4000, 0, 0], arc).side).toBe(0);
+  });
+  it('맞춘 자리는 볼록한 쪽과 오목한 쪽에 하나씩. 벽을 돌리면 따라간다', () => {
+    const { run, q, brick } = setup();
+    const typeId = q().all('type').find((t) => t.ifcClass === 'IfcWallType')!.id;
+    const [id] = run('wall.create', { levelId: q().levels()[0]!.id, typeId, height: 1000, lines: [{ a: [4000, 0], b: [-2000, 0], mid: [1000, -3000] }] }).elementIds;
+    const anchors = () => q().get(id, 'element')!.surfaceAnchors!;
+    run('surface.align', { ids: [id], normal: out(-90), at: on(3000, -90, 10) });
+    run('surface.align', { ids: [id], normal: out(-60, -1), at: on(2800, -60, 20) });
+    run('surface.align', { ids: [id], normal: out(-40), at: on(3000, -40, 30) });
+    expect(anchors().map((a) => a.at[2]).sort()).toEqual([20, 30]);
+    const at = (c: readonly [number, number], deg: number) => surfaceChart(out(deg), [c[0] + 3000 * out(deg)[0], c[1] + 3000 * out(deg)[1], 0], { c, mid: (deg * Math.PI) / 180 });
+    expect(at([1000, 0], -40).origin(brick().surface!, anchors())).toEqual([expect.closeTo((-40 * Math.PI * 3000) / 180, 1), 30]);
+    run('elements.rotate', { ids: [id], center: [0, 0], angle: 90 });
+    expect(at([0, 1000], 50).origin(brick().surface!, anchors())).toEqual([expect.closeTo((50 * Math.PI * 3000) / 180, 1), 30]);
   });
 });

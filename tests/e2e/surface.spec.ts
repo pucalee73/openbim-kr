@@ -149,3 +149,109 @@ test('입면도를 DXF로 내보내면 줄눈이 따로 된 층의 선으로 나
   expect(beds.filter((s) => Math.round(s[1]!) === 62 + 67 * 18)).toHaveLength(2);
   expect(heads.length).toBeGreaterThan(500);
 });
+
+/** 볼록한 쪽이 -Y를 보는 휜 벽 둘을 위아래로 (반지름 약 3 m) */
+async function curved(page: Page, surface: object) {
+  await page.goto('/');
+  return page.evaluate((surface) => {
+    const o = (window as any).__openbim;
+    const go = (command: string, args: object) => { const r = o.executor.execute({ command, args }); if (!r.ok) throw new Error(JSON.stringify(r)); return r.result; };
+    const q = o.store.query();
+    const levelId = q.levels()[0].id;
+    const typeId = q.all('type').find((t: any) => t.ifcClass === 'IfcWallType').id;
+    go('material.edit', { materialId: q.materials().find((m: any) => m.name === '벽돌').id, surface });
+    const line = { a: [3000, 0], b: [-3000, 0], mid: [0, -3000] };
+    const [low] = go('wall.create', { levelId, typeId, height: 1500, lines: [line] }).elementIds;
+    const [up] = go('wall.create', { levelId, typeId, height: 1500, baseOffset: 1500, lines: [line] }).elementIds;
+    o.app.setSelection([]);
+    o.app.setGrid({ ...o.app.grid, on3d: false, on2d: false });
+    o.app.openView(o.store.query().all('view').find((v: any) => v.viewType === 'elevation' && v.angle === 90).id);
+    const b = o.app.modelView.bounds();
+    const v = o.viewport;
+    v.view.halfHeight = 700; v.view.target.set(0, b.min.y, 600); v.updateCamera();
+    return { low, up, r: -b.min.y as number };
+  }, surface);
+}
+const patternLines = async (page: Page) => {
+  await page.getByTestId('rb-export').click();
+  await page.getByTestId('export-format').selectOption('dxf2010');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-save').click()]);
+  const d = parseDxf(readFileSync(await dl.path()));
+  return (d.ents.filter((e) => e.layer === '표면무늬') as any[]).flatMap((e) => (e.pts as number[][]).slice(1).map((p, i) => [e.pts[i][0], e.pts[i][1], p[0], p[1]] as number[]));
+};
+const axis = async (page: Page, want: string, p: readonly [number, number]) => {
+  await page.mouse.move(...p);
+  for (let k = 0; k < 3 && (await page.evaluate(() => (window as any).__openbim.app.op.hover?.axis)) !== want; k++) await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => (window as any).__openbim.app.op.hover?.axis)).toBe(want);
+};
+
+test('휜 벽: 가로줄만 있는 무늬를 위아래 벽과 함께 맞추고, 입면도 DXF에 끝에서 끝까지 나간다', async ({ page }) => {
+  const { low, up, r } = await curved(page, { width: 0, height: 150, joint: 5, shift: 0 });
+  await page.evaluate((id) => (window as any).__openbim.app.setSelection([id]), low);
+  await page.getByTestId('prop-joints').click();
+  // 줄눈의 가운데는 −2.5에서 155마다. 617.5의 것을 700으로
+  const j = await at(page, 300, -Math.sqrt(r * r - 300 * 300), 617.5);
+  await page.mouse.click(...j);
+  const to = await at(page, 300, -Math.sqrt(r * r - 300 * 300), 700);
+  await page.mouse.move(...to);
+  await page.screenshot({ path: 'test-results/joints-curved.png' });
+  await page.mouse.click(...to);
+  const a = await anchors(page, low);
+  expect(a).toHaveLength(1);
+  expect(await anchors(page, up)).toEqual(a);
+  const z = a[0].at[2] as number;
+  expect((((z - 700) % 155) + 155 + 2) % 155).toBeLessThan(4);
+  await page.keyboard.press('Escape');
+  const segs = await patternLines(page);
+  expect(segs.length).toBeGreaterThan(10);
+  expect(segs.every((s) => Math.abs(s[1]! - s[3]!) < 0.01 && Math.abs(((((s[1]! - z) % 155) + 155 + 1) % 155) - 1) < 0.1)).toBe(true);
+  const xs = segs.flatMap((s) => [s[0]!, s[2]!]);
+  expect(Math.min(...xs)).toBeLessThan(-r * 0.98);
+  expect(Math.max(...xs)).toBeGreaterThan(r * 0.98);
+  // 한 줄이 끊기지 않는다
+  const rows = new Map<number, number>();
+  for (const s of segs) rows.set(Math.round(s[1]!), (rows.get(Math.round(s[1]!)) ?? 0) + Math.abs(s[2]! - s[0]!));
+  for (const len of rows.values()) expect(len).toBeGreaterThan(r * 1.95);
+});
+
+test('휜 벽: 벽돌의 세로 줄눈도 원둘레를 따라 옮긴다', async ({ page }) => {
+  const { low, r } = await curved(page, { width: 190, height: 57, joint: 10, shift: 0.5 });
+  await page.evaluate((id) => (window as any).__openbim.app.setSelection([id]), low);
+  await page.getByTestId('prop-joints').click();
+  await page.getByTestId('opt-joints-together').uncheck();
+  const on = (deg: number, z: number) => at(page, r * Math.sin((deg * Math.PI) / 180), -r * Math.cos((deg * Math.PI) / 180), z);
+  const p = await on(3, 28 + 67 * 6);
+  await axis(page, 'u', p);
+  await page.mouse.click(...p);
+  const q = await on(5, 28 + 67 * 6);
+  await page.mouse.click(...q);
+  const [a] = await anchors(page, low);
+  // 맞춘 점은 벽 겉면 위에 있고, 5° 자리와의 원둘레 거리가 반 장(100)의 배수다
+  expect(Math.hypot(a.at[0], a.at[1])).toBeCloseTo(r, 0);
+  const s = (Math.atan2(a.at[1], a.at[0]) - ((5 - 90) * Math.PI) / 180) * r;
+  expect((((s % 100) + 100 + 4) % 100)).toBeLessThan(8);
+  // 다시 옮겨도 하나만 남는다
+  await axis(page, 'v', p);
+  await page.mouse.click(...p);
+  await page.mouse.click(...(await on(-20, 500)));
+  expect(await anchors(page, low)).toHaveLength(1);
+  await page.keyboard.press('Escape');
+  await page.screenshot({ path: 'test-results/joints-curved-brick.png' });
+  const segs = await patternLines(page);
+  expect(segs.filter((x) => Math.abs(x[0]! - x[2]!) < 0.01).length).toBeGreaterThan(500);
+});
+
+test('세로줄만: 목록에서 고르면 바닥부터 꼭대기까지 한 줄씩', async ({ page }) => {
+  await scene(page);
+  await page.getByTestId('rb-materials').click();
+  await page.getByTestId('mt-surface-벽돌').selectOption('heads');
+  await expect(page.getByTestId('mt-surface-height-벽돌')).toHaveValue('0');
+  await expect(page.getByTestId('mt-surface-벽돌')).toHaveValue('heads');
+  await page.getByTestId('mt-surface-벽돌').selectOption('custom');
+  await expect(page.getByTestId('mt-surface-height-벽돌')).toHaveValue('57');
+  await page.getByTestId('mt-surface-벽돌').selectOption('heads');
+  await page.getByTestId('mt-close').click();
+  const segs = await patternLines(page);
+  expect(segs.length).toBeGreaterThan(15);
+  expect(segs.every((s) => Math.abs(s[0]! - s[2]!) < 0.01)).toBe(true);
+});

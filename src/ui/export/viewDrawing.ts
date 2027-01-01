@@ -1,6 +1,6 @@
 // 열린 평면도·단면도·입면도 → 도면(선, 글자). 화면에 보이는 것만, 모형 크기 그대로.
 import { HiddenLine, type CutPlane, type ViewAxes, type V3 } from '../../geometry/hiddenLine';
-import { jointLines, surfaceAxes, surfaceOrigin } from '../../geometry/surface';
+import { jointLines, surfaceChart, type SurfaceChart, type Uv } from '../../geometry/surface';
 import { shown, t } from '../../i18n';
 import { LineSet, type DrawEntity, type DrawLayer, type Drawing } from '../../io/drawing';
 import { dimensionLayout, sideOf, viewScale, type DrawingView } from '../../model/dimension';
@@ -91,31 +91,36 @@ export function viewDrawing(s: ViewScene): Drawing {
     }
   }
 
-  // 2-1. 겉면의 줄눈: 보는 쪽을 향한 평평한 면마다. 가는 줄눈은 가운데 선 하나로, 1/30보다 자세하면 두 줄로
+  // 2-1. 겉면의 줄눈: 보는 쪽을 향한 면마다. 가는 줄눈은 가운데 선 하나로, 1/30보다 자세하면 두 줄로
   const double = viewScale(view) <= 30;
   for (const it of s.items) {
     for (const c of it.cuts) {
       const p = s.paintOf(c.material, c.finish);
       if (!p.surface || p.transparency || !it.nor) continue;
       const name = layer(t('drawing.layer.surface'), JOINT);
-      const faces = new Map<string, { n: V3; at: V3; tris: number[] }>();
+      const faces = new Map<string, { chart: SurfaceChart; tris: number[]; at(u: number, v: number): V3 }>();
       for (let i = c.start; i + 2 < c.start + c.count; i += 3) {
         const k = [0, 1, 2].map((e) => (it.index ? it.index[i + e]! : i + e) * 3) as [number, number, number];
         const n: V3 = [it.nor[k[0]]!, it.nor[k[0] + 1]!, it.nor[k[0] + 2]!];
-        if (back[0] * n[0] + back[1] * n[1] + back[2] * n[2] < 0.02 || (it.dress?.wall && Math.abs(n[2]) > 0.9) || it.dress?.arc) continue;
-        const pt = k.map((j): V3 => [it.pos[j]!, it.pos[j + 1]!, it.pos[j + 2]! + it.z]);
-        const d = n[0] * pt[0]![0] + n[1] * pt[0]![1] + n[2] * pt[0]![2];
-        const key = `${n.map((x) => Math.round(x * 1e4)).join()},${Math.round(d * 10)}`;
+        if (back[0] * n[0] + back[1] * n[1] + back[2] * n[2] < 0.02 || (it.dress?.wall && Math.abs(n[2]) > 0.9)) continue;
+        const pt = k.map((j): V3 => [it.pos[j]!, it.pos[j + 1]!, it.pos[j + 2]! + it.z]) as [V3, V3, V3];
+        const key = `${n.map((x) => Math.round(x * 1e4)).join()},${Math.round((n[0] * pt[0][0] + n[1] * pt[0][1] + n[2] * pt[0][2]) * 10)}`;
+        const chart = faces.get(key)?.chart ?? surfaceChart(n, pt[0], it.dress?.arc);
+        const [a, b, d] = pt.map((q) => chart.uv(q)) as [Uv, Uv, Uv];
+        const D = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
+        if (Math.abs(D) < 1e-6) continue;
+        // 편 자리 → 원래 자리. 휜 벽은 짧은 평면마다 따로 편다
+        const at = (u: number, w: number): V3 => {
+          const s1 = ((u - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (w - a[1])) / D;
+          const s2 = ((b[0] - a[0]) * (w - a[1]) - (u - a[0]) * (b[1] - a[1])) / D;
+          const x = (e: 0 | 1 | 2) => pt[0][e] + (pt[1][e] - pt[0][e]) * s1 + (pt[2][e] - pt[0][e]) * s2;
+          return [x(0), x(1), x(2)];
+        };
         let f = faces.get(key);
-        if (!f) faces.set(key, (f = { n, at: [n[0] * d, n[1] * d, n[2] * d], tris: [] }));
-        const { u, v } = surfaceAxes(n);
-        for (const q of pt) f.tris.push(u[0] * q[0] + u[1] * q[1] + u[2] * q[2], v[0] * q[0] + v[1] * q[1] + v[2] * q[2]);
+        if (!f) faces.set(key, (f = { chart, tris: [], at }));
+        f.tris.push(...a, ...b, ...d);
       }
-      for (const { n, at, tris } of faces.values()) {
-        const { u, v } = surfaceAxes(n);
-        const pt = (a: number, b: number): V3 => [at[0] + u[0] * a + v[0] * b, at[1] + u[1] * a + v[1] * b, at[2] + u[2] * a + v[2] * b];
-        for (const [a, b, x, y] of jointLines(p.surface, surfaceOrigin(p.surface, n, it.dress?.anchors), tris, double)) for (const seg of hl.visible(pt(a, b), pt(x, y))) lines.add(name, seg);
-      }
+      for (const { chart, at, tris } of faces.values()) for (const [a, b, x, y] of jointLines(p.surface, chart.origin(p.surface, it.dress?.anchors), tris, double)) for (const seg of hl.visible(at(a, b), at(x, y))) lines.add(name, seg);
     }
   }
 
