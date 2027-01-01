@@ -305,7 +305,7 @@ const transparency: JsonSchema = { type: 'number', minimum: 0, maximum: 100 };
 const color: JsonSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
 const surface: JsonSchema = {
   type: 'object',
-  properties: { width: { type: 'number', minimum: 0, maximum: 100000 }, height: { type: 'number', minimum: 0, maximum: 100000 }, joint: { type: 'number', minimum: 0, maximum: 1000 }, shift: { type: 'number', minimum: 0, exclusiveMaximum: 1 }, color },
+  properties: { width: { type: 'number', minimum: 0, maximum: 100000 }, height: { type: 'number', minimum: 0, maximum: 100000 }, joint: { type: 'number', minimum: 0, maximum: 1000 }, shift: { type: 'number', minimum: 0, exclusiveMaximum: 1 }, fit: { enum: ['width', 'height', 'both'] }, color },
   required: ['width', 'height', 'joint', 'shift'],
   additionalProperties: false,
 };
@@ -319,7 +319,7 @@ const checkSurface = (s: SurfacePattern | null | undefined) => {
 export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern }, { materialId: GlobalId }>({
   name: 'material.create',
   termKey: 'command.material.create',
-  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색). surface = 겉면의 줄눈 무늬(mm, 실제 크기): width·height = 한 장의 가로·세로(0 = 그 방향의 줄눈 없음), joint = 줄눈 폭, shift = 한 단마다 어긋나는 비율(0 통줄눈, 0.5 반 장씩), color = 줄눈 색. 표준 벽돌 길이쌓기 = {width:190,height:57,joint:10,shift:0.5}.',
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색). surface = 겉면의 줄눈 무늬(mm, 실제 크기): width·height = 한 장의 가로·세로(0 = 그 방향의 줄눈 없음), joint = 줄눈 폭, shift = 한 단마다 어긋나는 비율(0 통줄눈, 0.5 반 장씩), color = 줄눈 색, fit = 등분할 방향(width·height·both, 빼면 안 함): 그 치수를 목표로 이어진 면을 온장으로 나눔. 표준 벽돌 길이쌓기 = {width:190,height:57,joint:10,shift:0.5}.',
   argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color, surface }, required: ['name', 'cutWeight'], additionalProperties: false },
   run(args, { tx, newId }) {
     materialNameFree(tx, args.name.trim());

@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { silhouetteCandidates } from './edgeLines';
 import type { HiddenSeams } from '../geometry/flush';
-import { pitch, surfaceChart, type SurfaceArc } from '../geometry/surface';
+import { pitch, surfaceOn, type SurfaceDress } from '../geometry/surface';
 import type { SurfaceAnchor, SurfacePattern } from '../model/types';
 
 export const COLOR = 0xd6d6d6;
@@ -54,14 +54,6 @@ export function capParts(geo: THREE.BufferGeometry, paintOf: PaintOf): THREE.Mes
     if (glass) m.userData.glass = glass;
     return m;
   });
-}
-
-/** 요소마다 다른 무늬의 조건 (userData.dress): 맞춘 자리, 수평면을 뺄지(벽), 휜 벽의 중심 */
-export interface SurfaceDress {
-  readonly anchors?: readonly SurfaceAnchor[];
-  readonly wall?: boolean;
-  /** 휜 벽: 둥근 면을 펴서 잰다 */
-  readonly arc?: SurfaceArc;
 }
 
 /** 묶음에 넣을 요소 하나. mesh의 첫 자식 = 모서리선, userData.inkEdges = 거기서 골라 숨긴 선까지 뺀 것(있을 때만), userData.shownEdges = 이어진 면의 선을 뺀 것(고르면 요소의 윤곽 전부), userData.hiddenSeams = 그 뺀 선의 자리, userData.silCands = 곡면 윤곽선 후보 */
@@ -425,26 +417,26 @@ class Joints {
   /** 점 count개를 to부터. pos·nor에서는 from부터 읽는다 (없으면 to) */
   put(to: number, count: number, pos: ArrayLike<number>, nor: ArrayLike<number>, s: SurfacePattern, dress?: SurfaceDress, color?: string | null, from = to, z = 0): void {
     const a = (this.a ??= { uv: new Float32Array(this.n * 3), size: new Float32Array(this.n * 4), col: new Uint16Array(this.n * 3) });
-    const [pu, pv] = pitch(s);
     const base = new THREE.Color(s.color && color !== undefined ? s.color : color ? color : COLOR); // 고른 것(color가 없음)은 파란 바탕에 어두운 줄눈
     if (!(s.color && color)) base.multiplyScalar(DARKER);
     const rgb = [base.r, base.g, base.b].map((x) => Math.round(x * 65535)) as [number, number, number];
     let last: readonly [number, number, number] = [0, 0, 0];
-    let chart = surfaceChart([0, 0, 1], [0, 0, 0]);
-    let o = chart.origin(s, undefined);
+    let on = surfaceOn(s, [0, 0, 1], [0, 0, 0]);
+    let [pu, pv] = pitch(s);
     for (let k = 0; k < count; k++) {
       const i = (from + k) * 3;
       const n = [nor[i]!, nor[i + 1]!, nor[i + 2]!] as const;
       if (dress?.wall && Math.abs(n[2]) > 0.9) continue; // 벽의 윗면과 밑면
       const p = [pos[i]!, pos[i + 1]!, pos[i + 2]! + z] as const;
-      if (n[0] !== last[0] || n[1] !== last[1] || n[2] !== last[2]) {
-        chart = surfaceChart(n, p, dress?.arc);
-        o = chart.origin(s, dress?.anchors);
+      // 등분은 같은 쪽을 보는 면이라도 평면마다 다르다
+      if (dress?.fits || n[0] !== last[0] || n[1] !== last[1] || n[2] !== last[2]) {
+        on = surfaceOn(s, n, p, dress);
+        [pu, pv] = pitch(on.size);
         last = n;
       }
-      const [u, v] = chart.uv(p);
+      const [u, v] = on.chart.uv(p);
       const at = to + k;
-      a.uv.set([u - o[0], v - o[1], s.shift], at * 3);
+      a.uv.set([u - on.origin[0], v - on.origin[1], s.shift], at * 3);
       a.size.set([pu, pv, s.joint, 1], at * 4);
       a.col.set(rgb, at * 3);
     }

@@ -36,7 +36,7 @@ import { OcctKernelClient } from '../geometry/kernelClient';
 import type { TermKey } from '../i18n';
 import type { ModelQuery } from '../model/query';
 import type { Entity, SurfacePattern, WallLine } from '../model/types';
-import type { SurfaceDress } from './batchDraw';
+import { jointsNear, pitch, surfaceOn, type SurfaceDress } from '../geometry/surface';
 import { jointProps } from './propsPanel';
 import { AIR, type Profile, type Underlay } from '../model/types';
 import { canExplode, isCeiling, isFloor, isPlate, type CeilingElement, type FloorElement } from '../model/floor';
@@ -605,6 +605,7 @@ export class App {
         },
         nearEdges: (m) => this.under.near(m, 14).map((n) => n.edge),
         points: () => this.underlayPoints(),
+        joints: (e) => this.nearJoints(e),
         surface: (e) => this.modelView.surfaceAt(e),
         plane: (e) => {
           const { frame: f } = this.viewport.gridState;
@@ -4655,6 +4656,26 @@ export class App {
     const i = g.getIndex()?.getX(tri * 3) ?? tri * 3;
     if ((mesh.userData.dress as SurfaceDress | undefined)?.wall && Math.abs(g.getAttribute('normal').getZ(i)) > 0.9) return null;
     return { material: m.id, surface: m.surface };
+  }
+  /** 커서 밑의 줄눈 (줄자가 붙는 자리). 한 장이 몇 픽셀 안 되게 멀면 붙지 않는다 */
+  private nearJoints(e: PointerEvent): ReturnType<typeof jointsNear> | null {
+    if (this.activeView()?.wireframe) return null; // 면이 없어 줄눈도 보이지 않는다
+    const vp = this.viewport;
+    const hit = vp.intersect(e, this.modelView.visibleMeshes());
+    const mesh = hit?.object as THREE.Mesh | undefined;
+    const p = mesh && this.patternOf(mesh, hit!.faceIndex ?? -1);
+    if (!p) return null;
+    const g = mesh!.geometry;
+    const i = g.getIndex()?.getX(hit!.faceIndex! * 3) ?? hit!.faceIndex! * 3;
+    const [pos, nor] = [g.getAttribute('position'), g.getAttribute('normal')];
+    const on = surfaceOn(p.surface, [nor.getX(i), nor.getY(i), nor.getZ(i)], [pos.getX(i), pos.getY(i), pos.getZ(i) + mesh!.position.z], mesh!.userData.dress as SurfaceDress | undefined);
+    // 그 자리에서 한 픽셀이 몇 mm인가
+    const at: Vec3 = [hit!.point.x, hit!.point.y, hit!.point.z];
+    const uv = on.chart.uv(at);
+    const a = vp.toScreen(...at);
+    const px = Math.max(...([[1, 0], [0, 1]] as const).map(([u, v]) => { const b = vp.toScreen(...on.chart.at([uv[0] + u, uv[1] + v])); return Math.hypot(a.x - b.x, a.y - b.y); }));
+    if (!(px > 0) || pitch(on.size).some((x) => x && x * px < 16)) return null;
+    return jointsNear(on, at, 14 / px, on.size.joint * px > 8);
   }
   /** 표면 무늬가 있는 재료를 쓰는 요소들 */
   private patterned(ids: readonly GlobalId[]): GlobalId[] {

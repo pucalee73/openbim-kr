@@ -45,7 +45,7 @@ function surfaceRow(m: Material, set: (s: SurfacePattern | null) => void): { sel
     if (k === 'none') return set(null);
     // 치수를 고쳐 둔 것은 남긴다
     const base = s ?? BRICK_SURFACE;
-    set(k === 'custom' ? { ...base, width: base.width || BRICK_SURFACE.width, height: base.height || BRICK_SURFACE.height, shift: base.shift === 0.5 || base.shift === 0 ? 0.3333 : base.shift } : k === 'beds' || k === 'heads' || !base.width || !base.height ? { ...SURFACES[k], ...(s?.color ? { color: s.color } : {}) } : { ...base, shift: SURFACES[k].shift });
+    set(k === 'custom' ? { ...base, width: base.width || BRICK_SURFACE.width, height: base.height || BRICK_SURFACE.height, shift: base.shift === 0.5 || base.shift === 0 ? 0.3333 : base.shift } : k === 'beds' || k === 'heads' || !base.width || !base.height ? { ...SURFACES[k], ...(s?.fit ? { fit: s.fit } : {}), ...(s?.color ? { color: s.color } : {}) } : { ...base, shift: SURFACES[k].shift });
   });
   if (!s) return { select: sel, sizes: null };
   const row = h('div', { class: 'mt-surface' });
@@ -57,7 +57,13 @@ function surfaceRow(m: Material, set: (s: SurfacePattern | null) => void): { sel
     });
     return h('label', {}, h('span', { text: t(`surface.${key}`) }), i);
   };
-  row.append(num('width'), num('height'), num('joint'), num('shift', 100), h('label', {}, h('span', { text: t('surface.color') }), colorInput(s.color ?? '#6b5a52', `mt-surface-color-${m.name}`, (color) => set({ ...s, color }))));
+  const fit = h('select', { title: t('surface.fit.title'), 'data-testid': `mt-surface-fit-${m.name}` });
+  for (const k of ['off', ...(s.width ? ['width'] : []), ...(s.height ? ['height'] : []), ...(s.width && s.height ? ['both'] : [])] as ('off' | 'width' | 'height' | 'both')[]) fit.append(h('option', { value: k, text: t(`surface.fit.${k}`), selected: k === (s.fit ?? 'off') }));
+  fit.addEventListener('change', () => {
+    const { fit: _old, ...rest } = s;
+    set(fit.value === 'off' ? rest : { ...rest, fit: fit.value as 'width' | 'height' | 'both' });
+  });
+  row.append(num('width'), num('height'), num('joint'), num('shift', 100), h('label', {}, h('span', { text: t('surface.fit') }), fit), h('label', {}, h('span', { text: t('surface.color') }), colorInput(s.color ?? '#6b5a52', `mt-surface-color-${m.name}`, (color) => set({ ...s, color }))));
   if (s.color) {
     const { color: _old, ...auto } = s;
     const b = h('button', { class: 'ibtn', text: '×', title: t('surface.autoColor'), 'data-testid': `mt-surface-auto-${m.name}` });

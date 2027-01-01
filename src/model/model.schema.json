@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 42 },
+    "version": { "const": 43 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -205,6 +205,7 @@
             "height": { "type": "number", "minimum": 0, "description": "한 장의 세로. 0 = 가로 줄눈 없음" },
             "joint": { "type": "number", "minimum": 0, "description": "줄눈의 폭" },
             "shift": { "type": "number", "minimum": 0, "exclusiveMaximum": 1, "description": "한 단마다 어긋나는 비율" },
+            "fit": { "enum": ["width", "height", "both"], "description": "등분할 방향. 그 치수는 목표값" },
             "color": { "$ref": "#/$defs/color" }
           },
           "required": ["width", "height", "joint", "shift"],

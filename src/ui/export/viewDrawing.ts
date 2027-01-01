@@ -1,6 +1,6 @@
 // 열린 평면도·단면도·입면도 → 도면(선, 글자). 화면에 보이는 것만, 모형 크기 그대로.
 import { HiddenLine, type CutPlane, type ViewAxes, type V3 } from '../../geometry/hiddenLine';
-import { jointLines, surfaceChart, type SurfaceChart, type Uv } from '../../geometry/surface';
+import { jointLines, surfaceOn, type Uv } from '../../geometry/surface';
 import { shown, t } from '../../i18n';
 import { LineSet, type DrawEntity, type DrawLayer, type Drawing } from '../../io/drawing';
 import { dimensionLayout, sideOf, viewScale, type DrawingView } from '../../model/dimension';
@@ -98,15 +98,15 @@ export function viewDrawing(s: ViewScene): Drawing {
       const p = s.paintOf(c.material, c.finish);
       if (!p.surface || p.transparency || !it.nor) continue;
       const name = layer(t('drawing.layer.surface'), JOINT);
-      const faces = new Map<string, { chart: SurfaceChart; tris: number[]; at(u: number, v: number): V3 }>();
+      const faces = new Map<string, { on: ReturnType<typeof surfaceOn>; tris: number[]; at(u: number, v: number): V3 }>();
       for (let i = c.start; i + 2 < c.start + c.count; i += 3) {
         const k = [0, 1, 2].map((e) => (it.index ? it.index[i + e]! : i + e) * 3) as [number, number, number];
         const n: V3 = [it.nor[k[0]]!, it.nor[k[0] + 1]!, it.nor[k[0] + 2]!];
         if (back[0] * n[0] + back[1] * n[1] + back[2] * n[2] < 0.02 || (it.dress?.wall && Math.abs(n[2]) > 0.9)) continue;
         const pt = k.map((j): V3 => [it.pos[j]!, it.pos[j + 1]!, it.pos[j + 2]! + it.z]) as [V3, V3, V3];
         const key = `${n.map((x) => Math.round(x * 1e4)).join()},${Math.round((n[0] * pt[0][0] + n[1] * pt[0][1] + n[2] * pt[0][2]) * 10)}`;
-        const chart = faces.get(key)?.chart ?? surfaceChart(n, pt[0], it.dress?.arc);
-        const [a, b, d] = pt.map((q) => chart.uv(q)) as [Uv, Uv, Uv];
+        const on = faces.get(key)?.on ?? surfaceOn(p.surface, n, pt[0], it.dress);
+        const [a, b, d] = pt.map((q) => on.chart.uv(q)) as [Uv, Uv, Uv];
         const D = (b[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (b[1] - a[1]);
         if (Math.abs(D) < 1e-6) continue;
         // 편 자리 → 원래 자리. 휜 벽은 짧은 평면마다 따로 편다
@@ -117,10 +117,10 @@ export function viewDrawing(s: ViewScene): Drawing {
           return [x(0), x(1), x(2)];
         };
         let f = faces.get(key);
-        if (!f) faces.set(key, (f = { chart, tris: [], at }));
+        if (!f) faces.set(key, (f = { on, tris: [], at }));
         f.tris.push(...a, ...b, ...d);
       }
-      for (const { chart, at, tris } of faces.values()) for (const [a, b, x, y] of jointLines(p.surface, chart.origin(p.surface, it.dress?.anchors), tris, double)) for (const seg of hl.visible(at(a, b), at(x, y))) lines.add(name, seg);
+      for (const { on, at, tris } of faces.values()) for (const [a, b, x, y] of jointLines(on.size, on.origin, tris, double)) for (const seg of hl.visible(at(a, b), at(x, y))) lines.add(name, seg);
     }
   }
 

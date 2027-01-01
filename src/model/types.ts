@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 42;
+export const MODEL_VERSION = 43;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -60,6 +60,8 @@ export interface SurfacePattern {
   readonly joint: number;
   /** 한 단 올라갈 때마다 옆으로 어긋나는 비율 (0 = 통줄눈, 0.5 = 반 장씩) */
   readonly shift: number;
+  /** 등분: 그 방향의 치수를 목표로 삼아, 이어진 면이 온장으로 나뉘게 장의 치수를 맞춘다 */
+  readonly fit?: 'width' | 'height' | 'both';
   /** 줄눈 색 (#rrggbb). 없으면 재료의 색보다 어둡게 */
   readonly color?: string;
 }
