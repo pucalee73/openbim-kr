@@ -1,4 +1,5 @@
 // 평면도의 실 이름표와 실 구분선. 클릭해 고르고, 끌어 옮긴다. 도구가 켜져 있을 때의 미리보기(자리, 나눌 자리의 후보)도 여기서 그린다.
+import { shown } from '../../i18n';
 import type { GlobalId } from '../../model/globalId';
 import type { Region } from '../../geometry/clip';
 import type { ParameterRegistry } from '../../model/parameters';
@@ -188,7 +189,7 @@ export class RoomLayer {
         .map((r, i) => {
           const [x, y] = to(r.at);
           const size = Math.max(11, 3 * mm);
-          return `<text x="${f1(x)}" y="${f1(y)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size, 700)}>${esc(nameOf(p, i))}</text><text x="${f1(x)}" y="${f1(y + size * 1.25)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size * 0.75, 400)}>${esc(legalText(r.space))}</text>`;
+          return `<text x="${f1(x)}" y="${f1(y)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size, 700)}>${esc(shown(nameOf(p, i)))}</text><text x="${f1(x)}" y="${f1(y + size * 1.25)}" text-anchor="middle" fill="${VIOLET}" class="halo" ${font(size * 0.75, 400)}>${esc(legalText(r.space))}</text>`;
         })
         .join('')}</g>`;
     }

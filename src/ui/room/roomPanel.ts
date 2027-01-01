@@ -14,6 +14,8 @@ export interface RoomActions {
   settings(change: Partial<RoomSettings>): void;
   edit(id: GlobalId, change: { name?: string; number?: string | null; use?: RoomUse; habitable?: boolean }): void;
   remove(id: GlobalId): void;
+  /** 한 층을 한꺼번에 나누는 창 */
+  split(): void;
 }
 
 const button = (text: string, id: string, run: () => void, on = false) => {
@@ -37,6 +39,7 @@ export function roomToolProps(s: RoomSettings, act: RoomActions): HTMLElement[] 
   const line = s.mode === 'line';
   return [
     h('h3', { text: tf('props.op', { op: t('op.room') }) }),
+    h('div', { class: 'sp-open' }, button(t('split.button'), 'room-split', act.split)),
     row(t('room.mode'), h('div', { class: 'btnpair' }, button(t('room.mode.room'), 'room-mode-room', () => act.settings({ mode: 'room' }), !line), button(t('room.mode.line'), 'room-mode-line', () => act.settings({ mode: 'line' }), line))),
     ...(line
       ? [help(t('help.room.line'))]
@@ -44,7 +47,7 @@ export function roomToolProps(s: RoomSettings, act: RoomActions): HTMLElement[] 
           row(t('props.name'), text(s.name, 'opt-room-name', (x) => act.settings({ name: x.value.trim() }), t('room.defaultName'))),
           row(t('room.use'), useSelect(s.use, 'opt-room-use', (use) => act.settings({ use }))),
           checkbox(t('room.habitable'), s.habitable, (habitable) => act.settings({ habitable }), 'opt-room-habitable'),
-          help(t('help.room.pick'), t('help.room.split'), t('help.room.ask')),
+          help(t('help.room.pick'), t('help.room.split')),
         ]),
   ];
 }

@@ -7,7 +7,7 @@ import { createEmptyModel } from '../../src/model/factory';
 import type { GlobalId } from '../../src/model/globalId';
 import { createDefaultRegistry } from '../../src/model/parameters';
 import { Rooms, type Space } from '../../src/model/room';
-import { innerPoint, partsOf, planSpace, readOption, roomAreas, spaceSign } from '../../src/model/roomPlan';
+import { innerPoint, partsOf, planSpace, readOption, roomAreas, ruleOptions, spaceSign } from '../../src/model/roomPlan';
 import { splitCandidates } from '../../src/model/roomSplit';
 import { ModelStore } from '../../src/model/store';
 import { hasErrors, validateModel } from '../../src/model/validate';
@@ -334,5 +334,37 @@ describe('클로드의 제안', () => {
     expect(spaceSign(s.at(1000, 1000)!)).toBe(was);
     s.run('elements.move', { ids: [ids[4]], delta: [500, 0] });
     expect(spaceSign(s.at(1000, 1000)!)).not.toBe(was);
+  });
+
+  it('규칙으로 나누기: 재료가 먼저, 그다음 벽 끝 사이, 하나로 두기', () => {
+    const s = open();
+    const rules = (x: number, y: number) => ruleOptions(s.rooms(), s.registry, s.at(x, y)!);
+    expect(rules(1000, 1000).map((o) => [o.title, o.confidence, o.rooms.length])).toEqual([['finish', 'high', 2], ['whole', 'high', 1]]);
+    s.walls('칸막이', [[4000, -150], [4000, 1200]]);
+    s.walls('칸막이', [[4000, 4150], [4000, 2800]]);
+    const o = rules(1000, 1000);
+    expect(o.map((x) => [x.title, x.confidence, x.rooms.length])).toEqual([['finish', 'high', 2], ['neck', 'low', 3], ['whole', 'high', 1]]);
+    // 낸 안은 모두 그대로 풀린다
+    const space = planSpace(s.rooms(), s.levelId, [1000, 1000]);
+    for (const x of o) expect(readOption(s.rooms(), s.registry, space, splitCandidates(s.rooms(), s.registry, space), { ...x, reason: 'x' }).rooms).toHaveLength(x.rooms.length);
+  });
+
+  it('규칙의 이름은 확실한 것만. 바닥이 없으면 확신이 낮다', () => {
+    const s = setup();
+    box(s, 6000, 4000);
+    s.walls('내벽', [[2000, -150], [2000, 4150]]);
+    const put = (name: string, x: number) => s.run('inPlace.create', { levelId: s.levelId, name, forms: [{ profile: [[x, 500], [x + 400, 500], [x + 400, 1000], [x, 1000]], start: 0, end: 400 }] });
+    const names = () => [1000, 5000].map((x) => ruleOptions(s.rooms(), s.registry, s.at(x, 2000)!)[0]!.rooms[0]!.name);
+    expect(names()).toEqual(['room', 'room']);
+    put('양변기', 800);
+    put('소파', 4000);
+    expect(names()).toEqual(['toilet', 'room']);
+    put('욕조', 800);
+    put('계단 1→2', 4000);
+    expect(names()).toEqual(['bath', 'stair']);
+    expect(ruleOptions(s.rooms(), s.registry, s.at(1000, 2000)!)).toMatchObject([{ title: 'closed', confidence: 'high' }]);
+    // 트인 방인데 바닥이 없다
+    s.walls('내벽', [[4000, -150], [4000, 1500]]);
+    expect(ruleOptions(s.rooms(), s.registry, s.at(5000, 2000)!)).toMatchObject([{ title: 'whole', confidence: 'low' }]);
   });
 });

@@ -119,6 +119,7 @@ import { RoomLayer } from './room/roomLayer';
 import { roomLineProps, roomProps, roomToolProps, type RoomActions } from './room/roomPanel';
 import { roomCreated, RoomTool, snapToWalls, type RoomSettings } from './room/roomTool';
 import { arrangeArgs, proposalProps, RoomProposals, type Proposal, type ProposalActions, type ProposalArea } from './room/roomProposals';
+import { SplitDialog } from './room/splitDialog';
 import { Rooms } from '../model/room';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
@@ -403,6 +404,7 @@ export class App {
     this.linkDialog = new LinkDialog(() => (this.link.state === 'off' ? this.link.start() : this.link.stop()));
     root.append(this.linkDialog.el);
     this.linkDialog.update('off');
+    root.append(this.splitDialog.el);
     this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
     this.ribbon.onLang = (next) => this.switchLang(next);
     this.ribbon.manualButton.addEventListener('click', () => void openManualDialog(this.vpHost.parentElement!, () => this.ribbon.markManual()));
@@ -910,6 +912,7 @@ export class App {
     this.linkDialog.update(state, end === 'blocked');
     this.ribbon.setLink(state);
     this.region?.render();
+    if (this.splitDialog.isOpen) this.splitDialog.render();
     if (end === 'blocked') return;
     if (end) this.toast(t(end === 'replaced' ? 'link.toast.replaced' : 'link.toast.version'));
     else if (state === 'on') {
@@ -1820,6 +1823,22 @@ export class App {
 
   // ───────── 클로드의 실 제안 ─────────
   private readonly roomProposals = new RoomProposals();
+  private readonly splitDialog: SplitDialog = new SplitDialog({
+    level: () => ((v) => shown((v?.viewType === 'plan' ? this.store.query().get(v.levelId, 'level') : this.activeLevel())?.name ?? ''))(this.activeView()),
+    linked: () => this.link.state === 'on',
+    rule: () => this.splitByRule(),
+    connect: () => this.linkDialog.show(true),
+    toast: (m) => this.toast(m),
+  });
+  /** 프로그램의 규칙으로 열린 평면도의 층을 나눈 안을 보인다 */
+  private splitByRule(): void {
+    const v = this.activeView();
+    if (v?.viewType !== 'plan') return;
+    const n = this.roomProposals.addRules(this.store.query(), this.registry, v.levelId);
+    this.proposalCount = this.proposals().length;
+    if (!n) this.toast(t('split.none'));
+    if (this.proposalCount) this.showProposals();
+  }
   private readonly proposalBar = h('div', { class: 'link-notice room-notice', 'data-testid': 'proposal-notice', role: 'status' });
   private proposalCount = 0;
   private proposals(): Proposal[] {
@@ -1919,6 +1938,7 @@ export class App {
   }
 
   private readonly roomActions: RoomActions = {
+    split: () => this.splitDialog.show(true),
     settings: (change) => {
       if (change.mode && this.op instanceof RoomTool) this.op.setMode(change.mode);
       Object.assign(this.roomSettings, change);
@@ -5423,7 +5443,7 @@ export class App {
       return void this.saveFile(e.shiftKey);
     }
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.exportDialog.isOpen || this.linkDialog.isOpen) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.exportDialog.isOpen || this.linkDialog.isOpen || this.splitDialog.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'F8') {
       e.preventDefault();
