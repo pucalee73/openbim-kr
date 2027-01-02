@@ -15,7 +15,7 @@ import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
-import type { MeshForm, SunTime, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
+import type { FloorAreaChoice, MeshForm, SunTime, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
 import { roundInput } from '../model/units';
 import { cross3, dirToWorld, dot3, pathLoop, planeFrame, planeFromBase, refPlaneNormal, refPlaneToWork, sweepProfileFrame, toLocal, toWorld, type Frame, type Vec3 } from '../geometry/workPlane';
 import { h, retranslate } from './dom';
@@ -119,7 +119,9 @@ import { RoomLayer } from './room/roomLayer';
 import { roomLineProps, roomProps, roomToolProps, type RoomActions } from './room/roomPanel';
 import { roomCreated, RoomTool, snapToWalls, type RoomSettings } from './room/roomTool';
 import { arrangeArgs, proposalProps, RoomProposals, type Proposal, type ProposalActions, type ProposalArea } from './room/roomProposals';
+import { AreaDialog } from './room/areaDialog';
 import { SplitDialog } from './room/splitDialog';
+import { liftOf } from '../model/floorArea';
 import { Rooms } from '../model/room';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
@@ -328,7 +330,7 @@ export class App {
 
     this.ribbon = new Ribbon(t('app.title'), (id) => this.onRibbon(id));
     this.props = h('div', { class: 'props', 'data-testid': 'props' });
-    this.browser = new ProjectBrowser((id) => this.openView(id), (id) => this.selectUnderlay(id), { state: (u) => this.sources.info(u).state, folder: () => this.sources.folderName, chooseFolder: () => void this.chooseFolder() });
+    this.browser = new ProjectBrowser((id) => this.openView(id), (id) => this.selectUnderlay(id), { state: (u) => this.sources.info(u).state, folder: () => this.sources.folderName, chooseFolder: () => void this.chooseFolder() }, () => this.areaDialog.show(true));
     this.dock = new Dock(this.props, this.browser.el);
     const vpHost = h('main', { class: 'viewport', 'data-testid': 'viewport' });
     this.vpHost = vpHost;
@@ -404,7 +406,7 @@ export class App {
     this.linkDialog = new LinkDialog(() => (this.link.state === 'off' ? this.link.start() : this.link.stop()));
     root.append(this.linkDialog.el);
     this.linkDialog.update('off');
-    root.append(this.splitDialog.el);
+    root.append(this.splitDialog.el, this.areaDialog.el);
     this.ribbon.linkButton.addEventListener('click', () => this.linkDialog.show(true));
     this.ribbon.onLang = (next) => this.switchLang(next);
     this.ribbon.manualButton.addEventListener('click', () => void openManualDialog(this.vpHost.parentElement!, () => this.ribbon.markManual()));
@@ -721,6 +723,7 @@ export class App {
       if (this.dimSel && !q.get(this.dimSel, 'dimension')) this.dimSel = null;
       if (this.roomSel && this.roomSel !== PROPOSALS && !q.get(this.roomSel, 'room') && !q.get(this.roomSel, 'roomLine')) this.roomSel = null;
       this.checkProposals();
+      if (this.areaDialog.isOpen) this.areaDialog.render();
       if (this.op instanceof RoomTool) this.op.redraw();
       if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
@@ -1830,6 +1833,47 @@ export class App {
     connect: () => this.linkDialog.show(true),
     toast: (m) => this.toast(m),
   });
+  private readonly areaDialog: AreaDialog = new AreaDialog({
+    query: () => this.store.query(),
+    registry: this.registry,
+    choose: (roomId, floorArea) => void (this.chooseFloorArea(roomId, floorArea) || this.areaDialog.render()),
+    showRoom: (id, levelId) => {
+      if (!this.openPlan(levelId)) return;
+      const at = this.store.query().get(id, 'room')?.at;
+      this.selectRoom(id);
+      if (at) this.lookAt(at);
+    },
+    showPlace: (at, levelId) => {
+      if (!this.openPlan(levelId)) return;
+      this.lookAt(at);
+      if (!(this.op instanceof RoomTool)) this.startRoom();
+    },
+  });
+  /** 승강로는 위아래 층의 같은 승강로까지 함께 정한다 */
+  private chooseFloorArea(roomId: GlobalId, floorArea: FloorAreaChoice | null): boolean {
+    const ids = liftOf(this.store.query(), this.registry, roomId);
+    const { ok } = this.run({ command: 'room.setFloorArea', args: { ids, floorArea } });
+    if (ok && ids.length > 1) ((text) => (this.areaDialog.isOpen ? this.areaDialog.say(text) : this.toast(text)))(tf('msg.room.liftTogether', { n: ids.length }));
+    return ok;
+  }
+  /** 그 레벨의 평면도를 연다. 이미 보고 있으면 그대로 */
+  private openPlan(levelId: GlobalId): boolean {
+    const v = this.activeView();
+    if (this.sketch || this.inPlace) return false;
+    this.endOp();
+    if (v?.viewType === 'plan' && v.levelId === levelId) return true;
+    const plan = this.store.query().views().find((x) => x.viewType === 'plan' && x.levelId === levelId);
+    if (plan) this.openView(plan.id);
+    else this.toast(t('area.noPlan'));
+    return !!plan;
+  }
+  /** 화면 밖이면 그 자리를 가운데로 */
+  private lookAt([x, y]: Point2): void {
+    const s = this.viewport.toScreen(x, y, 0);
+    if (s.x > 60 && s.y > 60 && s.x < this.viewport.width - 60 && s.y < this.viewport.height - 60) return;
+    this.viewport.view.target.set(x, y, this.viewport.view.target.z);
+    this.viewport.updateCamera();
+  }
   /** 프로그램의 규칙으로 열린 평면도의 층을 나눈 안을 보인다 */
   private splitByRule(): void {
     const v = this.activeView();
@@ -1939,6 +1983,8 @@ export class App {
 
   private readonly roomActions: RoomActions = {
     split: () => this.splitDialog.show(true),
+    areas: () => this.areaDialog.show(true),
+    count: (id, choice) => void (this.chooseFloorArea(id, choice) || this.renderPropsForce()),
     settings: (change) => {
       if (change.mode && this.op instanceof RoomTool) this.op.setMode(change.mode);
       Object.assign(this.roomSettings, change);
@@ -5443,7 +5489,7 @@ export class App {
       return void this.saveFile(e.shiftKey);
     }
     const tag = (document.activeElement as HTMLElement | null)?.tagName;
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.exportDialog.isOpen || this.linkDialog.isOpen || this.splitDialog.isOpen) return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || this.ifcDialog.isOpen || this.exportDialog.isOpen || this.linkDialog.isOpen || this.splitDialog.isOpen || this.areaDialog.isOpen) return;
     const mod = e.ctrlKey || e.metaKey;
     if (e.key === 'F8') {
       e.preventDefault();

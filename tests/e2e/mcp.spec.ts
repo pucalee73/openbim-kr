@@ -231,6 +231,10 @@ test('실 나누기: 클로드가 안을 내고, 사용자가 고르고 고쳐 �
   expect(areas).toHaveLength(2);
   const [big, bed] = areas;
   expect(big.candidates[0]).toMatchObject({ no: 1, recommended: true, reasons: ['floorFinish'] });
+  // 면적표: 실이 없으면 모두 실 없는 자리
+  const areasNow = await json(c, 'area_table', {});
+  expect(areasNow).toMatchObject({ total: 0, checks: 2, levels: [{ levelId, rooms: [] }] });
+  expect(areasNow.levels[0].withoutRoom).toHaveLength(2);
   const neck = big.candidates.find((x: any) => x.reasons.includes('neck')).no;
 
   // 이름이 빠진 안은 나뉜 자리를 알려 주고 아무것도 보이지 않는다

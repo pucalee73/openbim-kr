@@ -1,4 +1,13 @@
 {
+  "2027-01-02-03": {
+    "title": "Floor area table",
+    "items": [
+      "[Floor Area Table] in the project browser shows the floor area of each level. Stairwells, elevator shafts, service shafts and double-height openings are included or left out by rule, with the reason shown.",
+      "It lists what you need to decide, such as whether an elevator is accessible, and spaces that have no room.",
+      "[Copy table] lets you paste it into a spreadsheet.",
+      "The room use \"Open to above\" is now \"Open to below\". Use it on the upper level of a double-height space."
+    ]
+  },
   "2027-01-02-02": {
     "title": "Divide a floor into rooms",
     "items": [

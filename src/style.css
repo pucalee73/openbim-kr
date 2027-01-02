@@ -663,3 +663,24 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .dlg .box.small .sp-way .sp-off { padding: 8px 10px; border-radius: 4px; background: #f6f1ff; color: var(--text); }
 .sp-ask { display: flex; gap: 6px; }
 .sp-ask input { flex: 1; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; font: inherit; background: #fafbfc; }
+.sp-open .lv-add + .lv-add { margin-top: 6px; }
+.tree-item.flat { padding-left: 16px; }
+/* 층별 면적표 */
+.dlg .box.area { width: min(900px, 94vw); max-height: 86vh; display: flex; flex-direction: column; }
+.ar-sum { display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-bottom: 1px solid var(--line); }
+.ar-sum b { font-size: 15px; }
+.ar-warn { padding: 1px 8px; border-radius: 9px; background: #fdf3e2; color: #8a5a0c; font-size: 12px; font-weight: 600; }
+.ar-body { flex: 1; min-height: 0; overflow: auto; }
+.ar-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.ar-table th, .ar-table td { padding: 4px 8px; text-align: left; border-bottom: 1px solid #edf0f3; white-space: nowrap; }
+.ar-table th:first-child, .ar-table td:first-child { padding-left: 16px; }
+.ar-table .n { text-align: right; font-variant-numeric: tabular-nums; }
+.ar-table thead th { position: sticky; top: 0; z-index: 1; background: #fff; color: var(--muted); font-weight: 500; box-shadow: 0 1px 0 var(--line); border: 0; }
+.ar-table .lv th { background: #f3f6f9; font-weight: 600; }
+.ar-table .out td { color: var(--muted); }
+.ar-table .why { white-space: normal; color: var(--muted); }
+.ar-table .warn .why { color: #8a5a0c; }
+.ar-go { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); cursor: pointer; text-align: left; }
+.ar-go:hover { text-decoration: underline; }
+.dlg .box.area .ar-note { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+.dlg .box.area .ar-empty { padding: 28px 16px; color: var(--muted); }

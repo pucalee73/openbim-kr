@@ -1,6 +1,8 @@
 // 클로드가 부른 도구를 이 탭의 모델에서 실행한다. 모델을 바꾸는 것은 모두 등록된 명령으로만.
 import { squareMeters } from '../../commands/rooms';
+import { areaRule, areaTable } from '../../model/floorArea';
 import { Rooms } from '../../model/room';
+import { reasonText } from '../room/areaDialog';
 import { describePart, PlanError, roomAreas } from '../../model/roomPlan';
 import type { ProposalArea } from '../room/roomProposals';
 import Ajv2020, { type ValidateFunction } from 'ajv/dist/2020';
@@ -57,6 +59,8 @@ export class ToolHost {
           return text({ updates: updatesNow().slice(0, Number(args.limit ?? 5)).map(news), total: updatesNow().length });
         case 'room_candidates':
           return this.roomCandidates(args);
+        case 'area_table':
+          return text(this.areas());
         case 'room_propose':
           return this.roomPropose(args);
         case 'selection_set':
@@ -111,6 +115,22 @@ export class ToolHost {
     if (!ok) return fail(undo ? '실행 취소할 것이 없음' : '다시 실행할 것이 없음');
     this.app.toast(t(undo ? 'link.toast.undo' : 'link.toast.redo'));
     return text({ ok: true, ...(label ? { undone: label } : {}) });
+  }
+
+  private areas(): object {
+    const { store } = this.app;
+    const table = areaTable(store.query(), store.registry);
+    return {
+      unit: 'm²',
+      total: squareMeters(table.counted),
+      excluded: squareMeters(table.excluded),
+      checks: table.checks,
+      levels: table.levels.map((l) => ({
+        levelId: l.level.id, name: l.level.name, floorArea: squareMeters(l.counted), excluded: squareMeters(l.excluded),
+        rooms: l.rows.map((r) => ({ id: r.room.id, name: r.room.name, ...(r.room.number ? { number: r.room.number } : {}), use: r.room.use ?? 'room', legalArea: squareMeters(r.area), counted: r.counted, reason: reasonText(r), basis: areaRule(r.room.use ?? 'room').basis, ...(r.room.floorArea ? { chosen: r.room.floorArea } : {}), ...(r.check ? { check: r.check } : {}) })),
+        withoutRoom: l.unassigned.map((u) => ({ at: u.at.map(Math.round), legalArea: squareMeters(u.area) })),
+      })),
+    };
   }
 
   private roomCandidates(args: Args): ToolResult {
