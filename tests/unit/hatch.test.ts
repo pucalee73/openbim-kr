@@ -2,6 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { HATCH_PATTERNS, hatchByName, hatchLines, hatchOf, hatchTile, MAX_SEGS } from '../../src/geometry/hatch';
 import { closedLoops } from '../../src/io/drawing';
+import { fillLoops } from '../../src/ui/fillLoops';
 import { createEmptyModel, newMaterial } from '../../src/model/factory';
 import { MATERIAL_PRESETS } from '../../src/model/wall';
 import { migrateModel } from '../../src/io/obm';
@@ -102,4 +103,18 @@ describe('잘린 면의 윤곽', () => {
   });
   it('모서리만 닿아도 닫힌다', () => expect(area(closedLoops([...box(0, 0, 100, 50), ...box(100, 50, 80, 50)]))).toBeCloseTo(9000));
   it('열린 선은 버린다', () => expect(closedLoops([[0, 0, 100, 0], [100, 0, 100, 50]])).toEqual([]));
+});
+
+it('잘린 윤곽 채우기: 구멍은 비우고 그 안의 섬은 채운다', () => {
+  const sq = (x: number, y: number, s: number): [number, number][] => [[x, y], [x + s, y], [x + s, y + s], [x, y + s]];
+  const area = (t: readonly (readonly [number, number])[]) => {
+    let a = 0;
+    for (let i = 0; i < t.length; i += 3) a += Math.abs((t[i + 1]![0] - t[i]![0]) * (t[i + 2]![1] - t[i]![1]) - (t[i + 2]![0] - t[i]![0]) * (t[i + 1]![1] - t[i]![1])) / 2;
+    return a;
+  };
+  expect(area(fillLoops([sq(0, 0, 100), sq(20, 20, 60), sq(40, 40, 20), sq(200, 0, 50)]))).toBeCloseTo(100 ** 2 - 60 ** 2 + 20 ** 2 + 50 ** 2);
+  // 변을 맞댄 두 겹 (석고보드): 나눈 자리가 달라 선이 지워지지 않아도 둘 다 채운다
+  expect(area(fillLoops([sq(0, 0, 100), [[0, 100], [40, 100], [100, 100], [100, 200], [0, 200]]]))).toBeCloseTo(20000);
+  // 구멍이 바깥 윤곽의 모서리에 닿아도
+  expect(area(fillLoops([sq(0, 0, 100), [[100, 100], [60, 90], [90, 60]]]))).toBeCloseTo(100 ** 2 - 750);
 });

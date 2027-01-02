@@ -18,6 +18,8 @@ import type { Point2 } from '../model/types';
 import type { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import type { CapGlass } from './batchDraw';
 import { hatchKey } from '../geometry/hatch';
+import { closedLoops } from '../io/drawing';
+import { fillLoops } from './fillLoops';
 import type { CutHatch } from '../model/types';
 import { hatchMaterial, placeHatch } from './hatchMaterial';
 import type { Viewport } from './viewport';
@@ -54,6 +56,12 @@ interface CutPart {
   /** 다듬기 전의 닫힌 윤곽 (안팎을 가릴 때) */
   readonly whole: readonly number[];
   readonly segs: readonly number[];
+}
+
+/** 도면 뷰의 해치: 축척의 분모와 재료마다의 무늬 */
+export interface HatchPaint {
+  readonly scale: number;
+  of(material: GlobalId | null): CutHatch | undefined;
 }
 
 export class SectionBox {
@@ -94,7 +102,7 @@ export class SectionBox {
     this.frame = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: FRAME_COLOR, dashSize: 120, gapSize: 80, depthTest: false, transparent: true, opacity: 0.9 }));
     this.frame.renderOrder = 20;
     this.frame.visible = false;
-    vp.scene.add(this.frame, this.caps, this.hl, this.outline);
+    vp.scene.add(this.frame, this.caps, this.hatches, this.hl, this.outline);
     // 평면마다 캡 (다른 다섯 평면으로 잘라 상자 면 크기에 맞춤)
     this.planes.forEach((plane, i) => {
       const mat = new THREE.MeshBasicMaterial({
@@ -173,7 +181,7 @@ export class SectionBox {
       this.vp.clipBox = null;
       this.vp.clipPlanes = this.planes;
       this.frame.visible = false;
-      this.caps.visible = this.filled;
+      this.caps.visible = this.hatches.visible = this.filled;
       this.selected = this.hovered = false;
       this.updateLook();
       return true;
@@ -194,7 +202,7 @@ export class SectionBox {
       this.vp.clipPlanes = this.planes;
       this.setBox(box);
       this.frame.visible = !this.planMode;
-      this.caps.visible = this.filled;
+      this.caps.visible = this.hatches.visible = this.filled;
       if (this.planMode) this.selected = this.hovered = false;
       this.updateLook();
     }
@@ -213,13 +221,10 @@ export class SectionBox {
     set(3, [-u[0], -u[1], 0], along(u, b));
     set(4, [0, 0, 1], PLAN_XY);
     set(5, [0, 0, -1], PLAN_XY);
-    this.placeCaps(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), 2e6, Math.hypot(b[0] - a[0], b[1] - a[1]));
+    this.placeCaps(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), 2e6);
   }
 
-  /** 도면 뷰에서 해치를 칠할 면의 폭: 단면도는 단면선의 길이까지, 평면도는 끝없이 */
-  private hatchWidth = 2e6;
-  private placeCaps(center: THREE.Vector3, size: number, width = size): void {
-    this.hatchWidth = width;
+  private placeCaps(center: THREE.Vector3, size: number): void {
     this.capPlanes.forEach((m) => {
       const plane = m.userData.plane as THREE.Plane;
       plane.projectPoint(center, m.position);
@@ -231,11 +236,46 @@ export class SectionBox {
     this.vp.requestRender();
   }
 
-  /** 해치의 축척 (null = 그리지 않음) */
-  private hatchScale: number | null = null;
   /** 도면의 오른쪽과 위. 평면도는 +X·+Y, 단면도는 바라보는 쪽의 오른쪽과 +Z */
   private paperAxes({ normal: n }: THREE.Plane): [THREE.Vector3, THREE.Vector3] {
     return Math.abs(n.z) > 0.5 ? [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)] : [new THREE.Vector3(n.y, -n.x, 0), new THREE.Vector3(0, 0, 1)];
+  }
+
+  /** 도면 뷰의 재료 해치. 회색 채움 위에 잘린 자리만큼의 면을 깐다 */
+  private readonly hatches = new THREE.Group();
+  /** 윤곽마다 나눈 삼각형 (절대 좌표). 요소가 그대로면 윤곽도 그대로라 다시 나누지 않는다 */
+  private readonly fills = new WeakMap<readonly number[], readonly number[]>();
+  private drawHatches(paint: HatchPaint | null): void {
+    for (const c of this.hatches.children.slice() as THREE.Mesh[]) {
+      this.hatches.remove(c);
+      c.geometry.dispose();
+      (c.material as THREE.Material).dispose();
+    }
+    const plane = this.cutPlane;
+    if (!paint || !plane) return;
+    const [u, v] = this.paperAxes(plane);
+    const o = plane.normal.clone().multiplyScalar(-plane.constant);
+    const byHatch = new Map<string, { hatch: CutHatch; pos: number[] }>();
+    for (const { material, segs } of this.cutAreas) {
+      const hatch = paint.of(material);
+      if (!hatch || !segs.length) continue;
+      let tris = this.fills.get(segs);
+      if (!tris) {
+        const flat = (i: number) => [segs[i]! * u.x + segs[i + 1]! * u.y + segs[i + 2]! * u.z, segs[i]! * v.x + segs[i + 1]! * v.y + segs[i + 2]! * v.z] as const;
+        const lines = Array.from({ length: segs.length / 6 }, (_, i) => [...flat(i * 6), ...flat(i * 6 + 3)] as const);
+        this.fills.set(segs, (tris = fillLoops(closedLoops(lines)).flatMap(([x, y]) => [o.x + u.x * x + v.x * y, o.y + u.y * x + v.y * y, o.z + u.z * x + v.z * y])));
+      }
+      const own = byHatch.get(hatchKey(hatch)) ?? { hatch, pos: [] };
+      byHatch.set(hatchKey(hatch), own);
+      for (const n of tris) own.pos.push(n);
+    }
+    for (const { hatch, pos } of byHatch.values()) {
+      const mat = hatchMaterial(hatch, this.planes.filter((_, i) => i !== this.cutIndex));
+      const m = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)), mat);
+      m.renderOrder = this.cutIndex * 3 + 2.6; // 회색 채움(2.5)과 잘린 선(19) 사이
+      m.onBeforeRender = (renderer, _scene, camera) => placeHatch(mat, renderer, camera, plane, u, v, paint.scale);
+      this.hatches.add(m);
+    }
   }
 
   private followGlass(): void {
@@ -244,7 +284,6 @@ export class SectionBox {
       mesh.position.copy(p.position);
       mesh.quaternion.copy(p.quaternion);
       mesh.scale.copy(p.scale);
-      if (mesh.material instanceof THREE.ShaderMaterial) mesh.scale.x = this.hatchWidth; // 해치는 자르지 않고 면의 크기로 맞춘다
     }
   }
 
@@ -252,7 +291,7 @@ export class SectionBox {
   private filled = true;
   setFilled(on: boolean): void {
     this.filled = on;
-    this.caps.visible = this.enabled && on;
+    this.caps.visible = this.hatches.visible = this.enabled && on;
   }
 
   /** 잘린 선을 그리는가 (3D 뷰에서 모서리 선을 숨기면 함께 숨는다) */
@@ -490,20 +529,18 @@ export class SectionBox {
   /**
    * 잘린 면 채움을 요소 메시에 맞춰 다시 만든다 (메시가 바뀔 때마다).
    * solids = 요소마다의 메시(절단선 계산), drawn = 화면에 그리는 메시(여러 요소를 묶은 것 — 그리기 명령을 줄이려고).
-   * hatchScale = 도면 뷰에서 재료의 해치를 그릴 축척의 분모 (null = 회색으로만).
+   * hatch = 도면 뷰에서 재료의 해치 (null = 회색으로만).
    * 평면 i마다: 요소 뒷면 +1 / 앞면 −1 (평면 i로만 자름) → 캡은 스텐실 ≠ 0인 곳
    */
-  rebuildCaps(solids: readonly THREE.Mesh[], drawn: () => readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number, hatchScale: number | null = null): void {
+  rebuildCaps(solids: readonly THREE.Mesh[], drawn: () => readonly THREE.Mesh[], weightOf: (material: GlobalId | null) => number, hatch: HatchPaint | null = null): void {
     this.drawOutline(solids, weightOf);
-    this.hatchScale = this.planMode ? hatchScale : null;
+    this.drawHatches(hatch);
     // 묶음의 geometry는 내용만 바뀌므로, 구성이 그대로면 다시 만들 것이 없다
     // 자르지 않는 뷰에서는 그릴 묶음을 달라고 하지 않는다 (달라고 하면 미뤄 둔 선 계산이 명령마다 돈다)
-    const all = this.enabled ? drawn() : [];
-    const meshes = all.filter((m) => !m.userData.hatch);
-    const hatched = this.hatchScale === null ? [] : all.filter((m) => m.userData.hatch);
+    const meshes = this.enabled ? drawn() : [];
     const glassIn = (m: THREE.Mesh) => (this.planMode ? undefined : (m.userData.glass as CapGlass | undefined));
     const look = (g: CapGlass | undefined) => (g ? `${g.color}/${g.opacity}` : '');
-    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...meshes.map((m) => m.geometry.uuid + look(glassIn(m))), ...hatched.map((m) => m.geometry.uuid + hatchKey(m.userData.hatch as CutHatch))].join() : '';
+    const key = this.enabled ? [this.planMode ? this.cutIndex : 'box', ...meshes.map((m) => m.geometry.uuid + look(glassIn(m)))].join() : '';
     if (key === this.capKey) return this.vp.requestRender();
     this.capKey = key;
     for (const c of this.caps.children.slice()) {
@@ -541,22 +578,6 @@ export class SectionBox {
       };
       count(solid, i * 3 + 1, 0.1, false);
       this.caps.add(this.capPlanes[i]!);
-      // 재료마다의 해치: 회색 위에 그 재료의 자리만 다시 세어 칠한다. 잘린 선(19)보다는 먼저
-      const fills = new Map<string, THREE.Mesh[]>();
-      for (const m of hatched) fills.set(hatchKey(m.userData.hatch as CutHatch), [...(fills.get(hatchKey(m.userData.hatch as CutHatch)) ?? []), m]);
-      [...fills.values()].forEach((list, k) => {
-        const order = i * 3 + 2.5 + (0.45 * (k + 0.1)) / fills.size;
-        const step = 0.1 / fills.size;
-        count(list, order, step, false);
-        const base = this.capPlanes[i]!;
-        const mat = hatchMaterial(list[0]!.userData.hatch as CutHatch, this.capMats[i]!);
-        const m = new THREE.Mesh(base.geometry, mat);
-        m.renderOrder = order + step * 2;
-        m.onBeforeRender = (renderer, _scene, camera) => placeHatch(mat, renderer, camera, plane, ...this.paperAxes(plane), this.hatchScale ?? 100);
-        m.onAfterRender = base.onAfterRender;
-        this.glassPlanes.push({ mesh: m, plane: i });
-        this.caps.add(m);
-      });
       // 비치는 면은 불투명한 것과 유리의 겉면을 다 그린 뒤에 (three.js는 transparent인 것을 나중에 그린다). 잘린 선(19)보다는 먼저
       [...clear.values()].forEach(({ glass, list }, k) => {
         const order = 10 + i + k / clear.size;

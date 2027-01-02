@@ -5393,7 +5393,8 @@ export class App {
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
     const q = this.store.query();
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...(this.inPlace?.capMeshes() ?? [])], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT, this.hatchScale());
+    const scale = this.hatchScale();
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...(this.inPlace?.capMeshes() ?? [])], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT, scale === null ? null : { scale, of: (id) => (this.under.material(id) ?? this.modelView.paintOf(id)).hatch });
   }
   /** 열린 도면 뷰에서 해치를 그릴 축척. 그리지 않으면 null */
   private hatchAt: number | null = null;
