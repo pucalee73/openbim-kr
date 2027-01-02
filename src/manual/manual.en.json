@@ -548,10 +548,34 @@
     "limits": [
       "You cannot move lines inside a proposal. Accept it first, then drag the separators. Proposals are not saved in the file.",
       "Divide now only guesses toilet, bathroom, stairwell and elevator shaft, from the names of furniture or stairs placed there. Other rooms are named \"Room\". The button cannot start Claude by itself.",
-      "Per-floor area tables, coverage and floor area ratios, and apartment exclusive area are not available yet.",
+      "Coverage and floor area ratios, and apartment exclusive area, are not available yet.",
       "Insulation is recognized from the material name. Without a word such as insulation or XPS in the name, exterior walls are also measured to the full wall centerline.",
       "Only walls that stand 1,200 mm above the level are used. Columns and walls made as in-place models do not count as boundaries.",
       "Rooms cannot be copied or rotated, and labels cannot be hidden on their own."
+    ]
+  },
+  "area-table": {
+    "title": "Floor area table",
+    "lead": "Adds up the legal area of your rooms floor by floor. The numbers follow when walls or rooms change.",
+    "steps": [
+      "Press [Floor Area Table] in the project browser. The same button is in the properties panel of the [Room] tool.",
+      "If the top shows a number of items to check, look at the rows with orange text. Click a room name or [Space without a room] to go there in the plan.",
+      "Decide whether each elevator shaft is accessible. Accessible ones are excluded, ordinary ones included. Setting one floor also sets the same shaft on the floors above and below.",
+      "You can set any other room to [Include] or [Exclude] in the [In floor area] column.",
+      "Press [Copy table] and paste it into a spreadsheet."
+    ],
+    "notes": [
+      "Ordinary rooms and stairwells are included, and areas open to below are left out. A service shaft is included if there is a floor there.",
+      "Open to below means the space rises from the floor below and has no floor of its own. For a double-height living room, create it on the upper level.",
+      "Hover over a reason to see its basis. See the area section of [Knowledge Notes] for details.",
+      "Each room is rounded to two decimals before adding, so the numbers shown add up to the total.",
+      "Changing the use of a room resets your own choice to the rule."
+    ],
+    "limits": [
+      "This is not the floor area used for the floor area ratio. Leaving out basements and above-ground parking is not available yet.",
+      "Balconies, pilotis and attics are not recognized. Set them to [Exclude] or split them off with separators.",
+      "Spaces without a room are not in the total. Spaces under 0.3 m² clear area are not listed either.",
+      "The table cannot be placed on a drawing."
     ]
   },
   "models": {

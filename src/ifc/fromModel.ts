@@ -8,6 +8,7 @@ import { isCeiling, isPlate, type CeilingElement, type FloorElement } from '../m
 import { ceilingThickness, fixedLayers } from '../model/ceiling';
 import type { SolidForm } from '../geometry/kernel';
 import { profileOf } from '../geometry/clip';
+import { levelAreas } from '../model/floorArea';
 import { Rooms } from '../model/room';
 import { FloorJoins } from '../model/floorJoin';
 import { openingsArea, VOID_PARTS, Families, bodySolids, sharedShapes, isFamily, type FamilyElement, type FamilyShape, type FamilySolid } from '../model/family';
@@ -221,9 +222,9 @@ export function spacesFromModel(doc: ModelDoc, registry: ParameterRegistry): Spa
   const q = ModelQuery.of(doc);
   const rooms = Rooms.of(q, registry);
   return q.levels().flatMap((l) =>
-    q.roomsOn(l.id).map((r): SpaceInput => {
+    levelAreas(q, registry, l).rows.map(({ room: r, counted }): SpaceInput => {
       const s = rooms.of(r);
-      return { id: r.id, name: r.name, ...(r.number ? { number: r.number } : {}), levelId: l.id, use: t(`room.use.${r.use ?? 'room'}`), habitable: !!r.habitable, ...(s ? { shape: { profile: profileOf(s.region), height: rooms.heightOf(s), perimeter: s.perimeter, net: s.net, legal: s.legal } } : {}) };
+      return { id: r.id, name: r.name, ...(r.number ? { number: r.number } : {}), levelId: l.id, use: t(`room.use.${r.use ?? 'room'}`), habitable: !!r.habitable, counted, ...(s ? { shape: { profile: profileOf(s.region), height: rooms.heightOf(s), perimeter: s.perimeter, net: s.net, legal: s.legal } } : {}) };
     }),
   );
 }

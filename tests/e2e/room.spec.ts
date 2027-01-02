@@ -177,3 +177,46 @@ test('이 층 실 나누기: 규칙으로 바로 나누거나 클로드에게 �
   await page.getByTestId('split-rule').click();
   await expect(page.getByTestId('toast')).toContainText('새로 나눌 자리가 없');
 });
+
+test('층별 면적표: 넣고 빼기, 실 없는 자리로 가기, 복사', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.getByTestId('browser-areas').click();
+  await expect(page.getByTestId('area-empty')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('area-dialog')).toBeHidden();
+  await house(page);
+  await page.getByTestId('browser-view-레벨 1').click();
+  await look(page, [5000, 3000], 5000);
+  // 첫 자리에만 승강로를 만든다
+  const made = await app(page, (o) => {
+    const q = o.store.query();
+    return o.executor.execute({ command: 'room.create', args: { levelId: q.levels()[0].id, at: [1000, 5000], name: '승강로', use: 'elevator' } }).ok;
+  });
+  expect(made).toBe(true);
+  await press(page, 'rm');
+  await page.getByTestId('room-areas').click();
+  await expect(page.getByTestId('area-row')).toHaveCount(1);
+  await expect(page.getByTestId('area-row')).toContainText('장애인용인지 정하세요');
+  await expect(page.getByTestId('area-checks')).toHaveText(`확인할 것 ${1 + (await page.getByTestId('area-unassigned').count())}개`);
+  const total = page.getByTestId('area-total');
+  await expect(total).not.toHaveText('0.00 m²');
+  await page.screenshot({ path: 'test-results/area-table.png' });
+  await page.getByTestId('area-row').locator('select').selectOption('out');
+  await expect(total).toHaveText('0.00 m²');
+  await expect(page.getByTestId('area-row')).toContainText('직접 정함');
+  await page.getByTestId('area-copy').click();
+  await expect(page.getByTestId('area-info')).toHaveText(/복사했습니다/);
+  expect((await page.evaluate(() => navigator.clipboard.readText())).split('\n')[1]).toContain('승강로');
+  // 실 없는 자리를 누르면 [실] 도구가 켜진다
+  await page.getByTestId('area-go-place').first().click();
+  await expect(page.getByTestId('area-dialog')).toBeHidden();
+  await expect(page.getByTestId('room-mode-room')).toBeVisible();
+  await page.keyboard.press('Escape');
+  // 실 이름을 누르면 그 실을 고른다
+  await page.getByTestId('browser-areas').click();
+  await page.locator('[data-testid^="area-go-"]').first().click();
+  await expect(page.getByTestId('prop-room-count')).toHaveValue('out');
+  await page.screenshot({ path: 'test-results/area-props.png' });
+  await page.getByTestId('prop-room-count').selectOption('');
+  await expect(page.getByTestId('prop-room-why')).toContainText('장애인용인지');
+});

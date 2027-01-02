@@ -5,7 +5,7 @@ import type { GlobalId } from '../model/globalId';
 import type { ParameterRegistry } from '../model/parameters';
 import { gap, roomLineEnds, Rooms, type Segment, type Space } from '../model/room';
 import type { Transaction } from '../model/store';
-import { ROOM_USES, type Point2, type Room, type RoomLine, type RoomUse } from '../model/types';
+import { FLOOR_AREA_CHOICES, ROOM_USES, type FloorAreaChoice, type Point2, type Room, type RoomLine, type RoomUse } from '../model/types';
 import { roundInput } from '../model/units';
 import { CommandError, defineCommand } from './types';
 
@@ -17,6 +17,7 @@ const fields = {
   number: { type: ['string', 'null'], pattern: '\\S', maxLength: 50 },
   use: { enum: [...ROOM_USES] },
   habitable: { type: 'boolean' },
+  floorArea: { enum: [...FLOOR_AREA_CHOICES, null] },
 } as const;
 
 interface RoomFields {
@@ -24,6 +25,7 @@ interface RoomFields {
   number?: string | null;
   use?: RoomUse;
   habitable?: boolean;
+  floorArea?: FloorAreaChoice | null;
 }
 
 const round2 = (p: Point2): Point2 => [roundInput(p[0]), roundInput(p[1])];
@@ -55,7 +57,9 @@ function placeFor(tx: Transaction, registry: ParameterRegistry, levelId: GlobalI
 }
 /** 값을 정리해 넣는다. 기본값은 저장하지 않는다 */
 function filled(r: Room, f: RoomFields): Room {
-  const { number, use, habitable, ...rest } = r;
+  const { number, use, habitable, floorArea, ...rest } = r;
+  // 종류를 바꾸면 전에 정한 것은 뜻이 달라진다(장애인용 등). 함께 정하지 않았으면 규칙대로 돌린다
+  const choice = f.floorArea === undefined ? (f.use && f.use !== (use ?? 'room') ? undefined : floorArea) : (f.floorArea ?? undefined);
   const next = { number: f.number === undefined ? number : f.number?.trim() || undefined, use: f.use ?? use, habitable: f.habitable ?? habitable };
   return {
     ...rest,
@@ -63,6 +67,7 @@ function filled(r: Room, f: RoomFields): Room {
     ...(next.number ? { number: next.number } : {}),
     ...(next.use && next.use !== 'room' ? { use: next.use } : {}),
     ...(next.habitable ? { habitable: true as const } : {}),
+    ...(choice ? { floorArea: choice } : {}),
   };
 }
 
@@ -70,7 +75,7 @@ export const roomCreate = defineCommand<{ levelId: GlobalId; at: Point2 } & Room
   name: 'room.create',
   termKey: 'command.room.create',
   description:
-    '점(at)이 든 자리에 실을 만든다. 경계는 벽과 실 구분선(roomLine)이고, 문·창·문짝 없는 개구부는 막힌 것으로 본다. 둘러싸이지 않은 자리는 room.open으로 거부하니 roomLine.create로 먼저 막는다. 한 자리에 실은 하나(room.taken). use = room(기본)·stair 계단실·elevator 승강로·shaft 샤프트·void 위가 트인 곳, habitable = 건축법의 거실. 결과의 면적은 m²: netArea 안목(마감면까지), legalArea 법정(벽 전체의 중심선까지, 외단열 외벽은 구조의 중심선까지). 벽이 바뀌면 면적은 저절로 따라간다.',
+    '점(at)이 든 자리에 실을 만든다. 경계는 벽과 실 구분선(roomLine)이고, 문·창·문짝 없는 개구부는 막힌 것으로 본다. 둘러싸이지 않은 자리는 room.open으로 거부하니 roomLine.create로 먼저 막는다. 한 자리에 실은 하나(room.taken). use = room(기본)·stair 계단실·elevator 승강로·shaft 샤프트·void 오픈(아래층에서 트여 올라와 바닥이 없는 자리. 위층 쪽의 실에 쓴다), habitable = 건축법의 거실. floorArea = 층 바닥면적에 in 넣음·out 뺌(없으면 종류의 규칙대로. 승강로는 장애인용이면 out, 아니면 in을 사용자에게 물어 정한다). 결과의 면적은 m²: netArea 안목(마감면까지), legalArea 법정(벽 전체의 중심선까지, 외단열 외벽은 구조의 중심선까지). 벽이 바뀌면 면적은 저절로 따라간다.',
   argsSchema: { type: 'object', properties: { levelId: globalId, at: point2, ...fields }, required: ['levelId', 'at'], additionalProperties: false },
   run(args, { tx, registry, newId }) {
     levelOf(tx, args.levelId);
@@ -134,7 +139,7 @@ export const roomArrange = defineCommand<{ areas: { levelId: GlobalId; lines: { 
 export const roomEdit = defineCommand<{ roomId: GlobalId; at?: Point2 } & RoomFields, { roomId: GlobalId }>({
   name: 'room.edit',
   termKey: 'command.room.edit',
-  description: '실의 이름, 번호(null이면 없앰), 종류(use), 거실 여부(habitable), 자리(at = 실 안의 점이자 이름표의 자리)를 바꾼다. 면적은 계산하는 값이라 고칠 수 없다.',
+  description: '실의 이름, 번호(null이면 없앰), 종류(use), 거실 여부(habitable), 층 바닥면적에 넣을지(floorArea: in·out, null이면 종류의 규칙대로. 종류를 바꾸면 규칙대로 돌아감), 자리(at = 실 안의 점이자 이름표의 자리)를 바꾼다. 면적은 계산하는 값이라 고칠 수 없다.',
   argsSchema: { type: 'object', properties: { roomId: globalId, at: point2, ...fields }, required: ['roomId'], minProperties: 2, additionalProperties: false },
   run(args, { tx, registry }) {
     const r = roomOf(tx, args.roomId);
@@ -142,6 +147,17 @@ export const roomEdit = defineCommand<{ roomId: GlobalId; at?: Point2 } & RoomFi
     if (args.at) placeFor(tx, registry, tx.query().levelOfRoom(r.id)!.id, at, r.id);
     tx.put({ ...filled(r, args), at });
     return { roomId: r.id };
+  },
+});
+
+export const roomSetFloorArea = defineCommand<{ ids: GlobalId[]; floorArea: FloorAreaChoice | null }, null>({
+  name: 'room.setFloorArea',
+  termKey: 'command.room.setFloorArea',
+  description: '실 여러 개를 층 바닥면적에 넣을지(in) 뺄지(out) 한 번에 정한다. null이면 종류의 규칙대로. 층마다 있는 같은 승강기의 승강로를 장애인용(out)이나 일반용(in)으로 정할 때 쓴다. 장애인용인지는 사용자에게 묻는다.',
+  argsSchema: { type: 'object', properties: { ids, floorArea: fields.floorArea }, required: ['ids', 'floorArea'], additionalProperties: false },
+  run(args, { tx }) {
+    for (const id of args.ids) tx.put(filled(roomOf(tx, id), { floorArea: args.floorArea }));
+    return null;
   },
 });
 
@@ -204,4 +220,4 @@ export const roomLineDelete = defineCommand<{ ids: GlobalId[] }, null>({
   },
 });
 
-export const roomCommands = [roomCreate, roomArrange, roomEdit, roomDelete, roomLineCreate, roomLineEdit, roomLineDelete];
+export const roomCommands = [roomCreate, roomArrange, roomEdit, roomSetFloorArea, roomDelete, roomLineCreate, roomLineEdit, roomLineDelete];

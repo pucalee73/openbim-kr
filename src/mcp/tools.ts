@@ -81,6 +81,13 @@ const READ: readonly ToolDef[] = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: 'area_table',
+    description:
+      '층별 면적표를 읽는다: 층마다 바닥면적에 넣은 실의 법정 면적 합(floorArea)과 뺀 면적(excluded), 실마다 넣었는지(counted)와 까닭. total은 모든 층의 합(지하층 포함). 층 면적이나 연면적을 물으면 부르고 직접 더하지 않는다. check가 있거나 withoutRoom(실을 만들지 않은 자리)이 있으면 합계가 아직 확정된 것이 아니라고 알린다. check: elevator 장애인용인지 정하지 않은 승강로, shaft 바닥을 그리지 않은 층의 샤프트, bare 바닥이 없는 실(오픈일 수 있음), open 둘러싸이지 않은 실, twin 한 자리에 실이 둘. 바꿀 때는 room_setFloorArea(층마다 있는 같은 승강로는 ids에 함께). 장애인용인지는 짐작하지 말고 사용자에게 묻는다. 용적률용 연면적과 건폐율은 계산하지 않는다.',
+    inputSchema: object({}),
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: 'room_propose',
     description:
       '실을 나누는 안을 사용자 화면에 점선으로 보여 준다. 모델은 바뀌지 않고, 사용자가 안을 고르고 이름을 고쳐 받아들여야 실이 생긴다. 먼저 room_candidates를 읽는다. 좌표로 선을 긋지 않고 splits에 후보의 번호를 넣는다(나누지 않으면 빈 목록). 나뉜 자리마다 rooms를 하나씩, at은 그 자리 안의 점. 자리 수나 점이 맞지 않으면 나뉜 자리들(parts)을 돌려주니 그것을 보고 다시 낸다. options는 가장 나은 안을 먼저, 다른 생각이 있을 때만 한두 개 더(더 나누기, 합치기). 알맞은 후보가 없으면 나누지 않은 안을 내고 reason에 사람이 직접 그을 곳을 적는다. 마감이 정해지지 않아 가구와 벽의 모양으로 짐작했으면 confidence를 low로. 제목과 까닭은 사용자의 언어로 짧게.',

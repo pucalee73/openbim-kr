@@ -164,6 +164,8 @@ export interface SpaceInput {
   readonly levelId: GlobalId;
   readonly use: string;
   readonly habitable: boolean;
+  /** 층 바닥면적에 넣는 실인가 */
+  readonly counted: boolean;
   /** 둘러싸이지 않은 실은 없음 */
   readonly shape?: { readonly profile: Profile; readonly height: number; /** mm, mm² */ readonly perimeter: number; readonly net: number; readonly legal: number };
 }
@@ -689,7 +691,7 @@ export function exportExtrusionsIfc(elements: readonly ExtrusionInput[], options
       E(`IFCPROPERTYSINGLEVALUE('Use',$,IFCLABEL(${stepString(s.use)}),$)`),
       E(`IFCPROPERTYSINGLEVALUE('HabitableRoom',$,IFCBOOLEAN(${s.habitable ? '.T.' : '.F.'}),$)`),
       // 건축법의 선으로 잰 면적. 표준 물량에는 맞는 자리가 없다 (GrossFloorArea는 실 안의 기둥과 벽까지라는 다른 뜻)
-      ...(s.shape ? [E(`IFCPROPERTYSINGLEVALUE('LegalFloorArea',$,IFCAREAMEASURE(${stepReal(s.shape.legal / 1e6)}),$)`)] : []),
+      ...(s.shape ? [E(`IFCPROPERTYSINGLEVALUE('LegalFloorArea',$,IFCAREAMEASURE(${stepReal(s.shape.legal / 1e6)}),$)`), E(`IFCPROPERTYSINGLEVALUE('CountedInFloorArea',$,IFCBOOLEAN(${s.counted ? '.T.' : '.F.'}),$)`)] : []),
     ];
     E(`IFCRELDEFINESBYPROPERTIES(${G()},$,$,$,(${ref}),${E(`IFCPROPERTYSET(${G()},$,'OpenBIM_Space',$,(${props.join(',')}))`)})`);
   }

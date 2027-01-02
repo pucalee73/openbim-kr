@@ -222,7 +222,7 @@
     "title": "Stairwells count toward floor area on every floor (Korea)",
     "rule": "A stairwell is normally included in the floor area of every floor. If the open well between flights is large enough to matter, that part is sometimes left out.",
     "why": "Stairs are treated as continuous floor, but a large opening is not usable floor.",
-    "inApp": "Measure the stairwell with [Room] and set its use to Stairwell. There is no per-floor area table yet.",
+    "inApp": "Set the use of the [Room] to Stairwell and the [Floor Area Table] includes it on every floor. To leave out the open well, split it off with a separator and mark it as Open to below. Set a stair tower on the roof to [Exclude].",
     "caution": "The Enforcement Decree and the detailed measurement standard give no size for when a well may be left out. Check with the permitting authority first. Stair towers on the roof are not counted.",
     "basis": "Practice recorded with an architect, 2027-01-01. Stair towers: Enforcement Decree of the Building Act (Korea), Article 119(1)3"
   },
@@ -230,7 +230,7 @@
     "title": "Double-height openings are left out of the upper floor area (Korea)",
     "rule": "Where a space such as a living room is open through two stories and the upper story has no floor, leave that part out of the upper floor area.",
     "why": "The space has already been counted once below, and there is no usable floor above.",
-    "inApp": "Set the use of the [Room] to Open to above. There is no per-floor area table yet.",
+    "inApp": "In the upper floor plan, create a [Room] there and set its use to Open to below. The [Floor Area Table] then leaves it out. If a level has floors but a room on it has none, the table points that out.",
     "caution": "Stairwells differ. They are normally counted on every floor even though the floor is open there.",
     "basis": "Practice recorded with an architect, 2027-01-01"
   },
@@ -238,7 +238,7 @@
     "title": "Elevator shafts count unless the elevator is accessible (Korea)",
     "rule": "Include an elevator shaft in the floor area of every floor. Leave out the shaft of an accessible elevator. The elevator lobby is included even then.",
     "why": "The rule keeps accessibility features from using up the allowed area.",
-    "inApp": "Measure the shaft with [Room] and set its use to Elevator shaft. There is no field for accessible elevators and no per-floor area table yet. A plan alone does not show whether an elevator is accessible, so confirm each one.",
+    "inApp": "Set the use of the [Room] to Elevator shaft and decide whether it is accessible in the [Floor Area Table] or the properties panel. Until you decide, it is included and listed as something to check. A plan alone does not show whether an elevator is accessible, so confirm each one.",
     "caution": "The elevator has to meet Annex 2 of the Enforcement Decree of the accessibility act. It is left out even when it also serves as an ordinary elevator. Building area (footprint) treats it the same way.",
     "basis": "Enforcement Decree of the Building Act (Korea), Article 119(1)2 and 119(1)3; figures in MOLIT Notice 2021-1422, 2.3.2 (checked against the original files). Counting ordinary shafts on every floor is architects' practice"
   },
@@ -246,7 +246,7 @@
     "title": "A pipe shaft counts as floor area if it has a floor (Korea)",
     "rule": "If a shaft has a floor, include it in the floor area. If it has none, leave it out.",
     "why": "Shafts now usually have a floor on every story. Electrical shafts nearly always do. Mechanical shafts are sometimes built without floors, using light steel framing, when the area is far over the limit.",
-    "inApp": "Measure the shaft with [Room] and set its use to Service shaft. Whether the floor is cut at the shaft decides whether it counts. There is no per-floor area table yet.",
+    "inApp": "Set the use of the [Room] to Service shaft. The [Floor Area Table] checks the model for a floor there and includes or excludes it. If no floor is drawn on that level yet, it is included and listed as something to check.",
     "caution": "The decree says only that service ducts and the like are not counted, and does not mention floors. Opinions can differ, so check with the permitting authority. Without a floor, also check whether the shaft walls and access doors have to provide the fire separation between stories.",
     "basis": "Practice recorded with an architect, 2027-01-01. Service ducts: Enforcement Decree of the Building Act (Korea), Article 119(1)3. Fire compartments per story: Rules on Evacuation and Fire-Resistant Construction of Buildings, Article 14(1)2"
   },

@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 44;
+export const MODEL_VERSION = 45;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -807,7 +807,11 @@ export interface DimensionType {
   readonly comma?: false;
 }
 
-/** 실의 종류. 법정 면적에 넣을지는 종류로 정하지 않고 나중에 산입 규칙이 읽는다 */
+/** 층 바닥면적에 넣음 · 뺌 */
+export const FLOOR_AREA_CHOICES = ['in', 'out'] as const;
+export type FloorAreaChoice = (typeof FLOOR_AREA_CHOICES)[number];
+
+/** 실의 종류. 층 바닥면적에 넣을지는 종류마다의 산입 규칙(`knowledge/areaRules.json`)이 정한다 */
 export const ROOM_USES = ['room', 'stair', 'elevator', 'shaft', 'void'] as const;
 export type RoomUse = (typeof ROOM_USES)[number];
 
@@ -826,6 +830,8 @@ export interface Room {
   readonly use?: Exclude<RoomUse, 'room'>;
   /** 건축법의 거실 (거주·집무·작업·집회·오락에 쓰는 방) */
   readonly habitable?: true;
+  /** 층 바닥면적에 넣을지 사용자가 정한 것. 없으면 규칙대로. 승강로는 out = 장애인용 */
+  readonly floorArea?: FloorAreaChoice;
 }
 
 /**

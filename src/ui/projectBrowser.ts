@@ -22,6 +22,7 @@ export class ProjectBrowser {
     private readonly open: (viewId: GlobalId) => void,
     private readonly pickLink: (id: GlobalId) => void,
     private readonly source: LinkFolder,
+    private readonly openAreas: () => void,
   ) {}
 
   render(q: ModelQuery, activeViewId: GlobalId | null, linkStatus: (id: GlobalId) => UnderlayStatus): void {
@@ -52,6 +53,9 @@ export class ProjectBrowser {
         root.append(item);
       }
     }
+    const areas = h('button', { class: 'tree-item flat', 'data-testid': 'browser-areas', text: t('area.title') });
+    areas.addEventListener('click', () => this.openAreas());
+    root.append(h('div', { class: 'tree-root', text: t('browser.schedules') }), areas);
     const links = q.underlays();
     if (links.length) {
       root.append(h('div', { class: 'tree-root', text: t('browser.links') }));

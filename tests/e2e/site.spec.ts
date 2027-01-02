@@ -84,8 +84,7 @@ test('링크한 선을 골라 대지경계선으로. 고치다 취소하면 그�
   await page.keyboard.press('s');
   await page.keyboard.press('t');
   await page.getByTestId('site-draw').click();
-  await page.keyboard.press('p');
-  await page.keyboard.press('l');
+  await page.getByTestId('rb-tool-pick').click(); // 단축키 PL은 0.9초 안에 이어 눌러야 해서 느린 기계에서 놓친다
   for (let i = 0; i < 5; i++) { const [p, q] = [pts[i]!, pts[(i + 1) % 5]!]; await click(page, p[0]! * 0.6 + q[0]! * 0.4, p[1]! * 0.6 + q[1]! * 0.4); }
   await page.screenshot({ path: 'test-results/site-pick.png' });
   await page.getByTestId('rb-finish').click();

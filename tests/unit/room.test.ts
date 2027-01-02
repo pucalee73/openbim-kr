@@ -1,4 +1,6 @@
 // 실: 벽에서 경계를 찾고, 두 면적을 재고, 벽을 따라가고, 나눌 자리를 권하는가
+import { areaTable, liftOf } from '../../src/model/floorArea';
+import { areaText } from '../../src/ui/room/areaDialog';
 import { describe, expect, it } from 'vitest';
 import { createDefaultCommands } from '../../src/commands/builtin';
 import { CommandExecutor } from '../../src/commands/executor';
@@ -366,5 +368,106 @@ describe('클로드의 제안', () => {
     // 트인 방인데 바닥이 없다
     s.walls('내벽', [[4000, -150], [4000, 1500]]);
     expect(ruleOptions(s.rooms(), s.registry, s.at(5000, 2000)!)).toMatchObject([{ title: 'whole', confidence: 'low' }]);
+  });
+});
+
+describe('층별 면적표', () => {
+  const room = (s: S, x: number, y: number, more: object = {}) => s.run('room.create', { levelId: s.levelId, at: [x, y], ...more }).roomId as GlobalId;
+  const table = (s: S) => areaTable(s.q(), s.registry);
+  const floor = (s: S, pts: number[][]) => s.run('floor.create', { levelId: s.levelId, typeId: s.q().all('type').find((t) => t.ifcClass === 'IfcSlabType')!.id, profiles: [{ profile: pts }] });
+  const rect = (x0: number, y0: number, x1: number, y1: number) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  const m2 = (v: number) => Math.round(v / 1e4) / 100;
+  /** 네 칸으로 나눈 층 */
+  const four = () => {
+    const s = setup();
+    box(s, 12000, 4000);
+    for (const x of [3000, 6000, 9000]) s.walls('내벽', [[x, -150], [x, 4150]]);
+    return s;
+  };
+
+  it('종류마다 넣고 빼고, 보이는 숫자를 더하면 합계와 같다. 실 없는 자리는 합계에서 빠지고 알린다', () => {
+    const s = four();
+    room(s, 1500, 2000);
+    room(s, 4500, 2000, { use: 'stair' });
+    room(s, 7500, 2000, { use: 'void' });
+    const [l] = table(s).levels;
+    expect(l!.rows.map((r) => r.counted)).toEqual([true, true, false]);
+    expect(l!.unassigned).toHaveLength(1);
+    expect(table(s).checks).toBe(1);
+    const shownSum = l!.rows.filter((r) => r.counted).reduce((n, r) => n + Number((r.area / 1e6).toFixed(2)), 0);
+    expect(m2(table(s).counted)).toBeCloseTo(shownSum, 6);
+    // 넷을 모두 만들면 넣은 것과 뺀 것의 합이 층 전체
+    room(s, 10500, 2000);
+    expect(table(s).levels[0]!.unassigned).toHaveLength(0);
+    expect(m2(table(s).counted + table(s).excluded)).toBeCloseTo(12.3 * 4.3, 1);
+  });
+
+  it('승강로는 장애인용인지 정할 때까지 넣고 알린다. 종류를 바꾸면 정한 것을 잊는다', () => {
+    const s = four();
+    const id = room(s, 1500, 2000, { use: 'elevator' });
+    const row = () => table(s).levels[0]!.rows[0]!;
+    expect(row()).toMatchObject({ counted: true, check: 'elevator' });
+    s.run('room.edit', { roomId: id, floorArea: 'out' });
+    expect(row()).toMatchObject({ counted: false, reason: 'own' });
+    expect(row().check).toBeUndefined();
+    s.run('room.edit', { roomId: id, name: '승강로' });
+    expect(row().counted).toBe(false);
+    s.run('room.edit', { roomId: id, use: 'stair' });
+    expect(s.q().get(id, 'room')!.floorArea).toBeUndefined();
+    s.run('room.edit', { roomId: id, use: 'elevator', floorArea: 'in' });
+    expect(row()).toMatchObject({ counted: true, reason: 'own' });
+    s.run('room.edit', { roomId: id, floorArea: null });
+    expect(row().check).toBe('elevator');
+  });
+
+  it('같은 승강기의 승강로는 위아래 층을 함께 정하고, 줄은 번호 순서', () => {
+    const s = four();
+    const up = s.run('level.create', { name: '레벨 2', elevation: 3300 }).levelId;
+    for (const line of [[[-150, -150], [-150, 4150], [12150, 4150], [12150, -150], [-150, -150]], [[3000, -150], [3000, 4150]]]) s.run('wall.create', { levelId: up, typeId: s.typeOf('IfcWallType', line.length > 2 ? '외벽' : '내벽'), lines: line.slice(1).map((b, i) => ({ a: line[i], b })) });
+    const a = room(s, 1500, 2000, { use: 'elevator', number: '10' });
+    const other = room(s, 4500, 2000, { use: 'elevator', number: '9' });
+    const b = s.run('room.create', { levelId: up, at: [1000, 1000], use: 'elevator' }).roomId;
+    expect(new Set(liftOf(s.q(), s.registry, a))).toEqual(new Set([a, b]));
+    expect(liftOf(s.q(), s.registry, other)).toEqual([other]);
+    s.run('room.setFloorArea', { ids: liftOf(s.q(), s.registry, b), floorArea: 'out' });
+    expect(table(s).levels.map((l) => l.rows.map((r) => r.counted))).toEqual([[true, false], [false]]);
+  });
+
+  it('샤프트는 그 자리에 바닥이 있는지로 정하고, 바닥 없는 보통 실은 오픈인지 묻는다', () => {
+    const s = four();
+    room(s, 1500, 2000, { use: 'shaft' });
+    room(s, 4500, 2000);
+    const rows = () => table(s).levels[0]!.rows;
+    expect(rows().map((r) => [r.counted, r.check])).toEqual([[true, 'shaft'], [true, undefined]]);
+    floor(s, rect(6000, 0, 12000, 4000));
+    expect(rows().map((r) => [r.counted, r.check])).toEqual([[false, undefined], [true, 'bare']]);
+    floor(s, rect(-100, -100, 6000, 4100));
+    expect(rows().map((r) => [r.counted, r.reason, r.check])).toEqual([[true, 'floor', undefined], [true, 'use', undefined]]);
+  });
+
+  it('둘러싸이지 않은 실과 한 자리의 둘째 실은 세지 않는다. 층은 아래부터', () => {
+    const s = four();
+    room(s, 1500, 2000);
+    room(s, 4500, 2000);
+    const once = table(s).counted;
+    const line = s.q().all('element').find((e) => e.recipe.kind === 'wall' && e.recipe.line.a[0] === 3000)!;
+    s.run('elements.delete', { ids: [line.id] });
+    const rows = table(s).levels[0]!.rows;
+    expect(rows[1]).toMatchObject({ area: 0, counted: false, check: 'twin' });
+    expect(m2(table(s).counted)).toBeCloseTo(m2(once), 1);
+    s.run('elements.delete', { ids: s.q().all('element').slice(0, 1).map((e) => e.id) });
+    expect(table(s).levels[0]!.rows.every((r) => r.check === 'open')).toBe(true);
+    expect(table(s).counted).toBe(0);
+  });
+
+  it('복사하는 글: 줄마다 칸 수가 같고 이름이 수식이 되지 않는다', () => {
+    const s = four();
+    room(s, 1500, 2000, { name: '=1+1' });
+    room(s, 4500, 2000, { name: '욕실\t1', use: 'void' });
+    const lines = areaText(s.q(), s.registry).split('\n').map((l) => l.split('\t'));
+    expect(lines.every((l) => l.length === 7)).toBe(true);
+    expect(lines[1]![2]).toBe("'=1+1");
+    expect(lines[2]![5]).toBe('0.00');
+    expect(lines).toHaveLength(1 + 2 + 2 + 1 + 1);
   });
 });

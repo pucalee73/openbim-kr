@@ -1,0 +1,7 @@
+[
+  { "use": "room", "count": "in", "basis": "건축법 시행령 제119조제1항제3호 본문", "note": "area-centerline", "checked": "2027-01-01" },
+  { "use": "stair", "count": "in", "basis": "건축사의 실무 (옥상의 계단탑은 건축법 시행령 제119조제1항제3호라목으로 뺌)", "note": "area-stair", "checked": "2027-01-01" },
+  { "use": "elevator", "count": "ask", "basis": "건축법 시행령 제119조제1항제3호차목 (장애인용 승강기)", "note": "area-elevator", "checked": "2027-01-01" },
+  { "use": "shaft", "count": "floor", "basis": "건축사의 실무, 건축법 시행령 제119조제1항제3호라목 (설비덕트)", "note": "area-shaft", "checked": "2027-01-01" },
+  { "use": "void", "count": "out", "basis": "건축사의 실무", "note": "area-void", "checked": "2027-01-01" }
+]
