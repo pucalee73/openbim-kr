@@ -63,7 +63,7 @@ const READ: readonly ToolDef[] = [
   },
   {
     name: 'manual_read',
-    description: '이 프로그램(BIMBLY)의 사용법을 찾는다. 사용자가 쓰는 법, 단추의 자리, 단축키, 되는지 안 되는지를 물으면 짐작하지 말고 먼저 부른다. query로 찾거나 id로 한 항목을 읽는다. 둘 다 비우면 목차. 글 속의 [ ]는 화면의 단추나 항목 이름, limits는 안 되는 것.',
+    description: '이 프로그램(BIMBLY)의 사용법을 찾는다. 사용자가 쓰는 법, 단추의 자리, 단축키, 되는지 안 되는지를 물으면 짐작하지 말고 먼저 부른다. query로 찾거나 id로 한 항목을 읽는다. 둘 다 비우면 목차. 빔블리가 어떤 프로그램인지, 무엇을 할 수 있는지, 레빗과 무엇이 다른지 물으면 id "about"을 읽고 거기 적힌 만큼만 답한다. 글 속의 [ ]는 화면의 단추나 항목 이름, limits는 안 되는 것.',
     inputSchema: object({ query: { type: 'string', description: '찾을 낱말 한두 개 (띄어 쓰면 모두 들어 있는 것)' }, id: { type: 'string', description: '목차에 나온 항목의 id' } }),
     annotations: { readOnlyHint: true },
   },
@@ -186,6 +186,7 @@ export const INSTRUCTIONS = `BIMBLY — 사용자의 브라우저에 열린 BIM 
 5. view_capture로 결과를 눈으로 확인하고, 돌려받은 범위 상자·체적을 의도한 값과 비교한다.
 
 알아둘 점
+- 사용자가 빔블리가 어떤 프로그램인지 묻거나 소개해 달라고 하면 manual_read의 id "about"을 먼저 읽고 답한다. 거기 없는 기능을 있다고 하지 않고, 아직 안 되는 것도 함께 말한다.
 - 사용자가 프로그램 쓰는 법을 물으면 manual_read로 찾아 그대로 알려 준다. 사용법에 없으면 없다고 말한다. 바뀐 것을 물으면 updates_list.
 - model_overview에 whatsNew가 있으면 부탁받은 일의 답에 새 기능을 한두 문장으로 알려 준다.
 - 사용자가 "여기", "이 부분"처럼 화면의 어딘가를 가리키면 region_get으로 사용자가 그린 사각형을 본다. 없으면 selection을 보고, 그것도 없으면 화면 아래 [영역 묻기]로 사각형을 그려 달라고 한다.

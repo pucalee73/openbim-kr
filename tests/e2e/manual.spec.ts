@@ -5,6 +5,9 @@ test('사용법: 목차, 찾기, 업데이트 표시와 이어 보기', async ({
   // 처음 온 사람에게는 점이 없다
   await expect(page.getByTestId('manual-button')).not.toHaveClass(/new/);
   await page.getByTestId('manual-button').click();
+  await expect(page.getByTestId('man-page')).toContainText('빔블리는 어떤 프로그램인가요');
+  await page.screenshot({ path: 'test-results/about.png' });
+  await page.getByTestId('man-first').click();
   await expect(page.getByTestId('man-page')).toContainText('처음 시작하기');
   await page.getByTestId('man-wall').click();
   await expect(page.getByTestId('man-page')).toContainText('안 되는 것');

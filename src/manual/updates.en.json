@@ -1,4 +1,11 @@
 {
+  "2027-01-02-06": {
+    "title": "About BIMBLY",
+    "items": [
+      "The manual now opens with what BIMBLY is, how it differs from Revit, and what it cannot do yet.",
+      "Ask a connected Claude \"What is BIMBLY?\" and it answers from this introduction."
+    ]
+  },
   "2027-01-02-05": {
     "title": "Hatches on cut faces",
     "items": [

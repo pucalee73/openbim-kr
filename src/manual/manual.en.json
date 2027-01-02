@@ -1,4 +1,27 @@
 {
+  "about": {
+    "title": "What is BIMBLY?",
+    "lead": "BIMBLY is an open-source BIM tool from Korea for modeling buildings in the browser, with nothing to install. A practicing architect is building it for real project work, and it is still in development.",
+    "steps": [],
+    "notes": [
+      "Make walls, floors, ceilings, windows, doors, stairs and railings, and model freely where the standard elements do not fit.",
+      "See plans, sections, elevations and perspective views. Add dimensions to drawings, and cut faces are filled with a hatch for each material.",
+      "Check room areas and floor area by level, hours of sunlight, and the Korean height limit toward true north.",
+      "Export to IFC, DWG and SKP, and import IFC models to edit them.",
+      "Connect Claude to make and change the model by asking.",
+      "Like Revit: most controls and shortcuts are the same, so Revit users adapt easily.",
+      "Unlike Revit 1: one classification, such as structure, interior finish and exterior finish, applies to every element. You do not need a separate model just to see the structure.",
+      "Unlike Revit 2: a single window cuts the structure, interior finish and exterior finish of a wall at different sizes.",
+      "Unlike Revit 3: the default wall and floor layers and the rules for measuring area follow Korean practice and building law.",
+      "The source code is public under AGPL-3.0: https://github.com/pucalee73/openbim-kr"
+    ],
+    "limits": [
+      "There are no drawing sheets or PDF output yet. To finish a drawing set, export to DWG and use another program.",
+      "Revit files (RVT) cannot be opened directly. Export IFC from Revit and import that.",
+      "Several people cannot edit one file at the same time.",
+      "Building coverage, floor area ratio and the exclusive area of apartments are not calculated."
+    ]
+  },
   "first": {
     "title": "Getting started",
     "lead": "No installation: open bimbly.org in Chrome on a PC. Use a mouse with a wheel.",

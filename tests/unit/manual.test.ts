@@ -42,6 +42,9 @@ describe('사용법', () => {
     expect(findManual('난간')[0]!.title).toContain('난간');
     expect(findManual('WA').map((s) => s.id)).toContain('wall');
     expect(findManual('없는낱말')).toEqual([]);
+    expect(MANUAL[0]!.id).toBe('about');
+    expect(findManual('빔블리')[0]!.id).toBe('about');
+    expect(findManual('일조시간').at(-1)!.id).toBe('about'); // 소개가 쓰는 법을 밀어내지 않는다
     setLang('en');
     expect(findManual('mirror').map((s) => s.id)).toContain('move');
   });
