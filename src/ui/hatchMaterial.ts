@@ -10,21 +10,17 @@ const DOT_MM = 0.12;
 
 const VERTEX = `
 #include <common>
-#include <clipping_planes_pars_vertex>
 void main() {
   #include <begin_vertex>
   #include <project_vertex>
-  #include <clipping_planes_vertex>
 }`;
 const FRAGMENT = `
 #include <common>
-#include <clipping_planes_pars_fragment>
 uniform vec3 ink; uniform vec3 paper;
 uniform int count; uniform vec4 segs[${MAX_SEGS}];
 uniform vec2 tile; uniform vec2 corner; uniform vec2 stepX; uniform vec2 stepY;
 uniform float gap; uniform float density; uniform float px;
 void main() {
-  #include <clipping_planes_fragment>
   float a = 0.0;
   if (count < 0) a = 1.0;
   else if (count > 0) {
@@ -47,7 +43,7 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
-/** @param like 단색 채움의 재질: 자르기와 스텐실을 똑같이 쓴다. */
+/** @param like 단색 채움의 재질: 스텐실로 가려내는 방법을 똑같이 쓴다. */
 export function hatchMaterial(h: CutHatch, like: THREE.MeshBasicMaterial): THREE.ShaderMaterial {
   const t = hatchTile(h);
   const segs = Array.from({ length: MAX_SEGS }, (_, i) => new THREE.Vector4(...(t?.segs.slice(i * 4, i * 4 + 4) ?? [0, 0, 0, 0])));
@@ -55,7 +51,6 @@ export function hatchMaterial(h: CutHatch, like: THREE.MeshBasicMaterial): THREE
     vertexShader: VERTEX,
     fragmentShader: FRAGMENT,
     side: THREE.DoubleSide,
-    clipping: true,
     uniforms: {
       ink: { value: new THREE.Color(h.color) },
       paper: { value: new THREE.Color(0xffffff) },
@@ -70,8 +65,11 @@ export function hatchMaterial(h: CutHatch, like: THREE.MeshBasicMaterial): THREE
       px: { value: 1 },
     },
   });
-  m.clippingPlanes = like.clippingPlanes; // 상자를 따라 움직이는 바로 그 평면들
-  for (const k of ['stencilWrite', 'stencilRef', 'stencilFunc', 'stencilFail', 'stencilZFail', 'stencilZPass', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits'] as const) (m as unknown as Record<string, unknown>)[k] = like[k];
+  for (const k of ['stencilWrite', 'stencilRef', 'stencilFunc', 'polygonOffset', 'polygonOffsetFactor', 'polygonOffsetUnits'] as const) (m as unknown as Record<string, unknown>)[k] = like[k];
+  // 스텐실과 깊이에 쓰지 않고 셰이더에서 버리는(discard) 픽셀도 없어야 그래픽 카드가 잘린 자리만 골라 계산한다. 아니면 화면 전체를 계산한 뒤에 버린다
+  // (프레임이 세 배 느려졌었다). 그래서 자르기 평면도 쓰지 않고, 부르는 쪽이 면의 크기로 맞춘다. 스텐실은 그린 뒤 onAfterRender가 비운다
+  m.stencilFail = m.stencilZFail = m.stencilZPass = THREE.KeepStencilOp;
+  m.depthWrite = false;
   return m;
 }
 

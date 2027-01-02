@@ -316,8 +316,8 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
   .view-bar .part-chip.part-color { font-size: 0; padding: 1px 5px; }
   .view-bar .part-chip.part-color::before { width: 14px; height: 14px; margin-right: 0; vertical-align: middle; }
 }
-@media (max-width: 1360px) {
-  .view-bar .vb-group { padding: 0 4px; }
+@media (max-width: 1440px) {
+  .view-bar .vb-group { padding: 0 3px; }
   .view-bar .vb-icon { padding: 0 2px; gap: 1px; }
   .view-bar .part-chip { padding: 1px 5px; }
   html[lang=en] .view-bar .part-chip { padding: 1px 4px; }

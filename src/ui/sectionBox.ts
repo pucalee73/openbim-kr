@@ -213,10 +213,13 @@ export class SectionBox {
     set(3, [-u[0], -u[1], 0], along(u, b));
     set(4, [0, 0, 1], PLAN_XY);
     set(5, [0, 0, -1], PLAN_XY);
-    this.placeCaps(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), 2e6);
+    this.placeCaps(new THREE.Vector3((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0), 2e6, Math.hypot(b[0] - a[0], b[1] - a[1]));
   }
 
-  private placeCaps(center: THREE.Vector3, size: number): void {
+  /** 도면 뷰에서 해치를 칠할 면의 폭: 단면도는 단면선의 길이까지, 평면도는 끝없이 */
+  private hatchWidth = 2e6;
+  private placeCaps(center: THREE.Vector3, size: number, width = size): void {
+    this.hatchWidth = width;
     this.capPlanes.forEach((m) => {
       const plane = m.userData.plane as THREE.Plane;
       plane.projectPoint(center, m.position);
@@ -241,6 +244,7 @@ export class SectionBox {
       mesh.position.copy(p.position);
       mesh.quaternion.copy(p.quaternion);
       mesh.scale.copy(p.scale);
+      if (mesh.material instanceof THREE.ShaderMaterial) mesh.scale.x = this.hatchWidth; // 해치는 자르지 않고 면의 크기로 맞춘다
     }
   }
 
