@@ -11,15 +11,16 @@ export function manualNow(): readonly ManualSection[] {
   return MANUAL.map((s) => ({ ...s, ...(english as Record<string, ManualText | undefined>)[s.id] }));
 }
 
-/** 낱말이 모두 들어 있는 것(띄어쓰기 무시). 제목에 있는 것이 먼저 */
+/** 낱말이 모두 들어 있는 것(띄어쓰기 무시). 제목에 있는 것이 먼저, 모든 기능을 조금씩 말하는 소개(about)는 맨 뒤 */
 export function findManual(query: string): ManualSection[] {
   const flat = (s: string) => s.toLowerCase().replace(/[\s[\]`]/g, '');
   const words = query.split(/\s+/).map(flat).filter(Boolean);
   const title = (s: ManualSection) => words.some((w) => flat(s.title).includes(w));
+  const rank = (s: ManualSection) => (title(s) ? 0 : s.id === 'about' ? 2 : 1);
   return manualNow()
     .filter((s) => {
       const all = flat([s.title, s.lead, ...s.steps, ...s.notes, ...s.limits, ...(s.keys ?? []).flat()].join('|'));
       return words.every((w) => all.includes(w));
     })
-    .sort((a, b) => Number(title(b)) - Number(title(a)));
+    .sort((a, b) => rank(a) - rank(b));
 }

@@ -114,6 +114,8 @@ test('사용법을 찾아 읽고, 새 업데이트는 한 번만 알린다', asy
   expect(first.whatsNew.updates.every((u: { title: string }) => !u.title.includes('절단의 순서'))).toBe(true); // 이미 알려 준 것
   expect((await json(c, 'model_overview')).whatsNew).toBeUndefined();
   expect((await json(c, 'manual_read')).contents.length).toBeGreaterThan(20);
+  expect((await json(c, 'manual_read', { id: 'about' })).limits.length).toBeGreaterThan(0);
+  expect(c.getInstructions()).toContain('"about"');
   const rail = await json(c, 'manual_read', { query: '난간' });
   expect(rail.sections[0].steps.length).toBeGreaterThan(0);
   expect((await json(c, 'manual_read', { id: 'claude-connect' })).title).toBe('클로드 연결하기');
