@@ -1,4 +1,12 @@
 {
+  "2027-01-02-04": {
+    "title": "See and edit area lines",
+    "items": [
+      "[Area lines] in the [Room] tool shows the lines that measure floor area. Drag them to push or pull.",
+      "For changes in corners, such as a balcony, use [Edit Boundary Freely]. Rooms are divided again to fit the new boundary when you finish.",
+      "Edited rooms show their automatic area in the [Floor Area Table]."
+    ]
+  },
   "2027-01-02-03": {
     "title": "Floor area table",
     "items": [

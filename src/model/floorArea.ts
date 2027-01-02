@@ -32,6 +32,8 @@ export interface AreaRow {
   readonly counted: boolean;
   readonly reason: AreaReason;
   readonly check?: AreaCheck;
+  /** 면적선을 고쳤을 때 자동으로 잰 면적 (달라졌을 때만) */
+  readonly auto?: number;
 }
 export interface LevelAreas {
   readonly level: Level;
@@ -40,6 +42,10 @@ export interface LevelAreas {
   readonly unassigned: readonly { readonly at: Point2; readonly area: number }[];
   readonly counted: number;
   readonly excluded: number;
+  /** 면적선을 고쳤나. stale = 자유롭게 고친 뒤 벽이 바뀌어 다시 봐야 함 */
+  readonly line: 'edited' | 'stale' | null;
+  /** 면적선에 더했지만 어느 실에도 닿지 않은 조각 (합계에 안 들어감) */
+  readonly loose: number;
 }
 export interface AreaTable {
   readonly levels: readonly LevelAreas[];
@@ -73,6 +79,7 @@ function judge(room: Room, space: Space, floors: readonly Region[]): Pick<AreaRo
 export function levelAreas(q: ModelQuery, registry: ParameterRegistry, level: Level): LevelAreas {
   const rooms = Rooms.of(q, registry);
   const floors = floorRegions(q, registry, level);
+  const edited = !!rooms.areaLineOf(level.id);
   const taken = new Set<Space>();
   const rows = q.roomsOn(level.id).map((room): AreaRow => {
     const space = rooms.of(room);
@@ -80,12 +87,14 @@ export function levelAreas(q: ModelQuery, registry: ParameterRegistry, level: Le
     // 한 자리에 실이 둘이면 한 번만 센다
     if (taken.has(space)) return { room, area: 0, counted: false, reason: 'use', check: 'twin' };
     taken.add(space);
-    return { room, area: fine(space.legal), ...judge(room, space, floors) };
+    const plain = edited ? fine(rooms.auto.at(level.id, room.at)?.legal ?? 0) : null;
+    return { room, area: fine(space.legal), ...(plain !== null && plain !== fine(space.legal) ? { auto: plain } : {}), ...judge(room, space, floors) };
   });
   // 번호가 있는 실이 먼저, 번호 순서로 (2가 10보다 앞)
   rows.sort((a, b) => (a.room.number ? 0 : 1) - (b.room.number ? 0 : 1) || (a.room.number ?? '').localeCompare(b.room.number ?? '', 'ko', { numeric: true }));
   const unassigned = rooms.all(level.id).filter((s) => !taken.has(s) && s.net >= SMALL).map((s) => ({ at: innerPoint(s), area: fine(s.legal) }));
-  return { level, rows, unassigned, counted: sum(rows.filter((r) => r.counted).map((r) => r.area)), excluded: sum(rows.filter((r) => !r.counted).map((r) => r.area)) };
+  const o = edited ? rooms.outline(level.id) : null;
+  return { level, rows, unassigned, line: o ? (o.stale ? 'stale' : 'edited') : null, loose: o ? fine(regionArea(o.orphans)) : 0, counted: sum(rows.filter((r) => r.counted).map((r) => r.area)), excluded: sum(rows.filter((r) => !r.counted).map((r) => r.area)) };
 }
 
 /** 실이나 둘러싸인 자리가 있는 층만, 아래층부터 */
@@ -95,7 +104,7 @@ export function areaTable(q: ModelQuery, registry: ParameterRegistry): AreaTable
     levels,
     counted: sum(levels.map((l) => l.counted)),
     excluded: sum(levels.map((l) => l.excluded)),
-    checks: sum(levels.map((l) => l.unassigned.length + l.rows.filter((r) => r.check).length)),
+    checks: sum(levels.map((l) => l.unassigned.length + l.rows.filter((r) => r.check).length + (l.line === 'stale' ? 1 : 0) + (l.loose ? 1 : 0))),
   };
 }
 

@@ -33,6 +33,7 @@ import type {
   DimensionType,
   Room,
   RoomLine,
+  AreaLine,
   PartRole,
 } from './types';
 
@@ -55,6 +56,7 @@ type ByKind = {
   dimensionType: DimensionType;
   room: Room;
   roomLine: RoomLine;
+  areaLine: AreaLine;
 };
 
 export class ModelQuery {
@@ -230,5 +232,5 @@ function push<K, V>(map: Map<K, V[]>, key: K, value: V) {
 }
 
 export function entityLabel(e: Entity): string {
-  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : e.kind === 'dimension' || e.kind === 'roomLine' ? `${e.kind}(${e.id})` : `${e.kind} "${e.name}"`;
+  return e.kind === 'relation' ? `${e.relType}(${e.relating}→${e.related})` : e.kind === 'dimension' || e.kind === 'roomLine' || e.kind === 'areaLine' ? `${e.kind}(${e.id})` : `${e.kind} "${e.name}"`;
 }

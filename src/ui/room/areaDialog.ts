@@ -13,6 +13,8 @@ export interface AreaDialogHost {
   choose(roomId: GlobalId, choice: FloorAreaChoice | null): void;
   /** 그 실을 평면도에서 고른다 */
   showRoom(roomId: GlobalId, levelId: GlobalId): void;
+  /** 그 층의 면적선을 평면도에서 본다 */
+  showLines(levelId: GlobalId): void;
   /** 실이 없는 자리로 간다 */
   showPlace(at: Point2, levelId: GlobalId): void;
 }
@@ -31,6 +33,9 @@ export function choiceSelect(room: Room, id: string, set: (c: FloorAreaChoice | 
 /** 왜 넣거나 뺐는지 */
 export const reasonText = (r: AreaRow): string => (r.check ? t(`area.check.${r.check}`) : r.reason === 'use' ? t(`area.reason.use.${r.room.use ?? 'room'}`) : t(`area.reason.${r.reason}`));
 
+/** 면적선을 고친 실: 자동으로 잰 면적을 함께 */
+const lineText = (r: AreaRow): string => (r.auto === undefined ? '' : ` · ${tf('area.line.auto', { area: number(r.auto) })}`);
+
 /** 스프레드시트에 붙여 넣을 글 (탭으로 나눔) */
 export function areaText(q: ModelQuery, registry: ParameterRegistry): string {
   const table = areaTable(q, registry);
@@ -42,7 +47,7 @@ export function areaText(q: ModelQuery, registry: ParameterRegistry): string {
     ...table.levels.flatMap((l) => {
       const level = cell(shown(l.level.name));
       return [
-        ...l.rows.map((r) => line(level, cell(r.room.number ?? ''), cell(shown(r.room.name)), t(`room.use.${r.room.use ?? 'room'}`), number(r.area), number(r.counted ? r.area : 0), reasonText(r))),
+        ...l.rows.map((r) => line(level, cell(r.room.number ?? ''), cell(shown(r.room.name)), t(`room.use.${r.room.use ?? 'room'}`), number(r.area), number(r.counted ? r.area : 0), `${reasonText(r)}${lineText(r)}`)),
         ...l.unassigned.map((u) => line(level, '', t('area.unassigned'), '', number(u.area), number(0), t('area.check.unassigned'))),
         line(level, '', t('area.subtotal'), '', number(l.counted + l.excluded), number(l.counted), ''),
       ];
@@ -128,10 +133,11 @@ export class AreaDialog {
         h('td', { class: 'n', text: pretty(r.area) }),
         h('td', {}, choiceSelect(r.room, `area-choice-${r.room.id}`, (c) => this.host.choose(r.room.id, c))),
         h('td', { class: 'n', text: r.counted ? pretty(r.area) : '—' }),
-        h('td', { class: 'why', text: reasonText(r), title: areaRule(use).basis }));
+        h('td', { class: 'why', text: `${reasonText(r)}${lineText(r)}`, title: areaRule(use).basis }));
     };
+    const lines = go(t('area.line.show'), 'area-lines', () => this.host.showLines(l.level.id));
     return h('tbody', { 'data-testid': `area-level-${l.level.name}` },
-      h('tr', { class: 'lv' }, h('th', { text: shown(l.level.name) }), h('th', {}), h('th', {}), h('th', {}), h('th', { text: t('area.subtotal') }), h('th', { class: 'n', text: pretty(l.counted), 'data-testid': 'area-subtotal' }), h('th', {})),
+      h('tr', { class: 'lv' }, h('th', { text: shown(l.level.name) }), h('th', {}), h('th', {}), h('th', {}), h('th', { text: t('area.subtotal') }), h('th', { class: 'n', text: pretty(l.counted), 'data-testid': 'area-subtotal' }), h('th', { class: l.line === 'stale' || l.loose ? 'stale' : '' }, lines, ...(l.line ? [` ${l.loose ? tf('area.line.loose', { area: number(l.loose) }) : t(`area.line.${l.line}`)}`] : []))),
       ...l.rows.map(row),
       ...l.unassigned.map((u) => h('tr', { class: 'out warn', 'data-testid': 'area-unassigned' }, h('td', {}), h('td', {}, go(t('area.unassigned'), 'area-go-place', () => this.host.showPlace(u.at, l.level.id))), h('td', {}), h('td', { class: 'n', text: pretty(u.area) }), h('td', {}), h('td', { class: 'n', text: '—' }), h('td', { class: 'why', text: t('area.check.unassigned') }))));
   }

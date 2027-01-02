@@ -59,6 +59,8 @@ export class RoomLayer {
   private html = '';
   private drag: Drag | null = null;
   draft: RoomDraft | null = null;
+  /** 면적선 도구가 그리는 것 */
+  paint: ((to: (p: Point2) => readonly [number, number], font: (size: number, weight: number) => string) => string) | null = null;
 
   constructor(private readonly host: RoomLayerHost) {
     this.svg.classList.add('dim-layer', 'room-layer');
@@ -164,10 +166,11 @@ export class RoomLayer {
     const sel = this.host.selected();
     let out = '';
 
+    if (this.paint) out += this.paint(to, font);
     const t = this.draft;
     const picked = sel ? q.get(sel, 'room') : undefined;
     const lit = t?.space ?? (picked && rooms.of(picked));
-    if (lit && lit.levelId === v.levelId) out += `<path data-testid="room-area" d="${area(lit.region)}" fill="${BLUE}" fill-opacity="0.1" fill-rule="evenodd" stroke="${BLUE}" stroke-width="1.4"/>`;
+    if (lit && lit.levelId === v.levelId) out += `<path data-testid="room-area" d="${area(lit.region)}" fill="${BLUE}" fill-opacity="0.1" fill-rule="evenodd" stroke="${BLUE}" stroke-width="1.4"/><path data-testid="room-legal" d="${lit.legalRegion.map(area).join('')}" fill="none" stroke="${BLUE}" stroke-width="1" stroke-dasharray="6 3"/>`;
 
     for (const l of q.all('roomLine')) {
       if (l.levelId !== v.levelId) continue;

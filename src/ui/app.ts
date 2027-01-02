@@ -13,6 +13,8 @@ import { arcCenters } from '../geometry/sketch2d';
 import { createEmptyModel } from '../model/factory';
 import type { GlobalId } from '../model/globalId';
 import { createDefaultRegistry, type ParameterRegistry } from '../model/parameters';
+import { profileOf } from '../geometry/clip';
+import { regionsFromLoops } from '../model/areaLine';
 import { loopToProfile, profileHoleLoops, profileToLoop, tessellateChain, tessellateLoop, transformLoop, transformPoint, type Loop, type PlaneTransform } from '../model/profile';
 import { ModelStore } from '../model/store';
 import type { FloorAreaChoice, MeshForm, SunTime, HiddenLine, Element, Level, ModelDoc, ParamValue, PartRole, Path3D, Point3, FloorPoint, Point2, RefPlane, SweepPath, View, WorkPlane } from '../model/types';
@@ -120,9 +122,10 @@ import { roomLineProps, roomProps, roomToolProps, type RoomActions } from './roo
 import { roomCreated, RoomTool, snapToWalls, type RoomSettings } from './room/roomTool';
 import { arrangeArgs, proposalProps, RoomProposals, type Proposal, type ProposalActions, type ProposalArea } from './room/roomProposals';
 import { AreaDialog } from './room/areaDialog';
+import { AreaTool, areaToolProps, askFree, outlineCall, type AreaPanelActions } from './room/areaTool';
 import { SplitDialog } from './room/splitDialog';
 import { liftOf } from '../model/floorArea';
-import { Rooms } from '../model/room';
+import { Rooms, ringsOf } from '../model/room';
 import { gapLabels, OpeningTool } from './family/openingTool';
 import { OpeningSymbols } from './family/shapeLines';
 import { pickFile } from './pickFile';
@@ -282,7 +285,7 @@ export class App {
   /** 작업면을 정면으로 보기 전의 뷰와 3D 카메라 (형상을 끝내면 되돌림) */
   private viewBefore: { viewId: GlobalId; cam: Cam } | null = null;
   /** 진행 중인 이동·복사·대칭 */
-  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | RoomTool | JointTool | null = null;
+  op: TransformTool | EdgePicker | Path3DTool | FacePicker | OpeningTool | ComponentTool | DimensionTool | RoomTool | AreaTool | JointTool | null = null;
   /** 패밀리 편집기 (처음 열 때 만든다) */
   familyEditor: FamilyEditor | null = null;
   private symbols!: OpeningSymbols;
@@ -724,7 +727,7 @@ export class App {
       if (this.roomSel && this.roomSel !== PROPOSALS && !q.get(this.roomSel, 'room') && !q.get(this.roomSel, 'roomLine')) this.roomSel = null;
       this.checkProposals();
       if (this.areaDialog.isOpen) this.areaDialog.render();
-      if (this.op instanceof RoomTool) this.op.redraw();
+      if (this.op instanceof RoomTool || this.op instanceof AreaTool) this.op.redraw();
       if (this.underSel && !q.get(this.underSel, 'underlay')) this.underSel = null;
       // 열린 뷰가 없어졌으면(지우기, 실행 취소) 첫 뷰로
       if (this.activeViewId && !q.get(this.activeViewId, 'view')) {
@@ -777,7 +780,7 @@ export class App {
   /** 저장 안 한 것이 없으면 null */
   private draftContent(): DraftContent<EditDraft> | null {
     const { inPlace: ip } = this;
-    const sk = this.drawingWall || this.sketch?.setup.form?.kind === 'lot' ? null : this.sketch; // 그리던 벽은 끝나는 대로 모델에 들어간다
+    const sk = this.drawingWall || this.sketch?.setup.form?.kind === 'lot' || this.sketch?.setup.form?.kind === 'area' ? null : this.sketch; // 그리던 벽은 끝나는 대로 모델에 들어간다
     const path = this.op instanceof Path3DTool ? this.op.draft : null;
     const editing = !!(ip?.session.canUndo || sk?.session.canUndo || path?.path.points.length);
     if (!this.dirty && !editing) return null;
@@ -1284,6 +1287,7 @@ export class App {
     if (this.op instanceof ComponentTool) return this.props.replaceChildren(...componentPlaceProps(this.component, q, act, this.openingActions, () => (this.op?.redraw(), this.refresh())));
     if (this.op instanceof DimensionTool) return this.props.replaceChildren(...dimToolProps(this.dimSettings, q, this.dimActions));
     if (this.op instanceof RoomTool) return this.props.replaceChildren(...roomToolProps(this.roomSettings, this.roomActions));
+    if (this.op instanceof AreaTool) return this.props.replaceChildren(...areaToolProps(this.op, this.areaActions));
     if (this.op?.op === 'ceiling') return this.props.replaceChildren(...ceilingPlaceProps(q, act, this.ceilingActions, this.ceilingType, this.ceilingHeight));
     const el = this.selected ? q.get(this.selected, 'element') : undefined;
     const kr = el ? this.modelView.kernelResult(el.id) : undefined;
@@ -1540,6 +1544,7 @@ export class App {
       extra.length = 0;
     } else if (this.wallJob && !this.op) text = t('guide.wallProfile');
     else if (this.sketch?.setup.form?.kind === 'lot' && !this.op) text = t('guide.lot');
+    else if (this.sketch?.setup.form?.kind === 'area' && !this.op) text = t('guide.area');
     this.guideEl.hidden = !text;
     if (text) this.guideEl.replaceChildren(h('span', { text }), ...extra);
   }
@@ -1824,6 +1829,86 @@ export class App {
     this.refresh();
   }
 
+  // ───────── 면적선 (법정 면적을 재는 선) ─────────
+  /** 평면도에서 면적선을 보고 고친다. 레벨을 주면 그 평면도로 간다 */
+  private startArea(levelId?: GlobalId): void {
+    if (this.sketch || this.inPlace || (levelId && !this.openPlan(levelId))) return;
+    this.endOp();
+    if (this.activeView()?.viewType !== 'plan') return this.toast(t('msg.room.view'));
+    this.select(null);
+    const level = () => (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId;
+    this.op = new AreaTool({
+      vp: this.viewport,
+      layer: this.roomLayer,
+      registry: this.registry,
+      query: () => this.store.query(),
+      levelId: level,
+      step: () => this.snapInc,
+      run: (call) => this.run(call).ok,
+      free: (asked) => void this.freeArea(asked),
+      toast: (m) => this.toast(m),
+      done: () => (this.endOp(), this.refresh()),
+      changed: () => this.renderPropsForce(),
+      hint: (text) => (this.hintEl.textContent = text),
+    });
+    this.op.redraw();
+    this.dock.show('props');
+    this.refresh();
+  }
+  private readonly areaActions: AreaPanelActions = {
+    mode: (m) => this.roomActions.mode(m),
+    free: () => void this.freeArea(false),
+    reset: () => void (this.op instanceof AreaTool && this.run({ command: 'areaLine.reset', args: { levelId: (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId } })),
+    confirm: () => void (this.op instanceof AreaTool && this.run({ command: 'areaLine.confirm', args: { levelId: (this.activeView() as Extract<View, { viewType: 'plan' }>).levelId } })),
+    areas: () => this.areaDialog.show(true),
+  };
+  /** 꼭짓점이 늘거나 줄어드는 수정: 물어본 뒤 실을 나누는 선은 감추고 바깥 경계만 스케치로 연다 */
+  private async freeArea(asked: boolean): Promise<void> {
+    const v = this.activeView();
+    if (v?.viewType !== 'plan' || this.sketch) return;
+    const level = this.store.query().get(v.levelId, 'level')!;
+    const { regions } = Rooms.of(this.store.query(), this.registry).outline(level.id);
+    if (!regions.length) return this.toast(t('msg.areaLine.empty'));
+    const { doc } = this.store;
+    if (!(await askFree(this.vpHost.parentElement!, asked)) || this.store.doc !== doc || this.activeView() !== v || this.sketch) return;
+    this.endOp();
+    this.grips.show(null);
+    const loops = regions.flatMap(ringsOf).map((outer) => profileToLoop({ outer }));
+    this.sketch = new SketchController(
+      {
+        vp: this.viewport,
+        overlays: this.overlays,
+        numInput: this.numInput,
+        toast: (m) => this.toast(m),
+        ortho: () => this.ortho,
+        snapIncrement: () => this.snapInc,
+        elementSnapPoints: () => [...this.elementSnapPoints(null), ...refCrossings(this.refLines())],
+        levelLines: () => this.refLines(),
+        elementEdges: () => this.elementEdges(null),
+        nearEdges: (px) => this.underlayEdges(px, null),
+        opActive: () => !!this.op,
+        changed: () => this.refresh(),
+      },
+      this.executor,
+      { levelId: level.id, levelName: level.name, elevation: level.elevation, form: { void: false, kind: 'area' }, tool: 'line', height: 1, baseOffset: 0, initial: { loops } },
+      this.sketchOptions,
+    );
+    this.selection = [];
+    this.modelView.setSelected([]);
+    this.refresh();
+  }
+  private finishArea(sk: SketchController): void {
+    const loops = sk.collectLoops();
+    if (!loops) return;
+    const levelId = sk.setup.levelId;
+    const profiles = regionsFromLoops(loops).map(profileOf);
+    if (!this.run(outlineCall(levelId, profiles)).ok) return;
+    sk.session.cancel();
+    this.exitSketch();
+    this.startArea();
+    this.toast(t('msg.areaLine.done'));
+  }
+
   // ───────── 클로드의 실 제안 ─────────
   private readonly roomProposals = new RoomProposals();
   private readonly splitDialog: SplitDialog = new SplitDialog({
@@ -1843,6 +1928,7 @@ export class App {
       this.selectRoom(id);
       if (at) this.lookAt(at);
     },
+    showLines: (levelId) => this.startArea(levelId),
     showPlace: (at, levelId) => {
       if (!this.openPlan(levelId)) return;
       this.lookAt(at);
@@ -1985,6 +2071,11 @@ export class App {
     split: () => this.splitDialog.show(true),
     areas: () => this.areaDialog.show(true),
     count: (id, choice) => void (this.chooseFloorArea(id, choice) || this.renderPropsForce()),
+    mode: (m) => {
+      if (m === 'area') return this.startArea();
+      if (!(this.op instanceof RoomTool)) this.startRoom();
+      this.roomActions.settings({ mode: m });
+    },
     settings: (change) => {
       if (change.mode && this.op instanceof RoomTool) this.op.setMode(change.mode);
       Object.assign(this.roomSettings, change);
@@ -2596,6 +2687,7 @@ export class App {
     if (!sk) return;
     if (this.wallJob) return this.finishWallProfile(sk, this.wallJob);
     if (sk.setup.form?.kind === 'lot') return this.finishLot(sk);
+    if (sk.setup.form?.kind === 'area') return this.finishArea(sk);
     if (sk.setup.form) return this.finishFormSketch(sk);
     if (sk.isWall) {
       sk.rightClick(); // 그리던 선까지 벽으로
@@ -2616,9 +2708,11 @@ export class App {
     if (!this.sketch) return;
     if (this.sketch.isWall) this.modelView.ghost(null);
     const lot = this.sketch.setup.form?.kind === 'lot';
+    const area = this.sketch.setup.form?.kind === 'area';
     this.sketch.session.cancel();
     this.exitSketch();
     if (lot) return this.sitePanel.toggle(true);
+    if (area) return this.startArea();
     const job = this.formJob;
     if (job?.kind === 'profile' && !job.edit && job.path3d) {
       this.restoreView();

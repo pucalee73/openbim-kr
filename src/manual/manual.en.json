@@ -578,6 +578,31 @@
       "The table cannot be placed on a drawing."
     ]
   },
+  "area-line": {
+    "title": "Edit area lines",
+    "lead": "See the lines that measure floor area in the plan, push or pull them, or redraw the boundary.",
+    "steps": [
+      "Press [Area lines] in the properties panel of the [Room] tool, or [Show area lines] in the [Floor Area Table].",
+      "Drag a line to push or pull it. It snaps to the structure center, wall center and wall faces, and the new floor area shows next to the mouse.",
+      "Click a line to choose [Structure center], [Wall center], [Inside face] or [Outside face] in the properties panel, or type a distance.",
+      "When corners change, such as adding a balcony or leaving out a piloti, press [Edit Boundary Freely]. Press [Edit Boundary] in the message and only the outer boundary stays, without the lines between rooms.",
+      "Edit the boundary and press [Finish]. The lines between rooms extend to the new boundary and divide the rooms again. Repeat as often as you like."
+    ],
+    "notes": [
+      "While editing the boundary, shapes touching it are added and shapes inside it become holes.",
+      "An added area joins the room it touches the longest.",
+      "Pushed lines follow the walls. In a freely edited boundary, the edited parts stay where they are and the rest follows the walls.",
+      "If walls change after the boundary was edited, you are asked to check again. Press [Looks right] if it is fine.",
+      "Red lines are edited lines. The reason column of the table also shows the automatic area.",
+      "[Reset All to Automatic] discards every edit on that level. Walls and room separators stay."
+    ],
+    "limits": [
+      "A line in a wall between rooms cannot go past the faces of that wall.",
+      "Lines on curved walls cannot be pushed. They appear as short straight lines when you edit the boundary.",
+      "Legal deductions such as 1.5 m of a balcony are not calculated. Draw only the part to include.",
+      "Area lines do not appear on drawings."
+    ]
+  },
   "models": {
     "title": "Splitting work into several files",
     "lead": "Split a large building or a group of buildings into several `.obm` files and link them. When needed, import the elements into one model.",
