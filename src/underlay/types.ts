@@ -1,5 +1,6 @@
 // 밑그림(링크 파일)의 형상 — 파일 형식과 관계없이 같은 모양 (결정사항 2026-12-24 (2)).
 // 좌표는 파일 좌표 그대로(파일 단위). 놓는 자리·단위는 문서의 underlay 객체가 정한다.
+import type { CutHatch } from '../model/types';
 import type { Vec3 } from '../geometry/workPlane';
 import { pathEdges, type FoundEdge } from './meshEdges';
 
@@ -21,6 +22,8 @@ export interface UnderlayMaterial {
   readonly color: number;
   /** 투명도 (%) */
   readonly transparency: number;
+  /** 잘린 면의 해치 */
+  readonly hatch?: CutHatch;
 }
 
 export interface UnderlayText {

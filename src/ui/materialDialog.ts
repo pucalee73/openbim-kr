@@ -5,6 +5,8 @@ import type { GlobalId } from '../model/globalId';
 import { finishUse, materialUse } from '../model/materials';
 import type { ModelQuery } from '../model/query';
 import type { BuiltinPart, Material, SurfacePattern } from '../model/types';
+import type { CutHatch, HatchPattern } from '../model/types';
+import { HATCH_PATTERNS, hatchOf, hatchTile } from '../geometry/hatch';
 import { BRICK_SURFACE } from '../model/factory';
 import { h, nameValue } from './dom';
 
@@ -73,6 +75,47 @@ function surfaceRow(m: Material, set: (s: SurfacePattern | null) => void): { sel
   return { select: sel, sizes: row };
 }
 
+/** 해치의 견본: 종이에서 보이는 것의 세 배로 */
+function hatchSwatch(h0: CutHatch | undefined): HTMLCanvasElement {
+  const el = document.createElement('canvas');
+  const [w, hh, k] = [44, 22, window.devicePixelRatio || 1];
+  Object.assign(el, { width: w * k, height: hh * k, className: 'mt-swatch' });
+  const g = el.getContext('2d')!;
+  const t0 = h0 && hatchTile(h0);
+  g.fillStyle = !h0 ? '#8d969e' : h0.pattern === 'solid' ? h0.color : '#ffffff';
+  g.fillRect(0, 0, el.width, el.height);
+  if (!h0 || !t0) return el;
+  const mm = 11.3 * k; // 1 mm = 11.3 px
+  g.strokeStyle = g.fillStyle = h0.color;
+  g.lineWidth = k * 0.9;
+  for (let x = 0; x * mm < el.width; x += t0.w) {
+    for (let y = 0; y * mm < el.height; y += t0.h) {
+      for (let i = 0; i < t0.segs.length; i += 4) {
+        const [a, b, c, d] = [0, 1, 2, 3].map((e) => (t0.segs[i + e]! + (e % 2 ? y : x)) * mm) as [number, number, number, number];
+        if (a === c && b === d) g.fillRect(a - k * 0.7, el.height - b - k * 0.7, k * 1.4, k * 1.4);
+        else g.beginPath(), g.moveTo(a, el.height - b), g.lineTo(c, el.height - d), g.stroke();
+      }
+    }
+  }
+  return el;
+}
+/** 잘린 면의 해치: 견본, 무늬, 간격, 색 */
+function hatchRow(m: Material, set: (x: CutHatch | null) => void): HTMLElement {
+  const now = m.hatch;
+  const sel = h('select', { title: t('hatch.title'), 'data-testid': `mt-hatch-${m.name}` });
+  for (const k of ['none', ...HATCH_PATTERNS] as const) sel.append(h('option', { value: k, text: t(`hatch.${k}`), selected: k === (now?.pattern ?? 'none') }));
+  sel.addEventListener('change', () => set(sel.value === 'none' ? null : hatchOf(sel.value as HatchPattern)));
+  const row = h('div', { class: 'mt-surface' }, h('label', {}, h('span', { text: t('material.hatch') }), hatchSwatch(now), sel));
+  if (!now || now.pattern === 'empty') return row;
+  if (now.pattern !== 'solid') {
+    const i = h('input', { type: 'number', min: '0.05', max: '50', step: '0.05', value: String(now.size), title: t('hatch.size.title'), 'data-testid': `mt-hatch-size-${m.name}` });
+    i.addEventListener('change', () => set(parseFloat(i.value) >= 0.05 && parseFloat(i.value) <= 50 ? { ...now, size: parseFloat(i.value) } : now));
+    row.append(h('label', {}, h('span', { text: t('hatch.size') }), i));
+  }
+  row.append(h('label', {}, h('span', { text: t('hatch.color') }), colorInput(now.color, `mt-hatch-color-${m.name}`, (color) => set({ ...now, color }))));
+  return row;
+}
+
 export function openMaterialDialog(root: HTMLElement, host: MaterialHost): void {
   const body = h('div', { class: 'mt-body' });
   const close = () => {
@@ -113,7 +156,7 @@ export function openMaterialDialog(root: HTMLElement, host: MaterialHost): void 
         const del = h('button', { class: 'ibtn', text: '×', disabled: used.length > 0, title: used.length ? tf('material.inUse', { where: used.slice(0, 3).join(', ') }) : t('material.delete'), 'data-testid': `mt-delete-${m.name}` });
         del.addEventListener('click', () => run('material.delete', { materialId: m.id }));
         const { select, sizes } = surfaceRow(m, (surface) => void run('material.edit', { materialId: m.id, surface }));
-        return h('div', { class: 'mt-item' }, h('div', { class: 'mt-row' }, name, c, w, tr, select, del), ...(sizes ? [sizes] : []));
+        return h('div', { class: 'mt-item' }, h('div', { class: 'mt-row' }, name, c, w, tr, select, del), hatchRow(m, (hatch) => void run('material.edit', { materialId: m.id, hatch })), ...(sizes ? [sizes] : []));
       })),
       add,
       h('div', { class: 'mt-head', text: t('finish.title') }),

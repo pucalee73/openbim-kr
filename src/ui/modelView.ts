@@ -134,7 +134,7 @@ export class ModelView {
       }
       for (const id of ev.affected.regenerate) this.rebuild(id);
       // 재료의 투명도와 색은 형상을 다시 계산하지 않고 그리기만 다시
-      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? `${e.transparency}|${e.color}|${JSON.stringify(e.surface)}` : e?.kind === 'finish' ? e.color : undefined);
+      const clear = (e: Entity | undefined) => (e?.kind === 'material' ? `${e.transparency}|${e.color}|${JSON.stringify(e.surface)}|${JSON.stringify(e.hatch)}` : e?.kind === 'finish' ? e.color : undefined);
       if (ev.change?.patches.some((p) => clear(p.before) !== clear(p.after))) this.draw.refresh();
       vp.requestRender();
       this.onMeshesChanged?.();
@@ -147,7 +147,8 @@ export class ModelView {
     const q = this.store.query();
     if (finish === AIR) return { transparency: 88, color: this.colored ? AIR_COLOR : null, hollow: true };
     const surface = material ? q.get(material, 'material')?.surface : undefined;
-    return { ...(surface ? { surface } : {}), transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
+    const hatch = material ? q.get(material, 'material')?.hatch : undefined;
+    return { ...(surface ? { surface } : {}), ...(hatch ? { hatch } : {}), transparency: (material && q.get(material, 'material')?.transparency) || 0, color: this.colored ? surfaceColor(q, material as GlobalId | null, finish as GlobalId | undefined) : null };
   };
 
   // ── 구성 필터 ──

@@ -1,5 +1,5 @@
 // 뷰 조절 막대 (화면 아래, 레빗의 "뷰 컨트롤 막대"): 열린 뷰를 어떻게 보일지 정하는 단추들. 단추마다 단축키가 있으면 툴팁에 적는다.
-// 묶음: 표시 방식(재료 색, 모서리 선, 와이어프레임) | 표시 필터(요소 구분) | 임시 숨기기·분리 | 이 뷰에서 숨기기 | 영역 묻기. 새 표시 설정은 첫 묶음에 더한다.
+// 묶음: 표시 방식(재료 색, 모서리 선, 와이어프레임, 재료 해치) | 표시 필터(요소 구분) | 임시 숨기기·분리 | 이 뷰에서 숨기기 | 영역 묻기. 새 표시 설정은 첫 묶음에 더한다.
 // 표시 필터: 모두 보일 때 하나를 누르면 그것만, 그 뒤로는 누를 때마다 더하고 뺀다. 다 빼거나 다 더하면 다시 모두.
 import { t, tf } from '../i18n';
 import type { TermKey } from '../i18n';
@@ -14,7 +14,7 @@ import { GRID_RANGE, type GridSettings } from './gridPlane';
 
 export interface ViewBarActions {
   /** 열린 뷰의 속성 바꾸기 */
-  change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean; hideEdges?: boolean; wireframe?: boolean }): void;
+  change(c: { showParts?: PartRole[] | null; dimOthers?: boolean; colored?: boolean; hideEdges?: boolean; wireframe?: boolean; hideHatch?: boolean }): void;
   /** 태양빛과 그림자. 없으면 단추도 없다 (패밀리 편집기) */
   readonly sun?: SunActions;
   /** 모든 선을 가늘게 보기 */
@@ -67,6 +67,7 @@ function iconButton(svg: string, title: TermKey, id: string): HTMLButtonElement 
 export class ViewBar {
   private readonly color = chip('part-color', 'view.colored', 'view.colored.title', 'view-colored');
   private readonly edges = iconButton(VIEW_ICONS.edges, 'view.edges.title', 'view-edges');
+  private readonly hatch = iconButton(VIEW_ICONS.hatch, 'view.hatch.title', 'view-hatch');
   private readonly wire = iconButton(VIEW_ICONS.wireframe, 'view.wire.title', 'view-wire');
   private readonly sunBtn = iconButton(VIEW_ICONS.sun, 'view.sun.title', 'view-sun');
   private readonly sunMore = h('button', { class: 'vb-icon vb-more', title: t('view.sun.more'), 'aria-label': t('view.sun.more'), 'data-testid': 'view-sun-more', text: '▴' });
@@ -108,6 +109,7 @@ export class ViewBar {
     const on = (b: HTMLElement, f: () => void) => b.addEventListener('click', () => (b.blur(), f()));
     on(this.color, () => act.change({ colored: !this.colored }));
     on(this.edges, () => act.change({ hideEdges: !this.edgesOff }));
+    on(this.hatch, () => act.change({ hideHatch: this.hatch.classList.contains('on') }));
     on(this.wire, () => act.change({ wireframe: !this.wire.classList.contains('on') }));
     this.sunPanel = act.sun ? new SunPanel(act.sun) : null;
     on(this.sunBtn, () => act.sun?.change({ shade: this.sunBtn.classList.contains('on') ? 'none' : 'shadow' }));
@@ -159,7 +161,7 @@ export class ViewBar {
     const group = (cls: string, ...x: HTMLElement[]) => h('div', { class: `vb-group ${cls}` }, ...x);
     const cap = (k: TermKey) => h('span', { class: 'vb-cap', text: t(k) });
     this.el = h('div', { class: 'view-bar', 'data-testid': 'view-bar' },
-      group('vb-look', this.color, this.edges, this.wire, this.thin, ...(this.sunPanel ? [h('span', { class: 'vb-grid' }, this.sunBtn, this.sunMore, this.sunPanel.el)] : []), h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
+      group('vb-look', this.color, this.edges, this.wire, ...(act.sun ? [this.hatch] : []), this.thin, ...(this.sunPanel ? [h('span', { class: 'vb-grid' }, this.sunBtn, this.sunMore, this.sunPanel.el)] : []), h('span', { class: 'vb-grid' }, this.grid, this.gridMore, this.pop)),
       group('vb-parts', this.all, this.parts, this.add, this.dim),
       group('vb-temp', cap('view.group.temp'), this.hide, this.isolate, this.end, this.keep),
       group('vb-kept', cap('view.group.kept'), this.hideView, this.reveal, this.unhideView, this.lines),
@@ -236,6 +238,10 @@ export class ViewBar {
     this.edgesOff = !!v?.hideEdges;
     this.edges.classList.toggle('on', !this.edgesOff);
     this.wire.classList.toggle('on', !!v?.wireframe);
+    // 잘린 면을 채우는 뷰에서만
+    const cut = (v?.viewType === 'plan' || v?.viewType === 'section') && !v.wireframe;
+    this.hatch.disabled = !cut;
+    this.hatch.classList.toggle('on', cut && !v.hideHatch);
     this.edges.disabled = this.sunBtn.disabled = !!v?.wireframe; // 면이 없어 켜고 끌 것이 없다
     this.all.classList.toggle('on', !this.show);
     for (const [p, b] of this.chips) b.classList.toggle('on', !!this.show?.includes(p));

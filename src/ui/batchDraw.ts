@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { silhouetteCandidates } from './edgeLines';
 import type { HiddenSeams } from '../geometry/flush';
 import { pitch, surfaceOn, type SurfaceDress } from '../geometry/surface';
-import type { SurfaceAnchor, SurfacePattern } from '../model/types';
+import type { CutHatch, SurfaceAnchor, SurfacePattern } from '../model/types';
 
 export const COLOR = 0xd6d6d6;
 const COLOR_SELECTED = 0xa9c8f5;
@@ -26,6 +26,8 @@ export interface Paint {
   readonly hollow?: boolean;
   /** 겉면의 줄눈 */
   readonly surface?: SurfacePattern;
+  /** 잘린 면의 해치 */
+  readonly hatch?: CutHatch | undefined;
 }
 export type PaintOf = (material: string | null, finish?: string) => Paint;
 

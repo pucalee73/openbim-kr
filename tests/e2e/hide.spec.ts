@@ -179,7 +179,7 @@ test('단축키마다 단추가 있다. 막대는 좁은 화면에서도 한 줄
   });
   expect(missing.filter((k) => k !== 'PN' && k !== 'UP')).toEqual([]); // 고정과 해제는 링크의 속성창에 있다
   await page.getByTestId('part-structure').click();
-  for (const width of [1280, 1361, 1561]) {
+  for (const width of [1280, 1361, 1441, 1561]) {
     await page.setViewportSize({ width, height: 720 });
     const r = await page.evaluate(() => { const b = document.querySelector('.view-bar')!; return { h: b.getBoundingClientRect().height, over: b.scrollWidth - b.clientWidth, room: b.getBoundingClientRect().right - b.lastElementChild!.getBoundingClientRect().right }; });
     expect(r.h).toBeLessThan(34);

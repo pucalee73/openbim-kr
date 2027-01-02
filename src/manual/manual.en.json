@@ -78,7 +78,7 @@
     "limits": [
       "Hidden lines are not exported to DWG even when wireframe is on.",
       "Hide lines cannot hide cut lines in plans and sections, outlines of curved faces, or lines of linked files. Hidden lines do not carry over to copies.",
-      "Jogged section lines, hatches, sheets and PDF output do not exist yet."
+      "Jogged section lines, sheets and PDF output do not exist yet."
     ]
   },
   "camera": {
@@ -304,6 +304,27 @@
       "Use a finish color when only the color differs, and another material when the material itself differs."
     ],
     "limits": []
+  },
+  "hatch": {
+    "title": "Hatches on cut faces",
+    "lead": "Fills cut faces in plans and sections with a pattern for each material.",
+    "steps": [
+      "New projects already have hatches for concrete, brick, insulation and more. Open a plan or section to see them.",
+      "To change one, press [Materials] and choose a pattern in [Cut hatch] below the material. You can also change its spacing and color.",
+      "Set the scale of the view in Properties. For a detail, use a scale such as 1:10 to see the spacing of that drawing."
+    ],
+    "notes": [
+      "Spacing is the size on paper (mm). It stays the same on paper at any scale.",
+      "Turn off the material hatch button at the bottom of the screen for plain gray. It is saved per view.",
+      "When you zoom out and the lines get too dense, they turn light gray. Zoom in to see them.",
+      "Materials in older files and new materials get a hatch from their name. Protection mortar gets dots and spray foam gets triangles, for example. Names it does not know stay gray.",
+      "Hatches are exported to DWG as hatch objects."
+    ],
+    "limits": [
+      "Section boxes in 3D views do not show hatches.",
+      "Marks drawn for each part, such as single bricks, the X in steel tubes or dashed waterproofing, do not exist yet.",
+      "The angle and origin of a hatch cannot be changed."
+    ]
   },
   "surface": {
     "title": "Surface patterns and aligning joints",
@@ -674,10 +695,11 @@
       "Only what you see is exported. Hiding and Part Role filters apply.",
       "Units are millimeters at full size. Hidden lines are removed and overlapping lines are merged.",
       "Cut lines get a layer per material; visible lines get a layer per kind of element, such as wall, window or door. Lineweights are included.",
+      "Material hatches are exported as AutoCAD hatch objects, on a layer per material.",
       "If the file does not open, try DWG 2000 or DXF."
     ],
     "limits": [
-      "Hatches, section marks and linked files other than `.obm` are not exported. Dimensions are exported as lines and text.",
+      "Section marks and linked files other than `.obm` are not exported. Dimensions are exported as lines and text.",
       "3D and camera views cannot be saved as DWG."
     ]
   },

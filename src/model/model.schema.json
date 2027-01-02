@@ -8,7 +8,7 @@
   "additionalProperties": false,
   "properties": {
     "format": { "const": "openbim-kr/model" },
-    "version": { "const": 46 },
+    "version": { "const": 47 },
     "projectId": { "$ref": "#/$defs/globalId" },
     "entities": {
       "type": "object",
@@ -108,6 +108,7 @@
         "hidden": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/globalId" } },
         "colored": { "type": "boolean", "description": "재료의 색으로 그리기. 없으면 3D 뷰만 색" },
         "wireframe": { "const": true, "description": "와이어프레임: 면을 그리지 않고 모서리 선만" },
+        "hideHatch": { "const": true, "description": "잘린 면을 재료의 해치 대신 회색으로만 채움" },
         "hideEdges": { "const": true, "description": "모서리 선을 그리지 않음 (도면 뷰의 잘린 선은 그대로)" },
         "shade": { "enum": ["sun", "shadow"], "description": "태양빛: 명암만 또는 그림자까지. 없으면 고른 조명" },
         "sun": { "$ref": "#/$defs/sun" },
@@ -212,6 +213,17 @@
             "color": { "$ref": "#/$defs/color" }
           },
           "required": ["width", "height", "joint", "shift"],
+          "additionalProperties": false
+        },
+        "hatch": {
+          "type": "object",
+          "description": "잘린 면의 무늬. 없으면 회색으로 채움",
+          "properties": {
+            "pattern": { "enum": ["empty", "solid", "concrete", "dots", "diagonal", "cross", "triangle", "broken", "double", "dashes", "parallel", "ladder", "gravel", "earth"] },
+            "size": { "type": "number", "minimum": 0.05, "maximum": 50, "description": "선 사이의 간격 (출력 mm)" },
+            "color": { "$ref": "#/$defs/color" }
+          },
+          "required": ["pattern", "size", "color"],
           "additionalProperties": false
         }
       },

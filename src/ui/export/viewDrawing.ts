@@ -1,8 +1,9 @@
 // 열린 평면도·단면도·입면도 → 도면(선, 글자). 화면에 보이는 것만, 모형 크기 그대로.
 import { HiddenLine, type CutPlane, type ViewAxes, type V3 } from '../../geometry/hiddenLine';
 import { jointLines, surfaceOn, type Uv } from '../../geometry/surface';
+import { hatchLines } from '../../geometry/hatch';
 import { shown, t } from '../../i18n';
-import { LineSet, type DrawEntity, type DrawLayer, type Drawing } from '../../io/drawing';
+import { closedLoops, LineSet, type DrawEntity, type DrawLayer, type Drawing } from '../../io/drawing';
 import { dimensionLayout, sideOf, viewScale, type DrawingView } from '../../model/dimension';
 import { Families, isFamily } from '../../model/family';
 import type { GlobalId } from '../../model/globalId';
@@ -25,6 +26,8 @@ export interface ViewScene {
   readonly registry: ParameterRegistry;
   readonly items: readonly ShownItem[];
   readonly cutLines: readonly { readonly material: GlobalId | null; readonly weight: number; readonly segs: readonly number[] }[];
+  /** 잘린 면의 닫힌 윤곽: 해치 */
+  readonly cutAreas?: readonly { readonly material: GlobalId | null; readonly segs: readonly number[] }[];
   readonly planes: readonly CutPlane[];
   readonly cut: CutPlane | null;
   readonly paintOf: PaintOf;
@@ -145,8 +148,25 @@ export function viewDrawing(s: ViewScene): Drawing {
     }
   }
   const bounds = lines.bounds;
-  const entities: DrawEntity[] = lines.entities();
   const scale = viewScale(view);
+
+  // 3-1. 잘린 면의 해치. 선보다 먼저 넣어 아래에 깔린다
+  const hatches: DrawEntity[] = [];
+  for (const a of view.hideHatch ? [] : (s.cutAreas ?? [])) {
+    const h = s.paintOf(a.material).hatch;
+    if (!h || h.pattern === 'empty') continue;
+    const segs: (readonly [number, number, number, number])[] = [];
+    for (let i = 0; i < a.segs.length; i += 6) segs.push([...flat(a.segs, i), ...flat(a.segs, i + 3)]);
+    const loops = closedLoops(segs);
+    if (!loops.length) continue;
+    const m = a.material ? q.get(a.material, 'material') : undefined;
+    hatches.push({
+      t: 'hatch', loops, color: h.color, name: h.pattern === 'solid' ? 'SOLID' : `BIMBLY_${h.pattern.toUpperCase()}`,
+      layer: layer(`${t('drawing.layer.hatch')}-${m ? shown(m.name) : s.linked?.material(a.material)?.name || t('drawing.layer.generic')}`, JOINT),
+      lines: hatchLines(h).map((l) => ({ angle: l.angle, base: [l.base[0] * scale, l.base[1] * scale], offset: [l.offset[0] * scale, l.offset[1] * scale], dashes: l.dashes.map((d) => d * scale) })),
+    });
+  }
+  const entities: DrawEntity[] = [...hatches, ...lines.entities()];
 
   // 4. 레벨선 (단면도·입면도)
   if (side && bounds) {

@@ -51,7 +51,7 @@ export async function obmGeometry(bytes: Uint8Array, kernel: GeometryKernel): Pr
         const m = id ? q.get(id, 'material') : undefined;
         const f = finish ? q.get(finish, 'finish') : undefined;
         const p = view.paintOf(id, finish);
-        i = materials.push({ name: [m?.name, f?.name].flatMap((x) => (x ? [shown(x)] : [])).join(' - '), weight: m?.cutWeight ?? NO_MATERIAL_WEIGHT, color: p.color ? parseInt(p.color.slice(1), 16) : COLOR, transparency: p.transparency ?? 0 }) - 1;
+        i = materials.push({ name: [m?.name, f?.name].flatMap((x) => (x ? [shown(x)] : [])).join(' - '), weight: m?.cutWeight ?? NO_MATERIAL_WEIGHT, color: p.color ? parseInt(p.color.slice(1), 16) : COLOR, transparency: p.transparency ?? 0, ...(p.hatch ? { hatch: p.hatch } : {}) }) - 1;
         index.set(key, i);
       }
       return i;

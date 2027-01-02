@@ -113,7 +113,7 @@ import { FamilyEditor } from './family/familyEditor';
 import { openFamilyDialog } from './family/familyDialog';
 import { openingMultiRows, openingPlaceProps, openingProps, type OpeningActions, type OpeningSettings, componentPlaceProps, componentProps, currentComponentType, type ComponentSettings, type WallCategory } from './family/openingPanel';
 import { ComponentTool } from './family/componentTool';
-import { isDrawing, sideOf, type DrawingView } from '../model/dimension';
+import { isDrawing, sideOf, viewScale, type DrawingView } from '../model/dimension';
 import { DimLayer } from './dim/dimLayer';
 import { dimensionProps, dimToolProps, openDimTypeDialog, type DimActions } from './dim/dimPanel';
 import { DimensionTool, type DimSettings } from './dim/dimTool';
@@ -4646,7 +4646,9 @@ export class App {
     this.viewport.setAxesVisible(!side);
     this.applySun();
     this.vpHost.classList.toggle('plan-view', plan);
-    if (this.sectionBox.apply(state)) this.updateSectionCaps();
+    const hatchAt = this.hatchScale();
+    if (this.sectionBox.apply(state) || hatchAt !== this.hatchAt) this.updateSectionCaps(); // 축척이 바뀌면 해치의 간격도
+    this.hatchAt = hatchAt;
     this.symbols.sync(v, q, this.registry, (id) => this.modelView.isShown(id));
     this.under.selected = this.underSel;
     this.under.tinted = isColored(v);
@@ -5357,7 +5359,7 @@ export class App {
       if (!isDrawing(v)) throw new Error('도면 뷰가 아님');
       const plane = (p: THREE.Plane) => ({ n: [p.normal.x, p.normal.y, p.normal.z] as const, c: p.constant });
       const sb = this.sectionBox;
-      const d = viewDrawing({ view: v, q, registry: this.registry, items, cutLines: sb.enabled ? sb.cutLines : [], planes: sb.enabled ? sb.planes.map(plane) : [], cut: sb.cutPlane && plane(sb.cutPlane), paintOf: (m, f) => { const l = this.under.material(m); return l ? { transparency: l.transparency } : this.modelView.paintOf(m, f); }, linked: { material: (k) => this.under.material(k), name: (id) => (q.get(id, 'underlay') ? `${t('drawing.layer.link')}-${q.get(id, 'underlay')!.name.replace(/\.obm$/i, '')}` : null) } });
+      const d = viewDrawing({ view: v, q, registry: this.registry, items, cutLines: sb.enabled ? sb.cutLines : [], cutAreas: sb.enabled ? sb.cutAreas : [], planes: sb.enabled ? sb.planes.map(plane) : [], cut: sb.cutPlane && plane(sb.cutPlane), paintOf: (m, f) => { const l = this.under.material(m); return l ? { transparency: l.transparency, hatch: l.hatch } : this.modelView.paintOf(m, f); }, linked: { material: (k) => this.under.material(k), name: (id) => (q.get(id, 'underlay') ? `${t('drawing.layer.link')}-${q.get(id, 'underlay')!.name.replace(/\.obm$/i, '')}` : null) } });
       return { bytes: await writeDwg(d, format), count: d.entities.length };
     }
     const materialOf = (id: GlobalId | null, finish?: GlobalId): SkpMaterial | null => {
@@ -5391,7 +5393,14 @@ export class App {
     const ipMesh = this.inPlace?.resultMesh();
     const extra = ipMesh ? [ipMesh] : [];
     const q = this.store.query();
-    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...(this.inPlace?.capMeshes() ?? [])], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT);
+    const scale = this.hatchScale();
+    sb.rebuildCaps([...this.modelView.visibleMeshes(), ...this.under.cutBodies(), ...extra], () => [...this.modelView.drawnMeshes(), ...this.under.cutMeshes(), ...(this.inPlace?.capMeshes() ?? [])], (id) => (id && (q.get(id, 'material') ? q.get(id, 'material')!.cutWeight : this.under.material(id)?.weight)) || NO_MATERIAL_WEIGHT, scale === null ? null : { scale, of: (id) => (this.under.material(id) ?? this.modelView.paintOf(id)).hatch });
+  }
+  /** 열린 도면 뷰에서 해치를 그릴 축척. 그리지 않으면 null */
+  private hatchAt: number | null = null;
+  private hatchScale(): number | null {
+    const v = this.activeView();
+    return isDrawing(v) && !v.hideHatch ? viewScale(v) : null;
   }
 
   private deleteForm(): void {

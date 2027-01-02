@@ -8,6 +8,7 @@ import { newGlobalId, type GlobalId } from './globalId';
 import {
   MODEL_FORMAT,
   MODEL_VERSION,
+  type CutHatch,
   isHollow,
   type Building,
   type DimensionType,
@@ -45,6 +46,7 @@ import { CEILING_HEIGHT, CEILING_PRESETS } from './ceiling';
 import { presetFamilies } from './family';
 import { DEFAULT_MATERIALS, MATERIAL_PRESETS, PRESET_COLORS, PRESET_TRANSPARENCY, roundLine, WALL_PRESETS, type MaterialPreset, type WallLocation } from './wall';
 import { roundInput } from './units';
+import { cleanHatch, hatchByName } from '../geometry/hatch';
 
 /** 새 GlobalId를 내주는 함수. 명령 재생 때는 기록된 id를 차례로 돌려주는 함수로 바꿔 끼운다. */
 export type IdSource = () => GlobalId;
@@ -126,7 +128,10 @@ export function defaultLibrary(newId: IdSource = newGlobalId): { entities: Entit
   return { entities: [...materials, ...types, ...presetFamilies((n) => id(n as MaterialPreset), newId)], defaults: { structure: id(DEFAULT_MATERIALS.structure), interior: id(DEFAULT_MATERIALS.interior), exterior: id(DEFAULT_MATERIALS.exterior) } };
 }
 
-export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern }, newId: IdSource = newGlobalId): Material => ({
+export const newMaterial = (input: { name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern; hatch?: CutHatch | null }, newId: IdSource = newGlobalId): Material => {
+  // 정하지 않으면 이름으로 짐작한다
+  const hatch = input.hatch === undefined ? hatchByName(input.name) : input.hatch;
+  return ({
   kind: 'material',
   ifcClass: 'IfcMaterial',
   id: newId(),
@@ -135,7 +140,9 @@ export const newMaterial = (input: { name: string; cutWeight: number; transparen
   ...(input.transparency ? { transparency: roundInput(input.transparency) } : {}),
   ...(input.color ? { color: input.color.toLowerCase() } : {}),
   ...(input.surface ? { surface: cleanSurface(input.surface) } : {}),
-});
+  ...(hatch ? { hatch: cleanHatch(hatch) } : {}),
+  });
+};
 
 /** 줄눈이 없는 방향의 등분은 뺀다 */
 const fitOf = (s: SurfacePattern): Pick<SurfacePattern, 'fit'> => {

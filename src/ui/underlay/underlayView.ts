@@ -562,7 +562,7 @@ export class UnderlayView {
     const whole = meshOf(cuts);
     delete whole.geometry.userData.apart;
     const colorOf = new Map(cuts.map((c) => [c.material as string, g.triColor[list[c.start / 3]!]!]));
-    const caps = capParts(whole.geometry, (m) => ({ transparency: this.material(m)?.transparency ?? 0, color: this.tinted ? `#${(colorOf.get(m!) ?? COLOR).toString(16).padStart(6, '0')}` : null }));
+    const caps = capParts(whole.geometry, (m) => ({ transparency: this.material(m)?.transparency ?? 0, hatch: this.material(m)?.hatch, color: this.tinted ? `#${(colorOf.get(m!) ?? COLOR).toString(16).padStart(6, '0')}` : null }));
     return (it.solid = { key, mesh: whole, caps, each: [...byOwner.values()].map(meshOf) });
   }
   /** 보이는 .obm 링크마다의 솔리드 (잘린 면 채우기, 범위) */
