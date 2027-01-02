@@ -684,3 +684,10 @@ html[lang=en] .part-chip { padding: 1px 5px; font-size: 11.5px; letter-spacing: 
 .ar-go:hover { text-decoration: underline; }
 .dlg .box.area .ar-note { margin: 0; padding: 8px 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; }
 .dlg .box.area .ar-empty { padding: 28px 16px; color: var(--muted); }
+.ar-table .lv .stale { color: #8a5a0c; }
+.ar-table .lv .ar-go { font-weight: 500; }
+.ar-basis { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px 12px; }
+.ar-stale { margin: 6px 12px; padding: 8px 10px; border-radius: 4px; background: #fdf3e2; color: #8a5a0c; font-size: 12px; }
+.ar-stale p { margin: 0 0 6px; }
+.ar-mode { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.ar-mode .lv-add { padding: 4px 2px; white-space: nowrap; }

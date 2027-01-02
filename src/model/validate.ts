@@ -68,7 +68,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const [key, e] of Object.entries(doc.entities)) {
     if (key !== e.id) err('id.keyMismatch', `맵 키와 id가 다름: ${key} ≠ ${e.id}`, key);
     if (!isGlobalId(e.id)) err('id.format', `GlobalId 형식이 아님: ${e.id}`, key);
-    if (e.kind !== 'relation' && e.kind !== 'dimension' && e.kind !== 'roomLine' && (typeof e.name !== 'string' || e.name.trim() === '')) {
+    if (e.kind !== 'relation' && e.kind !== 'dimension' && e.kind !== 'roomLine' && e.kind !== 'areaLine' && (typeof e.name !== 'string' || e.name.trim() === '')) {
       err('name.empty', '이름이 비어 있음', e.id);
     }
   }
@@ -174,6 +174,13 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
   for (const l of q.all('roomLine')) {
     if (!q.get(l.levelId, 'level')) err('roomLine.level', `실 구분선의 레벨이 없음: ${l.levelId}`, l.id);
     if (l.ends.some((e) => 'wall' in e && !isWall(q.get(e.wall, 'element')))) err('roomLine.wall', '실 구분선이 붙은 벽이 없음', l.id);
+  }
+  const lined = new Set<string>();
+  for (const a of q.all('areaLine')) {
+    if (!q.get(a.levelId, 'level')) err('areaLine.level', `면적선의 레벨이 없음: ${a.levelId}`, a.id);
+    if (lined.has(a.levelId)) err('areaLine.twice', '한 레벨에 면적선이 둘', a.id);
+    lined.add(a.levelId);
+    if (a.shifts?.some((s) => !isWall(q.get(s.wall, 'element')))) err('areaLine.wall', '면적선을 옮긴 벽이 없음', a.id);
   }
 
   // 요소 구분: 가리키는 구분이 있고, 사용자가 만든 구분의 이름은 하나씩

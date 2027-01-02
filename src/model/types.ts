@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 45;
+export const MODEL_VERSION = 46;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -850,8 +850,30 @@ export interface RoomLine {
   readonly ends: readonly [RoomLineEnd, RoomLineEnd];
 }
 
+/** 외벽에서 재는 자리: 구조의 중심선, 벽 전체의 중심선, 안쪽·바깥쪽 마감면 */
+export const AREA_BASES = ['core', 'center', 'inside', 'outside'] as const;
+export type AreaBasis = (typeof AREA_BASES)[number];
+/** 벽 하나에서 재는 선을 옮긴 것. outer = 외기에 면한 곳(바깥으로 +, 또는 기준), inner = 실과 실 사이(벽 선 a→b의 왼쪽으로 +). mm */
+export interface AreaShift {
+  readonly wall: GlobalId;
+  readonly outer?: number | AreaBasis;
+  readonly inner?: number;
+}
+/** 레벨의 법정 면적을 재는 선을 사람이 고친 것. 자동으로 정한 선과의 차이만 둔다 */
+export interface AreaLine {
+  readonly kind: 'areaLine';
+  readonly id: GlobalId;
+  readonly levelId: GlobalId;
+  readonly shifts?: readonly AreaShift[];
+  /** 자동 경계에 더한 조각과 뺀 조각 */
+  readonly add?: readonly Profile[];
+  readonly cut?: readonly Profile[];
+  /** 조각을 정할 때의 자동 경계 (넓이 m², 가운데 점). 달라지면 다시 보라고 알린다 */
+  readonly seen?: readonly [number, number, number];
+}
+
 export type SpatialEntity = Project | Site | Building | Level;
-export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart | Dimension | DimensionType | Room | RoomLine;
+export type Entity = SpatialEntity | Element | ElementType | Relation | View | RefPlane | Underlay | Material | Finish | Family | CustomPart | Dimension | DimensionType | Room | RoomLine | AreaLine;
 export type EntityKind = Entity['kind'];
 
 export interface ModelDoc {

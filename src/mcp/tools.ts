@@ -83,7 +83,7 @@ const READ: readonly ToolDef[] = [
   {
     name: 'area_table',
     description:
-      '층별 면적표를 읽는다: 층마다 바닥면적에 넣은 실의 법정 면적 합(floorArea)과 뺀 면적(excluded), 실마다 넣었는지(counted)와 까닭. total은 모든 층의 합(지하층 포함). 층 면적이나 연면적을 물으면 부르고 직접 더하지 않는다. check가 있거나 withoutRoom(실을 만들지 않은 자리)이 있으면 합계가 아직 확정된 것이 아니라고 알린다. check: elevator 장애인용인지 정하지 않은 승강로, shaft 바닥을 그리지 않은 층의 샤프트, bare 바닥이 없는 실(오픈일 수 있음), open 둘러싸이지 않은 실, twin 한 자리에 실이 둘. 바꿀 때는 room_setFloorArea(층마다 있는 같은 승강로는 ids에 함께). 장애인용인지는 짐작하지 말고 사용자에게 묻는다. 용적률용 연면적과 건폐율은 계산하지 않는다.',
+      '층별 면적표를 읽는다: 층마다 바닥면적에 넣은 실의 법정 면적 합(floorArea)과 뺀 면적(excluded), 실마다 넣었는지(counted)와 까닭. total은 모든 층의 합(지하층 포함). 층 면적이나 연면적을 물으면 부르고 직접 더하지 않는다. check가 있거나 withoutRoom(실을 만들지 않은 자리)이 있으면 합계가 아직 확정된 것이 아니라고 알린다. check: elevator 장애인용인지 정하지 않은 승강로, shaft 바닥을 그리지 않은 층의 샤프트, bare 바닥이 없는 실(오픈일 수 있음), open 둘러싸이지 않은 실, twin 한 자리에 실이 둘. 바꿀 때는 room_setFloorArea(층마다 있는 같은 승강로는 ids에 함께). 장애인용인지는 짐작하지 말고 사용자에게 묻는다. areaLine: edited 사람이 면적선을 고친 층(실의 automaticArea가 자동으로 잰 값), stale 고친 뒤에 벽이 바뀌어 사용자가 다시 봐야 함. looseArea는 어느 실에도 닿지 않아 빠진 조각. 면적선은 areaLine_shift·areaLine_setOutline으로 고치되, 사용자가 까닭과 함께 시켰을 때만 한다. 용적률용 연면적과 건폐율은 계산하지 않는다.',
     inputSchema: object({}),
     annotations: { readOnlyHint: true },
   },

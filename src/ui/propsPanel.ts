@@ -306,6 +306,7 @@ const TOOL_NAME: Record<SketchTool, TermKey> = {
 export function formSketchTitle(form: FormSketchInfo, editing: boolean): TermKey {
   if (form.kind === 'wall') return 'ribbon.tab.wallProfile';
   if (form.kind === 'lot') return 'ribbon.tab.lot';
+  if (form.kind === 'area') return 'ribbon.tab.area';
   if (form.kind === 'path') return form.void ? 'ribbon.tab.pathVoid' : 'ribbon.tab.pathSolid';
   if (form.kind === 'profile' && form.end) return form.void ? 'ribbon.tab.endVoid' : 'ribbon.tab.endSolid';
   if (form.kind === 'profile') return form.void ? 'ribbon.tab.profileVoid' : 'ribbon.tab.profileSolid';

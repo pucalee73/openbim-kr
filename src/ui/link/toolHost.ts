@@ -126,8 +126,8 @@ export class ToolHost {
       excluded: squareMeters(table.excluded),
       checks: table.checks,
       levels: table.levels.map((l) => ({
-        levelId: l.level.id, name: l.level.name, floorArea: squareMeters(l.counted), excluded: squareMeters(l.excluded),
-        rooms: l.rows.map((r) => ({ id: r.room.id, name: r.room.name, ...(r.room.number ? { number: r.room.number } : {}), use: r.room.use ?? 'room', legalArea: squareMeters(r.area), counted: r.counted, reason: reasonText(r), basis: areaRule(r.room.use ?? 'room').basis, ...(r.room.floorArea ? { chosen: r.room.floorArea } : {}), ...(r.check ? { check: r.check } : {}) })),
+        levelId: l.level.id, name: l.level.name, floorArea: squareMeters(l.counted), excluded: squareMeters(l.excluded), ...(l.line ? { areaLine: l.line } : {}), ...(l.loose ? { looseArea: squareMeters(l.loose) } : {}),
+        rooms: l.rows.map((r) => ({ id: r.room.id, name: r.room.name, ...(r.room.number ? { number: r.room.number } : {}), use: r.room.use ?? 'room', legalArea: squareMeters(r.area), ...(r.auto === undefined ? {} : { automaticArea: squareMeters(r.auto) }), counted: r.counted, reason: reasonText(r), basis: areaRule(r.room.use ?? 'room').basis, ...(r.room.floorArea ? { chosen: r.room.floorArea } : {}), ...(r.check ? { check: r.check } : {}) })),
         withoutRoom: l.unassigned.map((u) => ({ at: u.at.map(Math.round), legalArea: squareMeters(u.area) })),
       })),
     };

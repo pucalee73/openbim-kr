@@ -26,6 +26,7 @@ import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
 import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, SurfacePattern, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
+import { areaLineCommands } from './areaLines';
 import { roomCommands } from './rooms';
 import { roundInput } from '../model/units';
 import { isFamily, isFloorFamily, onLine } from '../model/family';
@@ -648,7 +649,7 @@ export const entityRename = defineCommand<EntityRenameArgs, null>({
   },
   run(args, { tx }) {
     const target = tx.entity(args.id);
-    if (!target || target.kind === 'relation' || target.kind === 'dimension' || target.kind === 'roomLine') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
+    if (!target || target.kind === 'relation' || target.kind === 'dimension' || target.kind === 'roomLine' || target.kind === 'areaLine') throw new CommandError('entity.notFound', `이름을 가진 객체가 아님: ${args.id}`);
     tx.put({ ...target, name: args.name.trim() });
     return null;
   },
@@ -1231,6 +1232,7 @@ export const levelDelete = defineCommand<LevelDeleteArgs, null>({
     for (const v of q.all('view')) if (v.viewType === 'plan' && v.levelId === args.levelId) tx.remove(v.id);
     for (const r of q.roomsOn(args.levelId)) tx.remove(r.id, { withRelations: true });
     for (const l of q.all('roomLine')) if (l.levelId === args.levelId) tx.remove(l.id);
+    for (const a of q.all('areaLine')) if (a.levelId === args.levelId) tx.remove(a.id);
     tx.remove(args.levelId, { withRelations: true });
     return null;
   },
@@ -2443,6 +2445,7 @@ export const BUILTIN_COMMANDS: readonly CommandDef<any, any>[] = [
   refPlaneDelete,
   ...dimensionCommands,
   ...roomCommands,
+  ...areaLineCommands,
   underlayCreate,
   underlayEdit,
   underlayCopy,

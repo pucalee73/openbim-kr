@@ -8,12 +8,14 @@ import { ROOM_USES, type FloorAreaChoice, type Room, type RoomLine, type RoomUse
 import { h, nameValue } from '../dom';
 import { checkbox, help, ro, row } from '../propsPanel';
 import { areaRowOf } from '../../model/floorArea';
+import { modeRow } from './areaTool';
 import { choiceSelect, reasonText } from './areaDialog';
 import { areaText } from './roomDraw';
 import type { RoomSettings } from './roomTool';
 
 export interface RoomActions {
   settings(change: Partial<RoomSettings>): void;
+  mode(mode: 'room' | 'line' | 'area'): void;
   edit(id: GlobalId, change: { name?: string; number?: string | null; use?: RoomUse; habitable?: boolean }): void;
   /** 층 바닥면적에 넣을지 */
   count(id: GlobalId, choice: FloorAreaChoice | null): void;
@@ -46,7 +48,7 @@ export function roomToolProps(s: RoomSettings, act: RoomActions): HTMLElement[] 
   return [
     h('h3', { text: tf('props.op', { op: t('op.room') }) }),
     h('div', { class: 'sp-open' }, button(t('split.button'), 'room-split', act.split), button(t('area.button'), 'room-areas', act.areas)),
-    row(t('room.mode'), h('div', { class: 'btnpair' }, button(t('room.mode.room'), 'room-mode-room', () => act.settings({ mode: 'room' }), !line), button(t('room.mode.line'), 'room-mode-line', () => act.settings({ mode: 'line' }), line))),
+    modeRow(s.mode, act.mode),
     ...(line
       ? [help(t('help.room.line'))]
       : [
