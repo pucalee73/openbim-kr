@@ -146,3 +146,34 @@ test('구분선을 긋고, 고르고, 끌어 옮기고, 이름을 바꾸고, 지
   await page.getByTestId('browser-view-3D 뷰').click();
   await expect(page.getByTestId('room-line')).toHaveCount(0);
 });
+
+test('이 층 실 나누기: 규칙으로 바로 나누거나 클로드에게 부탁한다', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await house(page);
+  await page.getByTestId('browser-view-레벨 1').click();
+  await look(page, [5000, 3000], 4300);
+  await page.getByTestId('rb-room').click();
+  await page.getByTestId('room-split').click();
+  await expect(page.getByTestId('split-dialog')).toContainText('레벨 1 실 나누기');
+  await expect(page.getByTestId('split-off')).toContainText('클로드를 연결하면 AI의 도움을 받아');
+  await page.screenshot({ path: 'test-results/split-dialog.png' });
+  await page.getByTestId('split-connect').click();
+  await expect(page.getByTestId('link-dialog')).toBeVisible();
+  await page.getByTestId('link-close').click();
+
+  await page.getByTestId('room-split').click();
+  await page.getByTestId('split-rule').click();
+  await expect(page.getByTestId('split-dialog')).toBeHidden();
+  await expect(page.getByTestId('room-proposal')).toHaveCount(2);
+  await expect(page.getByTestId('proposal-by').first()).toHaveText('레벨 1 · 프로그램');
+  await expect(page.getByTestId('proposal-title').first()).toHaveText('재료가 달라지는 곳에서 나누기');
+  await expect(page.getByTestId('proposal').first().getByTestId('proposal-option')).toHaveCount(3);
+  await page.screenshot({ path: 'test-results/split-rule.png' });
+  await page.getByTestId('proposal-accept-all').click();
+  await expect(page.getByTestId('room-label')).toHaveCount(3);
+  // 모두 실이 되었으면 새로 나눌 자리가 없다
+  await press(page, 'rm');
+  await page.getByTestId('room-split').click();
+  await page.getByTestId('split-rule').click();
+  await expect(page.getByTestId('toast')).toContainText('새로 나눌 자리가 없');
+});

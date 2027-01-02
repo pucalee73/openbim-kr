@@ -304,5 +304,9 @@
   "그림": "Image",
   "면 메시 없음": "faces without mesh",
   "기본 치수": "Default Dimension",
-  "실": "Room"
+  "실": "Room",
+  "욕실": "Bathroom",
+  "화장실": "Toilet",
+  "계단실": "Stairwell",
+  "승강로": "Elevator shaft"
 }

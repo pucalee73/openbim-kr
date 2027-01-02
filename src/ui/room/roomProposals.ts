@@ -1,18 +1,20 @@
 // 클로드가 낸 실 나누기 제안. 모델에도 파일에도 저장하지 않고, 사용자가 받아들일 때만 명령 하나로 모델에 넣는다 (결정사항 2027-01-02).
-import { t, tf, shown } from '../../i18n';
+import { stored, t, tf, shown } from '../../i18n';
 import type { GlobalId } from '../../model/globalId';
 import type { ParameterRegistry } from '../../model/parameters';
 import type { ModelQuery } from '../../model/query';
 import { Rooms } from '../../model/room';
-import { planSpace, readOption, roomIn, spaceSign, PlanError, type PlanOption, type PlanOptionInput } from '../../model/roomPlan';
+import { planSpace, innerPoint, readOption, roomIn, ruleOptions, spaceSign, PlanError, type PlanOption, type PlanOptionInput, type RuleName, type RuleOption } from '../../model/roomPlan';
 import { splitCandidates } from '../../model/roomSplit';
-import type { Point2 } from '../../model/types';
-import { h } from '../dom';
+import type { Point2, RoomUse } from '../../model/types';
+import { h, nameValue } from '../dom';
 import { help } from '../propsPanel';
 import { legalText } from './roomDraw';
 
 export interface Proposal {
   readonly key: string;
+  /** 누가 냈나: 프로그램의 규칙 또는 연결한 클로드 */
+  readonly by: 'rule' | 'claude';
   readonly levelId: GlobalId;
   readonly at: Point2;
   /** 제안을 낼 때의 자리 모양. 달라지면 보이지 않는다 */
@@ -29,6 +31,16 @@ export interface ProposalArea {
   readonly options: readonly PlanOptionInput[];
 }
 
+const RULE_USE: Partial<Record<RuleName, RoomUse>> = { stair: 'stair', elevator: 'elevator' };
+/** 규칙의 안에 말을 붙인다. 실의 이름은 늘 한국어로 저장한다 */
+const worded = (o: RuleOption): PlanOptionInput => ({
+  title: t(`proposal.rule.${o.title}`),
+  reason: o.confidence === 'low' && o.title !== 'neck' ? t('proposal.rule.noFloor') : t(`proposal.rule.${o.title}.why`),
+  confidence: o.confidence,
+  splits: o.splits,
+  rooms: o.rooms.map((r) => ({ at: r.at, name: stored(r.name === 'room' ? 'room.defaultName' : `room.name.${r.name}`), ...(RULE_USE[r.name] ? { use: RULE_USE[r.name]! } : {}) })),
+});
+
 export const optionOf = (p: Proposal): PlanOption => p.options[p.pick]!;
 export const nameOf = (p: Proposal, i: number): string => p.names.get(`${p.pick}:${i}`) ?? optionOf(p).rooms[i]!.name;
 
@@ -39,12 +51,12 @@ export class RoomProposals {
   private cache: { q: ModelQuery['doc']; list: Proposal[]; of: Proposal[] } | null = null;
 
   /** 전부 맞을 때만 더한다. 같은 자리의 지난 제안은 새것으로 바뀐다 */
-  add(q: ModelQuery, registry: ParameterRegistry, levelId: GlobalId, areas: readonly ProposalArea[]): Proposal[] {
+  add(q: ModelQuery, registry: ParameterRegistry, levelId: GlobalId, areas: readonly ProposalArea[], by: Proposal['by'] = 'claude'): Proposal[] {
     const rooms = Rooms.of(q, registry);
     const made = areas.map((a): Proposal => {
       const s = planSpace(rooms, levelId, a.at);
       const candidates = splitCandidates(rooms, registry, s);
-      return { key: `p${++this.count}`, levelId, at: a.at, sign: spaceSign(s), options: a.options.map((o) => readOption(rooms, registry, s, candidates, o)), pick: 0, names: new Map() };
+      return { key: `p${++this.count}`, by, levelId, at: a.at, sign: spaceSign(s), options: a.options.map((o) => readOption(rooms, registry, s, candidates, o)), pick: 0, names: new Map() };
     });
     if (new Set(made.map((p) => p.sign)).size < made.length) throw new PlanError('rooms', '같은 자리를 areas에 두 번 넣음. 다른 안은 그 자리의 options에 넣을 것');
     if (this.project !== q.doc.projectId) this.items = [];
@@ -52,6 +64,14 @@ export class RoomProposals {
     this.items = [...this.items.filter((p) => !made.some((n) => n.levelId === p.levelId && n.sign === p.sign)), ...made];
     this.cache = null;
     return made;
+  }
+
+  /** 규칙으로 한 층을 나눈다. 실이 있거나 클로드의 제안이 있는 자리는 그대로 둔다. 새로 낸 안의 수 */
+  addRules(q: ModelQuery, registry: ParameterRegistry, levelId: GlobalId): number {
+    const rooms = Rooms.of(q, registry);
+    const taken = new Set(this.visible(q, registry).filter((p) => p.by === 'claude' && p.levelId === levelId).map((p) => p.sign));
+    const areas = rooms.all(levelId).filter((s) => s.net >= 0.3e6 && !roomIn(rooms, s) && !taken.has(spaceSign(s))).map((s): ProposalArea => ({ at: innerPoint(s), options: ruleOptions(rooms, registry, s).map(worded) }));
+    return areas.length ? this.add(q, registry, levelId, areas, 'rule').length : 0;
   }
 
   /** 지금 모델에 맞는 제안만: 자리의 모양이 그대로이고 아직 실이 없는 것. 받아들인 것을 실행 취소하면 다시 보인다 */
@@ -109,15 +129,15 @@ export function proposalProps(list: readonly Proposal[], q: ModelQuery, act: Pro
       );
       tabs.forEach((b, i) => (b.title = p.options[i]!.title));
       return h('section', { class: 'rp-card', 'data-testid': 'proposal' },
-        h('div', { class: 'rp-head' }, h('span', { text: shown(q.get(p.levelId, 'level')?.name ?? '') }), ...(tabs.length > 1 ? [h('div', { class: 'btnpair' }, ...tabs)] : [])),
+        h('div', { class: 'rp-head' }, h('span', { text: `${shown(q.get(p.levelId, 'level')?.name ?? '')} · ${t(`proposal.by.${p.by}`)}`, 'data-testid': 'proposal-by' }), ...(tabs.length > 1 ? [h('div', { class: 'btnpair' }, ...tabs)] : [])),
         h('b', { class: 'rp-title', text: o.title, 'data-testid': 'proposal-title' }),
         ...(o.confidence === 'low' ? [h('span', { class: 'rp-low', text: t('proposal.low'), 'data-testid': 'proposal-low' })] : []),
         h('p', { text: o.reason }),
         h('ul', {}, ...o.rooms.map((r, i) => {
-          const name = h('input', { class: 'l', value: nameOf(p, i), 'aria-label': t('props.name'), 'data-testid': 'proposal-name' });
+          const name = h('input', { class: 'l', value: shown(nameOf(p, i)), 'aria-label': t('props.name'), 'data-testid': 'proposal-name' });
           name.addEventListener('change', () => {
-            if (name.value.trim()) p.names.set(`${p.pick}:${i}`, name.value.trim());
-            else name.value = nameOf(p, i);
+            if (name.value.trim()) p.names.set(`${p.pick}:${i}`, nameValue(name).trim());
+            else name.value = shown(nameOf(p, i));
             act.changed();
           });
           const facts = [legalText(r.space), ...(r.use && r.use !== 'room' ? [t(`room.use.${r.use}`)] : []), ...(r.habitable ? [t('room.habitable')] : [])].join(' · ');

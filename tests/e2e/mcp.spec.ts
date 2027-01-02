@@ -291,4 +291,18 @@ test('실 나누기: 클로드가 안을 내고, 사용자가 고르고 고쳐 �
   await expect(page.getByTestId('room-proposal')).toHaveCount(0);
   await expect(page.getByTestId('toast')).toContainText('접었');
   await page.screenshot({ path: 'test-results/room-proposal-stale.png' });
+
+  // 연결되어 있으면 부탁할 문장을 복사한다. 클로드의 제안이 있는 자리는 규칙이 덮지 않는다
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.evaluate(() => (window as any).__openbim.store.undo());
+  await expect(page.getByTestId('room-proposal')).toHaveCount(2);
+  await page.getByTestId('rb-room').click();
+  await page.getByTestId('room-split').click();
+  await expect(page.getByTestId('split-ask')).toHaveValue(/레벨 1의 실을 나누고/);
+  await page.screenshot({ path: 'test-results/split-linked.png' });
+  await page.getByTestId('split-copy').click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('레벨 1의 실을');
+  await page.getByTestId('room-split').click();
+  await page.getByTestId('split-rule').click();
+  await expect(page.getByTestId('proposal-by')).toHaveText(['레벨 1 · 클로드', '레벨 1 · 클로드']);
 });

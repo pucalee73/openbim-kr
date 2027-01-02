@@ -1,4 +1,11 @@
 {
+  "2027-01-02-02": {
+    "title": "Divide a floor into rooms",
+    "items": [
+      "Press [Divide This Floor into Rooms] in the [Room] (`RM`) properties panel to see a proposal for the whole floor. It uses walls and materials only and works without Claude.",
+      "Connect Claude to ask for a proposal that also considers furniture and use."
+    ]
+  },
   "2027-01-02-01": {
     "title": "Ask Claude to divide rooms",
     "items": [

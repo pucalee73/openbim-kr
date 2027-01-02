@@ -187,3 +187,55 @@ export function roomAreas(rooms: Rooms, registry: ParameterRegistry, levelId: Gl
     };
   });
 }
+
+/** 프로그램이 규칙만으로 아는 이름 (모델에 저장하는 한국어 이름은 부르는 쪽이 붙인다) */
+export type RuleName = 'room' | 'bath' | 'toilet' | 'stair' | 'elevator';
+export type RuleTitle = 'finish' | 'neck' | 'whole' | 'closed';
+export interface RuleOption {
+  readonly title: RuleTitle;
+  readonly confidence: 'high' | 'low';
+  readonly splits: readonly number[];
+  readonly rooms: readonly { readonly at: Point2; readonly name: RuleName }[];
+}
+
+/** 놓인 것을 보고 확실한 것만 이름 짓는다. 큰 방에 놓인 세면대 하나로 화장실이라 하지 않는다 */
+function ruleName(rooms: Rooms, registry: ParameterRegistry, s: Space): RuleName {
+  const things = spaceFacts(rooms, registry, s).things as { name: string; category?: string }[];
+  const has = (re: RegExp) => things.some((x) => re.test(x.name));
+  const size = s.legal / 1e6;
+  if (size < 12 && has(/승강기|엘리베이터|elevator/i)) return 'elevator';
+  if (size < 40 && (has(/계단|stair/i) || things.some((x) => x.category === 'stair'))) return 'stair';
+  if (size < 15 && has(/욕조|샤워|bathtub|shower/i)) return 'bath';
+  if (size < 30 && has(/변기|toilet|urinal/i)) return 'toilet';
+  return 'room';
+}
+
+/**
+ * AI 없이 나누기: 재료가 달라지는 곳(권하는 후보)에서 나눈 안이 먼저, 그다음 벽 끝과 벽 끝 사이까지 나눈 안, 하나로 두는 안.
+ * 벽으로 막혀 나눌 것이 없으면 안은 하나다. 바닥이 없어 재료를 모르면 확신이 낮다
+ */
+export function ruleOptions(rooms: Rooms, registry: ParameterRegistry, s: Space): RuleOption[] {
+  const candidates = splitCandidates(rooms, registry, s);
+  const lines = (nos: readonly number[]) => candidates.filter((c) => nos.includes(c.no)).flatMap((c) => c.lines);
+  /** 함께 그어도 너무 작은 조각이 생기지 않는 것만 고른다 */
+  const pick = (from: readonly number[], list: readonly SplitCandidate[]) =>
+    list.reduce<number[]>((nos, c) => {
+      if (nos.includes(c.no)) return nos;
+      const next = [...nos, c.no];
+      const parts = partsOf(rooms, s, lines(next));
+      return parts.length > partsOf(rooms, s, lines(nos)).length && parts.every((p) => p.net >= 0.5e6) ? next : nos;
+    }, [...from]);
+  const finish = pick([], candidates.filter((c) => c.recommended));
+  const neck = pick(finish, candidates.filter((c) => c.reasons.includes('neck')));
+  const known = floorsOf(rooms, registry, s.levelId, s.region).length > 0;
+  const option = (title: RuleTitle, splits: readonly number[]): RuleOption => ({
+    title, splits, confidence: title === 'closed' || (known && title !== 'neck') ? 'high' : 'low',
+    rooms: partsOf(rooms, s, lines(splits)).map((p) => ({ at: innerPoint(p), name: ruleName(rooms, registry, p) })),
+  });
+  return [
+    ...(finish.length ? [option('finish', finish)] : []),
+    ...(!finish.length ? [option(candidates.length ? 'whole' : 'closed', [])] : []),
+    ...(neck.length > finish.length ? [option('neck', neck)] : []),
+    ...(finish.length ? [option('whole', [])] : []),
+  ];
+}
