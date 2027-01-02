@@ -1,4 +1,13 @@
 {
+  "2027-01-02-05": {
+    "title": "Hatches on cut faces",
+    "items": [
+      "Cut faces in plans and sections are filled with a pattern for each material: dark gray for concrete, diagonals for brick, a light crosshatch for insulation.",
+      "Change the pattern, spacing and color in [Cut hatch] under [Materials]. Spacing is the size on paper, so it is the same at any scale.",
+      "Turn hatches on and off per view with the button at the bottom of the screen.",
+      "DWG export writes them as AutoCAD hatches."
+    ]
+  },
   "2027-01-02-04": {
     "title": "See and edit area lines",
     "items": [

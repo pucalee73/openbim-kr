@@ -17,6 +17,7 @@ import { CEILING_HEIGHT, ceilingThickness, fixedLayers } from '../model/ceiling'
 import { newCeiling } from '../model/factory';
 import { loopToProfile } from '../model/profile';
 import { movedWalls } from '../model/wallJoin';
+import { cleanHatch, HATCH_PATTERNS } from '../geometry/hatch';
 import type { GlobalId } from '../model/globalId';
 import type { Transaction } from '../model/store';
 import { allParts, MAX_CUSTOM_PARTS, MAX_PART_NAME, partUse, storedPartName as partName } from '../model/parts';
@@ -24,7 +25,7 @@ import { PART_ROLES, type BuiltinPart, type CustomPart, type PartRole } from '..
 import setbackRules from '../knowledge/setbackRules.json';
 import { daysIn } from '../geometry/sun';
 import { sameLine } from '../geometry/lineCut';
-import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, SurfacePattern, WallLayer, WallLine } from '../model/types';
+import type { HiddenLine, ElementType, Element, Entity, FloorPoint, FloorSlope, ParamValue, Point2, Point3, Profile, ProfileArc, SetbackSide, Site, SiteSetback, SunTime, Underlay, UnderlayFormat, View, ViewCamera, Finish, Material, SurfacePattern, CutHatch, WallLayer, WallLine } from '../model/types';
 import { dimensionCommands } from './dimensions';
 import { areaLineCommands } from './areaLines';
 import { roomCommands } from './rooms';
@@ -311,6 +312,12 @@ const surface: JsonSchema = {
   required: ['width', 'height', 'joint', 'shift'],
   additionalProperties: false,
 };
+const hatch: JsonSchema = {
+  type: 'object',
+  properties: { pattern: { enum: [...HATCH_PATTERNS] }, size: { type: 'number', minimum: 0.05, maximum: 50 }, color },
+  required: ['pattern', 'size', 'color'],
+  additionalProperties: false,
+};
 /** 촘촘해서 그릴 수 없는 무늬는 받지 않는다 */
 const checkSurface = (s: SurfacePattern | null | undefined) => {
   if (!s) return;
@@ -318,11 +325,11 @@ const checkSurface = (s: SurfacePattern | null | undefined) => {
   if ((s.width && s.width < 5) || (s.height && s.height < 5)) throw new CommandError('surface.small', '한 장은 5 mm 이상');
 };
 
-export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern }, { materialId: GlobalId }>({
+export const materialCreate = defineCommand<{ name: string; cutWeight: number; transparency?: number; color?: string; surface?: SurfacePattern; hatch?: CutHatch | null }, { materialId: GlobalId }>({
   name: 'material.create',
   termKey: 'command.material.create',
-  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색). surface = 겉면의 줄눈 무늬(mm, 실제 크기): width·height = 한 장의 가로·세로(0 = 그 방향의 줄눈 없음), joint = 줄눈 폭, shift = 한 단마다 어긋나는 비율(0 통줄눈, 0.5 반 장씩), color = 줄눈 색, fit = 등분할 방향(width·height·both, 빼면 안 함): 그 치수를 목표로 이어진 면을 온장으로 나눔. 표준 벽돌 길이쌓기 = {width:190,height:57,joint:10,shift:0.5}.',
-  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color, surface }, required: ['name', 'cutWeight'], additionalProperties: false },
+  description: '재료를 만든다. cutWeight = 평면도·단면도에서 잘린 면 외곽선의 굵기(출력 mm, 예: 콘크리트 0.25, 석고보드 0.1). transparency = 투명도 %(0 불투명 ~ 100, 기본 0, 예: 유리 70). color = 기본색 #rrggbb(빼면 회색). surface = 겉면의 줄눈 무늬(mm, 실제 크기): width·height = 한 장의 가로·세로(0 = 그 방향의 줄눈 없음), joint = 줄눈 폭, shift = 한 단마다 어긋나는 비율(0 통줄눈, 0.5 반 장씩), color = 줄눈 색, fit = 등분할 방향(width·height·both, 빼면 안 함): 그 치수를 목표로 이어진 면을 온장으로 나눔. 표준 벽돌 길이쌓기 = {width:190,height:57,joint:10,shift:0.5}. hatch = 평면도·단면도의 잘린 면 무늬: pattern(empty 비움, solid 채움, concrete 무근콘크리트, dots 몰탈, diagonal 벽돌, cross 단열재·블록, triangle 충전 단열재, broken 석재, double 금속, dashes 석고보드, parallel 합판·마루, ladder 목재, gravel 자갈, earth 흙)·size(선 사이의 간격, 출력 mm)·color(선이나 채움의 색). 빼면 이름으로 짐작하고(콘크리트·벽돌·단열재 등), null = 무늬 없이 회색.',
+  argsSchema: { type: 'object', properties: { name: nonBlank, cutWeight, transparency, color, surface, hatch: { oneOf: [{ type: 'null' }, hatch] } }, required: ['name', 'cutWeight'], additionalProperties: false },
   run(args, { tx, newId }) {
     materialNameFree(tx, args.name.trim());
     checkSurface(args.surface);
@@ -332,21 +339,22 @@ export const materialCreate = defineCommand<{ name: string; cutWeight: number; t
   },
 });
 
-export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number; color?: string | null; surface?: SurfacePattern | null }, null>({
+export const materialEdit = defineCommand<{ materialId: GlobalId; name?: string; cutWeight?: number; transparency?: number; color?: string | null; surface?: SurfacePattern | null; hatch?: CutHatch | null }, null>({
   name: 'material.edit',
   termKey: 'command.material.edit',
-  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명), 기본색(color, #rrggbb, null = 회색), 겉면의 줄눈 무늬(surface, material.create와 같음, null = 없앰)를 바꾼다. 색만 다른 같은 자재는 재료를 새로 만들지 말고 마감색(finish.create)을 쓴다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
-  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency, color: { oneOf: [{ type: 'null' }, color] }, surface: { oneOf: [{ type: 'null' }, surface] } }, required: ['materialId'], minProperties: 2, additionalProperties: false },
+  description: '재료의 이름, 잘린 선 굵기(cutWeight, 출력 mm), 투명도(transparency, %, 0 = 불투명), 기본색(color, #rrggbb, null = 회색), 겉면의 줄눈 무늬(surface, material.create와 같음, null = 없앰), 잘린 면의 해치(hatch, material.create와 같음, null = 회색)를 바꾼다. 색만 다른 같은 자재는 재료를 새로 만들지 말고 마감색(finish.create)을 쓴다. 그 재료를 쓰는 곳이 모두 따라 바뀐다.',
+  argsSchema: { type: 'object', properties: { materialId: globalId, name: nonBlank, cutWeight, transparency, color: { oneOf: [{ type: 'null' }, color] }, surface: { oneOf: [{ type: 'null' }, surface] }, hatch: { oneOf: [{ type: 'null' }, hatch] } }, required: ['materialId'], minProperties: 2, additionalProperties: false },
   run(args, { tx }) {
     const m = materialOf(tx, args.materialId);
     const name = args.name?.trim() ?? m.name;
     materialNameFree(tx, name, m.id);
     checkSurface(args.surface);
-    const { transparency: was, color: oldColor, surface: oldSurface, ...rest } = m;
+    const { transparency: was, color: oldColor, surface: oldSurface, hatch: oldHatch, ...rest } = m;
+    const cut = args.hatch === undefined ? oldHatch : args.hatch && cleanHatch(args.hatch);
     const s = args.surface === undefined ? oldSurface : args.surface && cleanSurface(args.surface);
     const c = args.color === undefined ? oldColor : args.color?.toLowerCase();
     const clear = args.transparency === undefined ? was : roundInput(args.transparency);
-    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}), ...(c ? { color: c } : {}), ...(s ? { surface: s } : {}) });
+    tx.put({ ...rest, name, cutWeight: args.cutWeight === undefined ? m.cutWeight : roundInput(args.cutWeight), ...(clear ? { transparency: clear } : {}), ...(c ? { color: c } : {}), ...(s ? { surface: s } : {}), ...(cut ? { hatch: cut } : {}) });
     return null;
   },
 });
@@ -1464,6 +1472,8 @@ export interface ViewEditArgs {
   /** 모서리 선 숨기기 */
   hideEdges?: boolean;
   wireframe?: boolean;
+  /** 잘린 면의 재료 해치 숨기기 */
+  hideHatch?: boolean;
   /** 태양빛: none 끄기, sun 명암만, shadow 그림자까지 */
   shade?: 'none' | 'sun' | 'shadow';
   /** 태양의 날짜와 시각, 또는 도면의 빛. null이면 처음 값으로 */
@@ -1546,7 +1556,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   name: 'view.edit',
   termKey: 'command.view.edit',
   description:
-    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 3D가 아닌 뷰: scale(축척의 분모. 1:50이면 50, 처음 값 100. 치수의 크기를 정한다). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hideEdges(모서리 선을 숨기고 면만. 도면 뷰의 잘린 선은 남는다)·wireframe(면을 빼고 모서리 선만. 뒤의 선까지 다 보인다. 켠 동안 hideEdges와 shade는 쓰이지 않는다)·shade(태양빛. none = 고른 조명, sun = 해의 방향에 따른 명암, shadow = 그림자까지)·sun(해: {month,day,minute} 그 지역 표준시, minute은 0시부터의 분. 3D가 아닌 뷰는 도면의 빛 left·right = 왼쪽·오른쪽 위 45°도. null = 처음 값. 위치와 진북은 project.setLocation)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
+    '뷰 속성을 바꾼다. 평면도: cutHeight(절단면 높이)·viewDepth(뷰 깊이, 레벨에서 mm, 절단면보다 낮게). 3D 뷰: sectionBox({min,max} 절대 좌표 mm, null = 끄기). 투시 뷰: camera({eye,target,lens,upright} 가운데 바꿀 것만). 단면도: line(단면선, 화면 왼쪽 끝 → 오른쪽 끝)·depth(뷰 깊이). 입면도: angle(바라보는 방향). 3D가 아닌 뷰: scale(축척의 분모. 1:50이면 50, 처음 값 100. 치수의 크기를 정한다). 모든 뷰: showParts(표시 필터 — structure 구조, interior 내부마감, exterior 외부마감, fenestration 창호, furniture 가구, site 사이트, entourage 안투라지, none 구분없음, 사용자가 만든 구분의 id 가운데 보일 것, null = 모두)·dimOthers(끈 것을 숨기지 않고 흐리게)·colored(재료의 색으로 그리기. 처음에는 3D 뷰만 색, 도면 뷰는 회색)·hideEdges(모서리 선을 숨기고 면만. 도면 뷰의 잘린 선은 남는다)·wireframe(면을 빼고 모서리 선만. 뒤의 선까지 다 보인다. 켠 동안 hideEdges와 shade는 쓰이지 않는다)·hideHatch(평면도·단면도에서 잘린 면의 재료 해치를 빼고 회색으로만)·shade(태양빛. none = 고른 조명, sun = 해의 방향에 따른 명암, shadow = 그림자까지)·sun(해: {month,day,minute} 그 지역 표준시, minute은 0시부터의 분. 3D가 아닌 뷰는 도면의 빛 left·right = 왼쪽·오른쪽 위 45°도. null = 처음 값. 위치와 진북은 project.setLocation)·hide(이 뷰에서 숨길 요소와 링크의 id. 도면에서 빼고 싶은 것. 모델에서 지우지는 않는다)·unhide(다시 보일 것). 이름은 같은 종류 뷰끼리 겹치면 안 됨. 뷰는 IFC로 내보내지 않는다.',
   argsSchema: {
     type: 'object',
     properties: {
@@ -1566,6 +1576,7 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
       colored: { type: 'boolean' },
       hideEdges: { type: 'boolean' },
       wireframe: { type: 'boolean' },
+      hideHatch: { type: 'boolean' },
       shade: { enum: ['none', 'sun', 'shadow'] },
       sun: {
         oneOf: [
@@ -1583,8 +1594,8 @@ export const viewEdit = defineCommand<ViewEditArgs, { viewId: GlobalId }>({
   run(args, { tx }) {
     const old = tx.get(args.viewId, 'view');
     if (!old) throw new CommandError('view.notFound', `없는 뷰: ${args.viewId}`);
-    const { hideEdges: was, wireframe: wireWas, shade: shadeWas, sun: sunWas, ...kept } = withHidden(tx, withFilter(tx.query(), old, args), args);
-    const v: View = { ...(kept as View), ...((args.hideEdges ?? was) ? { hideEdges: true as const } : {}), ...((args.wireframe ?? wireWas) ? { wireframe: true as const } : {}), ...withSun(args, shadeWas, sunWas), ...(args.colored === undefined ? {} : { colored: args.colored }), ...(args.scale === undefined ? {} : { scale: roundInput(args.scale) }) };
+    const { hideEdges: was, wireframe: wireWas, hideHatch: hatchWas, shade: shadeWas, sun: sunWas, ...kept } = withHidden(tx, withFilter(tx.query(), old, args), args);
+    const v: View = { ...(kept as View), ...((args.hideEdges ?? was) ? { hideEdges: true as const } : {}), ...((args.wireframe ?? wireWas) ? { wireframe: true as const } : {}), ...((args.hideHatch ?? hatchWas) ? { hideHatch: true as const } : {}), ...withSun(args, shadeWas, sunWas), ...(args.colored === undefined ? {} : { colored: args.colored }), ...(args.scale === undefined ? {} : { scale: roundInput(args.scale) }) };
     if (typeof args.sun === 'string' && v.viewType === '3d') throw new CommandError('view.sunFlat', '도면의 빛(left·right)은 3D 뷰에 쓸 수 없음');
     if (args.scale !== undefined && v.viewType === '3d') throw new CommandError('view.wrongType', `이 종류의 뷰(${v.viewType})에는 없는 속성: scale`);
     const name = args.name?.trim() ?? v.name;

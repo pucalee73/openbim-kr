@@ -41,7 +41,7 @@ export async function writeDwg(d: Drawing, format: DwgFormat): Promise<Uint8Arra
   style.filename = 'malgun.ttf';
   doc.textStyles!.add(style);
   for (const e of d.entities) {
-    const put = (x: InstanceType<typeof A.Line | typeof A.LwPolyline | typeof A.Circle | typeof A.Arc | typeof A.TextEntity | typeof A.Solid>) => {
+    const put = (x: InstanceType<typeof A.Line | typeof A.LwPolyline | typeof A.Circle | typeof A.Arc | typeof A.TextEntity | typeof A.Solid | typeof A.Hatch>) => {
       x.layer = layers.get(e.layer)!;
       doc.modelSpace!.entities.add(x);
     };
@@ -61,6 +61,29 @@ export async function writeDwg(d: Drawing, format: DwgFormat): Promise<Uint8Arra
         x.horizontalAlignment = A.TextHorizontalAlignment.Center;
         x.alignmentPoint = new A.XYZ(e.at[0], e.at[1], 0);
       }
+      put(x);
+    } else if (e.t === 'hatch') {
+      const x = new A.Hatch();
+      x.isSolid = !e.lines.length;
+      x.pattern = new A.HatchPattern(e.name);
+      // 오토캐드에 없는 무늬라 정의를 통째로 넣는다
+      x.patternType = e.lines.length ? A.HatchPatternType.Custom : A.HatchPatternType.SolidFill;
+      x.pattern.lines = e.lines.map((l) => {
+        const y = new A.HatchPatternLine();
+        y.angle = l.angle;
+        y.basePoint = new A.XY(...l.base);
+        y.offset = new A.XY(...l.offset);
+        y.dashLengths = [...l.dashes];
+        return y;
+      });
+      x.paths = e.loops.map((loop) => {
+        const edge = new A.HatchBoundaryPathPolyline();
+        edge.isClosed = true;
+        edge.vertices = loop.map(([a, b]) => new A.XYZ(a, b, 0));
+        return new A.HatchBoundaryPath([edge]);
+      });
+      const n = parseInt(e.color.slice(1), 16);
+      x.color = new A.Color(n >> 16, (n >> 8) & 255, n & 255);
       put(x);
     } else if (e.t === 'fill') {
       const [a, b, c] = e.pts;
@@ -89,7 +112,7 @@ export async function writeDwg(d: Drawing, format: DwgFormat): Promise<Uint8Arra
   }
   doc.header!.lineTypeScale = d.lineScale ?? 1;
   // 열면 도면 전체가 보이게
-  const xy = d.entities.flatMap((e): readonly (readonly [number, number])[] => (e.t === 'poly' ? e.pts.map((p) => [p[0], p[1]] as const) : e.t === 'circle' ? [e.c] : e.t === 'fill' ? e.pts : [e.at]));
+  const xy = d.entities.flatMap((e): readonly (readonly [number, number])[] => (e.t === 'poly' ? e.pts.map((p) => [p[0], p[1]] as const) : e.t === 'circle' ? [e.c] : e.t === 'fill' ? e.pts : e.t === 'hatch' ? e.loops.flat() : [e.at]));
   if (xy.length) {
     const range = (k: 0 | 1) => xy.reduce(([a, b], p) => [Math.min(a, p[k]), Math.max(b, p[k])] as const, [Infinity, -Infinity] as readonly [number, number]);
     const [[x0, x1], [y0, y1]] = [range(0), range(1)];

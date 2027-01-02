@@ -206,6 +206,7 @@ export function validateModel(doc: ModelDoc, registry: ParameterRegistry): Issue
     if (materialNames.has(m.name)) err('material.nameTaken', `같은 이름의 재료: ${m.name}`, m.id);
     materialNames.add(m.name);
     if (m.transparency !== undefined && !(m.transparency > 0 && m.transparency <= 100)) err('material.transparency', '투명도는 0보다 크고 100까지', m.id);
+    if (m.hatch && !(m.hatch.size >= 0.05 && m.hatch.size <= 50 && new RegExp(COLOR_PATTERN).test(m.hatch.color))) err('material.hatch', '해치의 간격은 0.05~50 mm, 색은 #rrggbb', m.id);
     if (!Number.isFinite(m.cutWeight) || !(m.cutWeight > 0)) err('material.cutWeight', '선 굵기가 0보다 커야 함', m.id);
   }
   const finishNames = new Set<string>();

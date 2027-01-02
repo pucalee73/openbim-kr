@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { silhouetteCandidates } from './edgeLines';
 import type { HiddenSeams } from '../geometry/flush';
 import { pitch, surfaceOn, type SurfaceDress } from '../geometry/surface';
-import type { SurfaceAnchor, SurfacePattern } from '../model/types';
+import { hatchKey } from '../geometry/hatch';
+import type { CutHatch, SurfaceAnchor, SurfacePattern } from '../model/types';
 
 export const COLOR = 0xd6d6d6;
 const COLOR_SELECTED = 0xa9c8f5;
@@ -26,6 +27,8 @@ export interface Paint {
   readonly hollow?: boolean;
   /** 겉면의 줄눈 */
   readonly surface?: SurfacePattern;
+  /** 잘린 면의 해치 */
+  readonly hatch?: CutHatch | undefined;
 }
 export type PaintOf = (material: string | null, finish?: string) => Paint;
 
@@ -37,10 +40,11 @@ export interface CapGlass {
 const glassKey = (p: Paint) => `${p.color ?? ''}|${p.transparency}`;
 const glassOf = (p: Paint): CapGlass => ({ color: p.color ? parseInt(p.color.slice(1), 16) : COLOR, opacity: 1 - p.transparency! / 100 });
 
-/** 메시 하나를 잘린 면을 채울 조각으로: 불투명한 것 하나와 비치는 재료의 색마다 하나 (공기는 뺀다). 정점은 함께 쓴다 */
+/** 메시 하나를 잘린 면을 채울 조각으로: 불투명한 것 하나와 비치는 재료의 색마다 하나, 그리고 해치마다 하나 (userData.hatch. 공기는 뺀다). 정점은 함께 쓴다 */
 export function capParts(geo: THREE.BufferGeometry, paintOf: PaintOf): THREE.Mesh[] {
   const from = geo.getIndex()?.array;
   const groups = new Map<string, { glass?: CapGlass; index: number[] }>();
+  const hatches = new Map<string, { hatch: CutHatch; index: number[] }>();
   for (const c of (geo.userData.cuts ?? []) as readonly { material: string | null; finish?: string; start: number; count: number }[]) {
     const p = paintOf(c.material, c.finish);
     if (p.hollow) continue;
@@ -48,10 +52,15 @@ export function capParts(geo: THREE.BufferGeometry, paintOf: PaintOf): THREE.Mes
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { ...(key ? { glass: glassOf(p) } : {}), index: [] }));
     for (let i = c.start; i < c.start + c.count; i++) g.index.push(from ? from[i]! : i);
+    if (!p.hatch) continue;
+    const h = hatches.get(hatchKey(p.hatch)) ?? { hatch: p.hatch, index: [] };
+    hatches.set(hatchKey(p.hatch), h);
+    for (let i = c.start; i < c.start + c.count; i++) h.index.push(from ? from[i]! : i);
   }
-  return [...groups.values()].map(({ glass, index }) => {
+  return [...groups.values(), ...hatches.values()].map(({ glass, hatch, index }: { glass?: CapGlass; hatch?: CutHatch; index: number[] }) => {
     const m = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', geo.getAttribute('position')).setIndex(index));
     if (glass) m.userData.glass = glass;
+    if (hatch) m.userData.hatch = hatch;
     return m;
   });
 }
@@ -73,6 +82,8 @@ interface Batch {
   readonly glass: THREE.Mesh;
   /** 잘린 면을 채울 투명한 면, 색과 투명도마다 (공기는 뺀 것). 그리지는 않는다 */
   readonly glassCuts: Map<string, THREE.Mesh>;
+  /** 해치마다 그 재료들의 면 (도면 뷰의 잘린 면). 그리지는 않는다 */
+  readonly hatchCuts: Map<string, THREE.Mesh>;
   readonly edges: THREE.LineSegments;
   /** 숨긴 선의 자리를 면과 같은 색으로 메우는 띠: 뒤의 면이 한 픽셀쯤 비치는 것을 막는다 */
   readonly seams: THREE.Mesh;
@@ -172,7 +183,7 @@ export class BatchDraw {
   /** 면을 그리는 메시들 (잘린 면 채움용). 묶음은 비어도 버리지 않으므로 geometry가 바뀌지 않는다 */
   faceMeshes(): THREE.Mesh[] {
     this.flush(); // 투명한 면이 있는지는 만들어 봐야 안다
-    return this.batches.flatMap((b) => [b.faces, ...b.glassCuts.values()]);
+    return this.batches.flatMap((b) => [b.faces, ...b.glassCuts.values(), ...b.hatchCuts.values()]);
   }
 
   private addBatch(): Batch {
@@ -183,6 +194,7 @@ export class BatchDraw {
       faces: new THREE.Mesh(new THREE.BufferGeometry(), this.faceMat),
       glass: new THREE.Mesh(new THREE.BufferGeometry(), this.glassMat),
       glassCuts: new Map(),
+      hatchCuts: new Map(),
       seams: new THREE.Mesh(new THREE.BufferGeometry(), this.seamMat),
       edges: new THREE.LineSegments(new THREE.BufferGeometry(), this.edgeMat),
       outline: new THREE.LineSegments(new THREE.BufferGeometry(), this.outlineMat),
@@ -232,6 +244,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
   const gidx: number[] = [];
   const joints = faded ? null : new Joints(nv);
   const caps = new Map<string, { glass: CapGlass; index: number[] }>();
+  const hatches = new Map<string, { hatch: CutHatch; index: number[] }>();
   const alpha: { at: number; opacity: number }[] = [];
   let [v, i, e, s] = [0, 0, 0, 0];
   for (const it of list) {
@@ -263,6 +276,13 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
       caps.set(key, cap);
       return { ...c, cap: cap.index };
     });
+    for (const c of cuts) {
+      const { hatch } = c.paint;
+      if (!hatch || c.hollow) continue;
+      const own = hatches.get(hatchKey(hatch)) ?? { hatch, index: [] };
+      hatches.set(hatchKey(hatch), own);
+      for (let k = c.start; k < c.start + c.count; k++) own.index.push(v + (gi ? gi[k]! : k));
+    }
     for (let k = 0; k < n; k++) {
       const at = v + (gi ? gi[k]! : k);
       const c = clear.length ? clear.find((x) => k >= x.start && k < x.start + x.count) : undefined;
@@ -298,7 +318,7 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
   }
   const attr = (a: Float32Array | Uint16Array) => new THREE.BufferAttribute(a, 3, a instanceof Uint16Array);
   // 옛 버퍼를 그래픽 메모리에서 먼저 지운다 (geometry 객체는 그대로 다시 쓴다)
-  for (const o of [b.faces, b.glass, ...b.glassCuts.values(), b.seams, b.edges, b.outline]) o.geometry.dispose();
+  for (const o of [b.faces, b.glass, ...b.glassCuts.values(), ...b.hatchCuts.values(), b.seams, b.edges, b.outline]) o.geometry.dispose();
   const f = b.faces.geometry;
   f.setAttribute('position', attr(pos)).setAttribute('normal', attr(nor)).setAttribute('color', attr(col));
   f.setIndex(new THREE.BufferAttribute(i < idx.length ? idx.slice(0, i) : idx, 1));
@@ -321,6 +341,14 @@ function build(b: Batch, faded: boolean, paintOf: PaintOf, edges: boolean): void
     let m = b.glassCuts.get(key);
     if (!m) b.glassCuts.set(key, (m = new THREE.Mesh(new THREE.BufferGeometry())));
     m.userData.glass = glass;
+    m.geometry.setAttribute('position', f.getAttribute('position')).setIndex(index);
+    m.geometry.computeBoundingSphere();
+  }
+  for (const key of [...b.hatchCuts.keys()]) if (!hatches.has(key)) b.hatchCuts.delete(key);
+  for (const [key, { hatch, index }] of hatches) {
+    let m = b.hatchCuts.get(key);
+    if (!m) b.hatchCuts.set(key, (m = new THREE.Mesh(new THREE.BufferGeometry())));
+    m.userData.hatch = hatch;
     m.geometry.setAttribute('position', f.getAttribute('position')).setIndex(index);
     m.geometry.computeBoundingSphere();
   }

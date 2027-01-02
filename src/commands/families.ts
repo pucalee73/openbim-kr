@@ -172,7 +172,8 @@ export const familySave = defineCommand<FamilySaveArgs, { familyId: GlobalId; ty
       const name = m.name.trim();
       const mine = args.updateMaterials ? q.get(m.id, 'material') : undefined;
       if (mine) {
-        const next = { ...newMaterial({ ...m, name }, () => mine.id) };
+        // 편집기가 넘기지 않는 것(표면 무늬, 해치)은 그대로 둔다
+        const next = { ...newMaterial({ ...m, name, surface: mine.surface, hatch: mine.hatch ?? null }, () => mine.id) };
         if (next.name !== mine.name && known.has(next.name)) throw new CommandError('material.nameTaken', `같은 이름의 재료가 있음: ${name}`);
         tx.put(next);
         continue;

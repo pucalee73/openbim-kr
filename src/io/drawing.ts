@@ -1,4 +1,5 @@
 // 뷰 하나의 도면: 겹친 선을 하나로, 이어진 짧은 선을 직선·원호로. 단위 mm, 모형 크기 그대로(1:1).
+import type { HatchLine } from '../geometry/hatch';
 import { outside, type Seg2 } from '../geometry/hiddenLine';
 import type { Vec3 } from '../geometry/workPlane';
 import { pathEdges, type FoundEdge } from '../underlay/meshEdges';
@@ -15,6 +16,8 @@ export type DrawEntity =
   | { readonly t: 'poly'; readonly layer: string; readonly pts: readonly (readonly [number, number, number])[]; readonly closed: boolean }
   | { readonly t: 'circle'; readonly layer: string; readonly c: readonly [number, number]; readonly r: number }
   | { readonly t: 'fill'; readonly layer: string; readonly pts: readonly (readonly [number, number])[] }
+  /** 닫힌 윤곽들(안에 든 것은 구멍)을 채우는 해치. lines가 비면 단색. 선의 치수는 이미 축척을 곱한 모형 mm */
+  | { readonly t: 'hatch'; readonly layer: string; readonly loops: readonly (readonly (readonly [number, number])[])[]; readonly name: string; readonly lines: readonly HatchLine[]; readonly color: string }
   /** at = 글자 아랫줄. angle은 도 */
   | { readonly t: 'text'; readonly layer: string; readonly at: readonly [number, number]; readonly size: number; readonly angle: number; readonly align: 'left' | 'center'; readonly text: string; readonly width?: number };
 export interface Drawing {
@@ -98,8 +101,46 @@ export class LineSet {
   }
 }
 
-/** 갈림길 사이의 이어진 점들 */
-function chains(segs: readonly Seg2[]): Vec3[][] {
+/** 선분들을 닫힌 윤곽들로. 안팎은 짝홀로 가리므로, 갈림길에서는 아무 쪽으로나 가도 채우는 자리가 같다. 두 번 지나는 선(맞닿은 조각)은 뺀다 */
+export function closedLoops(segs: readonly Seg2[]): (readonly [number, number])[][] {
+  const { P, edges: all } = graph(segs);
+  const once = new Map<string, readonly [number, number]>();
+  for (const e of all) {
+    const k = `${Math.min(...e)},${Math.max(...e)}`;
+    if (!once.delete(k)) once.set(k, e);
+  }
+  const next = new Map<number, Set<number>>();
+  for (const [a, b] of once.values()) for (const [x, y] of [[a, b], [b, a]] as const) (next.get(x) ?? next.set(x, new Set()).get(x)!).add(y);
+  const out: (readonly [number, number])[][] = [];
+  for (const from of next.keys()) {
+    while (next.get(from)!.size) {
+      const path = [from];
+      for (let at = from; ; ) {
+        const to = next.get(at)!.values().next().value as number | undefined;
+        if (to === undefined) {
+          path.length = 0; // 닫히지 않는다
+          break;
+        }
+        next.get(at)!.delete(to);
+        next.get(to)!.delete(at);
+        at = to;
+        if (at === from) break;
+        path.push(at);
+      }
+      const q = path.map((n) => P[n]!);
+      // 곧게 이어진 점은 뺀다
+      const keep = q.filter((m, i) => {
+        const [l, r] = [q[(i + q.length - 1) % q.length]!, q[(i + 1) % q.length]!];
+        return Math.abs((m[0] - l[0]) * (r[1] - m[1]) - (m[1] - l[1]) * (r[0] - m[0])) > 1e-3 * Math.hypot(r[0] - l[0], r[1] - l[1]);
+      });
+      if (keep.length > 2) out.push(keep.map(([x, y]) => [x, y] as const));
+    }
+  }
+  return out;
+}
+
+/** 끝점이 같은 자리면 하나로 본 점들과 그 사이의 변들 */
+function graph(segs: readonly Seg2[]): { P: Vec3[]; edges: (readonly [number, number])[] } {
   const P: Vec3[] = [];
   const cells = new Map<string, number[]>();
   const nodeOf = (x: number, y: number): number => {
@@ -110,8 +151,13 @@ function chains(segs: readonly Seg2[]): Vec3[][] {
     cells.set(k, [...(cells.get(k) ?? []), n]);
     return n;
   };
+  return { P, edges: segs.map(([ax, ay, bx, by]) => [nodeOf(ax, ay), nodeOf(bx, by)] as const).filter(([a, b]) => a !== b) };
+}
+
+/** 갈림길 사이의 이어진 점들 */
+function chains(segs: readonly Seg2[]): Vec3[][] {
+  const { P, edges } = graph(segs);
   const next = new Map<number, number[]>();
-  const edges = segs.map(([ax, ay, bx, by]) => [nodeOf(ax, ay), nodeOf(bx, by)] as const).filter(([a, b]) => a !== b);
   edges.forEach(([a, b], i) => {
     for (const n of [a, b]) {
       const l = next.get(n);

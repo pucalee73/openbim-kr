@@ -228,7 +228,7 @@ export class ToolHost {
       site: (({ kind: _k, id: _i, name: _n, ifcClass: _c, ...x }) => ({ ...x, ...(x.setback ? { overSetback: app.siteOver } : {}) }))(q.all('site')[0]!),
       types: q.all('type').map((x) => ({ id: x.id, name: x.name, ...(x.family ? { family: q.get(x.family, 'family')?.name, category: q.get(x.family, 'family')?.category, values: x.values ?? {} } : {}), ...(x.layers ? { [x.ifcClass === 'IfcSlabType' ? 'floorLayers' : 'wallLayers']: x.layers } : {}) })),
       families: q.families().map((f) => ({ id: f.id, name: f.name, category: f.category, params: f.params, types: q.familyTypes(f.id).map((x) => x.id) })),
-      materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight, ...(m.transparency ? { transparency: m.transparency } : {}), ...(m.color ? { color: m.color } : {}) })),
+      materials: q.materials().map((m) => ({ id: m.id, name: m.name, cutWeight: m.cutWeight, ...(m.transparency ? { transparency: m.transparency } : {}), ...(m.color ? { color: m.color } : {}), ...(m.hatch ? { hatch: m.hatch } : {}) })),
       finishes: q.finishes().map((f) => ({ id: f.id, name: f.name, color: f.color })),
       customParts: q.all('part').map((p) => ({ id: p.id, name: p.name })),
       defaultMaterials: q.project().defaultMaterials ?? {},

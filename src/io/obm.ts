@@ -3,6 +3,7 @@
 //   model.json     모델 문서 전체 (src/model/model.schema.json). 형상은 저장하지 않는다
 //   links/<sha256> 링크 파일(밑그림)의 원본
 // 모르는 파일이 있어도 열 수는 있다.
+import { hatchByName } from '../geometry/hatch';
 import Ajv2020 from 'ajv/dist/2020';
 import JSZip from 'jszip';
 import schema from '../model/model.schema.json';
@@ -91,6 +92,14 @@ function withPresetFamilies(doc: Record<string, unknown>, only?: readonly Family
 
 /** 옛 모델 문서를 한 버전씩 올린다: MIGRATIONS[n] = 버전 n → n + 1. MODEL_VERSION을 올릴 때 함께 넣는다 */
 const MIGRATIONS: Readonly<Record<number, (doc: RawDoc) => RawDoc>> = {
+  // 47: 재료의 해치. 있던 재료는 이름으로 짐작해 넣는다
+  46: (doc) => ({
+    ...doc,
+    entities: Object.fromEntries(Object.entries(doc.entities as Record<string, Entity>).map(([id, e]) => {
+      const hatch = e?.kind === 'material' && !e.hatch ? hatchByName(String(e.name)) : undefined;
+      return [id, hatch ? { ...e, hatch } : e];
+    })),
+  }),
   // 46: 면적선을 고친 것 (없으면 자동이라 고칠 것이 없다)
   45: (doc) => doc,
   // 45: 실을 층 바닥면적에 넣을지 (선택이라 고칠 것이 없다)

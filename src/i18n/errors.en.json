@@ -87,6 +87,7 @@
   "level.notEmpty": "The level still has elements or links",
   "level.notFound": "The level does not exist",
   "material.cutWeight": "The line weight must be greater than 0",
+  "material.hatch": "Hatch spacing must be 0.05 to 50 mm and the color #rrggbb",
   "material.inUse": "This material is in use",
   "material.missing": "The material does not exist",
   "material.nameTaken": "A material with this name already exists",

@@ -9,7 +9,7 @@
 import type { GlobalId } from './globalId';
 
 export const MODEL_FORMAT = 'openbim-kr/model';
-export const MODEL_VERSION = 46;
+export const MODEL_VERSION = 47;
 
 /** 평면 좌표 (mm) */
 export type Point2 = readonly [number, number];
@@ -36,7 +36,7 @@ export interface Project extends EntityBase {
   readonly defaultMaterials?: Readonly<Partial<Record<BuiltinPart, GlobalId>>>;
 }
 
-/** 재료 (결정사항 2026-12-25 (3), 색은 2026-12-26 (9)). 해치는 나중에 여기에 */
+/** 재료 (결정사항 2026-12-25 (3), 색은 2026-12-26 (9), 해치는 2027-01-02 (5)) */
 export interface Material extends EntityBase {
   readonly kind: 'material';
   readonly ifcClass: 'IfcMaterial';
@@ -48,6 +48,18 @@ export interface Material extends EntityBase {
   readonly color?: string;
   /** 겉면의 무늬 (벽돌 줄눈, 타일, 판의 이음) */
   readonly surface?: SurfacePattern;
+  /** 평면도·단면도에서 잘린 면의 무늬. 없으면 회색으로 채운다 */
+  readonly hatch?: CutHatch;
+}
+
+/** 잘린 면의 무늬: empty = 비움, solid = 채움, 나머지는 선과 점 */
+export type HatchPattern = 'empty' | 'solid' | 'concrete' | 'dots' | 'diagonal' | 'cross' | 'triangle' | 'broken' | 'double' | 'dashes' | 'parallel' | 'ladder' | 'gravel' | 'earth';
+export interface CutHatch {
+  readonly pattern: HatchPattern;
+  /** 선 사이의 간격 (출력 mm. 축척이 달라도 종이에서 같다). 채움·비움에는 쓰이지 않는다 */
+  readonly size: number;
+  /** 선이나 채움의 색 (#rrggbb) */
+  readonly color: string;
 }
 
 /** 되풀이하는 줄눈 (mm, 실제 크기). 결정사항 2027-01-01 (2) */
@@ -637,6 +649,8 @@ interface ViewBase {
   readonly hideEdges?: true;
   /** 와이어프레임: 면을 그리지 않고 모서리 선만 (결정사항 2027-01-01) */
   readonly wireframe?: true;
+  /** 잘린 면을 재료의 해치 대신 회색으로만 채운다 (평면도·단면도. 결정사항 2027-01-02 (5)) */
+  readonly hideHatch?: true;
   /** 태양빛: 'sun' = 명암만, 'shadow' = 명암과 그림자. 없으면 고른 조명 (결정사항 2026-12-31 (3)) */
   readonly shade?: 'sun' | 'shadow';
   /** 태양의 날짜와 시각, 또는 도면에서 쓰는 빛(왼쪽·오른쪽 위 45°, 3D 뷰에는 없다). 없으면 sunOf의 처음 값 */
